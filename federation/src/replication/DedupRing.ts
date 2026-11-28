@@ -22,6 +22,8 @@
  *   }
  */
 
+import { createMonotonicClock, type MonotonicClock } from '../core/MonotonicClock';
+
 export interface DedupRingConfig {
   /** TTL for entries before eviction (ms) — default 60_000 (1 minute) */
   ttlMs?: number;
@@ -29,6 +31,13 @@ export interface DedupRingConfig {
   maxCapacity?: number;
   /** Node ID for ownership tagging (optional) */
   nodeId?: string;
+  /**
+   * Epoch clock for the dedup window (addedAt, sweep cutoff, sweep scheduling).
+   * Defaults to a monotonic clamp over `Date.now()`, so a backwards wall-clock
+   * step cannot keep an expired ID suppressed as a duplicate. An engine may
+   * inject its own epoch source; it is clamped too.
+   */
+  clock?: MonotonicClock;
 }
 
 interface DedupEntry {
@@ -40,6 +49,7 @@ export class DedupRing {
   private readonly ttlMs: number;
   private readonly maxCapacity: number;
   private readonly nodeId: string;
+  private readonly clock: MonotonicClock;
 
   /** O(1) ID membership check with metadata */
   private readonly map = new Map<string, DedupEntry>();
@@ -56,6 +66,7 @@ export class DedupRing {
     this.ttlMs = config?.ttlMs ?? 60_000;
     this.maxCapacity = config?.maxCapacity ?? 100_000;
     this.nodeId = config?.nodeId ?? 'anon';
+    this.clock = config?.clock ?? createMonotonicClock();
   }
 
   /**
@@ -86,7 +97,7 @@ export class DedupRing {
       }
     }
 
-    const entry: DedupEntry = { id: msgId, addedAt: Date.now() };
+    const entry: DedupEntry = { id: msgId, addedAt: this.clock.now() };
     this.map.set(msgId, entry);
     this.queue.push(msgId);
     this._totalSeen++;
@@ -144,7 +155,8 @@ export class DedupRing {
    * Called automatically on contains/put if last sweep was > ttlMs/10 ago.
    */
   sweep(): void {
-    const cutoff = Date.now() - this.ttlMs;
+    const now = this.clock.now();
+    const cutoff = now - this.ttlMs;
     let swept = 0;
 
     for (const [msgId, entry] of this.map) {
@@ -166,12 +178,12 @@ export class DedupRing {
     }
 
     this._totalEvicted += swept;
-    this._lastSweepAt = Date.now();
+    this._lastSweepAt = now;
   }
 
   /** Sweep only if enough time has passed since last sweep */
   private sweepIfDue(): void {
-    const now = Date.now();
+    const now = this.clock.now();
     if (now - this._lastSweepAt > this.ttlMs / 10) {
       this.sweep();
     }

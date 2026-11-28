@@ -23,6 +23,7 @@
 
 import type { IHLCTimestamp } from '../interfaces/hlc/IHLCTimestamp';
 import { HLC, compareHLC, makeHLC } from '../hlc/HLC';
+import { createMonotonicClock, type MonotonicClock } from './MonotonicClock';
 import { EventEmitter } from 'events';
 
 export interface DCHeartbeat {
@@ -52,11 +53,19 @@ export interface DCSplitBrainConfig {
   missedHeartbeatThreshold?: number;
   /** Auto-recovery: if true, automatically fence losing DCs */
   autoRecover?: boolean;
+  /**
+   * Epoch clock for every duration the detector measures: heartbeat silence
+   * and the detected-at stamp. Defaults to a monotonic clamp over `Date.now()`,
+   * so a backwards wall-clock step cannot hide a silent datacenter. An engine
+   * may inject its own epoch source; it is clamped too.
+   */
+  clock?: MonotonicClock;
 }
 
 export class DCSplitBrainDetector {
-  private readonly config: Required<DCSplitBrainConfig>;
+  private readonly config: Omit<Required<DCSplitBrainConfig>, 'clock'> & { clock: MonotonicClock };
   private readonly hlc: HLC;
+  private readonly clock: MonotonicClock;
   private readonly emitter = new EventEmitter();
 
   /** Last heartbeats received from each DC */
@@ -90,8 +99,10 @@ export class DCSplitBrainDetector {
       heartbeatIntervalMs: config.heartbeatIntervalMs ?? 1000,
       missedHeartbeatThreshold: config.missedHeartbeatThreshold ?? 3,
       autoRecover: config.autoRecover ?? true,
+      clock: config.clock ?? createMonotonicClock(),
     };
     this.hlc = config.hlc;
+    this.clock = this.config.clock;
   }
 
   start(): void {
@@ -185,7 +196,7 @@ export class DCSplitBrainDetector {
         nodeId: now.nodeId,
       },
       appliedCount: this.appliedCount,
-      timestamp: Date.now(),
+      timestamp: this.clock.now(),
     };
   }
 
@@ -269,8 +280,9 @@ export class DCSplitBrainDetector {
     const heartbeat = this.generateHeartbeat();
     this.emitter.emit('heartbeat', heartbeat);
 
-    // Check for expired heartbeats (MA6)
-    const now = Date.now();
+    // Check for expired heartbeats (MA6). A monotonic now keeps the silence
+    // duration non-negative across a backwards wall-clock step.
+    const now = this.clock.now();
     const timeout = this.config.heartbeatIntervalMs * this.config.missedHeartbeatThreshold;
     for (const [dcId, lastHb] of this.remoteHeartbeats) {
       if (now - lastHb.timestamp > timeout) {
@@ -332,7 +344,7 @@ export class DCSplitBrainDetector {
       }
 
       const event: SplitBrainEvent = {
-        detectedAt: Date.now(),
+        detectedAt: this.clock.now(),
         divergedDcs: divergedList,
         winningDc,
         losingDcs: divergedList.filter((d) => d !== winningDc),

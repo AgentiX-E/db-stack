@@ -13,6 +13,12 @@ export type { OutboxStoreConfig, DeadLetterEntry } from './storage/OutboxStore';
 export { DEFAULT_RETENTION, deriveRetention, RetentionViolation } from './storage/retention';
 export type { RetentionRequest, RetentionRule, RetentionWindows } from './storage/retention';
 
+// Monotonic clock — the shared duration seam behind heartbeat expiry and the
+// dedup window. Exported so an engine can inject its own epoch source, and so
+// the type in DCSplitBrainConfig/DedupRingConfig is reachable from the root.
+export { createMonotonicClock } from './core/MonotonicClock';
+export type { MonotonicClock, MonotonicClockOptions } from './core/MonotonicClock';
+
 // HLC
 export type { IHLCTimestamp } from './interfaces/hlc/IHLCTimestamp';
 export { HLC, compareHLC, happenedBefore, hlcToKey, keyToHlc, makeHLC } from './hlc/HLC';

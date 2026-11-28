@@ -344,6 +344,34 @@ The inverse of `hlcToKey`. Colons inside the node id survive the round trip.
 function keyToHlc(key: string): IHLCTimestamp;
 ```
 
+## Monotonic clock
+
+### `createMonotonicClock`
+
+Federation judges two durations with a timestamp difference — a heartbeat's
+silence in `DCSplitBrainDetector` and a message id's dedup window in
+`DedupRing`. Both must stay non-negative when the host clock steps backwards
+(NTP correction, VM migration). `createMonotonicClock` wraps an epoch source so
+its reading never decreases: the first read anchors a high-water mark and a
+later value is used only when it exceeds it. The default source is `Date.now()`;
+any engine may inject its own, and even an injected source is clamped.
+
+```typescript
+interface MonotonicClock {
+  now(): number; // epoch milliseconds, never decreasing
+}
+interface MonotonicClockOptions {
+  clock?: MonotonicClock;
+}
+function createMonotonicClock(source?: () => number): MonotonicClock;
+```
+
+Both `DCSplitBrainConfig` and `DedupRingConfig` accept an optional `clock` of
+this type. Keeping the epoch domain (rather than switching to a relative
+monotonic clock) preserves cross-node timestamp contracts; only local duration
+measurements are made safe. The node and cluster packages carry their own copy,
+so no package gains a cross-package dependency for this primitive.
+
 ## Deduplication
 
 ### `DedupRing`
@@ -373,7 +401,8 @@ class DedupRing {
 ```
 
 `DedupRingConfig`: `ttlMs?` (default 60 s), `maxCapacity?` (default 100 000),
-`nodeId?`.
+`nodeId?`, `clock?` (a `MonotonicClock` for the dedup window; defaults to a
+clamped `Date.now()`, so a backwards step cannot keep an expired id suppressed).
 
 ## Multi-leader replication
 
