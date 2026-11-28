@@ -68,8 +68,11 @@ describe('DCSplitBrainDetector — monotonic heartbeat expiry', () => {
 
     expect(expired).toHaveLength(1);
     expect(expired[0]!.dcId).toBe('dc-2');
-    // The clamp holds at 1_000_500, so the reported silence is still 500 ms.
-    expect(expired[0]!.silenceMs).toBeGreaterThan(200);
+    // The clamp holds at 1_000_500, so the reported silence is exactly 500 ms.
+    // Asserting the exact duration (not merely `> timeout`) is what makes this
+    // a regression: a raw Date.now() reads the host epoch (~1.7e12), so its
+    // silence is enormous rather than 500, and this case fails on the old code.
+    expect(expired[0]!.silenceMs).toBe(500);
     d.stop();
   });
 
@@ -135,8 +138,12 @@ describe('DCSplitBrainDetector — monotonic heartbeat expiry', () => {
     feed('dc-B', 100);
 
     expect(seen.length).toBeGreaterThan(0);
+    // Exact, not a lower bound: every detectedAt is produced by the clamped
+    // clock at the pinned watermark. A raw Date.now() would publish the host
+    // epoch (~1.7e12) instead, so an exact assertion fails on the old code and
+    // a `>= watermark` assertion would let it through.
     for (const at of seen) {
-      expect(at).toBeGreaterThanOrEqual(4_000_500);
+      expect(at).toBe(4_000_500);
     }
     d.stop();
   });
