@@ -65,6 +65,11 @@
 
 import pino from 'pino';
 import { IConsensusLayer, IClusterTopology } from '../consensus/interfaces/interfaces';
+import {
+  createMonotonicClock,
+  type MonotonicClock,
+  type MonotonicClockOptions,
+} from '../consensus/helpers/MonotonicClock';
 
 const logger = pino({ name: 'HAFailoverDetector' });
 
@@ -136,6 +141,11 @@ export class HAFailoverDetector {
   private started = false;
   /** When start() was called (used for startup grace). */
   private startTimestamp: number = 0;
+  /**
+   * Monotonic epoch clock: a backwards wall-clock step cannot freeze a grace
+   * period open or turn a real leaderless / stall duration negative.
+   */
+  private readonly _clock: MonotonicClock;
 
   // ── RTT Sampling for Adaptive Election Timeout ──
   /** Sliding window of RTT samples (ms). */
@@ -147,10 +157,14 @@ export class HAFailoverDetector {
     config: Partial<HAFailoverDetectorConfig>,
     clusterTopology: IClusterTopology,
     consensusLayer: IConsensusLayer,
+    options: MonotonicClockOptions = {},
   ) {
     this.config = { ...DEFAULT_CONFIG, ...config };
     this.clusterTopology = clusterTopology;
     this.consensusLayer = consensusLayer;
+    // Wrap even an injected source: a caller may hand us a raw wall clock, and
+    // every duration below must still be monotonic. Engine-agnostic by design.
+    this._clock = createMonotonicClock(() => (options.clock ?? { now: Date.now }).now());
   }
 
   /**
@@ -179,7 +193,7 @@ export class HAFailoverDetector {
   start(): void {
     if (this.started) return;
     this.started = true;
-    this.startTimestamp = Date.now();
+    this.startTimestamp = this._clock.now();
     logger.info(
       `Starting HA failover detector (interval=${this.config.checkIntervalMs}ms, ` +
         `leaderlessTimeout=${this.config.leaderlessFailoverTimeoutMs}ms, ` +
@@ -224,7 +238,7 @@ export class HAFailoverDetector {
 
   private inStartupGrace(): boolean {
     if (this.startTimestamp === 0) return true;
-    return Date.now() - this.startTimestamp < this.config.startupGracePeriodMs;
+    return this._clock.now() - this.startTimestamp < this.config.startupGracePeriodMs;
   }
 
   // ── Internal detection logic ───────────────────────────────────────
@@ -262,7 +276,7 @@ export class HAFailoverDetector {
   }
 
   private async checkShard(shardId: string, localNodeId: string, peerIds: string[], inGrace: boolean): Promise<void> {
-    const now = Date.now();
+    const now = this._clock.now();
 
     // ── [PATH 1 & 2] Get current leader and commit index ──────────
     let currentLeader: string | null;

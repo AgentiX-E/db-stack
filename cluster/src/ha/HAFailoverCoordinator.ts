@@ -25,6 +25,7 @@ import { HAFailoverDetector, FailoverEvent, HAFailoverDetectorConfig } from './H
 import { HAConsistencyVerifier } from './HAConsistencyVerifier';
 import { HAClientManager } from './HAClientManager';
 import { ClockCompensator } from './ClockCompensator';
+import type { MonotonicClock } from '../consensus/helpers/MonotonicClock';
 
 const logger = pino({ name: 'HAFailoverCoordinator' });
 
@@ -82,10 +83,13 @@ export class HAFailoverCoordinator {
     clockCompensator?: ClockCompensator,
     fencingManager?: FencingManager,
     detectorConfig?: Partial<HAFailoverDetectorConfig>,
+    detectorClock?: MonotonicClock,
   ) {
     this.consensusLayer = consensusLayer;
     this.clusterTopology = clusterTopology;
-    this.detector = new HAFailoverDetector(detectorConfig ?? {}, clusterTopology, consensusLayer);
+    this.detector = new HAFailoverDetector(detectorConfig ?? {}, clusterTopology, consensusLayer, {
+      clock: detectorClock,
+    });
     this.consistencyVerifier = consistencyVerifier ?? new HAConsistencyVerifier(consensusLayer);
     this.clientManager = clientManager ?? new HAClientManager();
     this.clockCompensator = clockCompensator ?? new ClockCompensator();
