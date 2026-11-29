@@ -10,6 +10,7 @@
  */
 
 import type { AlertRule, IAlertRuleManager, TriggeredAlert } from '../interfaces/index.js';
+import { createMonotonicClock, type MonotonicClock } from '../../core/index.js';
 
 interface RuleEntry {
   rule: AlertRule;
@@ -22,6 +23,11 @@ interface RuleEntry {
 export class InMemoryAlertRuleManager implements IAlertRuleManager {
   private readonly _rules = new Map<string, RuleEntry>();
   private readonly _silencedUntil = new Map<string, number>();
+  private readonly _clock: MonotonicClock;
+
+  constructor(clock?: MonotonicClock) {
+    this._clock = createMonotonicClock(() => (clock ?? { now: Date.now }).now());
+  }
 
   /**
    * Create a new alert rule.
@@ -60,7 +66,7 @@ export class InMemoryAlertRuleManager implements IAlertRuleManager {
    * Silence a rule for a specified duration.
    */
   silenceRule(id: string, durationMs: number): Promise<void> {
-    this._silencedUntil.set(id, Date.now() + durationMs);
+    this._silencedUntil.set(id, this._clock.now() + durationMs);
     return Promise.resolve();
   }
 
@@ -112,7 +118,7 @@ export class InMemoryAlertRuleManager implements IAlertRuleManager {
 
       // Check silence
       const silencedUntil = this._silencedUntil.get(id);
-      if (silencedUntil && Date.now() < silencedUntil) continue;
+      if (silencedUntil && this._clock.now() < silencedUntil) continue;
 
       const rule = entry.rule;
       const currentValue = snapshot[rule.metric];

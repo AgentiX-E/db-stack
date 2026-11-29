@@ -1,5 +1,6 @@
 import type { ICircuitBreaker } from '../interfaces/index.js';
 import type { CircuitState, CircuitBreakerConfig } from '../interfaces/types.js';
+import { createMonotonicClock, type MonotonicClock } from '../../core/index.js';
 
 export class InMemoryCircuitBreaker implements ICircuitBreaker {
   readonly name: string;
@@ -8,6 +9,7 @@ export class InMemoryCircuitBreaker implements ICircuitBreaker {
   private lastFailureTime = 0;
   private callCount = 0;
   private config: CircuitBreakerConfig;
+  private readonly _clock: MonotonicClock;
 
   constructor(name: string, config?: Partial<CircuitBreakerConfig>) {
     this.name = name;
@@ -16,13 +18,14 @@ export class InMemoryCircuitBreaker implements ICircuitBreaker {
       successThreshold: config?.successThreshold ?? 2,
       timeoutMs: config?.timeoutMs ?? 30000,
     };
+    this._clock = createMonotonicClock(() => (config?.clock ?? { now: Date.now }).now());
   }
 
   getState(): CircuitState {
     if (
       this.state === 'open' &&
       this.config.timeoutMs > 0 &&
-      Date.now() - this.lastFailureTime >= this.config.timeoutMs
+      this._clock.now() - this.lastFailureTime >= this.config.timeoutMs
     ) {
       this.state = 'half-open';
     }
@@ -62,7 +65,7 @@ export class InMemoryCircuitBreaker implements ICircuitBreaker {
 
   onFailure(): void {
     this.failureCount++;
-    this.lastFailureTime = Date.now();
+    this.lastFailureTime = this._clock.now();
     if (this.failureCount >= this.config.failureThreshold) {
       this.state = 'open';
     }
