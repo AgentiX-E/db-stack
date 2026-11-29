@@ -16,6 +16,11 @@
 import { IPITRHook } from '../interfaces/IPITRHook';
 import * as crypto from 'crypto';
 import { gunzipSync, gzipSync } from 'node:zlib';
+import {
+  createMonotonicClock,
+  type MonotonicClock,
+  type MonotonicClockOptions,
+} from '../consensus/helpers/MonotonicClock';
 
 // ── Types ──────────────────────────────────────────────────
 
@@ -73,6 +78,11 @@ const DEFAULT_CONFIG: PITRConfig = {
 
 export class PITRManager {
   private config: PITRConfig;
+  /**
+   * Monotonic epoch clock: a backwards wall-clock step cannot un-expire a WAL
+   * segment, make an RPO/RTO negative, or freeze a retention cutoff in the past.
+   */
+  private readonly _clock: MonotonicClock;
   private checkpoints = new Map<string, PITRCheckpoint[]>(); // shardId → checkpoints
   private walEntries = new Map<string, WALEntry[]>(); // shardId → WAL entries
   private lastCheckpointTime = new Map<string, number>(); // shardId → epoch ms
@@ -87,8 +97,11 @@ export class PITRManager {
    */
   private compression = new Map<string, { checkpoints: number; uncompressedBytes: number; compressedBytes: number }>();
 
-  constructor(config: Partial<PITRConfig> = {}) {
+  constructor(config: Partial<PITRConfig> = {}, options: MonotonicClockOptions = {}) {
     this.config = { ...DEFAULT_CONFIG, ...config };
+    // Wrap even an injected source: a caller may hand us a raw wall clock, and
+    // every duration below must still be monotonic. Engine-agnostic by design.
+    this._clock = createMonotonicClock(() => (options.clock ?? { now: Date.now }).now());
   }
 
   // ── Lifecycle ─────────────────────────────────────────────
@@ -130,7 +143,10 @@ export class PITRManager {
 
     entries.push({
       ...entry,
-      timestamp: entry.timestamp || Date.now(),
+      // The stamp is a replay boundary, not a display label: it is compared
+      // against the restore target and the retention cutoff, so it shares the
+      // clamped clock's domain.
+      timestamp: entry.timestamp || this._clock.now(),
     });
 
     // No auto-checkpoint here: a checkpoint is a synchronous copy of the whole
@@ -176,14 +192,19 @@ export class PITRManager {
       snapshotIndex,
       snapshotTerm,
       snapshotData: stored,
-      timestamp: Date.now(),
+      // A replay boundary compared against WAL stamps and restore targets;
+      // keep it in the clamped clock's domain. The ID below is a display label.
+      timestamp: this._clock.now(),
       compressed: this.config.compressSnapshots,
     };
 
     const checkpoints = this.checkpoints.get(shardId) ?? [];
     checkpoints.push(checkpoint);
     this.checkpoints.set(shardId, checkpoints);
-    this.lastCheckpointTime.set(shardId, Date.now());
+    // The RPO subtracts this stamp from the clock's reading, so it must be
+    // recorded in the same clamped domain — as the checkpoint's replay
+    // boundary above is. Only the checkpoint-id suffix remains wall-clock.
+    this.lastCheckpointTime.set(shardId, this._clock.now());
 
     // Rotate: trim WAL entries before this checkpoint's index
     this.trimWALBeforeIndex(shardId, snapshotIndex);
@@ -210,7 +231,7 @@ export class PITRManager {
    * @returns Restore result with restored data and metadata
    */
   async restore(shardId: string, targetTimestamp: number): Promise<PITRRestoreResult> {
-    const startTime = Date.now();
+    const startTime = this._clock.now();
 
     const checkpoints = this.checkpoints.get(shardId) ?? [];
     if (checkpoints.length === 0) {
@@ -242,7 +263,7 @@ export class PITRManager {
       restoredData = this.applyWALEntry(restoredData, entry);
     }
 
-    const rtoMs = Date.now() - startTime;
+    const rtoMs = this._clock.now() - startTime;
 
     return {
       shardId,
@@ -286,7 +307,7 @@ export class PITRManager {
   /** Estimate the RPO (time since last checkpoint in ms). */
   getRPO(shardId: string): number {
     const lastTime = this.lastCheckpointTime.get(shardId) ?? 0;
-    return lastTime > 0 ? Date.now() - lastTime : 0;
+    return lastTime > 0 ? this._clock.now() - lastTime : 0;
   }
 
   // ── Internal ─────────────────────────────────────────────
@@ -330,7 +351,7 @@ export class PITRManager {
     const entries = this.walEntries.get(shardId);
     if (!entries) return;
 
-    const cutoff = Date.now() - this.config.maxCheckpointAgeMs;
+    const cutoff = this._clock.now() - this.config.maxCheckpointAgeMs;
     this.walEntries.set(
       shardId,
       entries.filter((e) => e.timestamp > cutoff),
