@@ -44,6 +44,7 @@ import type { OutboxStats } from '../interfaces/types';
 import { open, type Database, type RootDatabase } from 'lmdb';
 import * as path from 'path';
 import * as fs from 'fs';
+import { createMonotonicClock, type MonotonicClock } from '../core/MonotonicClock';
 
 /**
  * Key of the pending index.
@@ -121,6 +122,14 @@ export interface OutboxStoreConfig {
   deadLetterTtlMs?: number;
   /** Main LMDB map size — default 1GB */
   mapSize?: number;
+  /**
+   * Epoch source for the retry budget; defaults to the host clock.
+   *
+   * The source is wrapped in a monotonic clock, so even an injected one cannot
+   * step the budget backwards. The timestamps stay in the epoch-millisecond
+   * domain; only the reading is clamped.
+   */
+  clock?: MonotonicClock;
 }
 
 /** An outbox entry a target gave up on, with the moment it was parked. */
@@ -153,8 +162,11 @@ export class OutboxStore implements IOutboxStore {
   private readonly maxRetries: number | null;
   private readonly retryBackoffMs: number;
   private readonly mapSize: number;
+  /** Non-decreasing epoch clock for every retry-budget timestamp. */
+  private readonly clock: MonotonicClock;
 
   constructor(config: OutboxStoreConfig) {
+    this.clock = createMonotonicClock(config.clock?.now.bind(config.clock) ?? Date.now);
     // First, before the directory exists. A store whose entry TTL is shorter
     // than its retry budget prunes entries that are still being retried, and a
     // store whose budget outlives the peer's dedup window makes every retry a
@@ -520,7 +532,10 @@ export class OutboxStore implements IOutboxStore {
   }
 
   private _markFailed(entry: OutboxEntry, entryKey: string, error?: string): boolean {
-    const now = Date.now();
+    // Both ends of the budget come from the same clamped domain. A backwards
+    // step in the host clock would otherwise make `spentMs` negative and keep
+    // this entry (and the whole FIFO behind it) pending forever.
+    const now = this.clock.now();
     entry.attemptCount = (entry.attemptCount ?? 0) + 1;
     entry.lastAttemptAt = now;
     entry.lastError = error ?? null;

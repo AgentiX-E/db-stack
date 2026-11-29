@@ -6,6 +6,8 @@
  * @module @agentix-e/db-node/rollingupgrade/interfaces
  */
 
+import type { MonotonicClock } from '../../core/index.js';
+
 // ── Health ──────────────────────────────────────────────────
 
 /** Health check result for a single node or service. */
@@ -97,6 +99,21 @@ export interface IVersionProbe {
    * upgrade that is merely slow.
    */
   requestUpgrade?(nodeId: string, version: string): Promise<void>;
+}
+
+/** Optional constructor seam for the rolling upgrade orchestrator. */
+export interface RollingUpgradeOrchestratorOptions {
+  /** Override the minimum canary bake time (default 10 000 ms). */
+  minBakeMs?: number;
+  /** Injectable sleep for testing; defaults to real setTimeout. */
+  sleep?: (ms: number) => Promise<void>;
+  /** The node's own account of the version it is running. */
+  probe?: IVersionProbe;
+  /**
+   * Monotonic epoch clock for the `maxDurationMs` budget; a backwards step
+   * cannot erase elapsed time. The orchestrator wraps even an injected source.
+   */
+  clock?: MonotonicClock;
 }
 
 /** Graceful drain configuration for nodes being replaced. */

@@ -10,6 +10,7 @@
 import { RaftTcpTransport, RaftTcpTransportConfig } from './RaftTcpTransport';
 import type { Transport, MessageHandler, RPCMessage } from '@maboke123/raft-core';
 import { MessageCodec } from './MessageCodec.js';
+import { createMonotonicClock, type MonotonicClock, type MonotonicClockOptions } from '../helpers/MonotonicClock';
 
 let _reqIdCounter = 0;
 function nextRequestId(): string {
@@ -144,9 +145,22 @@ export class BatchedRaftTransport implements Transport {
   /** How long a transfer may go without a chunk before its claim goes stale. */
   private readonly snapshotTransferLeaseMs: number;
 
-  constructor(config: RaftTcpTransportConfig, requestTimeoutMs = 15000) {
+  /**
+   * The single clamped domain for every snapshot-lease read and stamp.
+   *
+   * The lease is a duration (`now - lastChunkAt`), so a backwards step of the
+   * host clock would make it negative and keep a claim alive forever: a new
+   * leader's first chunk would be refused and that peer would never converge.
+   */
+  private readonly clock: MonotonicClock;
+
+  constructor(config: RaftTcpTransportConfig, requestTimeoutMs = 15000, options: MonotonicClockOptions = {}) {
     this.transport = new RaftTcpTransport(config);
     this.requestTimeoutMs = requestTimeoutMs;
+    // Wrap even an injected source so a caller handing us a raw wall clock
+    // cannot reopen the rollback defect. The default source stays dynamic,
+    // so callers that move Date.now() still see it (subject to the clamp).
+    this.clock = createMonotonicClock(() => (options.clock ?? { now: Date.now }).now());
     // One chunk's round trip is bounded by `requestTimeoutMs`, so a transfer that
     // has not sent a chunk in twice that has been abandoned (its leader stepped
     // down, or the caller threw between chunks). Without an expiry a single
@@ -301,7 +315,7 @@ export class BatchedRaftTransport implements Transport {
    * that leaves the peer able to catch up at all.
    */
   private claimSnapshotTransfer(peer: number, chunk: SnapshotChunk): void {
-    const now = Date.now();
+    const now = this.clock.now();
     const active = this.snapshotTransfers.get(peer);
 
     if (active && now - active.lastChunkAt <= this.snapshotTransferLeaseMs) {

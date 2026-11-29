@@ -13,5 +13,6 @@ export type {
   BatchStrategy,
   RollbackTrigger,
   IVersionProbe,
+  RollingUpgradeOrchestratorOptions,
 } from './interfaces/types.js';
 export { RollingUpgradeOrchestrator } from './impl/RollingUpgradeOrchestrator.js';

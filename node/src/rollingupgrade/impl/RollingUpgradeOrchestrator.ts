@@ -26,7 +26,9 @@ import type {
   CanaryConfig,
   DrainConfig,
   IVersionProbe,
+  RollingUpgradeOrchestratorOptions,
 } from '../interfaces/index.js';
+import { createMonotonicClock, type MonotonicClock } from '../../core/index.js';
 
 /** Default drain configuration. */
 const DEFAULT_DRAIN: Required<DrainConfig> = {
@@ -80,11 +82,16 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
   private _minBakeMs: number;
   /** The node's own account of what it is running. Absent means no upgrade can be verified. */
   private _probe: IVersionProbe | undefined;
+  /** One clamped domain for the duration that decides the time-bound abort. */
+  private readonly _clock: MonotonicClock;
 
-  constructor(opts?: { minBakeMs?: number; sleep?: (ms: number) => Promise<void>; probe?: IVersionProbe }) {
+  constructor(opts?: RollingUpgradeOrchestratorOptions) {
     this._sleepFn = opts?.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, Math.max(0, ms))));
     this._minBakeMs = opts?.minBakeMs ?? MIN_CANARY_BAKE_MS;
     this._probe = opts?.probe;
+    // Even an injected source is wrapped: a caller cannot opt out of the clamp
+    // by supplying a clock of its own. The default source stays the host clock.
+    this._clock = createMonotonicClock(() => (opts?.clock ?? { now: Date.now }).now());
   }
 
   // ── Public API ──────────────────────────────────────────
@@ -168,7 +175,7 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
     // Validate
     this._validatePlan(plan);
     this.plan = plan;
-    this.startTime = Date.now();
+    this.startTime = this._clock.now();
     this.batches = this._buildBatches();
     this.events = [];
     this.paused = false;
@@ -207,7 +214,7 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
       if (batch.isCanary) continue;
 
       // Time-bound abort
-      if (plan.maxDurationMs && Date.now() - this.startTime > plan.maxDurationMs) {
+      if (plan.maxDurationMs && this._clock.now() - this.startTime > plan.maxDurationMs) {
         return this._abort('Maximum duration exceeded');
       }
 

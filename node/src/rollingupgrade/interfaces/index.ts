@@ -15,6 +15,7 @@ import type {
   CanaryConfig,
   DrainConfig,
   IVersionProbe,
+  RollingUpgradeOrchestratorOptions,
 } from './types.js';
 
 export type {
@@ -28,6 +29,7 @@ export type {
   CanaryConfig,
   DrainConfig,
   IVersionProbe,
+  RollingUpgradeOrchestratorOptions,
 };
 
 /**

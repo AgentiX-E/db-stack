@@ -53,6 +53,10 @@ export const TARGETS = {
     mutate: [
       "node/src/maintenance/impl/MaintenanceWindowScheduler.ts",
       "node/src/backup/impl/RetentionPolicyEvaluator.ts",
+      // The clamp behind every node duration decision. A mutant that widens the
+      // comparison to >=, drops the watermark update, or caches the source once
+      // would let a backwards step through every consumer at once.
+      "node/src/core/MonotonicClock.ts",
       // The manager that decides whether a backup exists at all, and the chain that
       // decides whether the audit trail proves itself. Both replaced a simulator this
       // iteration; the mutants are the reason the replacements are believed.
@@ -98,6 +102,10 @@ export const TARGETS = {
       // way in — and the suite that catches them is not the suite that was judging
       // any other file here.
       "cluster/src/consensus/transport/RaftTcpTransport.ts",
+      // One clamp under every clamped cluster duration — leases, failover,
+      // retention and the Raft liveness chain. A survivor here invalidates all
+      // of them, so the primitive is judged directly rather than by inference.
+      "cluster/src/consensus/helpers/MonotonicClock.ts",
       "cluster/src/assemblers/membership/quorum.ts",
       "cluster/src/assemblers/scaling/ClusterScalingExecutor.ts",
       "cluster/src/assemblers/rollout/ClusterRolloutPlanner.ts",
@@ -134,6 +142,10 @@ export const TARGETS = {
     mutate: [
       "federation/src/transport/TcpSecureTransport.ts",
       "federation/src/replication/cdcAck.ts",
+      // The clamp behind the silence and dedup windows. A survivor here would
+      // leave both detectors looking correct while a backwards step disables
+      // them, so the shared primitive is judged alongside its consumers.
+      "federation/src/core/MonotonicClock.ts",
       // The epoch ledger is four comparisons and a watermark, and every one of them
       // is a decision an operator would notice: `>` reversed refuses a rebuilt
       // datacenter for ever, `===` widened to `>=` lets the stale frame through,

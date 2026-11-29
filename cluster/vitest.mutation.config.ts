@@ -70,6 +70,8 @@ export default defineConfig({
       'src/consensus/idempotency/Idempotency.test.ts',
       // IT-104: the C-04 composition root is judged by its own colocated suite.
       'src/observability/ClusterHealth.test.ts',
+      // IT-119: judges the clamp itself, not only its consumers.
+      'src/consensus/helpers/MonotonicClock.test.ts',
     ],
     exclude: [],
     pool: 'forks',

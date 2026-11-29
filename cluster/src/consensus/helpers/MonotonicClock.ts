@@ -47,6 +47,9 @@ export function createMonotonicClock(source: () => number = Date.now): Monotonic
   return {
     now(): number {
       const observed = source();
+      // Stryker disable next-line EqualityOperator -- in the epoch-millisecond
+      // domain `observed === watermark` assigns the same number either way, so
+      // `>=` is an equivalent mutant with no observable behaviour to assert.
       watermark = observed > watermark ? observed : watermark;
       return watermark;
     },

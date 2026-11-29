@@ -8,6 +8,7 @@
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { RollingUpgradeOrchestrator } from '../impl/RollingUpgradeOrchestrator.js';
+import type { MonotonicClock } from '../../core/index.js';
 import type { RollingUpgradePlan, BatchHealth, IVersionProbe } from '../interfaces/types.js';
 
 // Yield to the macrotask queue (setTimeout 0) rather than Promise.resolve().
@@ -74,8 +75,8 @@ function unhealthy(): Promise<BatchHealth> {
   });
 }
 
-function engine() {
-  return new RollingUpgradeOrchestrator({ minBakeMs: 0, sleep: instantSleep, probe: settledProbe() });
+function engine(clock?: MonotonicClock) {
+  return new RollingUpgradeOrchestrator({ minBakeMs: 0, sleep: instantSleep, probe: settledProbe(), clock });
 }
 
 afterEach(() => {
@@ -136,14 +137,15 @@ describe('rollingupgrade precise stats', () => {
   });
 
   it('computes durationMs as a non-negative difference (Date.now mocked)', async () => {
-    const e = engine();
-    e.registerHealthCheck('ok', healthy);
     const now = 5_000_000;
+    // The duration anchor reads the injected clock; completedAt still reads the
+    // host clock, which is mocked to the same value.
+    const e = engine({ now: () => now });
+    e.registerHealthCheck('ok', healthy);
     vi.spyOn(Date, 'now').mockImplementation(() => now);
-    // execute() reads startTime = Date.now() = 5_000_000.
     const s = await e.execute(makePlan({ nodes: ['a'], batchSize: 1, healthCheckNames: ['ok'] }));
-    // _buildStats computes completedAt - startTime. Both are the mocked value,
-    // so durationMs is exactly 0 (a `+` mutant would yield 10_000_000).
+    // _buildStats computes completedAt - startTime. Both are 5_000_000, so
+    // durationMs is exactly 0 (a `+` mutant would yield 10_000_000).
     expect(s.durationMs).toBe(0);
     expect(s.startedAt).toBe(5_000_000);
   });
@@ -802,13 +804,13 @@ describe('rollingupgrade fractional batchSize', () => {
 
 describe('rollingupgrade maxDurationMs abort', () => {
   it('aborts when elapsed exceeds maxDurationMs', async () => {
-    const e = engine();
-    e.registerHealthCheck('ok', healthy);
-    let tick = 0;
-    vi.spyOn(Date, 'now').mockImplementation(() => {
-      // First call (startTime capture) returns 0; later calls return 1000 so
-      // elapsed 1000 > maxDurationMs(1) → abort.
-      return tick++ === 0 ? 0 : 1000;
+    let t = 0;
+    const e = engine({ now: () => t });
+    e.registerHealthCheck('ok', async () => {
+      // Mid-loop: the budget clock advances past maxDurationMs(1), so the next
+      // batch boundary sees elapsed 1000 > 1 and abort fires.
+      t = 1000;
+      return healthy();
     });
     const s = await e.execute(
       makePlan({

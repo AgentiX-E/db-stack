@@ -89,6 +89,8 @@ export default defineConfig({
       'src/security/__tests__/i29-audit-logging.test.ts',
       'src/security/__tests__/i29-audit-logging-edges.test.ts',
       'src/security/__tests__/AuditLogManagerMutationKillers.test.ts',
+      // IT-119: judges the clamp itself, not only its consumers.
+      'src/core/MonotonicClock.test.ts',
     ],
     exclude: [],
     pool: 'forks',
