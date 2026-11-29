@@ -267,12 +267,16 @@ describe('RaftGroup — constructor/fallback/membership-timeout branches', () =>
 
   describe('reportPeerActivity leader heartbeat', () => {
     it('updates leader heartbeat when peer is current lead', () => {
-      vi.useFakeTimers();
-      vi.setSystemTime(1_000_000);
-      (group.raft as any).node = { _lead: '2' };
-      group.reportPeerActivity('2');
-      expect(group._leaderHeartbeatTs).toBe(1_000_000);
-      vi.useRealTimers();
+      // Inject a fixed epoch source so the stamp is asserted in the clamped
+      // domain. Moving the host clock backwards to a 1970 timestamp can no
+      // longer rewind the stamp — that is the defect the clamp prevents.
+      const g = new RaftGroup(0, MOCK_CONFIG, MOCK_REPLICA, MOCK_OUTBOX, undefined, undefined, undefined, undefined, {
+        clock: { now: () => 1_000_000 },
+      });
+      (g.raft as any).node = { _lead: '2' };
+      g.reportPeerActivity('2');
+      expect(g._leaderHeartbeatTs).toBe(1_000_000);
+      g.stop();
     });
 
     it('does not update heartbeat when peer is not lead', () => {

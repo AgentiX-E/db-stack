@@ -35,6 +35,7 @@ import * as crypto from 'crypto';
 import pino from 'pino';
 import { IPITRHook } from '../../interfaces/IPITRHook';
 import { resolveLogLevel } from '../../observability/logLevel';
+import { createMonotonicClock, type MonotonicClock, type MonotonicClockOptions } from '../helpers/MonotonicClock';
 
 const logger = pino({ level: resolveLogLevel() });
 
@@ -85,8 +86,10 @@ export class RaftGroup {
   private pitrFlushHook?: () => Promise<void>;
 
   // ── HA: Auto Failover (GAP 1) ───────────────────────────
+  /** Epoch source for liveness durations, clamped against a high-water mark. */
+  private readonly _clock: MonotonicClock;
   /** Timestamp of last leader activity (epoch ms). Updated by leader monitor. */
-  private _leaderHeartbeatTs: number = Date.now();
+  private _leaderHeartbeatTs: number = 0;
   /** Leader monitor interval handle. null when not running. */
   private _leaderMonitorTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -130,7 +133,13 @@ export class RaftGroup {
     flexQuorumConfig?: Partial<FlexibleQuorumConfig>,
     pitrHook?: IPITRHook,
     pitrFlushHook?: () => Promise<void>,
+    options: MonotonicClockOptions = {},
   ) {
+    // Wrap even an injected source so a caller handing us a raw wall clock
+    // cannot reopen the rollback defect. All liveness stamps and comparisons
+    // share this one clamped domain.
+    this._clock = createMonotonicClock(() => (options.clock ?? { now: Date.now }).now());
+    this._leaderHeartbeatTs = this._clock.now();
     this.shardId = shardId;
     this.raft = new RaftAdapter(raftConfig);
     this.replica = replica;
@@ -1228,7 +1237,7 @@ export class RaftGroup {
 
         // Track leader heartbeat — any non-null leader is considered healthy
         if (st.lead !== null && st.lead !== '0') {
-          this._leaderHeartbeatTs = Date.now();
+          this._leaderHeartbeatTs = this._clock.now();
 
           // C-03: Only forward heartbeats with a term >= the last known term.
           // Reject heartbeats with a lower term — stale leaders should not
@@ -1257,10 +1266,10 @@ export class RaftGroup {
         const failoverTimeoutMs = Math.max(electionTimeoutMs * 2, 2000);
 
         // If no leader heartbeat within the failover window, trigger new election
-        if (Date.now() - this._leaderHeartbeatTs > failoverTimeoutMs) {
+        if (this._clock.now() - this._leaderHeartbeatTs > failoverTimeoutMs) {
           logger.warn(
             `[RaftGroup] Leader heartbeat timeout (shard ${this.shardId}, ` +
-              `missed ${Date.now() - this._leaderHeartbeatTs}ms, ` +
+              `missed ${this._clock.now() - this._leaderHeartbeatTs}ms, ` +
               `timeout ${failoverTimeoutMs}ms). Triggering campaign.`,
           );
 
@@ -1312,7 +1321,7 @@ export class RaftGroup {
     const electionTick = config?.electionTick ?? 10;
     const tickIntervalMs = config?.tickIntervalMs ?? 100;
     const failoverTimeoutMs = Math.max(electionTick * tickIntervalMs * 2, 2000);
-    const now = Date.now();
+    const now = this._clock.now();
     const timeSinceHeartbeat = now - this._leaderHeartbeatTs;
 
     // Healthy if: leader exists AND heartbeat within timeout
@@ -1341,13 +1350,13 @@ export class RaftGroup {
     if (peerId === String(this.nodeId)) return; // skip self
 
     this._activePeers.add(peerId);
-    this._activePeerTimestamps.set(peerId, Date.now());
+    this._activePeerTimestamps.set(peerId, this._clock.now());
 
     // If the message is from the current leader, also update heartbeat
     // Check cached lead on the node (avoid async)
     const node = (this.raft as any).node;
     if (node && node._lead === peerId) {
-      this._leaderHeartbeatTs = Date.now();
+      this._leaderHeartbeatTs = this._clock.now();
     }
   }
 
@@ -1362,7 +1371,7 @@ export class RaftGroup {
     const tickIntervalMs = config?.tickIntervalMs ?? 100;
     const staleThresholdMs = electionTick * tickIntervalMs * 3;
 
-    const now = Date.now();
+    const now = this._clock.now();
     let removedCount = 0;
     for (const [peerId, lastSeen] of this._activePeerTimestamps) {
       if (now - lastSeen > staleThresholdMs) {
