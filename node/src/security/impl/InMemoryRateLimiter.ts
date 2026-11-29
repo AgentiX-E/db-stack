@@ -1,4 +1,5 @@
 import type { IRateLimiter, RateLimitConfig } from '../interfaces/index.js';
+import { createMonotonicClock, type MonotonicClock, type MonotonicClockOptions } from '../../core/index.js';
 
 interface WindowEntry {
   count: number;
@@ -7,10 +8,18 @@ interface WindowEntry {
 
 export class InMemoryRateLimiter implements IRateLimiter {
   private _windows: Map<string, WindowEntry> = new Map();
+  private readonly _clock: MonotonicClock;
+
+  constructor(options: MonotonicClockOptions = {}) {
+    // Wrap even an injected source so a caller handing us a raw wall clock
+    // cannot reopen the rollback defect. The default reads Date.now() on every
+    // call, so fake timers that advance the host clock keep working.
+    this._clock = createMonotonicClock(() => (options.clock ?? { now: Date.now }).now());
+  }
 
   check(key: string, config?: RateLimitConfig): { allowed: boolean; remaining: number; resetMs: number } {
     const cfg = config ?? { maxRequests: 10, windowMs: 60000 };
-    const now = Date.now();
+    const now = this._clock.now();
     const entry = this._windows.get(key);
 
     if (!entry || now - entry.windowStart >= cfg.windowMs) {
