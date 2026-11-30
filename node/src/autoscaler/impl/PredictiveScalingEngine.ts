@@ -23,6 +23,7 @@ import type {
   ScaleDirection,
   ScalingStrategy,
 } from '../interfaces/types.js';
+import { createMonotonicClock, type MonotonicClock, type MonotonicClockOptions } from '../../core/index.js';
 
 // ── Constants ──────────────────────────────────────────────
 
@@ -64,11 +65,28 @@ export class PredictiveScalingEngine implements IAutoScaler {
   private peakCount: number;
   private metricsHistory: { timestamp: number; metrics: AutoScalerMetrics }[] = [];
   private evaluationCount = 0;
+  /** One clamped domain for the interval guard and the cooldown deadlines. */
+  private _clock: MonotonicClock | undefined;
+  private readonly _clockSource: MonotonicClockOptions['clock'];
 
-  constructor(policy?: Partial<ScalingPolicy>) {
+  constructor(policy?: Partial<ScalingPolicy>, options: MonotonicClockOptions = {}) {
     this.policy = { ...DEFAULT_POLICY, ...policy };
     this.currentCount = this.policy.minNodes;
     this.peakCount = this.currentCount;
+    this._clockSource = options.clock;
+  }
+
+  /**
+   * Anchor the clamp on the first timing read rather than on construction: the
+   * raw clock was previously read at evaluation time, and a caller may install
+   * a different epoch source in between. Even an injected source is wrapped so
+   * it cannot opt out of the clamp.
+   */
+  private _now(): number {
+    if (!this._clock) {
+      this._clock = createMonotonicClock(() => (this._clockSource ?? { now: Date.now }).now());
+    }
+    return this._clock.now();
   }
 
   // ── Policy Management ────────────────────────────────────
@@ -88,7 +106,7 @@ export class PredictiveScalingEngine implements IAutoScaler {
 
   async evaluate(metrics: AutoScalerMetrics): Promise<ScaleAction | null> {
     this.evaluationCount++;
-    const now = Date.now();
+    const now = this._now();
 
     // --- Evaluation interval guard ---
     const elapsed = now - this.cooldown.lastEvaluationAt;
@@ -221,6 +239,8 @@ export class PredictiveScalingEngine implements IAutoScaler {
       };
     }
 
+    // Display timestamp only: forceScale clears both cooldowns explicitly, so
+    // no interval or deadline decision reads this value.
     const now = Date.now();
     const rawTarget = direction === 'scale_up' ? this.currentCount + amount : this.currentCount - amount;
 

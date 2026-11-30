@@ -398,6 +398,11 @@ export class AntiEntropy implements IAntiEntropy {
   async buildDigest(shardId = 'default'): Promise<DatasetDigest> {
     const depth = this.config.merkleDepth;
     const entries = await this.dataProvider.getRange('', '\uffff');
+    // Hash each bucket in the same key order buildMerkleTree uses. Providers
+    // return insertion order, so without this two replicas of the same data
+    // would hash equal buckets in different orders and report a false
+    // divergence that applyRemote then refuses to repair.
+    entries.sort((a, b) => a.key.localeCompare(b.key));
 
     const buckets = new Map<string, DataEntry[]>();
     for (const entry of entries) {

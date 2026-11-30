@@ -23,7 +23,24 @@ import { createMonotonicClock, type MonotonicClock } from '../helpers/MonotonicC
 const PEER_ID = 2;
 /** Mirrors `IDLE_TIMEOUT` in ConnectionPool.ts. */
 const IDLE_TIMEOUT_MS = 30_000;
+/** Mirrors `DNS_CACHE_TTL_MS` in ConnectionPool.ts. */
+const DNS_CACHE_TTL_MS = 300_000;
 const T0 = Date.now() + 60_000;
+
+// The `node:dns` ESM namespace is non-configurable, so replace the module
+// instead of spying on one export. The spy count below is the real assertion:
+// a fresh lookup must happen once the cached entry has expired.
+const dnsLookupMock = vi.fn();
+vi.mock('node:dns', () => ({
+  default: {
+    promises: {
+      lookup: (...args: unknown[]) => dnsLookupMock(...args),
+    },
+  },
+  promises: {
+    lookup: (...args: unknown[]) => dnsLookupMock(...args),
+  },
+}));
 
 /** A real EventEmitter with just the TLSSocket surface the pool touches. */
 function stubSocket(): tls.TLSSocket {
@@ -122,5 +139,43 @@ describe('ConnectionPool — idle timeout under a backwards clock', () => {
 
     expect(idleSpy).toHaveBeenCalledTimes(1);
     expect(conn.connected).toBe(false);
+  });
+});
+
+describe('ConnectionPool — DNS cache TTL under a backwards clock', () => {
+  const HOST = 'raft-node-2.local';
+  let t: number;
+  let clock: MonotonicClock;
+  let pool: ConnectionPool | null = null;
+
+  beforeEach(() => {
+    dnsLookupMock.mockReset();
+    dnsLookupMock.mockImplementation(async () => ({ address: '10.0.0.2' }));
+    t = T0;
+    clock = createMonotonicClock(() => t);
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    if (pool) await pool.stop();
+    pool = null;
+  });
+
+  it('re-resolves an expired entry after the raw clock steps backwards', async () => {
+    pool = new ConnectionPool(makeConfig(clock));
+
+    // First resolution populates the cache through the injected clock domain.
+    expect(await (pool as any)._resolveHost(HOST)).toBe('10.0.0.2');
+    expect(dnsLookupMock).toHaveBeenCalledTimes(1);
+
+    // The clamped source crosses the TTL; the wall clock then steps far back.
+    t += DNS_CACHE_TTL_MS + 1;
+    expect(clock.now()).toBe(t);
+    vi.spyOn(Date, 'now').mockReturnValue(T0 - 600_000);
+
+    // The TTL decision must follow the clamped source, not the raw clock:
+    // the cached address is stale, so a second lookup is mandatory.
+    expect(await (pool as any)._resolveHost(HOST)).toBe('10.0.0.2');
+    expect(dnsLookupMock).toHaveBeenCalledTimes(2);
   });
 });

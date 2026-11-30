@@ -921,7 +921,7 @@ export class ConnectionPool {
    */
   private async _resolveHost(host: string): Promise<string> {
     const cached = this._dnsCache.get(host);
-    if (cached && Date.now() < cached.expiry) {
+    if (cached && this._clock.now() < cached.expiry) {
       return cached.address;
     }
 
@@ -929,7 +929,7 @@ export class ConnectionPool {
       const { address } = await dns.promises.lookup(host, { family: 4 });
       this._dnsCache.set(host, {
         address,
-        expiry: Date.now() + ConnectionPool.DNS_CACHE_TTL_MS,
+        expiry: this._clock.now() + ConnectionPool.DNS_CACHE_TTL_MS,
       });
       return address;
     } catch {
