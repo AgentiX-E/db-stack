@@ -88,13 +88,14 @@ export class DedupRing {
       return false;
     }
 
-    // Enforce capacity — evict oldest entry (FIFO)
-    if (this.map.size >= this.maxCapacity && this.queue.length > 0) {
+    // Enforce capacity — evict the oldest *live* entry (FIFO). A stale tag can
+    // survive a sweep or an older delete implementation; shifting it must not
+    // count as an eviction or keep the ring over capacity.
+    while (this.map.size >= this.maxCapacity && this.queue.length > 0) {
       const oldest = this.queue.shift();
-      if (oldest) {
-        this.map.delete(oldest);
-        this._totalEvicted++;
-      }
+      if (oldest === undefined || !this.map.has(oldest)) continue;
+      this.map.delete(oldest);
+      this._totalEvicted++;
     }
 
     const entry: DedupEntry = { id: msgId, addedAt: this.clock.now() };
@@ -105,14 +106,16 @@ export class DedupRing {
   }
 
   /**
-   * Remove a message ID. O(1) map delete; queue cleanup is O(n) but rarely called.
-   * Returns true if the ID existed and was removed, false otherwise.
+   * Remove a message ID. The map delete is O(1); the queue cleanup is O(n) but
+   * deletion is rare. Returns true if the ID existed and was removed.
    */
   delete(msgId: string): boolean {
     if (!this.map.has(msgId)) return false;
     this.map.delete(msgId);
-    // Queue is lazily cleaned — the entry remains in the queue but will be
-    // skipped during sweep() or eviction. This keeps the common path O(1).
+    // Remove the tag too. Leaving it would let a later re-put of the same id be
+    // evicted by its own stale tag, so a retried change is applied twice.
+    const index = this.queue.indexOf(msgId);
+    if (index >= 0) this.queue.splice(index, 1);
     return true;
   }
 

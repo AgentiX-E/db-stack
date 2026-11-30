@@ -180,6 +180,9 @@ export class MultiLeaderReplication implements IMultiLeaderReplication {
 
     // Persist to outbox (crash-safe, AC 40.1)
     await this.outbox.add({
+      // The store-local id is only unique inside this outbox. Persist the
+      // caller-visible id with the entry so the wire frame can carry it.
+      msgId,
       targetPeerIds: this.config.targets.map((t) => t.nodeId),
       payload: new TextEncoder().encode(data),
       timestamp: {
@@ -405,7 +408,10 @@ export class MultiLeaderReplication implements IMultiLeaderReplication {
         if (worker.stopRequested) return;
 
         const msg: TransportMessage = {
-          messageId: entry.id,
+          // `entry.id` restarts at `entry:1` in every datacenter. The receiver
+          // deduplicates on the wire id, so two outboxes starting at the same
+          // sequence would silently drop each other's changes.
+          messageId: entry.msgId ?? entry.id,
           sourcePeerId: this.config.nodeId,
           targetPeerId: worker.nodeId,
           payload: entry.payload,

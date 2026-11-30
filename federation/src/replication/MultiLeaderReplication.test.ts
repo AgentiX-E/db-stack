@@ -18,7 +18,9 @@ import { OutboxStore } from '../storage/OutboxStore';
 import { HLC } from '../hlc/HLC';
 import type { ReplicationConfig, ReplicationTarget } from '../interfaces/replication/IMultiLeaderReplication';
 import type { ITransport } from '../interfaces/transport/ITransport';
+import type { TransportMessage } from '../interfaces/transport/TransportMessage';
 import type { IOutboxStore } from '../interfaces/outbox/IOutboxStore';
+import { DedupRing } from './DedupRing';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -65,6 +67,16 @@ interface Fixture {
   outboxB: IOutboxStore;
   outboxC: IOutboxStore;
   cleanup: () => void;
+}
+
+/** Poll until `check` passes, or fail with what the receiver saw. */
+async function waitFor(check: () => boolean, what: string, timeoutMs = 2_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error(`timed out waiting for ${what}`);
 }
 
 function setupFixture(registryKey = 'test-mlr'): Fixture {
@@ -136,6 +148,108 @@ function setupFixture(registryKey = 'test-mlr'): Fixture {
     cleanup,
   };
 }
+
+/** A transport that records each frame and hands it straight to one receiver. */
+function recordingTransport(sent: TransportMessage[], receive: (frame: TransportMessage) => void): ITransport {
+  return {
+    send: vi.fn().mockImplementation(async (msg: TransportMessage) => {
+      sent.push(msg);
+      receive(msg);
+      return true;
+    }),
+    broadcast: vi.fn().mockResolvedValue(1),
+    onMessage: vi.fn().mockReturnValue(() => undefined),
+    getConnectedPeers: vi.fn().mockReturnValue([]),
+    getStats: vi.fn().mockReturnValue({
+      peersConnected: 1,
+      messagesSent: 0,
+      messagesReceived: 0,
+      bytesSent: 0,
+      bytesReceived: 0,
+      uptimeMs: 0,
+    }),
+  };
+}
+
+/** Both senders target the same receiver; send-only so no ack fixture is needed. */
+function singleTargetConfig(nodeId: string): ReplicationConfig {
+  return {
+    ...makeMultiDcConfig(nodeId),
+    tickMs: 20,
+    targets: [
+      {
+        nodeId: 'receiver',
+        dc: 'dc-west',
+        address: 'inproc://test/receiver',
+        topology: 'cross-dc',
+        maxBackoffSeconds: 1,
+      },
+    ],
+  };
+}
+
+describe('MultiLeaderReplication — a change keeps its unique id across datacenters', () => {
+  it('delivers one change from each of two fresh outboxes past one dedup ring', async () => {
+    const dirA = fs.mkdtempSync(path.join(os.tmpdir(), 'mlr-dedup-a-'));
+    const dirB = fs.mkdtempSync(path.join(os.tmpdir(), 'mlr-dedup-b-'));
+    const outboxA = new OutboxStore({ dataDir: dirA, maxRetries: 3 });
+    const outboxB = new OutboxStore({ dataDir: dirB, maxRetries: 3 });
+
+    // The receiving datacenter deduplicates on the wire message id. Both
+    // outboxes number their entries from `entry:1`, so a sender that uses its
+    // store-local id on the wire lets the second change be dropped as a replay.
+    const dedup = new DedupRing({ ttlMs: 60_000, maxCapacity: 100 });
+    const applied = new Set<string>();
+    const receive = (frame: TransportMessage): void => {
+      if (dedup.contains(frame.messageId)) return;
+      dedup.put(frame.messageId);
+      applied.add(new TextDecoder().decode(frame.payload));
+    };
+
+    const sentA: TransportMessage[] = [];
+    const sentB: TransportMessage[] = [];
+    const a = new MultiLeaderReplication({
+      transport: recordingTransport(sentA, receive),
+      outbox: outboxA,
+      config: singleTargetConfig('sender-a'),
+    });
+    const b = new MultiLeaderReplication({
+      transport: recordingTransport(sentB, receive),
+      outbox: outboxB,
+      config: singleTargetConfig('sender-b'),
+    });
+    const addA = vi.spyOn(outboxA, 'add');
+    const addB = vi.spyOn(outboxB, 'add');
+
+    try {
+      await a.start();
+      await b.start();
+      const ra = await a.replicate(0, 'change-from-a', 'test');
+      const rb = await b.replicate(0, 'change-from-b', 'test');
+
+      await waitFor(() => sentA.length > 0 && sentB.length > 0, 'both senders to put a frame on the wire');
+      // The wire must carry the caller-visible id, not the store-local one, and
+      // that id must have been persisted with the outbox entry.
+      expect(sentA[0]?.messageId).toBe(ra.msgId);
+      expect(sentB[0]?.messageId).toBe(rb.msgId);
+      expect(addA.mock.calls[0]?.[0].msgId).toBe(ra.msgId);
+      expect(addB.mock.calls[0]?.[0].msgId).toBe(rb.msgId);
+      expect([...applied].sort()).toEqual(['change-from-a', 'change-from-b']);
+    } finally {
+      await a.stop();
+      await b.stop();
+      addA.mockRestore();
+      addB.mockRestore();
+      outboxA.close();
+      outboxB.close();
+      [dirA, dirB].forEach((d) => {
+        try {
+          fs.rmSync(d, { recursive: true, force: true });
+        } catch {}
+      });
+    }
+  });
+});
 
 describe('MultiLeaderReplication — the budget its peer has to cover', () => {
   it('reports the outbox windows rather than a second copy of them', () => {

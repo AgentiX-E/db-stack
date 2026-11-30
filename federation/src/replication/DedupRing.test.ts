@@ -103,6 +103,38 @@ describe('DedupRing — Delete Operation', () => {
     ring.delete('msg-1');
     expect(ring.put('msg-1')).toBe(true);
   });
+
+  it('should not evict a re-added id through the stale tag of the deleted one', () => {
+    const ring = new DedupRing({ maxCapacity: 2, ttlMs: 3_600_000 });
+
+    ring.put('a');
+    ring.put('b');
+    expect(ring.delete('a')).toBe(true);
+    // b is the oldest live id; a is re-added after it with a fresh queue tag.
+    expect(ring.put('a')).toBe(true);
+    ring.put('c');
+
+    // The stale tag left by the first a used to evict the live, re-added a.
+    expect(ring.contains('a')).toBe(true);
+    expect(ring.contains('b')).toBe(false);
+    expect(ring.contains('c')).toBe(true);
+    expect(ring.size).toBe(2);
+  });
+
+  it('should skip stale queue tags when enforcing capacity', () => {
+    const ring = new DedupRing({ maxCapacity: 2, ttlMs: 3_600_000 });
+    ring.put('a');
+    ring.put('b');
+    // The tag of an id that is no longer in the map must not count as an eviction.
+    ring['queue'].unshift('ghost');
+
+    ring.put('c');
+
+    expect(ring.contains('a')).toBe(false);
+    expect(ring.contains('b')).toBe(true);
+    expect(ring.contains('c')).toBe(true);
+    expect(ring.size).toBe(2);
+  });
 });
 
 describe('DedupRing — Clear Operation', () => {

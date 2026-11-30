@@ -18,6 +18,7 @@ const mockRaftAdapter: any = {
   isLeader: vi.fn().mockResolvedValue(true),
   getLeader: vi.fn().mockResolvedValue(9),
   getTerm: vi.fn().mockResolvedValue(1),
+  getCommitIndex: vi.fn().mockResolvedValue(5),
   getProgress: vi.fn().mockResolvedValue({ commit: 5, applied: 5, lastLog: 5 }),
   getAppliedIndex: vi.fn().mockResolvedValue(5),
   setApplicationSnapshotHandlers: vi.fn(),
@@ -51,6 +52,7 @@ vi.mock('../../consensus/core/RaftAdapter', () => ({
     isLeader = mockRaftAdapter.isLeader;
     getLeader = mockRaftAdapter.getLeader;
     getTerm = mockRaftAdapter.getTerm;
+    getCommitIndex = mockRaftAdapter.getCommitIndex;
     getProgress = mockRaftAdapter.getProgress;
     getAppliedIndex = mockRaftAdapter.getAppliedIndex;
     setApplicationSnapshotHandlers = mockRaftAdapter.setApplicationSnapshotHandlers;
@@ -304,11 +306,13 @@ describe('RaftGroup — delegation, snapshot, transfer, quorum', () => {
   });
 
   describe('proposeAsync', () => {
-    it('appends to outbox on success', async () => {
+    it('appends the stamped position to outbox on success', async () => {
       mockRaftAdapter.propose.mockResolvedValue({ index: '7', term: '1' });
       const entry = { msgId: 'ma', type: 'exec', data: '{}' };
       group.proposeAsync(entry);
       await vi.waitFor(() => expect(MOCK_OUTBOX.append).toHaveBeenCalled());
+      const record = MOCK_OUTBOX.append.mock.calls.at(-1)?.[0];
+      expect(JSON.parse(record.payload).fencingToken).toBe('1/5');
     });
 
     it('logs and triggers health check on failure', async () => {

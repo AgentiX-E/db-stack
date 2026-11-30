@@ -149,8 +149,10 @@ export class SessionManager implements ISessionManager {
     const entry = this._sessions.get(id);
     if (!entry) return null;
 
-    // Check expiry
+    // Check expiry. Observe-and-remove here, not just in cleanup(): with no
+    // cleanup timer a dead session would otherwise occupy its id forever.
     if (Date.now() > entry.expiresAt) {
+      this._sessions.delete(id);
       this._expireOne(entry);
       return null;
     }
@@ -178,7 +180,15 @@ export class SessionManager implements ISessionManager {
     if (this._shutdown) return false;
 
     const entry = this._sessions.get(id);
-    if (!entry || Date.now() > entry.expiresAt) return false;
+    if (!entry) return false;
+
+    // Match get(): an expired session observed here is removed and expired
+    // once, so its id can be reused without waiting for a cleanup sweep.
+    if (Date.now() > entry.expiresAt) {
+      this._sessions.delete(id);
+      this._expireOne(entry);
+      return false;
+    }
 
     entry.expiresAt = Date.now() + this._config.ttlMs;
     entry.lastAccessAt = Date.now();

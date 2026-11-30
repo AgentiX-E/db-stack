@@ -162,6 +162,49 @@ describe('ProviderRegistry', () => {
       registry.unregister(ITestService);
       expect(registry.has(ITestService)).toBe(false);
     });
+
+    it('should no-op when the token was never registered', () => {
+      registry.register(ITestService, new GreeterService());
+      expect(() => registry.unregister(IEmptyToken)).not.toThrow();
+      expect(registry.has(ITestService)).toBe(true);
+    });
+
+    it('should stop driving a lifecycle-managed provider that is unregistered', async () => {
+      const stale = new LifecycleProvider('stale');
+      const kept = new LifecycleProvider('kept');
+      registry.register(token<unknown>('stale'), stale);
+      registry.register(token<unknown>('kept'), kept);
+
+      registry.unregister(token<unknown>('stale'));
+
+      await registry.start();
+      await registry.stop();
+
+      expect(stale.startCount).toBe(0);
+      expect(stale.stopCount).toBe(0);
+      expect(kept.startCount).toBe(1);
+      expect(kept.stopCount).toBe(1);
+    });
+
+    it('should keep a still-registered lifecycle provider that shares a providerId', async () => {
+      const stale = new LifecycleProvider('shared-id');
+      const kept = new LifecycleProvider('shared-id');
+      const staleToken = token<unknown>('stale-shared');
+      const keptToken = token<unknown>('kept-shared');
+      registry.register(staleToken, stale);
+      registry.register(keptToken, kept);
+
+      registry.unregister(staleToken);
+
+      await registry.start();
+      await registry.stop();
+
+      // The lifecycle map is keyed by providerId, so removal must compare
+      // instances rather than ids or the surviving provider would be dropped.
+      expect(stale.startCount).toBe(0);
+      expect(kept.startCount).toBe(1);
+      expect(kept.stopCount).toBe(1);
+    });
   });
 
   describe('clear', () => {

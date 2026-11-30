@@ -411,4 +411,39 @@ describe('RBACEngine — explicit deny', () => {
 
     expect(decision.allowed).toBe(true);
   });
+
+  it('applies a later explicit deny when the first one does not match', async () => {
+    const engine = new RBACEngine();
+    engine.registerRole(
+      role('operator', {
+        permissions: [
+          perm('*', '*'),
+          // Inserted first so resolution order puts this non-matching deny ahead.
+          perm('users', 'deny:DELETE'),
+          perm('orders', 'deny:DROP'),
+        ],
+      }),
+    );
+
+    const decision = await engine.checkPermission(identity('d3', ['operator']), perm('orders', 'DROP'));
+
+    expect(decision.allowed).toBe(false);
+    expect(decision.reason).toBe('Explicit deny on orders:DROP');
+    expect(decision.deniedByConstraint).toEqual(['explicit_deny']);
+  });
+});
+
+describe('RBACEngine — caller state', () => {
+  it('does not reorder the identity roles array during a permission check', async () => {
+    const engine = new RBACEngine();
+    engine.registerRole(role('zeta', { permissions: [perm('t', 'read')] }));
+    engine.registerRole(role('alpha', { permissions: [perm('t', 'write')] }));
+
+    const id = identity('d4', ['zeta', 'alpha']);
+
+    await engine.checkPermission(id, perm('t', 'read'));
+
+    // Sorting the cache key must not mutate the caller's array.
+    expect(id.roles).toEqual(['zeta', 'alpha']);
+  });
 });

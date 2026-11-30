@@ -7,8 +7,8 @@
  *   - constructor cleanup timer (cleanupIntervalMs > 0 → setInterval + unref)
  *   - delete for a non-existent session (returns null)
  *   - shutdown clearing an active cleanup timer
- *   - _expireOne exactly-once guard (a session expired via get, then re-visited
- *     by cleanup, hits the already-tracked-id early return)
+ *   - an expired session observed via get is removed immediately, so a later
+ *     cleanup finds nothing and the expiry callback is not re-fired
  *
  * These are exercised via the public API and fake timers.
  */
@@ -55,8 +55,8 @@ describe('SessionManager — branch completion', () => {
     });
   });
 
-  describe('_expireOne exactly-once guard', () => {
-    it('does not re-fire expiry when a session is expired via get then cleanup', async () => {
+  describe('expiry observed via get', () => {
+    it('removes the dead session so cleanup has nothing left to expire or re-fire', () => {
       vi.useFakeTimers();
 
       const expirySpy = vi.fn();
@@ -64,16 +64,16 @@ describe('SessionManager — branch completion', () => {
       sm.onExpiry(expirySpy);
       sm.create('s1');
 
-      // Advance past expiry, then get() marks it expired (calls _expireOne)
-      // but does NOT remove it from the map.
+      // Advance past expiry; get() observes it, fires the callback once, and
+      // removes the dead session from the map.
       vi.advanceTimersByTime(20);
       expect(sm.get('s1')).toBeNull();
       expect(expirySpy).toHaveBeenCalledTimes(1);
+      expect(sm.activeCount()).toBe(0);
 
-      // cleanup() then re-visits the same entry and calls _expireOne again;
-      // the already-tracked-id guard prevents a second callback invocation.
+      // cleanup() sees no expired session: nothing is removed or re-fired.
       const cleaned = sm.cleanup();
-      expect(cleaned).toBe(1);
+      expect(cleaned).toBe(0);
       expect(expirySpy).toHaveBeenCalledTimes(1);
 
       sm.shutdown();

@@ -204,7 +204,16 @@ export class ProviderRegistry {
    * Remove all registrations for a given interface token.
    */
   unregister<T>(iface: InterfaceToken<T>): void {
+    const removed = this._registrations.get(iface.namespace) ?? [];
     this._registrations.delete(iface.namespace);
+
+    // Lifecycle providers are tracked separately by providerId. Drop only the
+    // entries whose instance is among the removed registrations — matching by
+    // id could evict a still-registered provider that shares the same id.
+    const removedInstances = new Set(removed.map((entry) => entry.instance));
+    for (const [id, provider] of this._lifecycleProviders) {
+      if (removedInstances.has(provider)) this._lifecycleProviders.delete(id);
+    }
   }
 
   /**

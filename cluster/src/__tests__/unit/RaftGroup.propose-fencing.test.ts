@@ -119,6 +119,18 @@ describe('RaftGroup — every proposal carries the quorum position', () => {
     expect(submitted().fencingToken).toBe(formatFencingToken(mintFencingToken(3, 77)));
   });
 
+  it('stamps the fire-and-forget path and carries the token into the outbox', async () => {
+    group.proposeAsync({ msgId: 'async', type: 'exec', data: '{}' });
+
+    // proposeAsync returns void, so flush the promise chain it scheduled before
+    // reading back what actually reached the Raft seam and the outbox.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    expect(submitted().fencingToken).toBe('3/77');
+    const record = MOCK_OUTBOX.append.mock.calls.at(-1)?.[0];
+    expect(JSON.parse(record.payload).fencingToken).toBe('3/77');
+  });
+
   it('stamps the synchronous path as well, not only the async one', async () => {
     await group.proposeAndWait({ msgId: 'b', type: 'exec', data: '{}' });
 

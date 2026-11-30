@@ -114,10 +114,12 @@ export class RBACEngine implements IRBACEngine {
     // 1. Resolve effective permissions (with cache)
     const effective = this._resolveEffectivePermissions(identity);
 
-    // 2. Check for explicit deny (action prefixed with "deny:")
-    const deniedPerm = effective.find((p) => p.action.startsWith(DENY_PREFIX));
+    // 2. Check for explicit deny (action prefixed with "deny:").
+    // Every deny must be evaluated: the first one found in resolution order
+    // may target a different resource/action than the one being requested.
+    for (const deniedPerm of effective) {
+      if (!deniedPerm.action.startsWith(DENY_PREFIX)) continue;
 
-    if (deniedPerm) {
       // Extract the denied action: "deny:DELETE" → "DELETE"
       const deniedAction = deniedPerm.action.slice(DENY_PREFIX.length);
       if (this._matchPermission({ resource: deniedPerm.resource, action: deniedAction }, permission)) {
@@ -277,7 +279,7 @@ export class RBACEngine implements IRBACEngine {
   // ── Internal: Permission Resolution ───────────────────────
 
   private _resolveEffectivePermissions(identity: RBACIdentity): RBACPermission[] {
-    const cacheKey = `perm:${identity.id}:${identity.roles.sort().join(',')}`;
+    const cacheKey = `perm:${identity.id}:${[...identity.roles].sort().join(',')}`;
 
     const cached = this.resolutionCache.get(cacheKey);
     if (cached) return cached;

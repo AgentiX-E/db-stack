@@ -69,6 +69,43 @@ describe('SessionManager', () => {
     shortSm.shutdown();
   });
 
+  it('get removes an expired session so the id can be reused without cleanup', () => {
+    vi.useFakeTimers();
+    try {
+      // No cleanup timer: removal must happen when the dead session is observed.
+      const shortSm = new SessionManager({ ttlMs: 10, cleanupIntervalMs: 0 });
+      shortSm.create('s1', { role: 'old' });
+
+      vi.advanceTimersByTime(20);
+
+      expect(shortSm.get('s1')).toBeNull();
+      expect(shortSm.activeCount()).toBe(0);
+      expect(() => shortSm.create('s1')).not.toThrow();
+
+      shortSm.shutdown();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('extend removes an expired session so the id can be reused', () => {
+    vi.useFakeTimers();
+    try {
+      const shortSm = new SessionManager({ ttlMs: 10, cleanupIntervalMs: 0 });
+      shortSm.create('s1');
+
+      vi.advanceTimersByTime(20);
+
+      expect(shortSm.extend('s1')).toBe(false);
+      expect(shortSm.activeCount()).toBe(0);
+      expect(() => shortSm.create('s1')).not.toThrow();
+
+      shortSm.shutdown();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('extend pushes the expiry out', async () => {
     const shortSm = new SessionManager({ ttlMs: 100 });
     shortSm.create('s1');

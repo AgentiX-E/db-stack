@@ -11,6 +11,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AckTracker } from './AckTracker';
 import { CDC_ACK_TYPE, buildAckFrame } from './cdcAck';
+import type { CdcAckVerdict } from './cdcAck';
 import { HLC } from '../hlc/HLC';
 import type { TransportMessage } from '../interfaces/transport/TransportMessage';
 
@@ -254,5 +255,62 @@ describe('AckTracker', () => {
     expect(tracker.pending).toBe(0);
 
     spy.mockRestore();
+  });
+
+  it('AT.18 — a duplicate wait is answered at once and cannot orphan the first', async () => {
+    // Two `expect()` calls for the same frame used to leave the first waiter with
+    // no map entry. Its timer then hit the stale-timer guard and returned without
+    // settling, so a `Promise.all` over both waits wedged for ever and `release()`
+    // could not reach the orphan.
+    const tracker = new AckTracker({ timeoutMs: 100 });
+    const first = tracker.expect('dup');
+    const duplicate = tracker.expect('dup');
+
+    // The duplicate must settle without waiting for a clock tick or an ack. A
+    // microtask flush is enough: no timer is advanced here.
+    let duplicateVerdict: CdcAckVerdict | undefined;
+    void duplicate.then((verdict) => {
+      duplicateVerdict = verdict;
+    });
+    await Promise.resolve();
+    expect(duplicateVerdict).toBeDefined();
+    expect(duplicateVerdict?.ok).toBe(false);
+    expect(duplicateVerdict?.aborted).toBe(true);
+    expect(duplicateVerdict?.error).toContain('duplicate wait for dup');
+    // The original wait is untouched: it still owns the map entry and the ack.
+    expect(tracker.pending).toBe(1);
+
+    expect(tracker.handle(ackFor('dup'))).toBe(true);
+    await expect(first).resolves.toEqual({ ok: true });
+    expect(tracker.pending).toBe(0);
+
+    // No waiter is left behind when the budget elapses.
+    vi.advanceTimersByTime(200);
+    expect(tracker.timeouts).toBe(0);
+  });
+
+  it('AT.19 — both waits settle when a duplicate has no answer at all', async () => {
+    const tracker = new AckTracker({ timeoutMs: 50 });
+    const first = tracker.expect('dup-timeout');
+    const duplicate = tracker.expect('dup-timeout');
+
+    vi.advanceTimersByTime(50);
+    // Fail fast rather than hanging on the suite timeout if the first waiter is
+    // still orphaned: the timeout callback must settle it synchronously.
+    let firstVerdict: CdcAckVerdict | undefined;
+    void first.then((verdict) => {
+      firstVerdict = verdict;
+    });
+    await Promise.resolve();
+    expect(firstVerdict).toBeDefined();
+    const verdicts = await Promise.all([first, duplicate]);
+
+    // The original expires; the duplicate was aborted on arrival, not charged
+    // twice against the same peer.
+    expect(verdicts[0]?.ok).toBe(false);
+    expect(verdicts[0]?.aborted).toBeUndefined();
+    expect(verdicts[1]?.aborted).toBe(true);
+    expect(tracker.timeouts).toBe(1);
+    expect(tracker.pending).toBe(0);
   });
 });

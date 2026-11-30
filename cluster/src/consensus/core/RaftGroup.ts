@@ -1013,13 +1013,19 @@ export class RaftGroup {
   }
 
   proposeAsync(entry: ApplyEntry): void {
-    this.raft
-      .propose(JSON.stringify(entry))
-      .then((committed) => {
-        this.outboxManager.append(
-          this.buildOutboxRecord(entry, JSON.stringify(entry), Number(committed.index), Number(committed.term)),
-        );
-      })
+    // Stamp before submitting, exactly like the synchronous paths, so a fenced
+    // old primary cannot slip a write past the resource layer. The method stays
+    // fire-and-forget (void): the async stamp is chained into the same promise
+    // pipeline, and BOTH the submitted payload and the outbox record use the
+    // stamped entry.
+    this.stampFencingToken(entry)
+      .then((stamped) =>
+        this.raft.propose(JSON.stringify(stamped)).then((committed) => {
+          this.outboxManager.append(
+            this.buildOutboxRecord(stamped, JSON.stringify(stamped), Number(committed.index), Number(committed.term)),
+          );
+        }),
+      )
       .catch((err: unknown) => {
         logger.error(
           `[RaftGroup] Async propose failed (shard ${this.shardId}): ${getErrorMessage(err)} ` +

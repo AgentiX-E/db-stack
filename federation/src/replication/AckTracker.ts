@@ -103,9 +103,31 @@ export class AckTracker {
     }
 
     return new Promise<CdcAckVerdict>((settle) => {
+      // A second wait for an id already being awaited cannot receive a second
+      // answer: one frame has one confirmation, and `handle()` settles only the
+      // map's waiter. Answer the new caller immediately and leave the original
+      // wait — and its timer — intact so it still receives the real ack.
+      if (this.awaiting.has(messageId)) {
+        settle({
+          ok: false,
+          error: `duplicate wait for ${messageId}`,
+          aborted: true,
+        });
+        return;
+      }
+
       const timer = setTimeout(() => {
         // The answer may have settled this while the timer was already queued.
-        if (this.awaiting.get(messageId)?.timer !== timer) return;
+        // A stale timer can also belong to a waiter whose map entry is gone;
+        // settle it anyway so no caller can hang on a promise nobody can reach.
+        // Counters and hooks stay with the wait that still owns the entry.
+        if (this.awaiting.get(messageId)?.timer !== timer) {
+          settle({
+            ok: false,
+            error: `no acknowledgement for ${messageId} within ${this.options.timeoutMs} ms`,
+          });
+          return;
+        }
         this.awaiting.delete(messageId);
         this.timeoutCount += 1;
         this.options.onTimeout?.(messageId, this.options.timeoutMs);
