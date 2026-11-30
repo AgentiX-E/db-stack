@@ -1,6 +1,6 @@
 # @agentix-e/db-node
 
-**Everything a single database node needs — 20 modules, 3 288 test cases in 171 files, every
+**Everything a single database node needs — 20 modules, 3 290 test cases in 172 files, every
 coverage dimension at or above 95 %.**
 
 Twenty modules that operate on **one node**, in one package. A probe probes its own
@@ -42,11 +42,11 @@ node.health.HealthOrchestrator;
 | [`observability`](./src/observability/)   | W3C trace context and spans.                                                                                | 44    |
 | [`otel`](./src/otel/)                     | The OpenTelemetry bridge.                                                                                   | 16    |
 | [`rollingupgrade`](./src/rollingupgrade/) | Upgrade plans, batching, version verification and health gating.                                            | 147   |
-| [`security`](./src/security/)             | TLS, RBAC and encryption at rest — the implementation of `auth`.                                            | 633   |
+| [`security`](./src/security/)             | TLS, RBAC and encryption at rest — the implementation of `auth`.                                            | 635   |
 | [`slacollector`](./src/slacollector/)     | SLA event collection.                                                                                       | 13    |
 
-**Total: `pnpm coverage` reports 171 files and 3 288 tests, 0 failures** (`test:unit`: 152 files /
-2 956; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
+**Total: `pnpm coverage` reports 172 files and 3 290 tests, 0 failures** (`test:unit`: 153 files /
+2 958; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
 column adds up to the total. `pnpm check:test-counts` reads the runner's JSON report and fails when
 any of these numbers disagrees with it — a number in prose has no compiler, so this gate is that
 compiler.
@@ -56,15 +56,16 @@ compiler.
 | Measure                                              | Result                                                                                                                                                |
 | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Coverage — lines / statements / functions / branches | 99.65 % / 99.65 % / 99.87 % / 98.74 %, every file gated at 95 %                                                                                       |
-| Mutation — sixteen files in four modules, gate at 86 | each mutant read against the tests the report attributes to it; the score and the survivor arguments are in [`docs/maturity.md`](../docs/maturity.md) |
+| Mutation — eighteen files in five modules, gate at 86 | each mutant read against the tests the report attributes to it; the score and the survivor arguments are in [`docs/maturity.md`](../docs/maturity.md) |
 | Published surface                                    | 22 entry points, 375 exports, 69 documents, and `pnpm check:docs-api` fails if a documented symbol is not exported                                    |
 
-The sixteen mutated files — in `backup`, `audit`, `security` and `maintenance` — are the ones
-that decide what gets deleted, whether a backup can be restored, which key material survives at
-all, which key a blob was sealed with, whether a compliance window passed, whether evidence is
-tamper-evident, and when a maintenance window runs. The other sixteen modules have unit,
-integration and coverage gates but no mutant measures their assertions — a selection rule, not an
-oversight, published in [`docs/maturity.md`](../docs/maturity.md) §5.
+The eighteen mutated files — in `backup`, `audit`, `security`, `maintenance` and `core` — are the
+ones that decide what gets deleted, whether a backup can be restored, which key material survives
+at all, which key a blob was sealed with, whether a compliance window passed, whether evidence is
+tamper-evident, when a maintenance window runs, and how every duration survives a backwards clock
+step. The other fifteen modules have unit, integration and coverage gates but no mutant measures
+their assertions — a selection rule, not an oversight, published in
+[`docs/maturity.md`](../docs/maturity.md) §5.
 
 ## What is not here
 
@@ -97,7 +98,7 @@ the one to read first: it states what the module decides and what it deliberatel
 does not.
 
 ```bash
-npm test              # 171 files, 3 288 tests
+npm test              # 172 files, 3 290 tests
 npm run coverage      # writes coverage/test-report.json, the file check:test-counts reads
 ```
 

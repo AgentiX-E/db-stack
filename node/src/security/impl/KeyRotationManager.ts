@@ -31,6 +31,7 @@ import {
   type ReEncryptionResult,
 } from '../interfaces/IKeyRotationManager.js';
 import type { IEncryptionManager } from '../interfaces/index.js';
+import { createMonotonicClock, type MonotonicClock } from '../../core/index.js';
 import { KeyManager } from './KeyManager.js';
 
 // ── Constants ──────────────────────────────────────────────
@@ -64,6 +65,13 @@ export interface KeyRotationOptions {
    * with `reEncryptedCount: 0`.
    */
   reEncryptSource?: ReEncryptSource;
+
+  /**
+   * Epoch source for duration decisions such as a key's age. Wrapped in a
+   * monotonic clamp by the manager, so an injected source cannot bypass it.
+   * Display timestamps and deadline comparisons keep using the host clock.
+   */
+  clock?: MonotonicClock;
 }
 
 // ── KeyRotationManager ─────────────────────────────────────
@@ -73,12 +81,19 @@ export class KeyRotationManager implements IKeyRotationManager {
   private states = new Map<string, KeyRotationState>();
   private history: RotationEvent[] = [];
   private schedulerTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly _clock: MonotonicClock;
 
   constructor(
     private encryption: IEncryptionManager,
     private keyManager?: KeyManager,
     private options: KeyRotationOptions = {},
-  ) {}
+  ) {
+    // Even an injected source goes through the clamp: a caller that injects a
+    // raw wall-clock reader must not be able to reintroduce the rollback that
+    // makes an overdue key look new again. The default stays dynamic Date.now(),
+    // so existing callers and fake-timer tests keep their behaviour.
+    this._clock = createMonotonicClock(() => (this.options.clock ?? { now: Date.now }).now());
+  }
 
   // ── Policy Management ────────────────────────────────────
 
@@ -115,7 +130,11 @@ export class KeyRotationManager implements IKeyRotationManager {
   // ── Policy Checks ────────────────────────────────────────
 
   async checkPolicies(): Promise<KeyRotationPolicy[]> {
+    // Two domains: `now` is the host clock, kept for the `schedule` deadline
+    // comparison; `monotonicNow` is the clamped reading used for durations, so
+    // a backwards clock step cannot make an aged key look fresh again.
     const now = Date.now();
+    const monotonicNow = this._clock.now();
     const due: KeyRotationPolicy[] = [];
 
     for (const policy of this.policies.values()) {
@@ -124,7 +143,7 @@ export class KeyRotationManager implements IKeyRotationManager {
       const state = this.states.get(policy.id);
       if (!state || state.rotationInProgress) continue;
 
-      if (this._isDue(policy, state, now)) {
+      if (this._isDue(policy, state, now, monotonicNow)) {
         due.push(policy);
       }
     }
@@ -177,7 +196,9 @@ export class KeyRotationManager implements IKeyRotationManager {
       // Update state
       const newVersion = state.currentVersion + 1;
       state.currentVersion = newVersion;
-      state.lastRotatedAt = Date.now();
+      // Same clamped domain as the `time` check in `checkPolicies`: a duration
+      // measured from this stamp must never go negative on a clock rollback.
+      state.lastRotatedAt = this._clock.now();
       state.encryptionsSinceRotation = 0;
       state.bytesSinceRotation = 0;
       state.nextRotationDue = this._computeNextDue(policy);
@@ -424,11 +445,11 @@ export class KeyRotationManager implements IKeyRotationManager {
 
   // ── Internal: Due Check ──────────────────────────────────
 
-  private _isDue(policy: KeyRotationPolicy, state: KeyRotationState, now: number): boolean {
+  private _isDue(policy: KeyRotationPolicy, state: KeyRotationState, now: number, monotonicNow: number): boolean {
     switch (policy.trigger.kind) {
       case 'time': {
         const lastRotated = state.lastRotatedAt ?? 0;
-        return now - lastRotated >= policy.trigger.maxAgeMs;
+        return monotonicNow - lastRotated >= policy.trigger.maxAgeMs;
       }
       case 'count':
         return state.encryptionsSinceRotation >= policy.trigger.maxEncryptions;

@@ -13,6 +13,7 @@
  */
 
 import type { TopologyManager } from '../topology/TopologyManager';
+import { createMonotonicClock, type MonotonicClock } from './MonotonicClock';
 
 /** Default timeout (ms) before considering a DC failed */
 const DEFAULT_DC_TIMEOUT_MS = 30_000;
@@ -59,12 +60,24 @@ export class CatastrophicFailoverManager {
   private readonly topology: TopologyManager;
   private readonly dcTimeoutMs: number;
   private readonly hooks: CatastrophicFailoverHooks;
+  private readonly clock: MonotonicClock;
   private readonly dcStatus: Map<string, DCHealthStatus> = new Map();
 
-  constructor(topology: TopologyManager, dcTimeoutMs?: number, hooks: CatastrophicFailoverHooks = {}) {
+  constructor(
+    topology: TopologyManager,
+    dcTimeoutMs?: number,
+    hooks: CatastrophicFailoverHooks = {},
+    clock?: MonotonicClock,
+  ) {
     this.topology = topology;
     this.dcTimeoutMs = dcTimeoutMs ?? DEFAULT_DC_TIMEOUT_MS;
     this.hooks = hooks;
+    // Every stamp and every elapsed read must come from one clamped domain,
+    // otherwise a backwards clock step makes a real silence look like zero
+    // time and the failure verdict never fires. Wrap an injected source too:
+    // a caller's raw clock cannot reopen the defect. Resolve `Date.now` on
+    // each read so the default still tracks the host clock.
+    this.clock = createMonotonicClock(() => (clock ?? { now: Date.now }).now());
 
     // Initialize health status for all known DCs
     this.initializeDCHealth();
@@ -84,7 +97,7 @@ export class CatastrophicFailoverManager {
       this.dcStatus.set(dc, {
         dcId: dc,
         healthy: true,
-        lastSeen: Date.now(),
+        lastSeen: this.clock.now(),
         pendingEvents: 0,
       });
     }
@@ -103,7 +116,7 @@ export class CatastrophicFailoverManager {
   observeSilence(dcId: string, silenceMs: number): void {
     const status = this.dcStatus.get(dcId);
     if (!status) return;
-    status.lastSeen = Date.now() - silenceMs;
+    status.lastSeen = this.clock.now() - silenceMs;
   }
 
   /**
@@ -120,7 +133,7 @@ export class CatastrophicFailoverManager {
     if (!status.healthy) {
       return true;
     }
-    const elapsed = Date.now() - status.lastSeen;
+    const elapsed = this.clock.now() - status.lastSeen;
     if (elapsed >= this.dcTimeoutMs) {
       status.healthy = false;
       return true;
@@ -173,7 +186,7 @@ export class CatastrophicFailoverManager {
     }
 
     status.healthy = true;
-    status.lastSeen = Date.now();
+    status.lastSeen = this.clock.now();
     status.pendingEvents = 0;
   }
 
@@ -198,12 +211,12 @@ export class CatastrophicFailoverManager {
       this.dcStatus.set(dcId, {
         dcId,
         healthy: true,
-        lastSeen: Date.now(),
+        lastSeen: this.clock.now(),
         pendingEvents: 0,
       });
       return;
     }
-    status.lastSeen = Date.now();
+    status.lastSeen = this.clock.now();
     if (!status.healthy) {
       status.healthy = true;
     }

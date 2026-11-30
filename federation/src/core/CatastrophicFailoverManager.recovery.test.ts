@@ -10,7 +10,8 @@
  */
 
 import { describe, it, expect, vi } from 'vitest';
-import { CatastrophicFailoverManager } from './CatastrophicFailoverManager';
+import { CatastrophicFailoverManager, type CatastrophicFailoverHooks } from './CatastrophicFailoverManager';
+import { createMonotonicClock, type MonotonicClock } from './MonotonicClock';
 import { TopologyManager } from '../topology/TopologyManager';
 import type { ReplicationTarget } from '../interfaces/replication/IMultiLeaderReplication';
 
@@ -32,13 +33,31 @@ function makeTopology(): TopologyManager {
   });
 }
 
-function failDC(fm: CatastrophicFailoverManager, dc = 'dc-east'): void {
-  // Seed heartbeats in the past so detection is immediate without fake timers.
-  vi.spyOn(Date, 'now').mockReturnValue(0);
-  fm.recordHeartbeat(dc);
-  vi.spyOn(Date, 'now').mockReturnValue(60_000);
-  expect(fm.detectDCFailure(dc)).toBe(true);
-  vi.restoreAllMocks();
+interface ClockedFailover {
+  fm: CatastrophicFailoverManager;
+  setNow: (ms: number) => void;
+}
+
+function makeClockedFailover(hooks: CatastrophicFailoverHooks = {}): ClockedFailover {
+  // Drive a real clamped clock instead of spying on `Date.now`: the manager
+  // anchors its watermark at construction, so a mocked wall clock pinned below
+  // that anchor would be clamped away rather than observed.
+  let t = 0;
+  const clock: MonotonicClock = createMonotonicClock(() => t);
+  const fm = new CatastrophicFailoverManager(makeTopology(), 1_000, hooks, clock);
+  return {
+    fm,
+    setNow: (ms: number) => {
+      t = ms;
+    },
+  };
+}
+
+function failDC(clocked: ClockedFailover, dc = 'dc-east'): void {
+  clocked.setNow(0);
+  clocked.fm.recordHeartbeat(dc);
+  clocked.setNow(60_000);
+  expect(clocked.fm.detectDCFailure(dc)).toBe(true);
 }
 
 describe('CatastrophicFailoverManager — recovery consults the resource', () => {
@@ -50,8 +69,9 @@ describe('CatastrophicFailoverManager — recovery consults the resource', () =>
     const recover = vi.fn(async () => {
       await gate;
     });
-    const fm = new CatastrophicFailoverManager(makeTopology(), 1_000, { recover });
-    failDC(fm);
+    const clocked = makeClockedFailover({ recover });
+    const fm = clocked.fm;
+    failDC(clocked);
     expect(fm.getDCHealth().get('dc-east')!.healthy).toBe(false);
 
     const pending = fm.recoverDC('dc-east');
@@ -66,8 +86,9 @@ describe('CatastrophicFailoverManager — recovery consults the resource', () =>
 
   it('hands the pending-event count to the recovery action and clears it on success', async () => {
     const recover = vi.fn(async () => {});
-    const fm = new CatastrophicFailoverManager(makeTopology(), 1_000, { recover });
-    failDC(fm);
+    const clocked = makeClockedFailover({ recover });
+    const fm = clocked.fm;
+    failDC(clocked);
     fm.recordPendingEvent('dc-east', 3);
     fm.recordPendingEvent('dc-east', 2);
     expect(fm.getDCHealth().get('dc-east')!.pendingEvents).toBe(5);
@@ -84,8 +105,9 @@ describe('CatastrophicFailoverManager — recovery consults the resource', () =>
       throw failure;
     });
     const onError = vi.fn();
-    const fm = new CatastrophicFailoverManager(makeTopology(), 1_000, { recover, onError });
-    failDC(fm);
+    const clocked = makeClockedFailover({ recover, onError });
+    const fm = clocked.fm;
+    failDC(clocked);
     fm.recordPendingEvent('dc-east', 4);
 
     await expect(fm.recoverDC('dc-east')).resolves.toBeUndefined();
@@ -98,32 +120,35 @@ describe('CatastrophicFailoverManager — recovery consults the resource', () =>
 
   it('converts a non-Error recovery rejection into an Error for onError', async () => {
     const onError = vi.fn();
-    const fm = new CatastrophicFailoverManager(makeTopology(), 1_000, {
+    const clocked = makeClockedFailover({
       recover: async () => {
         throw 42; // eslint-disable-line no-throw-literal
       },
       onError,
     });
-    failDC(fm);
+    const fm = clocked.fm;
+    failDC(clocked);
     await fm.recoverDC('dc-east');
     expect(onError.mock.calls[0]![0]).toBeInstanceOf(Error);
     expect((onError.mock.calls[0]![0] as Error).message).toBe('42');
   });
 
   it('keeps the DC unhealthy on a failed recovery even when no onError hook is set', async () => {
-    const fm = new CatastrophicFailoverManager(makeTopology(), 1_000, {
+    const clocked = makeClockedFailover({
       recover: async () => {
         throw new Error('boom');
       },
     });
-    failDC(fm);
+    const fm = clocked.fm;
+    failDC(clocked);
     await expect(fm.recoverDC('dc-east')).resolves.toBeUndefined();
     expect(fm.getDCHealth().get('dc-east')!.healthy).toBe(false);
   });
 
   it('keeps the legacy no-callback behaviour: a plain state flip still works', async () => {
-    const fm = new CatastrophicFailoverManager(makeTopology(), 1_000);
-    failDC(fm);
+    const clocked = makeClockedFailover();
+    const fm = clocked.fm;
+    failDC(clocked);
     await fm.recoverDC('dc-east');
     expect(fm.getDCHealth().get('dc-east')!.healthy).toBe(true);
   });
@@ -140,14 +165,14 @@ describe('CatastrophicFailoverManager — recovery consults the resource', () =>
   });
 
   it('judges a failure against the observed silence, not the construction clock', () => {
-    vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
-    const fm = new CatastrophicFailoverManager(makeTopology(), 1_000);
+    const clocked = makeClockedFailover();
+    clocked.setNow(1_000_000);
+    const fm = clocked.fm;
     // The detector watched this DC go quiet for 5 000 ms; the manager was only
     // constructed a moment ago. Feeding the real silence must create a failure
     // the manager's own clock would have refused to see.
     fm.observeSilence('dc-east', 5_000);
     expect(fm.detectDCFailure('dc-east')).toBe(true);
-    vi.restoreAllMocks();
   });
 
   it('ignores an observed silence for an unknown DC instead of creating a phantom entry', () => {

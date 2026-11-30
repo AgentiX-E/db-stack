@@ -1490,7 +1490,7 @@ export class RaftGroup {
    * @returns true if the fence succeeded and a token is held
    */
   async fencingRequest(force: boolean = false): Promise<boolean> {
-    const now = Date.now();
+    const now = this._clock.now();
 
     // Throttle: only check if enough time has passed since last check
     if (!force && now - this._lastFencingCheck < this._fencingInterval) {
@@ -1498,7 +1498,7 @@ export class RaftGroup {
       return !this._readOnly;
     }
 
-    this._lastFencingCheck = now;
+    this._lastFencingCheck = this._clock.now();
     this._fencingState = 'fencing';
 
     // A term behind one already observed means the quorum has moved on: this node

@@ -11,6 +11,12 @@ import { createMonotonicClock, type MonotonicClock } from '../consensus/helpers/
  * the health report shows a nonsensical heartbeat age. This is the consensus
  * layer, beneath the HA detector clamped in iteration 112.
  *
+ * The fence throttle (`fencingRequest`) is the same shape of decision: it
+ * subtracts two instants to decide whether a real term/quorum check must run.
+ * A cached "fence passed" answer after a backwards step lets a leader that
+ * lost quorum keep issuing writes, so the stamp and the read share the same
+ * clamped domain.
+ *
  * These cases inject a controlled epoch source through the constructor's
  * optional clock, pin the watermark with a real observation, then step the
  * source back. The watermark can only hold a maximum it has actually observed.
@@ -30,6 +36,8 @@ const mockRaftAdapter: any = {
   getLogBounds: vi.fn().mockResolvedValue(null),
   getLogEntries: vi.fn().mockResolvedValue([]),
   getSnapshotMeta: vi.fn().mockReturnValue(null),
+  getCommitIndex: vi.fn().mockResolvedValue(42),
+  isLeader: vi.fn().mockResolvedValue(false),
 };
 
 vi.mock('../consensus/core/RaftAdapter', () => ({
@@ -49,6 +57,8 @@ vi.mock('../consensus/core/RaftAdapter', () => ({
     getLogBounds = mockRaftAdapter.getLogBounds;
     getLogEntries = mockRaftAdapter.getLogEntries;
     getSnapshotMeta = mockRaftAdapter.getSnapshotMeta;
+    getCommitIndex = mockRaftAdapter.getCommitIndex;
+    isLeader = mockRaftAdapter.isLeader;
   },
 }));
 
@@ -74,6 +84,8 @@ describe('RaftGroup leader-liveness wall-clock rollback', () => {
     mockRaftAdapter.getLeader.mockResolvedValue(9);
     mockRaftAdapter.getTerm.mockResolvedValue(2);
     mockRaftAdapter.getStatus.mockResolvedValue({ term: '1', lead: '1' });
+    mockRaftAdapter.getCommitIndex.mockResolvedValue(42);
+    mockRaftAdapter.isLeader.mockResolvedValue(false);
     const mod = await import('../consensus/core/RaftGroup');
     RaftGroup = mod.RaftGroup;
   });
@@ -148,5 +160,83 @@ describe('RaftGroup leader-liveness wall-clock rollback', () => {
     group.startLeaderMonitor(50);
     await vi.waitFor(() => expect(campaign).toHaveBeenCalled());
     group.stopLeaderMonitor();
+  });
+
+  // The fence throttle is the same shape of duration decision: `now - lastCheck`
+  // has to measure elapsed time, not the distance between two wall-clock
+  // readings. A backwards step under raw Date.now() makes that difference
+  // negative, so the throttle stays "inside the interval" forever and a node
+  // that has lost quorum keeps reusing its old "fence passed" answer. These
+  // cases pin the watermark with real observations only — the injected epoch
+  // source moves, never Date.now() or a fake timer.
+
+  it('RG.4 re-runs the fence after a backwards wall-clock step', async () => {
+    const T0 = Date.now();
+    let t = T0;
+    const clock: MonotonicClock = createMonotonicClock(() => t);
+    group = new RaftGroup(0, MOCK_CONFIG, MOCK_REPLICA, MOCK_OUTBOX, undefined, undefined, undefined, undefined, {
+      clock,
+    });
+    (group.raft as any).config = { peers: [1, 2, 3], electionTick: 10, tickIntervalMs: 100 };
+
+    // One live peer is a majority, and a forced check stamps the first fence
+    // in the clamped domain at T0.
+    group.reportPeerActivity('2');
+    expect(await group.fencingRequest(true)).toBe(true);
+    expect(mockRaftAdapter.getTerm).toHaveBeenCalledTimes(1);
+
+    // More than the 10 s throttle interval really passes and is observed,
+    // lifting the watermark; only then does the host clock step backwards.
+    t = T0 + group._fencingInterval + 500;
+    group.reportPeerActivity('3');
+    t = T0 - 5_000;
+
+    // Under raw Date.now() the delta is ~0 ms, so the cached answer is returned
+    // and getTerm stays at one call. With the clamped clock the watermark is
+    // already past the interval and a fresh term/quorum check runs.
+    expect(await group.fencingRequest(false)).toBe(true);
+    expect(mockRaftAdapter.getTerm).toHaveBeenCalledTimes(2);
+  });
+
+  it('RG.5 observes a stale term after the step instead of reusing the cached fence', async () => {
+    const T0 = Date.now();
+    let t = T0;
+    const clock: MonotonicClock = createMonotonicClock(() => t);
+    group = new RaftGroup(0, MOCK_CONFIG, MOCK_REPLICA, MOCK_OUTBOX, undefined, undefined, undefined, undefined, {
+      clock,
+    });
+    (group.raft as any).config = { peers: [1, 2, 3], electionTick: 10, tickIntervalMs: 100 };
+
+    group.reportPeerActivity('2');
+    expect(await group.fencingRequest(true)).toBe(true);
+
+    // The quorum has moved on while the host clock went back. A real check
+    // sees term 1 < the observed term 2 and refuses to keep writing.
+    mockRaftAdapter.getTerm.mockResolvedValue(1);
+    t = T0 + group._fencingInterval + 500;
+    group.reportPeerActivity('3');
+    t = T0 - 5_000;
+
+    expect(await group.fencingRequest(false)).toBe(false);
+    expect(mockRaftAdapter.getTerm).toHaveBeenCalledTimes(2);
+  });
+
+  it('RG.6 still throttles a check inside the interval', async () => {
+    const T0 = Date.now();
+    const t = T0;
+    const clock: MonotonicClock = createMonotonicClock(() => t);
+    group = new RaftGroup(0, MOCK_CONFIG, MOCK_REPLICA, MOCK_OUTBOX, undefined, undefined, undefined, undefined, {
+      clock,
+    });
+    (group.raft as any).config = { peers: [1, 2, 3], electionTick: 10, tickIntervalMs: 100 };
+
+    group.reportPeerActivity('2');
+    expect(await group.fencingRequest(true)).toBe(true);
+
+    // No observation crossed the interval, so the cached result stands in
+    // either clock domain. This guard detects a fix that simply drops the
+    // throttle instead of measuring it correctly.
+    expect(await group.fencingRequest(false)).toBe(true);
+    expect(mockRaftAdapter.getTerm).toHaveBeenCalledTimes(1);
   });
 });
