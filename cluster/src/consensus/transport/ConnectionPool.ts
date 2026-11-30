@@ -41,6 +41,7 @@ import { EventEmitter } from 'node:events';
 import { Mutex } from 'async-mutex';
 
 import { PeerCircuitBreakerWrapper, PeerCircuitBreakerOptions, CircuitBreakerMetric } from '../opt/CircuitBreaker';
+import { createMonotonicClock, type MonotonicClock } from '../helpers/MonotonicClock';
 
 import pino from 'pino';
 import { resolveLogLevel } from '../../observability/logLevel';
@@ -91,6 +92,8 @@ export interface ConnectionPoolConfig {
   maxRetries?: number;
   /** Time in ms before the circuit breaker auto-resets after being opened (default: 60000). */
   circuitResetTimeoutMs?: number;
+  /** Epoch source for idle-timeout durations. Wrapped in a monotonic clamp. */
+  clock?: MonotonicClock;
 }
 
 // ──────────────────────────────────────────
@@ -149,11 +152,19 @@ export class PeerConnection extends EventEmitter {
   private _healthTimer: ReturnType<typeof setInterval> | null = null;
   private _connected = false;
   private _destroyed = false;
+  /** One clamped clock for both the stamps and the health decision reading them. */
+  private readonly _clock: MonotonicClock;
 
-  constructor(peerId: number, socket: tls.TLSSocket, epoch: number = 0) {
+  constructor(
+    peerId: number,
+    socket: tls.TLSSocket,
+    epoch: number = 0,
+    clock: MonotonicClock = createMonotonicClock(),
+  ) {
     super();
     this.peerId = peerId;
     this.connectionEpoch = epoch;
+    this._clock = clock;
     this._attachSocket(socket);
   }
 
@@ -181,12 +192,12 @@ export class PeerConnection extends EventEmitter {
     this._socket = socket;
     this._connected = true;
     this._destroyed = false;
-    this.lastRx = Date.now();
-    this.lastTx = Date.now();
+    this.lastRx = this._clock.now();
+    this.lastTx = this._clock.now();
 
     // Wire up data handler
     socket.on('data', (data: Buffer) => {
-      this.lastRx = Date.now();
+      this.lastRx = this._clock.now();
       // Heartbeat frame (length=0) has no data; just a keepalive
       if (data.length > 0) {
         this.emit('data', data);
@@ -245,7 +256,7 @@ export class PeerConnection extends EventEmitter {
           if (err) {
             reject(err);
           } else {
-            this.lastTx = Date.now();
+            this.lastTx = this._clock.now();
             resolve();
           }
         });
@@ -290,7 +301,7 @@ export class PeerConnection extends EventEmitter {
   private _checkHealth(): void {
     if (!this._socket || !this._connected) return;
 
-    const now = Date.now();
+    const now = this._clock.now();
     const idleTime = now - Math.max(this.lastRx, this.lastTx);
 
     if (idleTime > IDLE_TIMEOUT) {
@@ -403,6 +414,8 @@ export class ConnectionPool {
    */
   public onConnectionCreated: ((peerId: number, conn: PeerConnection) => void) | null = null;
   private config: Required<ConnectionPoolConfig>;
+  /** Clamped epoch domain shared by every PeerConnection this pool creates. */
+  private readonly _clock: MonotonicClock;
   /** Mutex to prevent concurrent access to the _connections map. */
   private _connMutex = new Mutex();
   private _connections: Map<number, PeerConnection> = new Map();
@@ -436,6 +449,11 @@ export class ConnectionPool {
   };
 
   constructor(config: ConnectionPoolConfig) {
+    // The stamps and the health decision that reads them must share one clamped
+    // domain. Wrap even an injected source; the default stays the host clock.
+    const injected = config.clock;
+    this._clock = createMonotonicClock(injected ? () => injected.now() : Date.now);
+
     // Fill defaults
     this.config = {
       nodeId: config.nodeId,
@@ -449,6 +467,7 @@ export class ConnectionPool {
       circuitBreaker: config.circuitBreaker ?? {},
       maxRetries: config.maxRetries ?? 10,
       circuitResetTimeoutMs: config.circuitResetTimeoutMs ?? 60000,
+      clock: this._clock,
     };
 
     // Resolve cert/key/ca to Buffer
@@ -647,7 +666,7 @@ export class ConnectionPool {
     const newEpoch = (this._connectionEpoch.get(peerId) || 0) + 1;
     this._connectionEpoch.set(peerId, newEpoch);
 
-    const conn = new PeerConnection(peerId, socket, newEpoch);
+    const conn = new PeerConnection(peerId, socket, newEpoch, this._clock);
     await this._connMutex.runExclusive(async () => {
       this._connections.set(peerId, conn);
     });
@@ -804,7 +823,7 @@ export class ConnectionPool {
 
       // Create connection with epoch
       const newEpoch = (this._connectionEpoch.get(peerId) || 0) + 1;
-      const conn = new PeerConnection(peerId, socket, newEpoch);
+      const conn = new PeerConnection(peerId, socket, newEpoch, this._clock);
 
       // A dial that was already in flight when the peer was removed must not
       // resurrect it: the configuration no longer contains this member, and a

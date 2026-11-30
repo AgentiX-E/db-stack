@@ -52,6 +52,7 @@ import { pipeline } from 'node:stream/promises';
 import type { IAuditStore, WriteAuditEntryOptions, AuditQueryFilter } from '../interfaces/index.js';
 import type { AuditTrailVerification } from '../interfaces/index.js';
 import type { AuditEntry } from '../../core/types.js';
+import { createMonotonicClock, type MonotonicClock } from '../../core/index.js';
 import { GENESIS_DIGEST, parseSegmentText, sealEntry, verifyTrail } from './auditChain.js';
 import type { ChainHead } from './auditChain.js';
 import { absorbPrefixes, anchorPath, parseAnchor, publishAnchor, renderAnchor } from './auditAnchor.js';
@@ -125,6 +126,14 @@ export interface FileAuditStoreConfig {
    * overlap.
    */
   writerId?: string;
+  /**
+   * Epoch source for duration decisions, currently the age of the active
+   * segment. The store wraps it in a monotonic clamp even when it is injected,
+   * so a caller cannot reintroduce a backwards step that makes an overdue
+   * segment look new. Display timestamps and segment names keep using the host
+   * clock. Defaults to a dynamic `Date.now()`.
+   */
+  clock?: MonotonicClock;
 }
 
 // ── Defaults ────────────────────────────────────────────────────
@@ -839,6 +848,12 @@ export class FileAuditStore implements IAuditStore {
   /** This store's identity in the hash chain. See `FileAuditStoreConfig.writerId`. */
   private readonly writerId: string;
 
+  /**
+   * The clamped epoch source for duration decisions. Injected sources are wrapped
+   * too: a raw reader supplied by a caller must not bypass the clamp.
+   */
+  private readonly _clock: MonotonicClock;
+
   /** Position of the last entry this store sealed, and the digest it produced. */
   private chainSeq = 0;
   private chainPrev: string = GENESIS_DIGEST;
@@ -948,6 +963,11 @@ export class FileAuditStore implements IAuditStore {
     this.fileSystem = config.fileSystem ?? nodeDurableFileSystem;
     this.claim = config.claim ?? ((path: string) => closeSync(openSync(path, 'wx')));
     this.writerId = config.writerId ?? randomUUID();
+    // Even an injected source goes through the clamp: a caller that injects a
+    // raw wall-clock reader must not reintroduce the backward step that makes
+    // an aged segment look fresh again. The default stays dynamic Date.now(),
+    // so existing callers and fake-timer tests keep their behaviour.
+    this._clock = createMonotonicClock(() => (config.clock ?? { now: Date.now }).now());
 
     // Inverted until now: the directory was created only if it already existed, so
     // a store pointed at a fresh path failed on its first write with ENOENT.
@@ -972,7 +992,7 @@ export class FileAuditStore implements IAuditStore {
     this.activeFilePath = this.resolveActiveFile();
     this.activeSegmentClaimed = this.activeFilePath !== '';
     this.currentSize = this.activeSegmentClaimed ? statSync(this.activeFilePath).size : 0;
-    this.currentCreatedAt = Date.now();
+    this.currentCreatedAt = this._clock.now();
 
     // A store cannot know whether the process that created this segment synced its
     // name — it may have died between the data and the directory entry — so it pays
@@ -1044,7 +1064,7 @@ export class FileAuditStore implements IAuditStore {
     this.activeFilePath = this.claimNewSegmentPath();
     this.activeSegmentClaimed = true;
     this.currentSize = 0;
-    this.currentCreatedAt = Date.now();
+    this.currentCreatedAt = this._clock.now();
     // The claim created the file, so it is empty: no separator can be owed. Its
     // name is not on the medium until the first flush syncs the directory.
     this.separatorOwed = false;
@@ -1082,7 +1102,11 @@ export class FileAuditStore implements IAuditStore {
     // first line goes into a fresh one anyway.
     if (!this.activeSegmentClaimed) return false;
     if (this.currentSize >= this.maxFileSize) return true;
-    if (Date.now() - this.currentCreatedAt >= this.maxAgeMs) return true;
+    // The age is a duration over a captured past observation. Reading the host
+    // clock here would go negative after an NTP correction / VM migration, so
+    // time rotation — and the expiry sweep that rides on it — would stop for
+    // good. The stamp and this read share one clamped domain.
+    if (this._clock.now() - this.currentCreatedAt >= this.maxAgeMs) return true;
     return false;
   }
 
@@ -1266,7 +1290,7 @@ export class FileAuditStore implements IAuditStore {
     const to = this.promoteSegment(this.activeFilePath);
     this.activeFilePath = to;
     this.activeSegmentClaimed = true;
-    this.currentCreatedAt = Date.now();
+    this.currentCreatedAt = this._clock.now();
     // `currentSize` is not re-read: a rename does not change a file's length, and every
     // byte in it was counted either when the segment was adopted (one `stat`) or when it
     // was appended. A count that drifted — a name another process truncated — makes the
@@ -1292,7 +1316,9 @@ export class FileAuditStore implements IAuditStore {
    */
   private sweepExpiredSegments(): void {
     if (this.retentionDays <= 0) return;
-    const cutoff = Date.now() - this.retentionDays * DAY_MS;
+    // Retention is the same kind of duration as rotation age: a backwards step
+    // would push the cutoff into the future and stop expiring closed segments.
+    const cutoff = this._clock.now() - this.retentionDays * DAY_MS;
     const segment = segmentPattern(this.filePrefix);
 
     const files = listDirectory(this.dataDir);

@@ -67,7 +67,17 @@ describe('Federation control plane over mTLS (two real datacenters)', () => {
     for (const key of ['cp:a', 'cp:b', 'cp:c']) {
       await tx.east.gateway.request('replicate', { key, value: `v-${key}` }, 'replicated', 30_000);
     }
-    await tx.waitForValue('west', 'cp:a', 'v-cp:a');
+    // Wait for every replicated key in BOTH views on BOTH sides before the first
+    // sweep. A digest is built from the federation layer's localValues, while
+    // replication confirms into cluster state first: waiting for one key in one
+    // view let cp:b/cp:c still be in flight, so west's digest at the east sweep
+    // was partial and east cached a root west had already moved past. That makes
+    // the peer-root assertion below a race against replication rather than a
+    // claim about the digest that actually crossed the wire. Convergence here
+    // pins the dataset before any digest is computed.
+    for (const key of ['cp:a', 'cp:b', 'cp:c']) {
+      await tx.waitForConvergence(key, `v-${key}`);
+    }
 
     await tx.east.gateway.request('sweep', {}, 'swept', 60_000);
     await tx.west.gateway.request('sweep', {}, 'swept', 60_000);

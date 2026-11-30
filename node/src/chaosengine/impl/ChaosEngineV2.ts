@@ -30,6 +30,7 @@ import type {
   ChaosTransportStats,
   ChaoticInvariant,
 } from '../interfaces/v2-types.js';
+import { createMonotonicClock, type MonotonicClock, type MonotonicClockOptions } from '../../core/index.js';
 
 // ── Mulberry32 PRNG ──────────────────────────────────────────
 
@@ -80,6 +81,7 @@ interface ActiveFault {
 // ── ChaosEngineV2 ────────────────────────────────────────────
 
 export class ChaosEngineV2 implements IChaosEngineV2 {
+  private readonly clock: MonotonicClock;
   private transports: Map<string, IChaosTransport> = new Map();
   private activeFaults: Map<string, ActiveFault> = new Map();
   private faultHistory: ChaosFaultV2[] = [];
@@ -91,6 +93,13 @@ export class ChaosEngineV2 implements IChaosEngineV2 {
   private onFaultResolvedListeners: Array<(faultId: string) => void> = [];
   private onStepCompletedListeners: Array<(step: number, total: number) => void> = [];
   private onScenarioCompletedListeners: Array<(result: ScenarioRunResult) => void> = [];
+
+  constructor(options: MonotonicClockOptions = {}) {
+    // Wrap even an injected source so a caller handing us a raw wall clock
+    // cannot reopen the rollback defect. The default reads Date.now() on every
+    // call, so existing no-argument callers keep the same behaviour.
+    this.clock = createMonotonicClock(() => (options.clock ?? { now: Date.now }).now());
+  }
 
   // ── Lifecycle ──────────────────────────────────────────
 
@@ -207,7 +216,7 @@ export class ChaosEngineV2 implements IChaosEngineV2 {
   // ── Scenario Runner ─────────────────────────────────────
 
   async runScenario(scenario: ChaosScenario, checker: IChaoticInvariantChecker): Promise<ScenarioRunResult> {
-    const startTime = Date.now();
+    const startTime = this.clock.now();
     const errorLog: string[] = [];
     const invariantResults: InvariantCheckResult[] = [];
     let actualStepsExecuted = 0;
@@ -220,7 +229,7 @@ export class ChaosEngineV2 implements IChaosEngineV2 {
         const step = scenario.steps[i]!;
 
         // Check max duration
-        if (Date.now() - startTime > scenario.maxDurationMs) {
+        if (this.clock.now() - startTime > scenario.maxDurationMs) {
           errorLog.push(`Scenario timed out at step ${i + 1}/${scenario.steps.length}`);
           break;
         }
