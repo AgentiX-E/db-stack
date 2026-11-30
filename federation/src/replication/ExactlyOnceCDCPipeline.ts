@@ -65,6 +65,7 @@ import type { TransportMessage } from '../interfaces/transport/TransportMessage'
 import type { OutboxEntry } from '../interfaces/outbox/OutboxEntry';
 import { buildAckFrame, type CdcAckVerdict } from './cdcAck';
 import { AckTracker } from './AckTracker';
+import { createMonotonicClock, type MonotonicClock } from '../core/MonotonicClock';
 
 // ── Constants ──────────────────────────────────────────────
 
@@ -127,6 +128,14 @@ export interface ExactlyOnceCDCPipelineConfig {
    * receiver's apply, not a round trip per change.
    */
   ackTimeoutMs?: number;
+  /**
+   * Epoch source for the pump's retry-backoff decision; defaults to the host
+   * clock. The outbox stamps `nextAttemptAt` in its own (clamped) epoch domain,
+   * so the pump must read the deadline in the same domain. Supply the same
+   * source here and in `outboxConfig` to keep the two readings comparable
+   * across a backward wall-clock step. Even an injected source is clamped.
+   */
+  clock?: MonotonicClock;
 }
 
 /** Resolved config with all optional fields filled with defaults. */
@@ -144,6 +153,7 @@ type ResolvedCDCPipelineConfig = {
   maxPending: number;
   acknowledgement: 'peer' | 'none';
   ackTimeoutMs: number;
+  clock: MonotonicClock;
 };
 
 export interface CDCCheckpoint {
@@ -223,6 +233,8 @@ export class ExactlyOnceCDCPipeline {
   /** The windows this pipeline runs with, derived once at construction. */
   private readonly retention: RetentionWindows;
   private readonly config: ResolvedCDCPipelineConfig;
+  /** Non-decreasing epoch clock for the pump's backoff deadline. */
+  private readonly clock: MonotonicClock;
   private readonly checkpointPath: string;
 
   /** Event listeners */
@@ -314,7 +326,9 @@ export class ExactlyOnceCDCPipeline {
       maxPending: config.maxPending ?? 10_000,
       acknowledgement: config.acknowledgement ?? 'peer',
       ackTimeoutMs: config.ackTimeoutMs ?? 5_000,
+      clock: createMonotonicClock(() => (config.clock ?? { now: Date.now }).now()),
     };
+    this.clock = this.config.clock;
 
     // The pipeline is the only component that holds both halves of the
     // containment: the sender's budget (its outbox) and the receiver's memory
@@ -828,7 +842,7 @@ export class ExactlyOnceCDCPipeline {
   private async pumpUnacknowledged(transport: ITransport, entries: OutboxEntry[]): Promise<void> {
     for (const entry of entries) {
       // A peer that cannot take the head cannot take what is behind it.
-      if (isWaitingOutBackoff(entry)) break;
+      if (isWaitingOutBackoff(entry, this.clock.now())) break;
 
       try {
         const msg = this.frameOf(entry);
@@ -877,7 +891,7 @@ export class ExactlyOnceCDCPipeline {
     const inFlight: Array<{ entry: OutboxEntry; verdict: Promise<CdcAckVerdict> }> = [];
 
     for (const entry of entries) {
-      if (isWaitingOutBackoff(entry)) break;
+      if (isWaitingOutBackoff(entry, this.clock.now())) break;
 
       const msg = this.frameOf(entry);
       const verdict = this.acks.expect(msg.messageId);
@@ -1199,8 +1213,12 @@ export function isSimulatedEngine(engine: ICDCEngine): engine is CDCEngine {
  * sending 5 first is precisely the disorder AC 47.11 was written for. Waiting is
  * also the point of the backoff: at a 20 ms pump interval, a peer that is down
  * for a second used to be asked fifty times.
+ *
+ * The deadline was stamped by the outbox's clamped clock; `now` must come from
+ * that same domain. A raw wall-clock read here froze the pump after a backward
+ * step, because the stamp stayed ahead of the fallen wall clock for ever.
  */
-function isWaitingOutBackoff(entry: OutboxEntry): boolean {
+function isWaitingOutBackoff(entry: OutboxEntry, now: number): boolean {
   const earliest = entry.nextAttemptAt;
-  return typeof earliest === 'number' && earliest > Date.now();
+  return typeof earliest === 'number' && earliest > now;
 }

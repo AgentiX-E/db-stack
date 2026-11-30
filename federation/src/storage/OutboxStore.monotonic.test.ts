@@ -125,3 +125,49 @@ describe('OutboxStore — monotonic retry budget', () => {
     expect(stored(a.id).firstFailedAt).toBeLessThanOrEqual(after);
   });
 });
+
+/** A future epoch: raw host time is behind it, as after a backward clock step. */
+const FUTURE0 = Date.now() + 60_000;
+
+describe('OutboxStore — monotonic housekeeping', () => {
+  it('MONO.4 — dead letters expire in the domain their deadAt was stamped in', async () => {
+    let t = FUTURE0;
+    const s = open({
+      clock: { now: () => t },
+      retryWindowMs: 0,
+      deadLetterTtlMs: 1_000,
+    });
+    const a = await s.add(entry('mono/4:1'));
+
+    expect(s.markFailed(a.id, 'gave up')).toBe(true);
+    expect(s.getDeadLetterEntries()[0]!.deadAt).toBe(FUTURE0);
+
+    // The host clock never caught up with the source that stamped deadAt.
+    t = FUTURE0 + 1_001;
+    expect(s.housekeeping()).toEqual({ delivered: 0, deadLettered: 1 });
+    expect(s.getDeadLetterEntries()).toHaveLength(0);
+  });
+
+  it('MONO.5 — markDelivered markers expire in the clamped domain', async () => {
+    let t = FUTURE0;
+    const s = open({ clock: { now: () => t }, ttlMs: 1_000 });
+    const a = await s.add(entry('mono/5:1'));
+
+    await s.markDelivered(a.id);
+    expect(s.isDelivered(a.id)).toBe(true);
+
+    t = FUTURE0 + 1_001;
+    expect(s.housekeeping()).toEqual({ delivered: 1, deadLettered: 0 });
+    expect(s.isDelivered(a.id)).toBe(false);
+  });
+
+  it('MONO.6 — fetchAndFlush markers expire in the clamped domain', async () => {
+    let t = FUTURE0;
+    const s = open({ clock: { now: () => t }, ttlMs: 1_000 });
+    await s.add(entry('mono/6:1'));
+
+    expect(s.fetchAndFlush(1)).toHaveLength(1);
+    t = FUTURE0 + 1_001;
+    expect(s.housekeeping()).toEqual({ delivered: 1, deadLettered: 0 });
+  });
+});

@@ -32,6 +32,7 @@ import { SqliteStorage } from '../storage/SqliteStorage';
 import { performance } from 'node:perf_hooks';
 
 import { getErrorMessage } from '../helpers/errorUtils';
+import { createMonotonicClock, type MonotonicClock, type MonotonicClockOptions } from '../helpers/MonotonicClock';
 import { loadPgClientConstructor } from './pgClient';
 
 import { IConsensusLayer, IClusterTopology, TopologyChange } from '../interfaces/interfaces';
@@ -183,6 +184,8 @@ export class RaftGroupManager implements IConsensusLayer {
   /** Track which PG pool connections are known-good (port → connected) */
   private pgPoolConnected: Set<number> = new Set();
   private _pgPoolCleanupTimer: ReturnType<typeof setInterval> | null = null;
+  /** One clamped clock for the PG-pool idle stamps and the cleanup decision reading them. */
+  private readonly _clock: MonotonicClock;
 
   // ════════════════════════════════════════════════════════════
   //  G4: Adaptive Election Timeout
@@ -202,11 +205,15 @@ export class RaftGroupManager implements IConsensusLayer {
     tickMs: number = 100,
     flexQuorumConfig?: Partial<FlexibleQuorumConfig>,
     clusterTopology?: IClusterTopology,
+    options: MonotonicClockOptions = {},
   ) {
     this.outboxManager = outboxManager;
     this.tickMs = tickMs;
     this.flexQuorumConfig = flexQuorumConfig;
     this.clusterTopology = clusterTopology;
+    // The stamps and the idle decision that reads them must share one clamped
+    // domain. Wrap even an injected source; the default stays the host clock.
+    this._clock = createMonotonicClock(() => (options.clock ?? { now: Date.now }).now());
   }
 
   /** Get the current tick interval (ms). */
@@ -1106,11 +1113,11 @@ export class RaftGroupManager implements IConsensusLayer {
       });
 
       await client.connect();
-      poolEntry = { client, lastUsed: Date.now() };
+      poolEntry = { client, lastUsed: this._clock.now() };
       this.pgClientPool.set(pgAddr.port, poolEntry);
       this.pgPoolConnected.add(pgAddr.port);
     } else {
-      poolEntry.lastUsed = Date.now();
+      poolEntry.lastUsed = this._clock.now();
       logger.debug({ port: pgAddr.port }, 'PG pool HIT (reusing connection)');
     }
 
@@ -1137,7 +1144,7 @@ export class RaftGroupManager implements IConsensusLayer {
           logger.warn({ err: e, host: pgAddr.host, port: pgAddr.port }, 'Retry PG client error');
         });
         await client.connect();
-        poolEntry = { client, lastUsed: Date.now() };
+        poolEntry = { client, lastUsed: this._clock.now() };
         this.pgClientPool.set(pgAddr.port, poolEntry);
         await poolEntry.client.query('-- @raft_forward\n' + sql);
       } catch (retryErr: unknown) {
@@ -1153,7 +1160,7 @@ export class RaftGroupManager implements IConsensusLayer {
    * Periodically close idle PG pool connections to prevent stale connections.
    */
   private _cleanPgClientPool(): void {
-    const now = Date.now();
+    const now = this._clock.now();
     for (const [port, entry] of this.pgClientPool) {
       if (now - entry.lastUsed > 30_000) {
         entry.client.end().catch((err: unknown) => {

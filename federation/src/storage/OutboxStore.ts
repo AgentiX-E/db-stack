@@ -287,7 +287,9 @@ export class OutboxStore implements IOutboxStore {
 
     this.root.transactionSync(() => {
       for (const entry of entries) {
-        this.deliveryDb.putSync(`delivered:${entry.id}`, Date.now());
+        // The delivered marker is read by housekeeping's expiry comparison, so
+        // it must be stamped in the same clamped domain as that comparison.
+        this.deliveryDb.putSync(`delivered:${entry.id}`, this.clock.now());
         entry.status = 'delivered';
         entry.lastAttemptAt = Date.now();
         this.mainDb.putSync(entry.id, entry);
@@ -366,7 +368,8 @@ export class OutboxStore implements IOutboxStore {
    */
   async markDelivered(entryId: string): Promise<void> {
     this.root.transactionSync(() => {
-      this.deliveryDb.putSync(`delivered:${entryId}`, Date.now());
+      // Expired in housekeeping against a clamped `now`, so stamp it clamped.
+      this.deliveryDb.putSync(`delivered:${entryId}`, this.clock.now());
 
       const seq = this.msgIdToSeqDb.get(entryId) as number | undefined;
       if (seq !== undefined) {
@@ -706,7 +709,11 @@ export class OutboxStore implements IOutboxStore {
    * like a pruning that removed none, and only one of those is news.
    */
   housekeeping(): { delivered: number; deadLettered: number } {
-    const now = Date.now();
+    // Both expiry comparisons read stamps that this store wrote from the
+    // clamped clock (`deliveryDb` above, `deadAt` in `_markFailed`). Reading
+    // `now` from the raw wall clock after a backward step would move the
+    // cutoffs into the past and never expire either index again.
+    const now = this.clock.now();
     const cutoff = now - this.ttlMs;
     const removed = { delivered: 0, deadLettered: 0 };
 

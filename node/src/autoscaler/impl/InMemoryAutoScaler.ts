@@ -1,3 +1,4 @@
+import { createMonotonicClock, type MonotonicClock, type MonotonicClockOptions } from '../../core/index.js';
 import type { IAutoScaler } from '../interfaces/index.js';
 import type {
   AutoScalerMetrics,
@@ -43,6 +44,27 @@ export class InMemoryAutoScaler implements IAutoScaler {
   private scaleUpUntil = 0;
   private scaleDownUntil = 0;
 
+  /** One clamped domain for the cooldown deadlines and their checks. */
+  private _clock: MonotonicClock | undefined;
+  private readonly _clockSource: MonotonicClockOptions['clock'];
+
+  constructor(options: MonotonicClockOptions = {}) {
+    this._clockSource = options.clock;
+  }
+
+  /**
+   * Anchor the clamp on the first timing read rather than on construction: the
+   * raw clock was previously read at evaluation time, and a caller may install
+   * a different epoch source in between. Even an injected source is wrapped so
+   * it cannot opt out of the clamp.
+   */
+  private _now(): number {
+    if (!this._clock) {
+      this._clock = createMonotonicClock(() => (this._clockSource ?? { now: Date.now }).now());
+    }
+    return this._clock.now();
+  }
+
   /** Tune the threshold-based behaviour directly (schema-free usage). */
   configure(min: number, max: number, scaleUpThreshold: number, scaleDownThreshold: number): void {
     this.min = min;
@@ -54,7 +76,7 @@ export class InMemoryAutoScaler implements IAutoScaler {
   }
 
   async evaluate(metrics: AutoScalerMetrics): Promise<ScaleAction | null> {
-    const now = Date.now();
+    const now = this._now();
     this._recordEvaluation(now);
 
     if (metrics.currentNodeCount !== undefined) {
@@ -142,7 +164,10 @@ export class InMemoryAutoScaler implements IAutoScaler {
   }
 
   async forceScale(direction: ScaleDirection, amount: number, reason: string): Promise<ScaleAction> {
-    const now = Date.now();
+    // Clamped too: `_applyAction` uses this value to stamp scaleUpUntil /
+    // scaleDownUntil, so it is a duration source and not just the action's
+    // display timestamp.
+    const now = this._now();
     const { min, max } = this._bounds();
 
     if (direction === 'none') {

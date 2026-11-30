@@ -11,6 +11,7 @@
  * @module @agentix-e/db-node/autotuner/impl
  */
 
+import { createMonotonicClock, type MonotonicClock } from '../../core/index.js';
 import type { IAutoTuner } from '../interfaces/index.js';
 import type { TuningRecommendation, AutoScalerMetrics } from '../interfaces/types.js';
 
@@ -29,6 +30,8 @@ export interface AutoTunerWorkerConfig {
   metricWindowSize?: number;
   /** Minimum confidence to auto-apply a recommendation (default: 0.7). */
   minConfidence?: number;
+  /** Epoch source for cooldown durations (wrapped in a monotonic clamp). */
+  clock?: MonotonicClock;
 }
 
 export interface AppliedRecommendation {
@@ -48,7 +51,7 @@ export class AutoTunerWorker {
   readonly name = 'autotuner-worker';
 
   private readonly tuner: IAutoTuner;
-  private readonly config: Required<AutoTunerWorkerConfig>;
+  private readonly config: Required<Omit<AutoTunerWorkerConfig, 'clock'>>;
 
   /** Smoothed metrics (EMA). */
   private smoothed: AutoScalerMetrics = { cpu: 0, latency: 0, qps: 0 };
@@ -62,6 +65,10 @@ export class AutoTunerWorker {
   /** Running timer. */
   private timer: ReturnType<typeof setInterval> | null = null;
 
+  /** One clamped domain for the cooldown check and its stamp. */
+  private _clock: MonotonicClock | undefined;
+  private readonly _clockSource: AutoTunerWorkerConfig['clock'];
+
   constructor(tuner: IAutoTuner, config?: AutoTunerWorkerConfig) {
     this.tuner = tuner;
     this.config = {
@@ -72,6 +79,20 @@ export class AutoTunerWorker {
       metricWindowSize: config?.metricWindowSize ?? 10,
       minConfidence: config?.minConfidence ?? 0.7,
     };
+    this._clockSource = config?.clock;
+  }
+
+  /**
+   * Anchor the clamp on the first timing read rather than on construction: the
+   * raw clock was previously read at analysis time, and a caller may install
+   * a different epoch source in between. Even an injected source is wrapped so
+   * it cannot opt out of the clamp.
+   */
+  private _now(): number {
+    if (!this._clock) {
+      this._clock = createMonotonicClock(() => (this._clockSource ?? { now: Date.now }).now());
+    }
+    return this._clock.now();
   }
 
   // ── Metric smoothing ──────────────────────────────────────
@@ -138,7 +159,7 @@ export class AutoTunerWorker {
     const raw = await this.tuner.analyze(metrics);
 
     // Filter by cooldown and confidence
-    const now = Date.now();
+    const now = this._now();
     const applied: TuningRecommendation[] = [];
 
     for (const rec of raw) {
