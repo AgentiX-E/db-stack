@@ -193,6 +193,37 @@ describe('MetricsRegistry', () => {
       c1.inc();
       expect(c2.get()).toBe(1);
     });
+
+    it('distinguishes label sets whose values collide under comma-joined encoding', () => {
+      const registry = new MetricsRegistry();
+      const c1 = registry.counter('test', { x: '1,y=2' });
+      const c2 = registry.counter('test', { x: '1', y: '2' });
+
+      expect(c1).not.toBe(c2);
+      c1.incBy(3);
+      expect(c1.get()).toBe(3);
+      expect(c2.get()).toBe(0);
+
+      const points = registry.snapshot().points;
+      expect(points).toHaveLength(2);
+      expect(points).toContainEqual({
+        name: 'test',
+        type: 'counter',
+        value: 3,
+        labels: [{ key: 'x', value: '1,y=2' }],
+        timestamp: expect.any(Number),
+      });
+      expect(points).toContainEqual({
+        name: 'test',
+        type: 'counter',
+        value: 0,
+        labels: [
+          { key: 'x', value: '1' },
+          { key: 'y', value: '2' },
+        ],
+        timestamp: expect.any(Number),
+      });
+    });
   });
 
   // ── Snapshot ──

@@ -24,7 +24,7 @@ const mockRaftAdapter: any = {
   getProgress: vi.fn().mockResolvedValue({ commit: 5, applied: 5, lastLog: 5 }),
   getAppliedIndex: vi.fn().mockResolvedValue(5),
   setApplicationSnapshotHandlers: vi.fn(),
-  getStatus: vi.fn().mockResolvedValue({ term: '1', lead: '1' }),
+  getStatus: vi.fn().mockResolvedValue({ term: '1', leader: '1' }),
   getRetainedLogLength: vi.fn().mockResolvedValue(0),
   getLogBounds: vi.fn().mockResolvedValue(null),
   getLogEntries: vi.fn().mockResolvedValue([]),
@@ -241,7 +241,7 @@ describe('RaftGroup — HA, stopped-guards, and fallback branches', () => {
     it('triggers campaign on heartbeat timeout', async () => {
       const campaign = vi.fn().mockResolvedValue(undefined);
       (group.raft as any).node = { campaign };
-      mockRaftAdapter.getStatus.mockResolvedValue({ term: '1', lead: '0' }); // lead '0' → no heartbeat update
+      mockRaftAdapter.getStatus.mockResolvedValue({ term: '1', leader: '0' }); // leader '0' → no heartbeat update
       group._leaderHeartbeatTs = Date.now() - 60_000;
       group.startLeaderMonitor(50);
       await vi.waitFor(() => expect(campaign).toHaveBeenCalled());
@@ -254,7 +254,7 @@ describe('RaftGroup — HA, stopped-guards, and fallback branches', () => {
       group._lastFencingTerm = 1;
       const campaign = vi.fn();
       (group.raft as any).node = { campaign };
-      mockRaftAdapter.getStatus.mockResolvedValue({ term: '2', lead: '9' });
+      mockRaftAdapter.getStatus.mockResolvedValue({ term: '2', leader: '9' });
       group.startLeaderMonitor(50);
       await vi.waitFor(() => expect(receiveHeartbeat).toHaveBeenCalled());
       expect(receiveHeartbeat).toHaveBeenCalledWith(0, 2, '9');
@@ -267,13 +267,63 @@ describe('RaftGroup — HA, stopped-guards, and fallback branches', () => {
       group._lastFencingTerm = 5;
       const campaign = vi.fn();
       (group.raft as any).node = { campaign };
-      mockRaftAdapter.getStatus.mockResolvedValue({ term: '3', lead: '9' });
+      mockRaftAdapter.getStatus.mockResolvedValue({ term: '3', leader: '9' });
       group.startLeaderMonitor(50);
       await new Promise((r) => setTimeout(r, 120));
       // Stale term (3 < 5) → heartbeat rejected, never forwarded to fencing.
       expect(receiveHeartbeat).not.toHaveBeenCalled();
       expect(group._lastFencingTerm).toBe(5); // unchanged
       group.stopLeaderMonitor();
+    });
+
+    it('campaigns on a stale heartbeat when status reports no leader', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(1_000_000);
+      const fresh = new RaftGroup(0, MOCK_CONFIG, MOCK_REPLICA, MOCK_OUTBOX);
+      const campaign = vi.fn().mockResolvedValue(undefined);
+      (fresh.raft as any).node = { campaign };
+      // The adapter's real getStatus() reports `leader`, never `lead`.
+      mockRaftAdapter.getStatus.mockResolvedValue({ term: '1', leader: '0' });
+      fresh._leaderHeartbeatTs = 1_000_000 - 60_000;
+      fresh.startLeaderMonitor(50);
+      await vi.advanceTimersByTimeAsync(60);
+      expect(campaign).toHaveBeenCalledTimes(1);
+      fresh.stopLeaderMonitor();
+      vi.useRealTimers();
+    });
+
+    it('forwards the status leader id verbatim to the fencing manager', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(1_000_000);
+      const fresh = new RaftGroup(0, MOCK_CONFIG, MOCK_REPLICA, MOCK_OUTBOX);
+      const receiveHeartbeat = vi.fn();
+      fresh.setFencingManager({ receiveHeartbeat });
+      fresh._lastFencingTerm = 0;
+      (fresh.raft as any).node = { campaign: vi.fn() };
+      mockRaftAdapter.getStatus.mockResolvedValue({ term: '2', leader: '9' });
+      fresh.startLeaderMonitor(50);
+      await vi.advanceTimersByTimeAsync(60);
+      expect(receiveHeartbeat).toHaveBeenCalledTimes(1);
+      expect(receiveHeartbeat).toHaveBeenCalledWith(0, 2, '9');
+      fresh.stopLeaderMonitor();
+      vi.useRealTimers();
+    });
+
+    it('does not refresh the heartbeat when status reports no leader', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(1_000_000);
+      const fresh = new RaftGroup(0, MOCK_CONFIG, MOCK_REPLICA, MOCK_OUTBOX);
+      const receiveHeartbeat = vi.fn();
+      fresh.setFencingManager({ receiveHeartbeat });
+      (fresh.raft as any).node = { campaign: vi.fn() };
+      mockRaftAdapter.getStatus.mockResolvedValue({ term: '1', leader: null });
+      fresh._leaderHeartbeatTs = 1_000_000 - 60_000;
+      fresh.startLeaderMonitor(50);
+      await vi.advanceTimersByTimeAsync(60);
+      expect(fresh._leaderHeartbeatTs).toBe(1_000_000 - 60_000);
+      expect(receiveHeartbeat).not.toHaveBeenCalled();
+      fresh.stopLeaderMonitor();
+      vi.useRealTimers();
     });
   });
 });

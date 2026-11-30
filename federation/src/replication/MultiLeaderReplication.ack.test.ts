@@ -16,6 +16,7 @@
 
 import { describe, it, expect, vi } from 'vitest';
 import { MultiLeaderReplication } from './MultiLeaderReplication';
+import { AckTracker } from './AckTracker';
 import { CDC_ACK_TYPE, buildAckFrame } from './cdcAck';
 import { HLC } from '../hlc/HLC';
 import type { ReplicationConfig } from '../interfaces/replication/IMultiLeaderReplication';
@@ -79,6 +80,55 @@ function mockOutbox(entries: OutboxEntry[], failedResult = false): OutboxDouble 
   return { store, markDelivered, markFailed };
 }
 
+/**
+ * An outbox double that retires entries like the store does: a delivered entry
+ * leaves the pending set, so a second worker cannot fetch it afterwards.
+ */
+function liveOutbox(): { store: IOutboxStore; entries: OutboxEntry[]; delivered: ReturnType<typeof vi.fn> } {
+  const entries: OutboxEntry[] = [];
+  let seq = 0;
+  const delivered = vi.fn().mockResolvedValue(undefined);
+
+  const store: IOutboxStore = {
+    add: vi.fn().mockImplementation(async (input) => {
+      const created: OutboxEntry = {
+        ...input,
+        id: `entry:${++seq}`,
+        status: 'pending',
+        createdAt: Date.now(),
+        lastAttemptAt: null,
+        attemptCount: 0,
+        lastError: null,
+      };
+      entries.push(created);
+      return created;
+    }),
+    fetchOldestPending: vi
+      .fn()
+      .mockImplementation(async (count: number) => entries.filter((e) => e.status === 'pending').slice(0, count)),
+    markDelivered: vi.fn().mockImplementation(async (id: string) => {
+      const found = entries.find((e) => e.id === id);
+      if (found) found.status = 'delivered';
+      delivered(id);
+    }),
+    markFailed: vi.fn().mockReturnValue(false),
+    getPendingCount: vi.fn().mockImplementation(async () => entries.filter((e) => e.status === 'pending').length),
+    getPendingStats: vi.fn(() => ({})),
+    getDeadLetterEntries: vi.fn(() => []),
+    retryDeadLetters: vi.fn(() => 0),
+    housekeeping: vi.fn(() => ({ delivered: 0, deadLettered: 0 })),
+    getRetention: () => deriveRetention(),
+    getStats: vi.fn().mockResolvedValue({
+      totalEntries: entries.length,
+      pendingCount: entries.length,
+      deliveredCount: 0,
+      oldestPendingTimestamp: null,
+    }),
+  };
+
+  return { store, entries, delivered };
+}
+
 type Answer = (frame: TransportMessage) => void | Promise<void>;
 
 /**
@@ -132,6 +182,11 @@ function ackOk(frame: TransportMessage): InboundMessage {
 
 function ackRefused(frame: TransportMessage, reason: string): InboundMessage {
   return asInbound(buildAckFrame(asInbound(frame), 'peer-b', hlc.now(), reason));
+}
+
+/** The confirmation a receiver sends back under its own peer id. */
+function ackFrom(frame: TransportMessage, peerId: string): InboundMessage {
+  return asInbound(buildAckFrame(asInbound(frame), peerId, hlc.now()));
 }
 
 function makeConfig(overrides: Partial<ReplicationConfig> = {}): ReplicationConfig {
@@ -491,5 +546,99 @@ describe('MultiLeaderReplication — an entry leaves the queue on the peer’s a
     expect(replication.getAckStats().pending).toBe(0);
 
     await replication.stop();
+  });
+
+  it('MA.16 — a write for two targets owes one entry to each, retired by its own ack', async () => {
+    // One slot whose targetPeerIds names both peers is fetched by both workers,
+    // but the first ack retires it globally. Stall peer-c's first fetch until
+    // peer-b has confirmed: with a shared slot, peer-c then finds an empty
+    // queue and the change never reaches the second datacenter.
+    const { store: outbox, entries, delivered } = liveOutbox();
+    let releaseSecondFetch = (): void => {};
+    const secondFetchGate = new Promise<void>((resolve) => {
+      releaseSecondFetch = resolve;
+    });
+    let fetchCount = 0;
+    const realFetch = outbox.fetchOldestPending;
+    vi.spyOn(outbox, 'fetchOldestPending').mockImplementation(async (count, limit) => {
+      fetchCount += 1;
+      if (fetchCount === 2) await secondFetchGate;
+      return realFetch(count, limit);
+    });
+
+    let ackBoth = false;
+    let deliverAck: (frame: TransportMessage) => void = () => undefined;
+    const { transport, send, deliver } = mockTransport((frame) => {
+      if (frame.targetPeerId === 'peer-b' || ackBoth) deliverAck(frame);
+    });
+    deliverAck = (frame) => deliver(ackFrom(frame, frame.targetPeerId));
+
+    const baseTarget = makeConfig().targets[0]!;
+    const replication = new MultiLeaderReplication({
+      transport,
+      outbox,
+      config: makeConfig({
+        targets: [baseTarget, { ...baseTarget, nodeId: 'peer-c' }],
+        ackTimeoutMs: 1_000,
+      }),
+    });
+
+    try {
+      await replication.start();
+      const { msgId } = await replication.replicate(0, 'shared-change', 'test');
+      await waitFor(() => delivered.mock.calls.length > 0, 'peer-b to confirm its entry');
+
+      // B is retired and C has not fetched yet. The change must still be owed
+      // to C, on its own entry with its own wire id.
+      const owedToC = entries.filter((e) => e.status === 'pending' && e.targetPeerIds.includes('peer-c'));
+      expect(owedToC).toHaveLength(1);
+      expect(owedToC[0]!.targetPeerIds).toEqual(['peer-c']);
+      expect(owedToC[0]!.msgId).toBe(`${msgId}@peer-c`);
+
+      ackBoth = true;
+      releaseSecondFetch();
+
+      await waitFor(
+        () => send.mock.calls.some((call) => call[0].targetPeerId === 'peer-c'),
+        'peer-c to receive the change',
+      );
+      const toC = send.mock.calls.filter((call) => call[0].targetPeerId === 'peer-c');
+      expect(toC[0]![0].messageId).toBe(`${msgId}@peer-c`);
+      await waitFor(() => entries.every((e) => e.status === 'delivered'), 'both entries to be retired');
+    } finally {
+      await replication.stop();
+    }
+  });
+
+  it('MA.17 — an aborted wait reschedules the worker instead of ending its loop', async () => {
+    // `AckTracker.expect()` answers a duplicate wait with `aborted` at once. It
+    // is not a peer decision, so the entry stays pending — and the worker must
+    // still come back on the next tick or it silently stops delivering.
+    const { store } = mockOutbox([entry('e1')]);
+    const { transport, send } = mockTransport(() => undefined);
+    const realExpect = AckTracker.prototype.expect;
+    const expectSpy = vi.spyOn(AckTracker.prototype, 'expect').mockImplementation(function (
+      this: AckTracker,
+      messageId: string,
+    ) {
+      if (messageId === 'e1') {
+        return Promise.resolve({ ok: false, error: `duplicate wait for ${messageId}`, aborted: true });
+      }
+      return realExpect.call(this, messageId);
+    });
+
+    let replication: MultiLeaderReplication | undefined;
+    try {
+      replication = new MultiLeaderReplication({ transport, outbox: store, config: makeConfig() });
+      await replication.start();
+      await waitFor(() => send.mock.calls.length > 0, 'the first send');
+      const sendsAfterFirstTick = send.mock.calls.length;
+      await new Promise((resolve) => setTimeout(resolve, 40));
+
+      expect(send.mock.calls.length).toBeGreaterThan(sendsAfterFirstTick);
+    } finally {
+      await replication?.stop();
+      expectSpy.mockRestore();
+    }
   });
 });

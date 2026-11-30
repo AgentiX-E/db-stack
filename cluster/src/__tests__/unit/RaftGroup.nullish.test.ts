@@ -121,7 +121,7 @@ describe('RaftGroup — nullish fallback completion', () => {
       group._lastFencingTerm = 0;
       const campaign = vi.fn();
       (group.raft as any).node = { campaign };
-      mockRaftAdapter.getStatus.mockResolvedValue({ term: undefined, lead: '9' });
+      mockRaftAdapter.getStatus.mockResolvedValue({ term: undefined, leader: '9' });
       group.startLeaderMonitor(50);
       await vi.waitFor(() => expect(receiveHeartbeat).toHaveBeenCalled());
       expect(receiveHeartbeat).toHaveBeenCalledWith(0, 0, '9');
@@ -149,7 +149,7 @@ describe('RaftGroup — nullish fallback completion', () => {
       const campaign = vi.fn();
       (group.raft as any).node = { campaign };
       (group.raft as any).config = { peers: [1, 2, 3] }; // no electionTick/tickIntervalMs
-      mockRaftAdapter.getStatus.mockResolvedValue({ term: '1', lead: '9' });
+      mockRaftAdapter.getStatus.mockResolvedValue({ term: '1', leader: '9' });
       group.startLeaderMonitor(50);
       await new Promise((r) => setTimeout(r, 60));
       group.stopLeaderMonitor();

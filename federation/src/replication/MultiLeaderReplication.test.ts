@@ -228,12 +228,13 @@ describe('MultiLeaderReplication — a change keeps its unique id across datacen
       const rb = await b.replicate(0, 'change-from-b', 'test');
 
       await waitFor(() => sentA.length > 0 && sentB.length > 0, 'both senders to put a frame on the wire');
-      // The wire must carry the caller-visible id, not the store-local one, and
-      // that id must have been persisted with the outbox entry.
-      expect(sentA[0]?.messageId).toBe(ra.msgId);
-      expect(sentB[0]?.messageId).toBe(rb.msgId);
-      expect(addA.mock.calls[0]?.[0].msgId).toBe(ra.msgId);
-      expect(addB.mock.calls[0]?.[0].msgId).toBe(rb.msgId);
+      // The wire must carry the caller-visible id, not the store-local one.
+      // Each target gets its own outbox entry and its own suffixed wire id so
+      // their waits cannot collide, while the caller still sees the base id.
+      expect(sentA[0]?.messageId).toBe(`${ra.msgId}@receiver`);
+      expect(sentB[0]?.messageId).toBe(`${rb.msgId}@receiver`);
+      expect(addA.mock.calls[0]?.[0].msgId).toBe(sentA[0]?.messageId);
+      expect(addB.mock.calls[0]?.[0].msgId).toBe(sentB[0]?.messageId);
       expect([...applied].sort()).toEqual(['change-from-a', 'change-from-b']);
     } finally {
       await a.stop();

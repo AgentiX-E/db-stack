@@ -101,7 +101,7 @@ export class InMemoryAutoScaler implements IAutoScaler {
         amount,
         reason: `CPU at ${(metrics.cpu * 100).toFixed(0)}% exceeding threshold ${(this.scaleUpThreshold * 100).toFixed(0)}%`,
         triggeredBy,
-        targetCount: this.currentNodes + amount,
+        targetCount: Math.min(max, this.currentNodes + amount),
         timestamp: now,
         policy: policyLabel,
       };
@@ -121,7 +121,7 @@ export class InMemoryAutoScaler implements IAutoScaler {
         amount,
         reason: `CPU at ${(metrics.cpu * 100).toFixed(0)}% below threshold ${(this.scaleDownThreshold * 100).toFixed(0)}%`,
         triggeredBy: ['cpu'],
-        targetCount: this.currentNodes - amount,
+        targetCount: Math.max(min, this.currentNodes - amount),
         timestamp: now,
         policy: policyLabel,
       };

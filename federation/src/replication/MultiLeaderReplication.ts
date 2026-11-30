@@ -171,30 +171,37 @@ export class MultiLeaderReplication implements IMultiLeaderReplication {
 
   /**
    * Replicate data to all targets.
-   * Writes to OutboxStore (crash-safe) and returns immediately.
+   * Writes one outbox entry per target (crash-safe) and returns immediately.
    * The outbox workers handle async delivery in the background.
    */
   async replicate(shardId: number, data: string, type?: string): Promise<{ msgId: string }> {
     const msgId = `repl:${shardId}:${randomUUID()}`;
     const timestamp = this.hlc.now();
+    const payload = new TextEncoder().encode(data);
 
-    // Persist to outbox (crash-safe, AC 40.1)
-    await this.outbox.add({
-      // The store-local id is only unique inside this outbox. Persist the
-      // caller-visible id with the entry so the wire frame can carry it.
-      msgId,
-      targetPeerIds: this.config.targets.map((t) => t.nodeId),
-      payload: new TextEncoder().encode(data),
-      timestamp: {
-        wallTime: timestamp.wallTime,
-        logical: timestamp.logical,
-        nodeId: timestamp.nodeId,
-        compare: timestamp.compare.bind(timestamp),
-        serialize: timestamp.serialize.bind(timestamp),
-        deserialize: timestamp.deserialize.bind(timestamp),
-      },
-      type: type ?? 'replicate',
-    });
+    // One entry per target, not one entry naming every target: the pending slot
+    // is retired by the first ack, so a shared slot would be gone before the
+    // other targets' workers could fetch it. Each entry carries the wire id
+    // `base@nodeId` so the workers' shared AckTracker can tell the waits apart.
+    // The caller still gets the base id as the id of the whole replication.
+    for (const target of this.config.targets) {
+      await this.outbox.add({
+        // The store-local id is only unique inside this outbox. Persist the
+        // caller-visible id with the entry so the wire frame can carry it.
+        msgId: `${msgId}@${target.nodeId}`,
+        targetPeerIds: [target.nodeId],
+        payload,
+        timestamp: {
+          wallTime: timestamp.wallTime,
+          logical: timestamp.logical,
+          nodeId: timestamp.nodeId,
+          compare: timestamp.compare.bind(timestamp),
+          serialize: timestamp.serialize.bind(timestamp),
+          deserialize: timestamp.deserialize.bind(timestamp),
+        },
+        type: type ?? 'replicate',
+      });
+    }
 
     return { msgId };
   }
@@ -472,8 +479,14 @@ export class MultiLeaderReplication implements IMultiLeaderReplication {
             continue;
           }
 
-          // Our own shutdown, not the peer's decision: leave everything pending.
-          if (verdict.aborted) return;
+          // Nothing was learned about the peer — our own shutdown, or a
+          // duplicate wait — so leave everything pending. A worker that simply
+          // returned here would never schedule another tick and would stop
+          // delivering for the rest of its life; reschedule unless stopping.
+          if (verdict.aborted) {
+            if (!worker.stopRequested) this.scheduleTick(worker, worker.tickMs);
+            return;
+          }
 
           this.outbox.markFailed(entryId, verdict.error ?? 'the peer did not confirm the change');
           allSucceeded = false;

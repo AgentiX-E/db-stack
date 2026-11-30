@@ -273,7 +273,7 @@ describe('RaftGroup — constructor/fallback/membership-timeout branches', () =>
       const g = new RaftGroup(0, MOCK_CONFIG, MOCK_REPLICA, MOCK_OUTBOX, undefined, undefined, undefined, undefined, {
         clock: { now: () => 1_000_000 },
       });
-      (g.raft as any).node = { _lead: '2' };
+      (g.raft as any).node = { getLeaderId: () => 2 };
       g.reportPeerActivity('2');
       expect(g._leaderHeartbeatTs).toBe(1_000_000);
       g.stop();
@@ -282,11 +282,45 @@ describe('RaftGroup — constructor/fallback/membership-timeout branches', () =>
     it('does not update heartbeat when peer is not lead', () => {
       vi.useFakeTimers();
       vi.setSystemTime(1_000_000);
-      (group.raft as any).node = { _lead: '3' };
+      (group.raft as any).node = { getLeaderId: () => 3 };
       group._leaderHeartbeatTs = 0;
       group.reportPeerActivity('2');
       expect(group._leaderHeartbeatTs).toBe(0);
       vi.useRealTimers();
+    });
+
+    it('stamps the heartbeat from the production getLeaderId accessor', () => {
+      // raft-core's RaftNode exposes getLeaderId(), not a `_lead` field.
+      const g = new RaftGroup(0, MOCK_CONFIG, MOCK_REPLICA, MOCK_OUTBOX, undefined, undefined, undefined, undefined, {
+        clock: { now: () => 2_000_000 },
+      });
+      (g.raft as any).node = { getLeaderId: () => '2' };
+      g._leaderHeartbeatTs = 0;
+      g.reportPeerActivity('2');
+      expect(g._leaderHeartbeatTs).toBe(2_000_000);
+      g.stop();
+    });
+
+    it('does not stamp the heartbeat when getLeaderId reports no leader', () => {
+      const g = new RaftGroup(0, MOCK_CONFIG, MOCK_REPLICA, MOCK_OUTBOX, undefined, undefined, undefined, undefined, {
+        clock: { now: () => 2_000_000 },
+      });
+      (g.raft as any).node = { getLeaderId: () => null };
+      g._leaderHeartbeatTs = 0;
+      g.reportPeerActivity('2');
+      expect(g._leaderHeartbeatTs).toBe(0);
+      g.stop();
+    });
+
+    it('does not stamp the heartbeat when the node has no getLeaderId', () => {
+      const g = new RaftGroup(0, MOCK_CONFIG, MOCK_REPLICA, MOCK_OUTBOX, undefined, undefined, undefined, undefined, {
+        clock: { now: () => 2_000_000 },
+      });
+      (g.raft as any).node = { campaign: vi.fn() };
+      g._leaderHeartbeatTs = 0;
+      g.reportPeerActivity('2');
+      expect(g._leaderHeartbeatTs).toBe(0);
+      g.stop();
     });
   });
 });

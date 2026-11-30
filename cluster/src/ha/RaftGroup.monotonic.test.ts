@@ -28,7 +28,7 @@ const mockRaftAdapter: any = {
   init: vi.fn().mockResolvedValue(undefined),
   getLeader: vi.fn().mockResolvedValue(9),
   getTerm: vi.fn().mockResolvedValue(2),
-  getStatus: vi.fn().mockResolvedValue({ term: '1', lead: '1' }),
+  getStatus: vi.fn().mockResolvedValue({ term: '1', leader: '1' }),
   campaign: vi.fn().mockResolvedValue(undefined),
   stop: vi.fn(),
   setApplicationSnapshotHandlers: vi.fn(),
@@ -83,7 +83,7 @@ describe('RaftGroup leader-liveness wall-clock rollback', () => {
     vi.resetModules();
     mockRaftAdapter.getLeader.mockResolvedValue(9);
     mockRaftAdapter.getTerm.mockResolvedValue(2);
-    mockRaftAdapter.getStatus.mockResolvedValue({ term: '1', lead: '1' });
+    mockRaftAdapter.getStatus.mockResolvedValue({ term: '1', leader: '1' });
     mockRaftAdapter.getCommitIndex.mockResolvedValue(42);
     mockRaftAdapter.isLeader.mockResolvedValue(false);
     const mod = await import('../consensus/core/RaftGroup');
@@ -122,7 +122,7 @@ describe('RaftGroup leader-liveness wall-clock rollback', () => {
       clock,
     });
     (group.raft as any).config = { electionTick: 10, tickIntervalMs: 100 };
-    (group.raft as any).node = { _lead: '2' }; // peer 2 is the leader
+    (group.raft as any).node = { getLeaderId: () => 2 }; // peer 2 is the leader
 
     // A live leader heartbeat arrives at 2_000_000 and is stamped through the
     // clock. The host then steps back; a later heartbeat from a stale epoch
@@ -147,7 +147,7 @@ describe('RaftGroup leader-liveness wall-clock rollback', () => {
     });
     const campaign = vi.fn().mockResolvedValue(undefined);
     (group.raft as any).node = { campaign };
-    mockRaftAdapter.getStatus.mockResolvedValue({ term: '1', lead: '0' }); // no refresh
+    mockRaftAdapter.getStatus.mockResolvedValue({ term: '1', leader: '0' }); // no refresh
     group._leaderHeartbeatTs = clock.now(); // 3_000_000
     (group.raft as any).config = { electionTick: 10, tickIntervalMs: 100 };
 

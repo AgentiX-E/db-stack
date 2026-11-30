@@ -109,6 +109,28 @@ describe('InMemoryAutoScaler — policy bounds and labels', () => {
     expect(scaler.getStats().currentNodeCount).toBe(2);
   });
 
+  it('clips an evaluate-driven scale-up to the policy maximum', async () => {
+    const scaler = new InMemoryAutoScaler();
+    scaler.registerPolicy(policy({ minNodes: 1, maxNodes: 5, cpuTarget: 0.8 }));
+
+    const action = await scaler.evaluate(metrics({ cpu: 0.9, currentNodeCount: 1 }));
+
+    expect(action?.action).toBe('scale_up');
+    expect(action!.targetCount).toBeLessThanOrEqual(5);
+    expect(scaler.getStats().currentNodeCount).toBeLessThanOrEqual(5);
+  });
+
+  it('clips an evaluate-driven scale-down to the policy minimum', async () => {
+    const scaler = new InMemoryAutoScaler();
+    scaler.registerPolicy(policy({ minNodes: 2, maxNodes: 6, cpuTarget: 0.8 }));
+
+    const action = await scaler.evaluate(metrics({ cpu: 0.01, currentNodeCount: 2 }));
+
+    expect(action?.action).toBe('scale_down');
+    expect(action!.targetCount).toBeGreaterThanOrEqual(2);
+    expect(scaler.getStats().currentNodeCount).toBeGreaterThanOrEqual(2);
+  });
+
   it('returns the registered policy as a copy', () => {
     const scaler = new InMemoryAutoScaler();
     scaler.registerPolicy(policy({ id: 'copy-check' }));

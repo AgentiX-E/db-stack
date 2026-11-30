@@ -50,6 +50,9 @@ export class InMemoryAlertRuleManager implements IAlertRuleManager {
       return Promise.reject(new Error(`Rule not found: ${id}`));
     }
     existing.rule = { ...existing.rule, ...rule, id };
+    if (rule.enabled !== undefined) {
+      existing.enabled = rule.enabled;
+    }
     return Promise.resolve();
   }
 

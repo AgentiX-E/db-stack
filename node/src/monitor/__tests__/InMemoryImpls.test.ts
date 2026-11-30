@@ -617,6 +617,28 @@ describe('InMemoryAlertRuleManager', () => {
     expect(rules[0]!.threshold).toBe(95);
   });
 
+  it('updateRule can disable and re-enable a rule through the enabled patch', async () => {
+    const manager = new InMemoryAlertRuleManager();
+    const id = await manager.createRule({
+      id: 'r1',
+      name: 'CPU',
+      metric: 'cpu',
+      condition: 'gt',
+      threshold: 90,
+      durationMs: 60000,
+      severity: 'critical',
+      enabled: true,
+    });
+
+    expect(manager.evaluateSnapshot({ cpu: 95 })).toHaveLength(1);
+
+    await manager.updateRule(id, { enabled: false });
+    expect(manager.evaluateSnapshot({ cpu: 95 })).toHaveLength(0);
+
+    await manager.updateRule(id, { enabled: true });
+    expect(manager.evaluateSnapshot({ cpu: 95 })).toHaveLength(1);
+  });
+
   it('updateRule rejects when rule does not exist', async () => {
     const manager = new InMemoryAlertRuleManager();
     await expect(manager.updateRule('missing', { threshold: 1 })).rejects.toThrow('Rule not found');

@@ -1242,7 +1242,7 @@ export class RaftGroup {
         if (!st) return;
 
         // Track leader heartbeat — any non-null leader is considered healthy
-        if (st.lead !== null && st.lead !== '0') {
+        if (st.leader !== null && st.leader !== '0') {
           this._leaderHeartbeatTs = this._clock.now();
 
           // C-03: Only forward heartbeats with a term >= the last known term.
@@ -1251,7 +1251,7 @@ export class RaftGroup {
           // leader from maintaining its STONITH protection.
           if (this._fencingManager) {
             const term = parseInt(st.term, 10) || 0;
-            const leaderId = String(st.lead);
+            const leaderId = String(st.leader);
             if (term >= this._lastFencingTerm) {
               this._lastFencingTerm = term;
               this._fencingManager.receiveHeartbeat(this.shardId, term, leaderId);
@@ -1359,10 +1359,13 @@ export class RaftGroup {
     this._activePeerTimestamps.set(peerId, this._clock.now());
 
     // If the message is from the current leader, also update heartbeat
-    // Check cached lead on the node (avoid async)
+    // Read the authoritative leader through the raft-core accessor (sync).
     const node = (this.raft as any).node;
-    if (node && node._lead === peerId) {
-      this._leaderHeartbeatTs = this._clock.now();
+    if (node && typeof node.getLeaderId === 'function') {
+      const leaderId = node.getLeaderId();
+      if (leaderId !== null && String(leaderId) === peerId) {
+        this._leaderHeartbeatTs = this._clock.now();
+      }
     }
   }
 

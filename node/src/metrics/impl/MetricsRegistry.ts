@@ -17,10 +17,9 @@ import type { MetricsSnapshot, MetricPoint, MetricType } from '../../core/types.
 
 function canonicalLabels(labels?: Record<string, string>): string {
   if (!labels || Object.keys(labels).length === 0) return '';
-  return Object.entries(labels)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([k, v]) => `${k}=${v}`)
-    .join(',');
+  // JSON encoding keeps the key unambiguous: a comma-joined `k=v` form makes
+  // { x: '1,y=2' } collide with { x: '1', y: '2' }.
+  return JSON.stringify(Object.entries(labels).sort(([a], [b]) => a.localeCompare(b)));
 }
 
 function labelsToPairs(labels?: Record<string, string>): Array<{ key: string; value: string }> {
