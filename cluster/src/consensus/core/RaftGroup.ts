@@ -234,6 +234,16 @@ export class RaftGroup {
       const term = raftTerm ?? 0;
       this.pitrHook?.onApply(String(this.shardId), idx, term, data);
 
+      // The committed position lives in the Raft callback, not in the entry the
+      // writer stamped (a writer cannot know its future log index). A replica
+      // such as EngineBackedReplica rejects an apply without a valid index, and
+      // needs the term to stamp its apply context. Inject the authoritative
+      // position before applying; never overwrite one a transport already
+      // supplied. Without this, every write through RaftGroupManager fails to
+      // apply while Raft still reports it committed — a silent state hole.
+      if (entry.index === undefined || entry.index === null) entry.index = idx;
+      if (entry.term === undefined || entry.term === null) entry.term = term;
+
       // Awaited on purpose: an apply that fails must reach raft-core, which then
       // stops advancing lastApplied and replays the entry, instead of the group
       // reporting a committed write it never persisted.

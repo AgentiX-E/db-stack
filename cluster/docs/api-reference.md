@@ -1019,6 +1019,12 @@ serialises applies through a tail promise, skips replays of entries it already
 applied, and fails loudly when a restore leaves a gap instead of pretending the
 state is consistent.
 
+When `RaftGroup` drives the replica, the middleware injects the authoritative
+Raft `index` and `term` into every entry before `apply()` — a writer cannot know
+its own future log position. An index supplied by a transport is never
+overwritten. Without this injection `EngineBackedReplica` rejects the apply and
+Raft reports a commit whose state never landed.
+
 ```typescript
 class EngineBackedReplica {
   constructor(options: EngineBackedReplicaOptions);
