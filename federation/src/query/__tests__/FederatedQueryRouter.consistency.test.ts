@@ -237,4 +237,87 @@ describe('F-11 consistency-aware routing', () => {
     expect(verdict.satisfied).toBe(false);
     expect(verdict.reason).toBe('lag-exceeded');
   });
+
+  // IT-143 — the freshness gate must survive failover/replan. planQuery restricts
+  // assignments to verdict.eligibleNodeIds, but _replan recomputed with no allowed
+  // set, so a strong/read_your_writes read whose only fresh replica failed was
+  // silently re-routed to a stale one. These pin the gate across the retry path.
+  describe('gate survives failover and replan', () => {
+    function failingFreshThenStaleRouter(consistency: 'strong' | 'read_your_writes') {
+      const router = new FederatedQueryRouter(
+        { nowNs: () => 0, nowMs: () => 0 },
+        provider({ fresh: freshness(100), stale: freshness(10) }),
+      );
+      router.setRoutingPolicy({
+        strategy: 'round_robin',
+        fallbackStrategy: 'least_connections',
+        maxRetries: 2,
+        retryBackoffMs: 0,
+        skipUnhealthy: false,
+      });
+      router.registerNode(makeNode({ id: 'fresh', role: 'primary' }));
+      router.registerNode(makeNode({ id: 'stale', role: 'replica' }));
+      const query = makeQuery({ consistency, minLsn: 50 });
+      return { router, query };
+    }
+
+    /** Records every node touched; the named node fails, all others return a stale value. */
+    function executorFailingNode(calls: string[], failingId: string): NodeExecutor {
+      return async (node) => {
+        calls.push(node.id);
+        if (node.id === failingId) {
+          return {
+            nodeId: node.id,
+            shardIds: [],
+            rows: [],
+            rowCount: 0,
+            durationMs: 1,
+            success: false,
+            error: `${failingId} down`,
+          };
+        }
+        return { nodeId: node.id, shardIds: [], rows: [{ v: 'STALE' }], rowCount: 1, durationMs: 1, success: true };
+      };
+    }
+
+    it('strong never executes a stale replica after the fresh node fails', async () => {
+      const { router, query } = failingFreshThenStaleRouter('strong');
+      const calls: string[] = [];
+      const result = await router.executeQuery(query, executorFailingNode(calls, 'fresh'));
+      expect(calls).not.toContain('stale');
+      expect(result.success).toBe(false);
+    });
+
+    it('read_your_writes never executes a stale replica after the fresh node fails', async () => {
+      const { router, query } = failingFreshThenStaleRouter('read_your_writes');
+      const calls: string[] = [];
+      const result = await router.executeQuery(query, executorFailingNode(calls, 'fresh'));
+      expect(calls).not.toContain('stale');
+      expect(result.success).toBe(false);
+    });
+
+    it('eventual still fails over to any healthy replica when no gate is active', async () => {
+      const router = new FederatedQueryRouter(
+        { nowNs: () => 0, nowMs: () => 0 },
+        provider({ primary: freshness(100) }),
+      );
+      router.setRoutingPolicy({
+        strategy: 'round_robin',
+        fallbackStrategy: 'least_connections',
+        maxRetries: 2,
+        retryBackoffMs: 0,
+        skipUnhealthy: false,
+      });
+      router.registerNode(makeNode({ id: 'primary', role: 'primary' }));
+      router.registerNode(makeNode({ id: 'replica', role: 'replica' }));
+      const calls: string[] = [];
+      const result = await router.executeQuery(
+        makeQuery({ consistency: 'eventual' }),
+        executorFailingNode(calls, 'primary'),
+      );
+      expect(calls).toContain('replica');
+      expect(result.success).toBe(true);
+      expect(result.rows[0]!.v).toBe('STALE');
+    });
+  });
 });

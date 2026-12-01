@@ -283,6 +283,12 @@ export class FederatedQueryRouter implements IFederatedQueryRouter {
     }
 
     let plan = this.planQuery(query);
+    // IT-143: carry the gate's eligible set into every re-plan. `planQuery`
+    // restricts the first assignment to nodes that passed the freshness gate,
+    // but a failed fresh node used to be replaced by any healthy replica on
+    // retry — a strong/read_your_writes read could then land on a stale node.
+    // When the gate is inactive this is undefined and behaviour is unchanged.
+    const allowedNodeIds = verdict.gateActive ? new Set(verdict.eligibleNodeIds) : undefined;
     let lastError: string | undefined;
     let retries = 0;
 
@@ -329,9 +335,10 @@ export class FederatedQueryRouter implements IFederatedQueryRouter {
       if (attemptError) lastError = attemptError;
 
       if (retries < this.policy.maxRetries) {
-        // Re-plan with fallback strategy
+        // Re-plan with fallback strategy. The gate's eligible set travels with
+        // the re-plan so failover cannot route a gated read to a stale replica.
         const fbStrategy = this.policy.fallbackStrategy || this.policy.strategy;
-        plan = this._replan(plan, fbStrategy, failedNodeIds);
+        plan = this._replan(plan, fbStrategy, failedNodeIds, allowedNodeIds);
 
         // Backoff
         await _sleep(this.policy.retryBackoffMs * Math.pow(2, retries));
@@ -754,8 +761,16 @@ export class FederatedQueryRouter implements IFederatedQueryRouter {
     };
   }
 
-  private _replan(plan: QueryPlan, fallbackStrategy: RoutingStrategy, excludeNodeIds: string[]): QueryPlan {
-    const assignments = this._computeAssignments(plan.query, fallbackStrategy, excludeNodeIds);
+  private _replan(
+    plan: QueryPlan,
+    fallbackStrategy: RoutingStrategy,
+    excludeNodeIds: string[],
+    allowedNodeIds?: Set<string>,
+  ): QueryPlan {
+    // The fourth argument is the freshness gate's eligible set. Without it a
+    // re-plan after failover could assign a gated read to a node that failed
+    // the gate — the exact path executeQuery refuses at plan time.
+    const assignments = this._computeAssignments(plan.query, fallbackStrategy, excludeNodeIds, allowedNodeIds);
 
     return {
       ...plan,

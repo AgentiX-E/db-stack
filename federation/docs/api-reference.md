@@ -1772,8 +1772,10 @@ class GraphVecFederationConsumer implements IFederationConsumer {
 ```
 
 `GraphVecFederationConsumerConfig` also accepts an
-`IGraphVecConsensusProvider` — the seam (`propose`, `getAppliedIndex`,
-`getHLC`) a graph engine exposes instead of a Raft group.
+`IGraphVecConsensusProvider` — the seam (`propose`, `isLeader`) a graph
+engine exposes instead of a Raft group. The consumer owns the `HLC` (passed
+in as `config.hlc`) and observes the source timestamp on every replicated
+entry; the provider only proposes values and reports local leadership.
 
 ## Data types
 
