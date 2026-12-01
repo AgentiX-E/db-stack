@@ -190,11 +190,13 @@ export class IntegratedFactory {
     name: string,
     config?: {
       failureThreshold?: number;
+      successThreshold?: number;
       timeoutMs?: number;
     },
   ): ICircuitBreaker {
     return new InMemoryCircuitBreaker(name, {
       failureThreshold: config?.failureThreshold ?? 3,
+      successThreshold: config?.successThreshold ?? 2,
       timeoutMs: config?.timeoutMs ?? 5000,
     });
   }

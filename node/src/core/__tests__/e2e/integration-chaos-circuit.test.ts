@@ -57,6 +57,7 @@ describe('INT5: ChaosEngine ↔ CircuitBreaker Integration', () => {
   it('INT5.4: half-open success transitions to closed', () => {
     const cb = factory.createCircuitBreaker('half-open-test', {
       failureThreshold: 1,
+      successThreshold: 1,
       timeoutMs: 1,
     });
     cb.onFailure();

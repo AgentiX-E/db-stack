@@ -69,7 +69,15 @@ export class InMemoryConnectionMonitor implements IConnectionMonitor {
    */
   reportConnectionWaiting(poolId: string): void {
     const pool = this._getOrCreatePool(poolId);
+    const wasExhausted = pool.waiting > 0 && pool.active >= pool.maxSize;
     pool.waiting++;
+    const isExhausted = pool.waiting > 0 && pool.active >= pool.maxSize;
+    // Fire on the transition into exhaustion, not on every waiting caller: the
+    // callback is an alert about "the pool just ran out", not a per-wait tick.
+    if (isExhausted && !wasExhausted) {
+      const stats = { total: pool.active + pool.idle, active: pool.active, waiting: pool.waiting };
+      for (const callback of this._exhaustionCallbacks) callback(stats);
+    }
   }
 
   /**

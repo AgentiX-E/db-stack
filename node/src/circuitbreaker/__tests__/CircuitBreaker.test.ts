@@ -56,6 +56,7 @@ describe('InMemoryCircuitBreaker', () => {
   it('closes from half-open on success', () => {
     const cb = new InMemoryCircuitBreaker('test', {
       failureThreshold: 1,
+      successThreshold: 1,
       timeoutMs: 1,
     });
     cb.onFailure();
@@ -69,6 +70,7 @@ describe('InMemoryCircuitBreaker', () => {
   it('call() transitions half-open to closed on successful execution', async () => {
     const cb = new InMemoryCircuitBreaker('test', {
       failureThreshold: 1,
+      successThreshold: 1,
       timeoutMs: 1,
     });
     cb.onFailure(); // open the circuit
@@ -154,5 +156,59 @@ describe('InMemoryCircuitBreaker', () => {
     (cb as any).failureCount = 0;
     cb.onSuccess();
     expect((cb as any).failureCount).toBe(0);
+  });
+
+  // IT-142: successThreshold is a documented, configured contract — half-open
+  // closes only after that many consecutive successes. Before the fix, onSuccess
+  // closed on the first success and the config was dead.
+  it('stays half-open until successThreshold consecutive successes are reached', () => {
+    const cb = new InMemoryCircuitBreaker('threshold', {
+      failureThreshold: 1,
+      successThreshold: 3,
+      timeoutMs: 1,
+    });
+    cb.onFailure();
+    (cb as any).state = 'half-open';
+
+    cb.onSuccess();
+    expect(cb.getState()).toBe('half-open');
+    cb.onSuccess();
+    expect(cb.getState()).toBe('half-open');
+    cb.onSuccess();
+    expect(cb.getState()).toBe('closed');
+  });
+
+  it('resets the success streak when a call fails during half-open', () => {
+    const cb = new InMemoryCircuitBreaker('streak', {
+      failureThreshold: 2,
+      successThreshold: 2,
+      timeoutMs: 1,
+    });
+    cb.onFailure();
+    (cb as any).state = 'half-open';
+
+    cb.onSuccess(); // streak = 1
+    cb.onFailure(); // a failed probe reopens the circuit and clears the streak
+    expect(cb.getState()).toBe('open');
+    cb.onFailure();
+    (cb as any).state = 'half-open';
+    cb.onSuccess(); // streak restarts at 1, not carried over
+    expect(cb.getState()).toBe('half-open');
+  });
+
+  it('honours successThreshold through call()', async () => {
+    const cb = new InMemoryCircuitBreaker('call-threshold', {
+      failureThreshold: 1,
+      successThreshold: 2,
+      timeoutMs: 1,
+    });
+    cb.onFailure();
+    await new Promise((r) => setTimeout(r, 5)); // half-open
+    expect(cb.getState()).toBe('half-open');
+
+    await cb.call(() => Promise.resolve('first'));
+    expect(cb.getState()).toBe('half-open');
+    await cb.call(() => Promise.resolve('second'));
+    expect(cb.getState()).toBe('closed');
   });
 });

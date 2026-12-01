@@ -6,6 +6,8 @@ export class InMemoryCircuitBreaker implements ICircuitBreaker {
   readonly name: string;
   private state: CircuitState = 'closed';
   private failureCount = 0;
+  /** Consecutive successes in half-open; closing requires successThreshold of these. */
+  private successCount = 0;
   private lastFailureTime = 0;
   private callCount = 0;
   private config: CircuitBreakerConfig;
@@ -56,8 +58,15 @@ export class InMemoryCircuitBreaker implements ICircuitBreaker {
 
   onSuccess(): void {
     if (this.state === 'half-open') {
-      this.failureCount = 0;
-      this.state = 'closed';
+      // A probe succeeded. Close only after the configured number of
+      // consecutive successes; closing on the first one made successThreshold
+      // a dead config that contradicted the documented state machine.
+      this.successCount++;
+      if (this.successCount >= Math.max(1, this.config.successThreshold)) {
+        this.successCount = 0;
+        this.failureCount = 0;
+        this.state = 'closed';
+      }
     } else if (this.state === 'closed') {
       this.failureCount = Math.max(0, this.failureCount - 1);
     }
@@ -66,6 +75,13 @@ export class InMemoryCircuitBreaker implements ICircuitBreaker {
   onFailure(): void {
     this.failureCount++;
     this.lastFailureTime = this._clock.now();
+    // A failed probe during half-open reopens the circuit and restarts the
+    // success streak, so successes from different probe windows cannot add up.
+    if (this.state === 'half-open') {
+      this.successCount = 0;
+      this.state = 'open';
+      return;
+    }
     if (this.failureCount >= this.config.failureThreshold) {
       this.state = 'open';
     }
@@ -74,6 +90,7 @@ export class InMemoryCircuitBreaker implements ICircuitBreaker {
   reset(): void {
     this.state = 'closed';
     this.failureCount = 0;
+    this.successCount = 0;
     this.lastFailureTime = 0;
     this.callCount = 0;
   }

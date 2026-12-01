@@ -379,12 +379,45 @@ describe('InMemoryConnectionMonitor', () => {
     await expect(monitor.stop()).resolves.toBeUndefined();
   });
 
-  it('onExhaustion registers callbacks', () => {
+  it('onExhaustion fires when a connection waits on a full pool', async () => {
+    // IT-142: the callback used to be registered but never invoked — the test
+    // itself admitted it "can't easily trigger exhaustion" and asserted true.
+    // Exhaustion means a caller had to wait because every slot is active.
     const monitor = new InMemoryConnectionMonitor();
     const callback = vi.fn();
     monitor.onExhaustion(callback);
-    // Can't easily trigger exhaustion without mocking, but callback registration should work
-    expect(true).toBe(true);
+
+    for (let i = 0; i < 100; i += 1) monitor.reportConnectionOpened('pool-1');
+    monitor.reportConnectionWaiting('pool-1'); // 101st caller, no slot free
+
+    expect(callback).toHaveBeenCalledTimes(1);
+    expect(callback).toHaveBeenCalledWith(expect.objectContaining({ total: 100, active: 100, waiting: 1 }));
+    expect((await monitor.getPoolUtilization()).waiting).toBe(1);
+  });
+
+  it('onExhaustion reports current pool stats and supports multiple callbacks', () => {
+    const monitor = new InMemoryConnectionMonitor();
+    const first = vi.fn();
+    const second = vi.fn();
+    monitor.onExhaustion(first);
+    monitor.onExhaustion(second);
+
+    for (let i = 0; i < 100; i += 1) monitor.reportConnectionOpened('pool-1');
+    monitor.reportConnectionWaiting('pool-1');
+
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not fire exhaustion for a waiting caller when the pool has free slots', () => {
+    const monitor = new InMemoryConnectionMonitor();
+    const callback = vi.fn();
+    monitor.onExhaustion(callback);
+
+    monitor.reportConnectionOpened('pool-1'); // 1 of 100
+    monitor.reportConnectionWaiting('pool-1'); // free slots exist
+
+    expect(callback).not.toHaveBeenCalled();
   });
 
   it('reset clears all state', () => {
@@ -482,6 +515,25 @@ describe('InMemoryConnectionMonitor', () => {
     const status = monitor.getPoolStatus()[0]!.status;
     expect(status.total).toBe(2); // active(2) + idle(0)
     expect(status.active).toBe(2);
+  });
+
+  it('exhaustion fires once for consecutive waiters on a full pool', () => {
+    const monitor = new InMemoryConnectionMonitor();
+    const callback = vi.fn();
+    monitor.onExhaustion(callback);
+    for (let i = 0; i < 100; i += 1) monitor.reportConnectionOpened('pool-1');
+
+    monitor.reportConnectionWaiting('pool-1'); // transition into exhaustion
+    monitor.reportConnectionWaiting('pool-1'); // already exhausted — no new alert
+
+    expect(callback).toHaveBeenCalledTimes(1);
+  });
+
+  it('getPoolStatus treats a zero maxSize as zero utilization without dividing by zero', () => {
+    const monitor = new InMemoryConnectionMonitor() as any;
+    monitor._poolStats.set('unbounded', { active: 3, idle: 0, waiting: 0, maxSize: 0 });
+    const status = monitor.getPoolStatus()[0]!.status;
+    expect(status.utilization).toBe(0);
   });
 });
 
