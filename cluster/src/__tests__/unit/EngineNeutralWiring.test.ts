@@ -202,4 +202,53 @@ describe('RaftGroupManager — engine hooks govern every path', () => {
     expect(group._proposeAndWaitCalls).toHaveLength(1);
     expect(createClient).not.toHaveBeenCalled();
   });
+
+  // IT-140: an installed engine read handler means SQL reads no longer have
+  // meaning — the engine speaks its own opaque wire format. The legacy SQL
+  // read APIs must fail loudly instead of handing a SQL string to an engine
+  // that cannot parse it (and silently bypassing the installed handler).
+
+  it('refuses legacy read() once an engine read hook is installed', async () => {
+    registerLeader(1, 9, true);
+    const read = vi.fn().mockResolvedValue(Buffer.from('ok'));
+    manager.setEngineHooks({ read });
+
+    await expect(manager.read(1, 'SELECT 1')).rejects.toThrow(/readBytes|engine read/i);
+    expect(read).not.toHaveBeenCalled();
+    expect(createClient).not.toHaveBeenCalled();
+  });
+
+  it('refuses legacy proposeRead() on the leader path once an engine read hook is installed', async () => {
+    registerLeader(1, 9, true);
+    const read = vi.fn().mockResolvedValue(Buffer.from('ok'));
+    manager.setEngineHooks({ read });
+
+    await expect(manager.proposeRead(1, 'SELECT 1')).rejects.toThrow(/readBytes|engine read/i);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('refuses legacy proposeRead() on the follower stale-read path once an engine read hook is installed', async () => {
+    registerLeader(1, 9, false); // follower with readQuorum <= 1
+    const read = vi.fn().mockResolvedValue(Buffer.from('ok'));
+    manager.setEngineHooks({ read });
+
+    await expect(manager.proposeRead(1, 'SELECT 1')).rejects.toThrow(/readBytes|engine read/i);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('uses the shared locality decision when forwarding via the string-shard path', async () => {
+    // The string-shard propose path forwards directly through _execOnLeader,
+    // bypassing propose()'s own locality check. Map raft index 9 to this node:
+    // a local leader must be proposed to directly, never forwarded to self.
+    const group = registerLeader(1, 9, false);
+    manager.setPgPorts(5432, { 9: 5432 }, '127.0.0.1');
+    const forward = vi.fn().mockResolvedValue(undefined);
+    manager.setEngineHooks({ forward });
+
+    await manager.propose('1' as any, JSON.stringify({ key: 'x' }));
+
+    expect(group._proposeCalls).toHaveLength(1);
+    expect(forward).not.toHaveBeenCalled();
+    expect(createClient).not.toHaveBeenCalled();
+  });
 });

@@ -64,4 +64,26 @@ describe('RaftGroup — engine-neutral read', () => {
 
     await expect(group.readBytes(Buffer.from('x'))).rejects.toThrow('engine offline');
   });
+
+  // IT-140: once an engine read handler is installed, the legacy SQL read()
+  // must fail loudly. Handing a SQL string to an opaque engine (or silently
+  // bypassing the handler) is the failure mode this guards.
+  it('refuses legacy SQL read() once an engine read handler is installed', async () => {
+    const replicaQuery = vi.fn().mockResolvedValue([]);
+    const group = new RaftGroupCtor(7, CONFIG, { query: replicaQuery }, { append: vi.fn() }) as any;
+    group.setReadHandler(vi.fn().mockResolvedValue(Buffer.from('ok')));
+
+    await expect(group.read('SELECT 1')).rejects.toThrow(/readBytes|engine read/i);
+    expect(replicaQuery).not.toHaveBeenCalled();
+  });
+
+  it('keeps the legacy SQL read() working when no engine handler is installed', async () => {
+    const replicaQuery = vi.fn().mockResolvedValue([{ one: 1 }]);
+    const group = new RaftGroupCtor(7, CONFIG, { query: replicaQuery }, { append: vi.fn() }) as any;
+
+    const rows = await group.read('SELECT 1', []);
+
+    expect(rows).toEqual([{ one: 1 }]);
+    expect(replicaQuery).toHaveBeenCalledWith('SELECT 1', []);
+  });
 });

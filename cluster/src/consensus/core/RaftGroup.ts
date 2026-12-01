@@ -1079,6 +1079,16 @@ export class RaftGroup {
   }
 
   async read(sql: string, params?: any[]): Promise<any[]> {
+    // An installed engine read handler means the engine speaks its own opaque
+    // wire format, not SQL. Falling through to the legacy SQL query would hand
+    // a SQL string to an engine that cannot parse it and would silently bypass
+    // the handler the operator installed. Fail loudly and point at readBytes;
+    // with no handler installed the legacy SQL path is untouched.
+    if (this._readHandler) {
+      throw new Error(
+        `RaftGroup ${this.shardId} has an engine read handler installed; use readBytes() instead of SQL read()`,
+      );
+    }
     // readBarrier removed: pgbench transactions write to SQLite directly
     // (through Raft propose), not through the Raft state machine, so barrier
     // would wait for entries that are never applied to the state machine.

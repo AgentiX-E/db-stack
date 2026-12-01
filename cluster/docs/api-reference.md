@@ -305,12 +305,20 @@ opaque request and throws if no handler was installed — it never silently fall
 back to interpreting the bytes as SQL. `RaftGroupManager.setEngineHooks`
 installs all three at once and propagates `read` to groups registered both
 before and after the call; `RaftGroupManager.readBytes` routes an opaque request
-to a shard's handler. Once `forward` is installed, both `_execOnLeader` and the
-follower branch of `proposeBatch` hand the **whole entry** to the engine, so a
-non-SQL payload is no longer dropped. `isLocalLeader` defines locality on the
-`propose`, `proposeAndWait`, `proposeBatch` and forwarding paths instead of a
-PostgreSQL port. Omitting a callback keeps the corresponding legacy behaviour.
-Call both setters before `start()`.
+to a shard's handler. Once `read` is installed, the SQL read APIs
+(`RaftGroup.read`, `RaftGroupManager.read` and `proposeRead`, on both the leader
+and follower branches) fail loudly and point at `readBytes` — a SQL string is
+not a valid request for an opaque engine, and handing it to one used to bypass
+the installed handler. With no handler installed these SQL APIs keep their
+legacy behaviour unchanged. Once `forward` is installed, `_execOnLeader`, the
+follower branch of `proposeBatch` and the string-shard forwarding path hand the
+**whole entry** to the engine, so a non-SQL payload is no longer dropped.
+`isLocalLeader` defines locality on the `propose`, `proposeAndWait`,
+`proposeBatch`, `_execOnLeader` and forwarding paths instead of a PostgreSQL
+port; when only `forward` is installed without a resolver, locality falls back
+to the PG-port map as it does on `propose`, so a local leader is never forwarded
+to itself. Omitting a callback keeps the corresponding legacy behaviour. Call
+both setters before `start()`.
 
 ### `ShardStateMachine`
 

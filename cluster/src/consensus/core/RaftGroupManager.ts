@@ -1110,7 +1110,11 @@ export class RaftGroupManager implements IConsensusLayer {
       if (!leaderId) {
         throw new Error(`This node is not the Raft leader for shard ${shardId} (no leader known)`);
       }
-      if (hooks.isLocalLeader?.(leaderId)) {
+      // Use the shared locality decision, identical to propose()/proposeAndWait()
+      // and proposeBatch(). When only `forward` is installed without a resolver,
+      // `_isLocalLeader` falls back to the PG-port map, so a local leader is
+      // proposed to directly instead of being forwarded to itself.
+      if (this._isLocalLeader(leaderId)) {
         await group.propose(entry);
         return;
       }
@@ -1262,6 +1266,13 @@ export class RaftGroupManager implements IConsensusLayer {
     if (!group) {
       throw new Error(`RaftGroup for shard ${shardId} not found on this node`);
     }
+    // With an engine read handler installed, SQL reads have no meaning: the
+    // engine speaks its own opaque wire format. Fail loudly and point at
+    // readBytes() rather than handing the SQL string to the engine or silently
+    // bypassing the handler the operator installed.
+    if (this._engineHooks.read) {
+      throw new Error(`Shard ${shardId} has an engine read handler installed; use readBytes() instead of SQL read()`);
+    }
     return group.read(sql, params);
   }
 
@@ -1280,6 +1291,16 @@ export class RaftGroupManager implements IConsensusLayer {
     const group = this.groups.get(shardId);
     if (!group) {
       throw new Error(`RaftGroup for shard ${shardId} not found on this node`);
+    }
+
+    // An installed engine read handler replaces the SQL read path on both the
+    // leader and the follower. A SQL string is not a valid engine request, so
+    // fail loudly here instead of leaking it through either branch. Quorum
+    // semantics remain available to opaque callers through readBytes().
+    if (this._engineHooks.read) {
+      throw new Error(
+        `Shard ${shardId} has an engine read handler installed; use readBytes() instead of proposeRead()`,
+      );
     }
 
     const isLeader = await group.isLeader();
