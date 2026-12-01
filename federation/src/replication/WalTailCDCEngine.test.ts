@@ -290,4 +290,33 @@ describe('WalTailCDCEngine', () => {
       /reader/,
     );
   });
+
+  it('AC 94.12: a decimal offset checkpoint resumes a non-PostgreSQL reader', async () => {
+    // IChangeLogReader promises that the position shape is the reader's to
+    // choose (MySQL binlog, Kafka offsets, integer sequences). A checkpoint
+    // such as "41" is a valid position for those readers and must not be
+    // rejected just because it is not a PostgreSQL high/low LSN. Nonsense
+    // ("yesterday") is still refused by AC 94.10.
+    const records: ChangeLogRecord[] = Array.from({ length: 3 }, (_, i) => ({
+      lsn: String(i + 1),
+      table: 'orders',
+      operation: 'insert' as const,
+      oldValues: null,
+      newValues: { id: i + 1 },
+      txId: `tx-${i + 1}`,
+      committedAt: 1_000 + i,
+    }));
+    const reader: IChangeLogReader = {
+      async readAfter(after, limit) {
+        return records.filter((r) => Number(r.lsn) > Number(after ?? 0)).slice(0, limit);
+      },
+      async head() {
+        return records[records.length - 1]?.lsn ?? null;
+      },
+    };
+    // Construction must accept the decimal checkpoint.
+    const engine = new WalTailCDCEngine({ reader, nodeId: 'dc-east', startAfterLsn: '41' });
+    expect(engine.currentPosition).toBe('41');
+    await engine.stop();
+  });
 });

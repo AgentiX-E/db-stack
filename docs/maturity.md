@@ -155,7 +155,7 @@ module that has to move, rather than one that quietly grows a dependency on a gr
 `core` is why the old shape could not hold. Forty-six of the former packages imported it, so a
 change to a base type was a change to a published dependency graph. The imports are relative now;
 the nine edges between former packages that disappeared took their version constraints with them.
-`node` publishes 375 exports across its twenty-two entry points, and every one is named somewhere
+`node` publishes 405 exports across its twenty-two entry points, and every one is named somewhere
 under `node/docs/`.
 
 | Module           | Capability                                                           | Verification  |
@@ -205,16 +205,16 @@ every published value to be named somewhere under its package's `docs/`, resolve
 every fenced example against the export surface of the package it names, and holds each package
 index to the directory it indexes.
 
-The imports were the easy half. `pnpm check:doc-examples` compiles the examples themselves —
-316 fenced TypeScript blocks across 64 pages — against the packages' sources rather than their
-built `dist/`, and judges only the diagnostics that are _claims_: a property that does not exist,
-an argument that cannot be passed, a call with the wrong arity, an object literal with a key the
-target does not declare or without one it requires. Fragments are allowed to be fragments —
-undeclared names, implicit `any`, class sketches without bodies — because none of those is a
-statement about the API. It found **72** findings on the first run and **14** once the gate
-stopped lying about its own assembling (see §4.1); every one of the 14 was a snippet a reader
-would have pasted and watched fail. See §4.1 for what that found.
-
+The imports were the easy half. `pnpm check:doc-examples` compiles the examples themselves
+— fenced TypeScript blocks across the 63 pages with examples — against the packages'
+sources rather than their built `dist/`, and judges only the diagnostics that are
+_claims_: a property that does not exist, an argument that cannot be passed, a call with
+the wrong arity, an object literal with a key the target does not declare or without one
+it requires. Fragments are allowed to be fragments — undeclared names, implicit `any`,
+class sketches without bodies — because none of those is a statement about the API. It
+found **72** findings on the first run and **14** once the gate stopped lying about its
+own assembling (see §4.1); every one of the 14 was a snippet a reader would have pasted
+and watched fail. See §4.1 for what that found.
 ---
 
 ## 4. Measured coverage
@@ -403,7 +403,7 @@ rule that never fires.
 | **Cross-version upgrade path** | Partially covered | `AC 38.7` opens a database written before the `checksum` column existed, lets `open()` run the migration, and appends and verifies an entry afterwards — the schema half of an N-1 → N upgrade, with real bytes on disk. **Not** covered: a full N-1 → N upgrade crossing the wire and snapshot **formats**, which are versioned but never exercised across versions. |
 | **Sustained soak beyond CI limits** | Scheduled only | Multi-hour runs exist (`test:soak`) but do not gate a pull request. |
 | **Quorum-loss step-down** | Covered | raft-core 0.2.1 has no check-quorum, so an isolated leader keeps reporting `isLeader() === true` while committing nothing (measured: 16 s, commit index frozen, write refused at 5 028 ms). `checkQuorum` is now real: contact is a completed round trip through the _real_ transport, `isLeader()` answers from the role **and** from a majority inside one election timeout, `getLeader()` returns `null` while that is not true, and a write is refused with `QUORUM_FAILED` instead of waiting out the library's commit timeout. Seven cases in `quorum-loss.test.ts` drive it against a real 3-node TLS cluster. |
-| **Documentation fidelity** | Covered (iteration 54) | Three gates, each comparing a different kind of claim to the code. `pnpm check:docs-api` reads every package's `exports` map and fails when a heading names a symbol the package does not publish, when a published value is named on no page, when a package ships no `docs/` tree at all, when a fenced import names a member the entry point does not have, or when a package index omits a package that exists. `pnpm check:doc-examples` type-checks all 316 fenced TypeScript blocks in 64 pages against the packages' **sources**, which is how 14 examples that could not compile — `new InMemoryLogger({ level: 'info' })`, `health.runAllChecks()`, `backups.delete(id)`, `tracing.extract(req.headers)`, `{ tables: [...] }` in a two-field config — were found and fixed. `pnpm check:public-types` closes the type half: every type a public signature names must be importable from the package root. Not covered: the prose around a signature, and the field-level detail of a config interface — a page can name the right class and describe the wrong default. |
+| **Documentation fidelity** | Covered (iteration 54) | Three gates, each comparing a different kind of claim to the code. `pnpm check:docs-api` reads every package's `exports` map and fails when a heading names a symbol the package does not publish, when a published value is named on no page, when a package ships no `docs/` tree at all, when a fenced import names a member the entry point does not have, or when a package index omits a package that exists. `pnpm check:doc-examples` type-checks fenced TypeScript blocks in the 63 pages with examples against the packages' **sources**, which is how 14 examples that could not compile — `new InMemoryLogger({ level: 'info' })`, `health.runAllChecks()`, `backups.delete(id)`, `tracing.extract(req.headers)`, `{ tables: [...] }` in a two-field config — were found and fixed. `pnpm check:public-types` closes the type half: every type a public signature names must be importable from the package root. Not covered: the prose around a signature, and the field-level detail of a config interface — a page can name the right class and describe the wrong default. |
 | **CDC delivery over a network** | Not covered | The pump hands events to an `ICDCSink` the deployment supplies; the sinks exercised in CI are in-process (a recording sink, `InMemoryCDCSink`, the resolver, the failure injector). A webhook or Kafka sink is application code, and no suite here drives one over a real socket. The ordering, retry and loss properties are measured against the sink contract; a sink that lies about accepting a batch is outside it, and the contract says so. |
 | **Coverage of the gates** | Covered | `pnpm test:scripts && pnpm check:script-coverage` runs the gate suite a second time under Node's own coverage and judges the result: every `scripts/*.mjs` must appear in the report, or be listed with a reason and a roadmap id; every measured gate must clear 95 % on lines, branches and functions; and a recorded debt that was paid — or that grew — fails the gate. It found why nobody could quote a number before: a coverage report lists the files that were **loaded**, so six of the fifteen gates were simply absent from it, and losing all coverage of a gate made the report _shorter_ rather than red — the same shape as the documentation gate that used to skip packages with no `docs/`. **Fifteen** scripts are measured, and **both** lists are now empty. `check-package` was the last entry in `UNMEASURED` (importing it _ran_ the check) and `package-targets.mjs` the last in `BELOW_FLOOR` (three `behaviour` closures that called the built artefact, in a job with no `dist/`). The first is a driver whose process, sinks and target table are parameters, judged by 21 cases that build throwaway packages with a real `dist/` — including the rule that a package ships its docs, which now has a case in which it fires. The second is gone: its closures became `e2e/harness/published-probes.mjs`, a child programme run in the E2E job where there is a build, so the table they lived in had no reason left to be a module of its own. Eight scripts are at 100 % on all three dimensions and every other one clears the floor. The floor is measured on a pinned engine (`22.13.1`) and the gate prints that engine in its header, because V8's branch accounting moved inside the 22.x line: the same commit read 95.45 % for `audit-policy` on one minor and 93.48 % on another. Writing the cases found three defects in gates that predate them, and one in the code they were written against: `check-public-types` reported a type declared inside an exported namespace as one a consumer cannot name, `check-gates` never read the root manifest, `check-docs-api` discovered packages from three hard-coded directory names, and `check-package`'s new summary printed four frames of `node:internal` as the whole diagnosis of a failed probe — the first fixture said so. |
 

@@ -99,10 +99,19 @@ export class WalTailCDCEngine implements ICDCEngine {
     if (!config.reader) throw new Error('WalTailCDCEngine needs a reader');
     if (!config.nodeId) throw new Error('WalTailCDCEngine needs a nodeId');
     if (config.startAfterLsn !== undefined && config.startAfterLsn !== null) {
-      // Validated here, not on the first poll: a checkpoint that is not an LSN
-      // would otherwise be discovered an interval later, as a read error, and
-      // the tail would look idle rather than misconfigured.
-      parseLsn(config.startAfterLsn);
+      // Validated here, not on the first poll: a checkpoint that is not a
+      // position the reader could understand would otherwise be discovered an
+      // interval later, as a read error, and the tail would look idle rather
+      // than misconfigured.
+      //
+      // The position shape belongs to the reader, not to this package: MySQL
+      // binlog offsets and Kafka sequences are decimal integers, while the
+      // PostgreSQL/FileChangeLog readers use high/low LSNs. Accept both shapes
+      // here and leave the rest to the reader's own readAfter validation;
+      // nonsense such as "yesterday" is still refused up front.
+      const checkpoint = config.startAfterLsn;
+      const isDecimalOffset = /^[0-9]+$/.test(checkpoint);
+      if (!isDecimalOffset) parseLsn(checkpoint);
     }
     this.reader = config.reader;
     this.nodeId = config.nodeId;

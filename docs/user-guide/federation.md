@@ -48,7 +48,7 @@ export interface CDCChangeEvent {
 **The engine-agnostic contract is this interface, not a driver.** Bundled adapters cover
 the reference SQLite engine; for PostgreSQL, MySQL, MongoDB or a proprietary engine you
 implement one class: read your change stream, stamp each change with the HLC, call the
-callback. See [engine adapters](engine-adapters.md#3-change-capture-for-federation).
+callback. See [engine adapters](engine-adapters.md#3-change-capture-for-federation-required-for-federation).
 
 ### Reading a real change log
 
@@ -404,7 +404,7 @@ config.
 | Split-brain detection | `DCSplitBrainDetector`           | Compares cluster identity + epoch; refuses to merge a stale view |
 | Fan-out               | `MultiLeaderReplication`         | One logical stream per peer, independent backpressure            |
 | Edge reads            | `EdgeReplica`                    | Resumable read-only stream from the primary (restart from LSN)   |
-| Health                | `HealthMonitor`, `ChannelHealth` | Per-peer lag/error/jitter scored 0–100                           |
+| Health                | `HealthMonitor`                  | Per-peer lag/queue depth and status                              |
 
 Channel health is a weighted score, so a dashboard shows _why_ a channel is unhealthy:
 
@@ -416,7 +416,7 @@ health = 100 − min(lag_ms/1000, 1)·30 − (err/(err+0.01))·40 − min(reconn
 
 ## 6. Cross-cluster routing
 
-`QueryRouter` sends a query to the cluster that owns the data:
+`FederatedQueryRouter` sends a query to the cluster that owns the data:
 
 ```ts
 import { FederatedQueryRouter } from "@agentix-e/db-federation";
@@ -499,7 +499,7 @@ otherwise be one node on the wire, the routing table would hold one entry for tw
 
 | Symptom                         | First thing to check            | Likely cause                            |
 | ------------------------------- | ------------------------------- | --------------------------------------- |
-| Outbox grows monotonically      | `ChannelHealth` reconnect count | Link down or certificate expired        |
+| Outbox grows monotonically      | Connection status from `HealthMonitor` | Link down or certificate expired        |
 | Lag grows but no errors         | Peer RTT, `pumpBatchSize`       | Throughput cap, not failure             |
 | Divergent values after recovery | Conflict strategy for the table | LWW discarding a write that mattered    |
 | Duplicate effects               | `dedupTtlMs` vs outage length   | Dedup window too short                  |
@@ -529,6 +529,6 @@ const injector = new CDCFailureInjector(mySink, [
 Then drive the pipeline and assert what reached the sink underneath. A fault the injector did not
 actually fire is not counted, so `injectedBy('connection_drop')` tells you whether your test
 measured a fault or a quiet run — which is the difference between a passing test and a meaningful
-one. The reference page is [../federation/docs/testing.md](../federation/docs/testing.md), and it
+one. The reference page is [../federation/docs/testing.md](../../federation/docs/testing.md), and it
 ships inside the published package at `docs/testing.md` — every package here now carries its
 documentation in the tarball, not only in the repository.

@@ -53,12 +53,12 @@ Import the module, not the package root: `@agentix-e/db-node/audit`.
 | Module           | What it gives you                                                        | Key entry points                                                                                              |
 | ---------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
 | `core`           | Registry, tokens, lifecycle, shared types                                | `ProviderRegistry`, `token`, `LifecyclePhase`                                                                 |
-| `logger`         | Structured logs with trace context                                       | `InMemoryLogger`, `PinoLogger`, `NoopLogger`                                                                  |
-| `observability`  | Distributed tracing, W3C trace context                                   | `InMemoryDistributedTracer`, `W3CTraceContext`                                                                |
+| `logger`         | Structured logs with trace context                                       | `InMemoryLogger`, `NoopLogger`                                                                                |
+| `observability`  | Distributed tracing, W3C trace context                                   | `InMemoryDistributedTracer`, `W3CTraceContextProvider`                                                        |
 | `otel`           | OpenTelemetry bridge                                                     | exporters, span processors                                                                                    |
-| `health`         | Liveness/readiness probes and orchestration                              | `HealthOrchestrator`, `ComponentProbe`                                                                        |
+| `health`         | Liveness/readiness probes and orchestration                              | `HealthOrchestrator`, `componentProbe`                                                                        |
 | `monitor`        | Slow queries, deadlocks, connections, alerts, quotas                     | monitors + alert manager                                                                                      |
-| `metrics`        | Counter, gauge, histogram, registry                                      | `MetricsRegistry`, `Counter`, `Histogram`                                                                     |
+| `metrics`        | Counter, gauge, histogram, registry                                      | `MetricsRegistry`, `ICounter`, `IHistogram`                                                                   |
 | `circuitbreaker` | Failure isolation with half-open probing                                 | breaker factory, state listeners                                                                              |
 | `memoryguard`    | Heap pressure detection and shedding                                     | guard policies                                                                                                |
 | `chaosengine`    | Fault definitions for your own test suites                               | fault schedules                                                                                               |
@@ -67,11 +67,11 @@ Import the module, not the package root: `@agentix-e/db-node/audit`.
 | `security`       | TLS, key management, encryption at rest, RBAC, rate limiting, compliance | `KeyManager`, `KeyRotationManager`, `EnvelopeEncryptionProvider`, `AES256GCMEncryptionProvider`, `RBACEngine` |
 | `auth`           | Authentication interfaces — `security` implements them                   | provider interfaces, JWT/static providers                                                                     |
 | `audit`          | Append-only audit log: crash-safe segments, rotation, export, query      | `InMemoryAuditStore`, `FileAuditStore`, `JsonAuditExporter`                                                   |
-| `autoscaler`     | Reactive + predictive scaling decisions                                  | `AutoScaler`, `PredictiveScalingEngine`                                                                       |
+| `autoscaler`     | Reactive + predictive scaling decisions                                  | `IAutoScaler`, `InMemoryAutoScaler`, `PredictiveScalingEngine`                                                |
 | `autotuner`      | Configuration tuning from observed load                                  | `AutoTunerWorker`                                                                                             |
 | `configwatcher`  | Live configuration reload with validation                                | watchers, validators                                                                                          |
 | `rollingupgrade` | Upgrade plans, batching and health gating                                | `RollingUpgradeOrchestrator`                                                                                  |
-| `slacollector`   | SLI recording and SLO/error-budget computation                           | `SLACollector`                                                                                                |
+| `slacollector`   | SLI recording and SLO/error-budget computation                           | `ISLACollector`, `InMemorySLACollector`                                                                       |
 
 ### 2.2 `@agentix-e/db-cluster` — the multi-node half
 

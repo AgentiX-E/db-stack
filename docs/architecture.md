@@ -20,7 +20,7 @@ companion repository [`db-stack-docs`](https://github.com/AgentiX-E/db-stack-doc
 │  transport     TcpSecureTransport (mTLS)                                     │
 │  core          FederationManager, FederatedNode                              │
 │  query/schema  FederatedQueryRouter, SchemaFederator                         │
-│  topology      TopologyManager, EdgeReplica, ChannelHealth                   │
+│  topology      TopologyManager, EdgeReplica                                  │
 └───────────────┬───────────────────────────────────────────────────────────────┘
                │
 ┌───────────────▼───────────────────────────────────────────────────────────────┐
@@ -102,10 +102,10 @@ halves of the outcome: every key is back, and the cluster accepts writes.
 | Change fan-out       | `CDCSubscriptionPump`, `CDCSinkResolver`, `ICDCSink`                            | Resolve a subscription's DSN to a sink and deliver to it: ordered per subscription, one `emit` per change, refusals retried then recorded |
 | Durable delivery     | `OutboxStore` (LMDB-backed), `DedupRing`                                        | Outbox-before-send, at-least-once with bounded dedup                                                                                      |
 | Conflict handling    | `ConflictResolver` (+ CRDT types), `HLC`                                        | LWW on hybrid logical clocks, CRDT merge, custom resolvers                                                                                |
-| Reconciliation       | `AntiEntropy` (+ Merkle trees), `Convergence`                                   | Detect and repair divergence after partitions                                                                                             |
+| Reconciliation       | `AntiEntropy` (+ Merkle trees)                                                  | Detect and repair divergence after partitions                                                                                             |
 | Cluster coordination | `FederationManager`, `TopologyManager`, `MultiLeaderReplication`, `EdgeReplica` | Peer management, split-brain detection, multi-leader fan-out, edge read replicas                                                          |
 | Transport            | `TcpSecureTransport` (mTLS), `InProcessTransport`                               | Wire transport, swappable for tests                                                                                                       |
-| Operations           | `HealthMonitor`, `ChannelHealth`, `QueryRouter`                                 | Per-channel health scoring, cross-cluster query routing                                                                                   |
+| Operations           | `HealthMonitor`, `FederatedQueryRouter`                                         | Per-target health scoring, cross-cluster query routing                                                                                    |
 
 ### 2.3 The three publishable packages
 

@@ -525,6 +525,25 @@ describe('AC 95 — point in time', () => {
     expect(compareLsn('not-an-lsn', 'abc')).toBe(1);
   });
 
+  it('BM.22b: plain decimal log positions order numerically for PITR', async () => {
+    // Engines that report a decimal offset or monotonic sequence as their log
+    // position are a supported IBackupSource. As strings '9' > '10', so a
+    // string fallback resolves the wrong restore point: a target of 10 would
+    // reject a snapshot at 9, and a target of 9 could pick one at 10.
+    expect(compareLsn('9', '10')).toBe(-1);
+    expect(compareLsn('10', '9')).toBe(1);
+    expect(compareLsn('2', '10')).toBe(-1);
+    expect(compareLsn('10', '10')).toBe(0);
+    // Non-numeric text keeps its total lexical order.
+    expect(compareLsn('abc', 'abd')).toBe(-1);
+
+    const mgr = manager(undefined, lsnSource(['9', '10']));
+    const nine = (await mgr.createBackup({ type: 'full' })).snapshot!.snapshotId;
+    const ten = (await mgr.createBackup({ type: 'full' })).snapshot!.snapshotId;
+    expect((await mgr.pitr({ targetLsn: '10' })).recoveryPoint).toBe(ten);
+    expect((await mgr.pitr({ targetLsn: '9' })).recoveryPoint).toBe(nine);
+  });
+
   it('BM.23: an engine that records no lsn cannot satisfy an lsn target', async () => {
     const mgr = manager();
     await mgr.createBackup({ type: 'full' });

@@ -55,7 +55,7 @@ node make-certs.mjs
 
 > In production you do **not** use this helper. You issue certificates from your own PKI,
 > with the node identifier in the certificate CN/SAN (`raft-node-<id>` by default). See the
-> [production runbook](user-guide/production-runbook.md#certificates).
+> [production runbook](user-guide/production-runbook.md#2-certificates).
 
 ---
 
@@ -151,7 +151,7 @@ stronger guarantee than "durably replicated": when the promise resolves, your ap
 callback has already run on the leader.
 
 Prefer to open a long-lived client connection and retry against the leader instead of
-starting a node per write — see the [cluster guide](user-guide/cluster.md#writing).
+starting a node per write — see the [cluster guide](user-guide/cluster.md#13-writing).
 
 ---
 
@@ -192,7 +192,7 @@ elected, the log is intact, and the value you wrote is still there.
 
 | Goal | Next document |
 |---|---|
-| Split data across many shards with online resharding | [Cluster guide → sharding](user-guide/cluster.md#sharding) |
+| Split data across many shards with online resharding | [Cluster guide → sharding](user-guide/cluster.md#3-sharding) |
 | Replicate a cluster to a second datacenter | [Federation guide](user-guide/federation.md) |
 | Add health checks, backups, metrics, audit | [Operations guide](user-guide/operations.md) |
 | Back the cluster with **your** storage engine instead of SQLite | [Engine adapters](user-guide/engine-adapters.md) |
@@ -209,4 +209,4 @@ elected, the log is intact, and the value you wrote is still there.
 | No leader after 30 s | Ports unreachable between nodes, or `peers` lists an id that is not running | Check `peers` and firewall rules; a node cannot win an election alone |
 | `propose()` hangs | You are proposing on a follower | Check `isLeader()` / `getLeader()` and retry against the leader |
 | `SQLITE_CANTOPEN` | `storagePath` directory does not exist | `mkdir -p` the parent directory (the adapter does not create it) |
-| Data grows without bound | Snapshots disabled | Set `snapshotInterval` and `maxLogEntries` (see [log compaction](user-guide/cluster.md#log-compaction-and-snapshots)) |
+| Data grows without bound | Snapshots disabled | Set `snapshotInterval` and `maxLogEntries` (see [log compaction](user-guide/cluster.md#2-log-compaction-and-snapshots)) |

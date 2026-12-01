@@ -158,6 +158,30 @@ describe('ExactlyOnceCDCPipeline — a real read end', () => {
     expect(() => comparePositions('0/00000002', 'offset-3')).toThrow(/cannot order/);
   });
 
+  it('AC 98.3b: decimal offsets order numerically, not lexically', () => {
+    // A Kafka offset or integer sequence is a documented checkpoint key. As
+    // strings '10' < '9', which would mark a delivered offset 10 as stale
+    // against 9 and freeze the checkpoint, or make resumePosition pick 10 as
+    // the earliest and skip change 9. Decimal positions must order by value.
+    expect(comparePositions('10', '9')).toBe(1);
+    expect(comparePositions('9', '10')).toBe(-1);
+    expect(comparePositions('10', '10')).toBe(0);
+    expect(comparePositions('2', '10')).toBe(-1);
+    // Non-numeric text keeps its total lexical order; the two kinds still do
+    // not mix.
+    expect(comparePositions('offset-2', 'offset-10')).toBe(1);
+    expect(() => comparePositions('0/00000002', '10')).toThrow(/cannot order/);
+  });
+
+  it('AC 98.3c: resumePosition returns the earliest decimal offset', () => {
+    const checkpoint = {
+      lastConfirmedLSN: { orders: '9', audit: '10', users: '2' },
+      updatedAt: 0,
+      version: 1,
+    };
+    expect(ExactlyOnceCDCPipeline.resumePosition(checkpoint)).toBe('2');
+  });
+
   it('AC 98.4: a checkpoint that exists and cannot be parsed is refused at start', async () => {
     const dir = makeDir('pipeline-corrupt-');
     const outboxDir = join(dir, 'outbox');

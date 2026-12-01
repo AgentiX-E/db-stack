@@ -176,5 +176,5 @@ read-only query set. A drill that has never been executed is a plan, not a capab
 | Cluster unreachable | process, ports, certificates | Handshake test from §2 |
 | Disk filling | log growth vs snapshots | `snapshotInterval`, `maxLogEntries` |
 | Elections looping | election timeout vs GC pause | Increase `tickIntervalMs` |
-| Federation lag | channel health, outbox depth | `ChannelHealth`, `getStats()` |
+| Federation lag | channel health, outbox depth | `HealthMonitor`, `getStats()` |
 | Duplicate effects | `dedupTtlMs` | Increase to cover the outage window |

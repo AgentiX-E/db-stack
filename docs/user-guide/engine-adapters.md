@@ -257,9 +257,9 @@ The operations packages never touch a database directly. You supply providers:
 |---|---|---|
 | `ILogger` | Structured logger | everything |
 | `IHealthProbe` | `liveness()` / `readiness()` | `health` |
-| `IMetricsSink` | Counter/gauge/histogram sink | `metrics` |
-| `IBackupAdapter` | `create()`, `openStream()`, `restore()` | `backup` |
-| `IEncryptionProvider` | `encrypt()`, `decrypt()`, `rewrap()` | `security` |
+| `IMetricsRegistry` | `counter()` / `gauge()` / `histogram()` | `metrics` |
+| `IBackupManager`, `IStorageBackend` | `createBackup()` / `upload()` / `download()` | `backup` |
+| `IEncryptionManager` | `encrypt()` / `decrypt()` / `rotateKey()` | `security` |
 | `IAuditStore` | `append()`, `query()`, `verify()` | `audit` |
 | `IAuthProvider` | `authenticate()`, `authorize()` | `auth` |
 
@@ -296,4 +296,4 @@ will do to you, and something it will not forgive.
 Items 1–6 are executable: `runEngineConformance()` from `@agentix-e/db-cluster/testing`
 checks them against your engine, with no access to cluster internals. Items 7–13 are checked
 by the federation and operations suites in this repository; they exercise the adapters only
-through the interfaces listed above.
+through the interfaces and provider tokens listed above.

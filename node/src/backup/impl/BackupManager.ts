@@ -120,7 +120,19 @@ export function compareLsn(a: string, b: string): number {
   };
   const left = split(a);
   const right = split(b);
-  if (left === null || right === null) return a < b ? -1 : a > b ? 1 : 0;
+  if (left === null || right === null) {
+    // A plain decimal offset or monotonic sequence is a valid log position for
+    // an engine that reports positions as numbers. As text '9' > '10', which
+    // resolves PITR to the wrong snapshot; order decimal positions by value,
+    // with bigint to keep offsets beyond 2^53 exact. Other text keeps its total
+    // lexical order.
+    if (/^[0-9]+$/.test(a) && /^[0-9]+$/.test(b)) {
+      const la = BigInt(a);
+      const lb = BigInt(b);
+      return la < lb ? -1 : la > lb ? 1 : 0;
+    }
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
   if (left[0] !== right[0]) return left[0] < right[0] ? -1 : 1;
   return left[1] < right[1] ? -1 : left[1] > right[1] ? 1 : 0;
 }

@@ -1153,7 +1153,22 @@ export function comparePositions(a: string, b: string): number {
     throw new Error(`cannot order "${a}" against "${b}": one is a high/low LSN and the other is not`);
   }
   if (aIsLsn) return compareLsn(a, b);
+  // A decimal offset or monotonic integer sequence is a documented checkpoint
+  // key (Kafka offsets, integer sequences). As text '10' sorts before '9',
+  // which would mark a delivered position as stale and freeze the checkpoint,
+  // or pick the wrong resume point. Order decimal positions by value; bigint
+  // keeps offsets beyond 2^53 exact. Other text keeps its total lexical order.
+  if (isDecimalPosition(a) && isDecimalPosition(b)) {
+    const left = BigInt(a);
+    const right = BigInt(b);
+    return left < right ? -1 : left > right ? 1 : 0;
+  }
   return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** A non-negative decimal integer position, e.g. a Kafka offset or sequence. */
+function isDecimalPosition(value: string): boolean {
+  return /^[0-9]+$/.test(value);
 }
 
 function isHighLowLsn(value: string): boolean {
