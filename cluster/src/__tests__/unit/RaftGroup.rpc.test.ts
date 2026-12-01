@@ -40,7 +40,16 @@ vi.mock('../../consensus/core/RaftAdapter', () => ({
     static encodeSnapshotData(meta: any) {
       return Buffer.from(JSON.stringify(meta));
     }
-    constructor(_config: any) {}
+    config: any;
+    constructor(config: any) {
+      this.config = config;
+    }
+    // Mirror the real adapter: init() reads config.storage, so a storage
+    // injected into any other field is invisible to it.
+    setStorage = (storage: any) => {
+      this.config.storage = storage;
+    };
+    getStorage = () => this.config.storage ?? null;
     init = mockRaftAdapter.init;
     propose = mockRaftAdapter.propose;
     proposeAndWait = mockRaftAdapter.proposeAndWait;
@@ -187,7 +196,7 @@ describe('RaftGroup — RPC, install-snapshot, cleanup, factory', () => {
       const file = pathMod.join(os.tmpdir(), `raft-group-sqlite-${Date.now()}-${Math.random()}.db`);
       const g = await RaftGroup.createWithSqliteStorage(
         0,
-        MOCK_CONFIG,
+        { ...MOCK_CONFIG },
         MOCK_REPLICA,
         MOCK_OUTBOX,
         { file },
@@ -195,8 +204,10 @@ describe('RaftGroup — RPC, install-snapshot, cleanup, factory', () => {
       );
       expect(g).toBeInstanceOf(RaftGroup);
       expect(g.getRaftAdapter()).toBeTruthy();
-      // The storage backend was injected into the adapter.
-      expect((g.getRaftAdapter() as any)._customStorage).toBeTruthy();
+      // The storage must land in the field RaftAdapter.init() actually reads;
+      // a ghost field such as _customStorage is never consulted during init.
+      expect(g.getRaftAdapter().getStorage()).toBeTruthy();
+      await expect(g.init()).resolves.toBeUndefined();
       if (typeof g.stop === 'function') g.stop();
     });
   });

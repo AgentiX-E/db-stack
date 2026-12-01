@@ -424,6 +424,44 @@ export async function audit(root, options = {}) {
         .join("\n")
     : "";
 
+  // A summary job that waits for a job but does not fail on its result is a gate
+  // with a hole: branch protection on the summary merges a run in which that job
+  // failed. The failure-enforcement loop must name every job in `needs`.
+  {
+    const summaryMatch = workflowText.match(/^[ ]{2}ci-summary:\s*$/m);
+    if (summaryMatch) {
+      const start = summaryMatch.index;
+      const nextJob = workflowText
+        .slice(start + 1)
+        .search(/^[ ]{2}[a-zA-Z][\w-]*:\s*$/m);
+      const end = nextJob === -1 ? workflowText.length : start + 1 + nextJob;
+      const block = workflowText.slice(start, end);
+
+      const needsList = block.match(/needs:\s*\[([\s\S]*?)\]/);
+      if (needsList) {
+        const needed = new Set(
+          needsList[1]
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean),
+        );
+        const loop = block.match(/for\s+\w+\s+in([\s\S]*?);\s*do/);
+        const enforced = new Set(
+          loop
+            ? [...loop[1].matchAll(/needs\.([\w-]+)\.result/g)].map((m) => m[1])
+            : [],
+        );
+        for (const job of needed) {
+          if (!enforced.has(job)) {
+            failures.push(
+              `ci-summary waits for "${job}" but its failure-enforcement loop never reads needs.${job}.result — a failing "${job}" still lets the summary pass`,
+            );
+          }
+        }
+      }
+    }
+  }
+
   const mutationConfigPath = resolve(root, "stryker.config.mjs");
   if (!existsSync(mutationConfigPath)) {
     failures.push(
@@ -483,6 +521,14 @@ export async function audit(root, options = {}) {
       if (typeof entry.thresholds?.break !== "number") {
         failures.push(
           `mutation target "${target}": no numeric thresholds.break — a score nobody fails on is a report, not a gate`,
+        );
+      } else if (entry.thresholds.break <= 0) {
+        // A floor of zero (or a negative one) never fails a run: Stryker accepts
+        // every score, so the target reports a number nobody is held to. The
+        // check above only proved the value was a number; this proves it is a
+        // gate.
+        failures.push(
+          `mutation target "${target}": thresholds.break is ${entry.thresholds.break} — a floor that never fails is a report, not a gate`,
         );
       }
 

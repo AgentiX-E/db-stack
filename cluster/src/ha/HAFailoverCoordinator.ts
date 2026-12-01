@@ -22,7 +22,7 @@ import pino from 'pino';
 import { IConsensusLayer, IClusterTopology, TopologyChange } from '../consensus/interfaces/interfaces';
 import { FencingManager } from '../consensus/fencing/FencingManager';
 import { HAFailoverDetector, FailoverEvent, HAFailoverDetectorConfig } from './HAFailoverDetector';
-import { HAConsistencyVerifier } from './HAConsistencyVerifier';
+import { HAConsistencyVerifier, nodeIdsMatch } from './HAConsistencyVerifier';
 import { HAClientManager } from './HAClientManager';
 import { ClockCompensator } from './ClockCompensator';
 import type { MonotonicClock } from '../consensus/helpers/MonotonicClock';
@@ -707,9 +707,10 @@ export class HAFailoverCoordinator {
     // Wait briefly for the transfer to take effect (leader change)
     await this.sleep(500);
 
-    // Verify the new leader is actually the target
+    // Verify the new leader is actually the target. getLeader() returns a raft
+    // index while targetNodeId is a topology node id; normalize both spaces.
     const newLeader = await this.consensusLayer.getLeader(shardId);
-    if (newLeader === targetNodeId) {
+    if (nodeIdsMatch(newLeader, targetNodeId)) {
       logger.info({ shardId, newLeader: targetNodeId }, 'Leadership transferred successfully');
       return true;
     }

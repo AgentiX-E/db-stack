@@ -42,6 +42,33 @@ export interface ConsistencyCheck {
   detail: string;
 }
 
+// ── Cross-layer node identity ────────────────────────────────────────
+
+/**
+ * Normalize a node id so values from the two cluster layers compare equal.
+ *
+ * `IConsensusLayer.getLeader()` reports the raft index as a string (e.g. "2"),
+ * while `IClusterTopology.getNodeId()` reports the topology node id (e.g.
+ * "node-2"). They denote the same member but live in different id spaces, so
+ * a raw `===` never matches and post-failover checks fail forever. Collapse a
+ * trailing "-<digits>" (or a bare number) to its numeric tail; ids without one
+ * are compared verbatim.
+ */
+export function normalizeNodeId(id: string | number | null | undefined): string | null {
+  if (id === null || id === undefined) return null;
+  const text = String(id).trim().toLowerCase();
+  if (text.length === 0) return null;
+  const numericTail = text.match(/(?:^|-)(\d+)$/);
+  return numericTail ? numericTail[1]! : text;
+}
+
+/** Whether two ids from different layers name the same node. */
+export function nodeIdsMatch(a: string | number | null | undefined, b: string | number | null | undefined): boolean {
+  const left = normalizeNodeId(a);
+  const right = normalizeNodeId(b);
+  return left !== null && right !== null && left === right;
+}
+
 // ── HAConsistencyVerifier ────────────────────────────────────────────
 
 export class HAConsistencyVerifier {
@@ -201,7 +228,9 @@ export class HAConsistencyVerifier {
         );
       }
 
-      const leaderMatch = actualLeader === newLeaderId;
+      // Consensus reports a raft index, the failover caller a topology node id;
+      // compare their normalized forms instead of the raw strings.
+      const leaderMatch = nodeIdsMatch(actualLeader, newLeaderId);
       checks.push({
         name: 'leader-identity',
         passed: leaderMatch,

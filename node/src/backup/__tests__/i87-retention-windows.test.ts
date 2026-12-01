@@ -210,6 +210,55 @@ describe('I87: the policy refuses a window shorter than its interval', () => {
   });
 });
 
+// ── RW.18–RW.20: updateConfig keeps the windows in sync ────
+
+describe('I87: the policy rebuilds its windows after updateConfig', () => {
+  it('RW.18 — updateConfig rebuilds the window with the interval from construction', () => {
+    const evaluator = new RetentionPolicyEvaluator(
+      { maxFullSnapshots: 7, maxTotalBytes: 0, keepRecent: 'P1D' },
+      { snapshotIntervalMs: HOUR },
+    );
+    expect(evaluator.getWindows()).toMatchObject({ keepRecentMs: DAY, snapshotIntervalMs: HOUR });
+
+    evaluator.updateConfig({ keepRecent: 'P7D' });
+
+    expect(evaluator.getConfig().keepRecent).toBe('P7D');
+    expect(evaluator.getWindows()).toMatchObject({
+      keepRecentMs: 7 * DAY,
+      snapshotIntervalMs: HOUR,
+      replayWindowMs: 7 * DAY,
+    });
+  });
+
+  it('RW.19 — a rejected update leaves the old policy and windows intact', () => {
+    const evaluator = new RetentionPolicyEvaluator(
+      { maxFullSnapshots: 7, maxTotalBytes: 0, keepRecent: 'P7D' },
+      { snapshotIntervalMs: HOUR },
+    );
+
+    expect(() => evaluator.updateConfig({ keepRecent: 'PT30M' })).toThrow(
+      /snapshotInterval .* is longer than keepRecent/,
+    );
+    expect(evaluator.getConfig().keepRecent).toBe('P7D');
+    expect(evaluator.getWindows()).toMatchObject({ keepRecentMs: 7 * DAY, snapshotIntervalMs: HOUR });
+  });
+
+  it('RW.20 — adding and removing keepRecent generates and clears the windows', () => {
+    const evaluator = new RetentionPolicyEvaluator(
+      { maxFullSnapshots: 7, maxTotalBytes: 0 },
+      { snapshotIntervalMs: HOUR },
+    );
+    expect(evaluator.getWindows()).toBeNull();
+
+    evaluator.updateConfig({ keepRecent: 'P1D' });
+    expect(evaluator.getWindows()).toMatchObject({ keepRecentMs: DAY, snapshotIntervalMs: HOUR });
+
+    evaluator.updateConfig({ keepRecent: undefined });
+    expect(evaluator.getConfig().keepRecent).toBeUndefined();
+    expect(evaluator.getWindows()).toBeNull();
+  });
+});
+
 // ── RW.11–RW.16: the manager refuses before deleting ───────
 
 describe('I87: the manager refuses a window longer than the log', () => {

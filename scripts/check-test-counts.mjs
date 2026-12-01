@@ -37,6 +37,14 @@ import { pathToFileURL } from "node:url";
 const root = resolve(import.meta.dirname, "..");
 
 /**
+ * Vitest JSON reporter statuses for tests that were declared but never
+ * executed (StatusMap in vitest's JsonReporter: skip→skipped, todo→todo,
+ * only/run/queued→pending). A count of cases is a count of executions, so
+ * these are excluded; `passed` and `failed` both ran and both count.
+ */
+const NON_EXECUTION = new Set(["skipped", "todo", "pending"]);
+
+/**
  * Every page that states a test total, and the report that decides it.
  *
  * The gate used to know two paths — `node/README.md` and its report — and the
@@ -117,7 +125,15 @@ export function measure(report, owner = packageOf) {
     // A file that failed to collect reports `assertionResults: undefined` and
     // still counts as a file. Counting it as zero cases is the honest reading:
     // it contributed no test, and the run that produced this report was red.
-    const cases = file.assertionResults?.length ?? 0;
+    // Vitest's JSON reporter emits an assertionResult for every *declared* test,
+    // including skipped/todo/pending ones that never executed. A documented count
+    // claims how many tests ran, so those non-execution states are not cases:
+    // otherwise disabling a guard leaves the number — and the gate — unchanged.
+    // An unlabelled result (older reporters, or a hand-built fixture) still counts,
+    // because absence of a status is not evidence that the test was skipped.
+    const cases = (file.assertionResults ?? []).filter(
+      (a) => !NON_EXECUTION.has(a?.status),
+    ).length;
     const name = owner(file.name);
     if (!name) {
       unowned.push({ path: file.name, cases });

@@ -77,8 +77,11 @@ export class MultiLeaderReplication implements IMultiLeaderReplication {
    * and answer `aborted` when *we* stopped" is one behaviour with one
    * implementation. What differs is only what a verdict does here: retire the
    * entry, or charge it an attempt.
+   *
+   * Rebuilt on `start()` after a `stop()` released the previous one: a released
+   * tracker would answer every new wait with `aborted` and strand the queue.
    */
-  private readonly acks: AckTracker;
+  private acks: AckTracker;
 
   /** True when an entry is retired on the peer's confirmation. */
   private readonly acked: boolean;
@@ -126,6 +129,14 @@ export class MultiLeaderReplication implements IMultiLeaderReplication {
   async start(_config?: ReplicationConfig): Promise<void> {
     if (this.started) return;
     const cfg = _config ?? this.config;
+
+    // `stop()` released the old tracker, and a released tracker cannot wait for
+    // anything again. Replace it before subscribing so the handler below reads
+    // the live one; otherwise every frame after a restart is answered by a wait
+    // nobody registered, and the outbox never drains.
+    if (this.acks.isClosed) {
+      this.acks = new AckTracker({ timeoutMs: this.config.ackTimeoutMs ?? 5_000 });
+    }
 
     // Subscribed before the first frame leaves: an in-process transport delivers
     // the peer's answer inside the same tick, and an ack that arrives before

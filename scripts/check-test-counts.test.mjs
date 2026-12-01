@@ -119,6 +119,35 @@ test("a file that failed to collect still counts as a file, with no cases", () =
   assert.deepEqual(measured.total, { cases: 0, files: 1 });
 });
 
+test("skipped and todo tests are not execution and do not count as cases", () => {
+  // Vitest's JSON reporter emits an assertionResult for every declared test,
+  // including those that never ran. A page that says "3 306 tests" is claiming
+  // that many tests executed; counting a skipped guard as a case lets a test be
+  // disabled without the documented number moving — the gate stays green while
+  // the guarantee is gone.
+  const report = {
+    testResults: [
+      {
+        name: CORE,
+        assertionResults: [
+          { status: "passed" },
+          { status: "failed" },
+          { status: "skipped" },
+          { status: "todo" },
+          { status: "pending" },
+          {},
+        ],
+      },
+    ],
+  };
+  const measured = measure(report);
+
+  // passed + failed + the unlabelled legacy shape count; skipped/todo/pending
+  // never executed and must not.
+  assert.equal(measured.packages.get("node").cases, 3);
+  assert.equal(measured.total.cases, 3);
+});
+
 test("reads a count the way a page writes it", () => {
   assert.equal(parseCount("3 155"), 3155);
   assert.equal(parseCount("3,155"), 3155);

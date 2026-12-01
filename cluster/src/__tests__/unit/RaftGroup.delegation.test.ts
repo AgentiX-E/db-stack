@@ -38,6 +38,7 @@ const mockRaftAdapter: any = {
   read: vi.fn().mockResolvedValue([]),
   addLearner: vi.fn().mockResolvedValue(true),
   transferLeadership: vi.fn().mockResolvedValue(undefined),
+  setStorage: vi.fn(),
 };
 
 vi.mock('../../consensus/core/RaftAdapter', () => ({
@@ -70,6 +71,7 @@ vi.mock('../../consensus/core/RaftAdapter', () => ({
     read = mockRaftAdapter.read;
     addLearner = mockRaftAdapter.addLearner;
     transferLeadership = mockRaftAdapter.transferLeadership;
+    setStorage = mockRaftAdapter.setStorage;
   },
 }));
 
@@ -103,10 +105,12 @@ describe('RaftGroup — delegation, snapshot, transfer, quorum', () => {
   });
 
   describe('simple delegation and query methods', () => {
-    it('setStorage delegates to raft custom storage', () => {
+    it('setStorage injects the backend through the adapter API init() reads', () => {
       const fakeStorage: any = { fake: 'storage' };
       group.setStorage(fakeStorage);
-      expect((group.raft as any)._customStorage).toBe(fakeStorage);
+      // A ghost field is never consulted by RaftAdapter.init(); the injection
+      // must go through the adapter's own API instead.
+      expect(mockRaftAdapter.setStorage).toHaveBeenCalledWith(fakeStorage);
     });
 
     it('getRaftAdapter returns the adapter', () => {

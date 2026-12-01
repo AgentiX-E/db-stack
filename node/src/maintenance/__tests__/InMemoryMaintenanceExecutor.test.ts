@@ -119,6 +119,35 @@ describe('InMemoryMaintenanceExecutor', () => {
     expect(result.details).toHaveProperty('isTable', true);
   });
 
+  // ── reindex dry run reports only, without mutating fragmentation ──
+
+  it('reindex dry run leaves index fragmentation unchanged', async () => {
+    const before = await executor.getIndexFragmentation('*');
+
+    const result = await executor.reindex({ target: 'idx_users_email', dryRun: true });
+
+    expect(result.success).toBe(true);
+    expect(result.operation).toBe('REINDEX');
+    expect(result.target).toBe('idx_users_email');
+    expect(result.message).toContain('[dry-run]');
+    expect(result.durationMs).toBe(0);
+    expect(result.details).toHaveProperty('dryRun', true);
+    expect(await executor.getIndexFragmentation('*')).toEqual(before);
+    expect(executor.opsLog).toHaveLength(1);
+    expect(executor.opsLog[0]!.details).toHaveProperty('dryRun', true);
+  });
+
+  it('reindex dry run on a table target leaves every matching index unchanged', async () => {
+    const before = await executor.getIndexFragmentation('orders');
+
+    const result = await executor.reindex({ target: 'orders', isTable: true, dryRun: true });
+
+    expect(result.message).toContain('[dry-run]');
+    expect(result.details).toHaveProperty('isTable', true);
+    expect(result.details).toHaveProperty('dryRun', true);
+    expect(await executor.getIndexFragmentation('orders')).toEqual(before);
+  });
+
   // ── M8: getStorageStats returns all fields ─────────────────────────
 
   it('M8: getStorageStats returns all fields populated', async () => {

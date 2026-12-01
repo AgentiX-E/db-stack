@@ -251,11 +251,17 @@ describe('Raft cluster over mTLS (real processes)', () => {
       250,
     );
 
-    // No committed entry disappeared during the failover.
+    // No committed entry disappeared during the failover. commitIndex alone is
+    // not enough: a defect that clears the applied state while leaving the index
+    // intact would pass. Match each survivor to its pre-crash status by node id
+    // and require the entries it had already applied to still be a prefix of
+    // what it applies now — a crash and re-election must never drop applied work.
     for (const status of after) {
       expect(status.commitIndex).toBeGreaterThanOrEqual(committedBefore);
+      const prior = before.find((b) => b.id === status.id);
+      expect(prior, `survivor ${status.id} had no pre-crash status`).toBeDefined();
+      expect(status.applied.slice(0, prior!.applied.length)).toEqual(prior!.applied);
     }
-    expect(after.map((s) => s.applied.length)).toEqual([expect.any(Number), expect.any(Number)]);
   });
 
   it('AC-C6: refuses new commits when the remaining node is a minority', async () => {

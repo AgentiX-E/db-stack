@@ -53,28 +53,36 @@ export class InMemoryAuditStore implements IAuditStore {
     return id;
   }
 
+  /**
+   * True when an entry satisfies every predicate in `filter`.
+   *
+   * `offset` and `limit` are paging instructions for `query`, not predicates:
+   * a count that shared `query`'s page would silently report at most 100.
+   */
+  private matches(entry: AuditEntry, filter: AuditQueryFilter): boolean {
+    if (filter.startTime && entry.timestamp < filter.startTime.toISOString()) {
+      return false;
+    }
+    if (filter.endTime && entry.timestamp > filter.endTime.toISOString()) {
+      return false;
+    }
+    if (filter.operation !== undefined && entry.operation !== filter.operation) {
+      return false;
+    }
+    if (filter.actor !== undefined && entry.actor !== filter.actor) {
+      return false;
+    }
+    if (filter.result !== undefined && entry.result !== filter.result) {
+      return false;
+    }
+    if (filter.severity !== undefined && entry.severity !== filter.severity) {
+      return false;
+    }
+    return true;
+  }
+
   async query(filter: AuditQueryFilter): Promise<AuditEntry[]> {
-    const filtered = this.ordered.filter((entry) => {
-      if (filter.startTime && entry.timestamp < filter.startTime.toISOString()) {
-        return false;
-      }
-      if (filter.endTime && entry.timestamp > filter.endTime.toISOString()) {
-        return false;
-      }
-      if (filter.operation !== undefined && entry.operation !== filter.operation) {
-        return false;
-      }
-      if (filter.actor !== undefined && entry.actor !== filter.actor) {
-        return false;
-      }
-      if (filter.result !== undefined && entry.result !== filter.result) {
-        return false;
-      }
-      if (filter.severity !== undefined && entry.severity !== filter.severity) {
-        return false;
-      }
-      return true;
-    });
+    const filtered = this.ordered.filter((entry) => this.matches(entry, filter));
 
     const offset = filter.offset ?? 0;
     const limit = filter.limit ?? 100;
@@ -98,10 +106,12 @@ export class InMemoryAuditStore implements IAuditStore {
   }
 
   async count(filter?: AuditQueryFilter): Promise<number> {
-    if (!filter || Object.keys(filter).length === 0) {
+    if (filter === undefined) {
       return this.ordered.length;
     }
-    return (await this.query(filter)).length;
+    // Count the whole matching set, the way FileAuditStore.count does: a caller
+    // asking "how many" must not receive the size of one query page.
+    return this.ordered.reduce((total, entry) => (this.matches(entry, filter) ? total + 1 : total), 0);
   }
 
   async pruneOlderThan(timestamp: Date): Promise<number> {

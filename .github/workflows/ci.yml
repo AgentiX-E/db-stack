@@ -659,6 +659,7 @@ jobs:
           echo "| mutation | ${{ needs.mutation.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| security | ${{ needs.security.result }} |" >> $GITHUB_STEP_SUMMARY
           for r in "${{ needs.typecheck.result }}" "${{ needs.quality.result }}" "${{ needs.unit.result }}" \
+                   "${{ needs.audit-acceptance.result }}" \
                    "${{ needs.engine-conformance.result }}" "${{ needs.integration.result }}" \
                    "${{ needs.coverage.result }}" "${{ needs.coverage-e2e.result }}" \
                    "${{ needs.coverage-gate.result }}" \

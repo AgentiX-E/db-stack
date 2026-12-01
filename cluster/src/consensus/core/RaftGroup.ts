@@ -162,8 +162,11 @@ export class RaftGroup {
    * raft log storage. Must be called before init().
    */
   setStorage(storage: SqliteStorage): void {
-    // Delegates to RaftAdapter's storage injection if supported
-    (this.raft as any)._customStorage = storage;
+    // RaftAdapter.init() builds its NodeStorage from config.storage. Writing to
+    // a ghost field was a silent no-op: the adapter never read it, so a group
+    // created by createWithSqliteStorage() failed on init(). Delegate to the
+    // adapter's API so the injected instance is the one init() actually uses.
+    this.raft.setStorage(storage);
   }
 
   /**
@@ -267,6 +270,12 @@ export class RaftGroup {
     } else {
       await this.raft.init(applyHandler);
     }
+
+    // init() doubles as the resume path: RaftGroupManager.resumeShard() calls it
+    // after pauseShard() stopped the group. Reopen the write guard only once the
+    // underlying node is up, so a failed init (e.g. the adapter's "already
+    // initialized" guard) cannot leave a stopped group accepting writes.
+    this._stopped = false;
   }
 
   // ════════════════════════════════════════════════════════════

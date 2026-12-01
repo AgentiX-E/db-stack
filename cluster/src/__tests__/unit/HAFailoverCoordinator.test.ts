@@ -910,6 +910,16 @@ describe('HAFailoverCoordinator — transferLeadership', () => {
     expect(r).toBe(false);
   });
 
+  it('AC 31.18: executeTransfer accepts raft-index leader for topology node target', async () => {
+    // getLeader() reports the raft index ("2"); topology calls use "node-2".
+    const consensus = createMockConsensus({
+      getLeader: vi.fn().mockResolvedValue('2'),
+    });
+    const { coord } = build({ consensus });
+    const r = await (coord as any).executeTransfer('s0', 'node-2');
+    expect(r).toBe(true);
+  });
+
   it('AC 31.18: executeTransfer throws → rethrown', async () => {
     const consensus = createMockConsensus({
       notifyTopologyChange: vi.fn().mockRejectedValue(new Error('boom')),

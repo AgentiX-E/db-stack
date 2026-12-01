@@ -85,6 +85,16 @@ export class AckTracker {
   }
 
   /**
+   * Whether `release()` has disabled this tracker.
+   *
+   * Exposed so an owner that is restarted can tell a spent tracker from a live
+   * one and replace it instead of sending frames nothing can confirm.
+   */
+  get isClosed(): boolean {
+    return this.closed;
+  }
+
+  /**
    * Start waiting for the confirmation of one frame.
    *
    * The timer is unref'd: an unanswered frame must not keep a shutting-down

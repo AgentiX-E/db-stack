@@ -154,6 +154,19 @@ export class InMemoryMaintenanceExecutor implements IMaintenanceExecutor {
    * Run REINDEX — simulates index rebuild, reducing fragmentation.
    */
   async reindex(options: ReindexOptions): Promise<MaintenanceResult> {
+    if (options.dryRun) {
+      const result: MaintenanceResult = {
+        success: true,
+        operation: 'REINDEX',
+        target: options.target,
+        message: `[dry-run] REINDEX on ${options.target}`,
+        durationMs: 0,
+        details: { dryRun: true, isTable: options.isTable ?? false },
+      };
+      this._opsLog.push(result);
+      return result;
+    }
+
     const start = Date.now();
 
     // Reduce fragmentation for matching targets

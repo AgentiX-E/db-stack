@@ -1080,3 +1080,47 @@ test("a package's eslint . covers its own directory", async () => {
     "one/: 1 script file(s) but no lint script names the directory — the files in it have never been linted",
   ]);
 });
+
+test("a mutation break floor of zero is a report, not a gate", async () => {
+  const { failures } = await auditWith((dir) =>
+    write(
+      dir,
+      "mutation/targets.mjs",
+      "export const TARGETS = {\n" +
+        "  one: {\n    mutate: ['one/src/**/*.ts'],\n" +
+        "    testConfig: 'one/vitest.config.ts',\n    thresholds: { break: 0 },\n  },\n};\n" +
+        "export const SHARED = { timeoutMS: 30000 };\n",
+    ),
+  );
+
+  assert.ok(
+    failures.some((f) => f.includes('mutation target "one": thresholds.break')),
+    failures.join("\n"),
+  );
+});
+
+test("ci-summary must enforce every job it waits for", async () => {
+  const workflow =
+    "jobs:\n" +
+    "  build:\n" +
+    "    steps:\n" +
+    "      - run: pnpm run build\n" +
+    "  ci-summary:\n" +
+    "    if: always()\n" +
+    "    needs: [build, audit]\n" +
+    "    steps:\n" +
+    "      - run: |\n" +
+    '          echo "| build | ${{ needs.build.result }} |"\n' +
+    '          for r in "${{ needs.build.result }}"; do\n' +
+    '            if [ "$r" = "failure" ]; then exit 1; fi\n' +
+    "          done\n";
+  const { failures } = await withTree(
+    { ...FILES, ".github/workflows/ci.yml": workflow },
+    (dir) => audit(dir),
+  );
+
+  assert.ok(
+    failures.some((f) => f.includes("ci-summary") && f.includes("audit")),
+    failures.join("\n"),
+  );
+});

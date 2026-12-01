@@ -416,11 +416,13 @@ export class RBACEngine implements IRBACEngine {
     const attrs = identity.attributes;
     if (!attrs) return { allowed: true, reason: 'No ABAC policies' };
 
-    // Resource ownership: user can only access their own data
-    if (attrs.resourceOwner === identity.id) {
-      // Attribute says "this user owns resource X" — allow
-      return { allowed: true, reason: 'ABAC: resource owner' };
-    }
+    // Resource ownership is an authorising attribute, not a blanket bypass. It
+    // records that the caller owns the resource, but the other attributes below
+    // are additional restrictions that still apply to owners: treating ownership
+    // as an immediate allow skipped the department allowlist and the working-
+    // hours window, so an owner could read outside both. Grant the ownership
+    // reason at the end only if no restriction denies it.
+    const isResourceOwner = attrs.resourceOwner === identity.id;
 
     // Department-based access
     if (attrs.department && attrs.allowedDepartments) {
@@ -446,7 +448,12 @@ export class RBACEngine implements IRBACEngine {
       }
     }
 
-    return { allowed: true, reason: 'ABAC satisfied' };
+    // Every restriction above was satisfied. Ownership, when present, is the
+    // reason for the grant; otherwise the attributes merely imposed no denial.
+    return {
+      allowed: true,
+      reason: isResourceOwner ? 'ABAC: resource owner' : 'ABAC satisfied',
+    };
   }
 
   // ── Internal: Permission Matching ─────────────────────────

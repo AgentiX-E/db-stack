@@ -349,4 +349,26 @@ describe('RaftGroup — Unit', () => {
     expect(health.healthy).toBe(true);
     expect(health.leaderMonitorRunning).toBe(true);
   });
+
+  //
+  // AC 15.19: re-init after stop clears the stop guard (pause/resume path)
+  //
+  it('AC 15.19: re-init after stop reopens the write path', async () => {
+    const entry = () => ({ msgId: 'resume-test', type: 'exec', data: '{"x":1}' });
+
+    await group.init();
+    group.stop(); // pauseShard() does this
+
+    // While stopped every write path is rejected.
+    await expect(group.propose(entry())).rejects.toThrow(/already stopped/);
+    await expect(group.proposeBatch([entry()])).rejects.toThrow(/already stopped/);
+    await expect(group.proposeAndWait(entry())).rejects.toThrow(/already stopped/);
+
+    // resumeShard() calls init() again; the group must be writable afterwards.
+    await group.init();
+    await expect(group.propose(entry())).resolves.toBeUndefined();
+    await expect(group.proposeBatch([entry()])).resolves.toBeUndefined();
+    await expect(group.proposeAndWait(entry())).resolves.toBeUndefined();
+    expect(MOCK_OUTBOX.append).toHaveBeenCalledTimes(3);
+  });
 });

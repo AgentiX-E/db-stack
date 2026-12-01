@@ -17,6 +17,7 @@
 import { RaftNode, InMemoryNodeStorage, LogEntryType } from '@maboke123/raft-core';
 import type { RaftConfig as CoreRaftConfig, NodeStorage, Transport } from '@maboke123/raft-core';
 import { SqliteNodeStorage } from '../storage/SqliteNodeStorage';
+import type { SqliteStorage } from '../storage/SqliteStorage';
 import { ShardStateMachine } from './ShardStateMachine';
 import { QuorumWatchdog } from './QuorumWatchdog';
 import { ObservedTransport } from '../transport/ObservedTransport';
@@ -1967,6 +1968,19 @@ export class RaftAdapter {
   flushApplyQueue(): void {
     // @maboke123/raft-core applies entries synchronously in its apply loop.
     // No background apply queue needed.
+  }
+
+  /**
+   * Inject a custom storage backend between construction and init().
+   *
+   * init() builds NodeStorage from `config.storage`, so that is the only field
+   * an injected backend can live in. Writing to a parallel field used to make
+   * the injection a no-op: init() still saw no storage and threw. The explicit
+   * method keeps one source of truth shared by init(), compactLogs() and
+   * getStorage().
+   */
+  setStorage(storage: SqliteStorage): void {
+    this.config.storage = storage;
   }
 
   /**

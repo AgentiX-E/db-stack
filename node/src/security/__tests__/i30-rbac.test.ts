@@ -570,6 +570,36 @@ describe('RB10: Attribute-Based Access Control', () => {
     expect(result.allowed).toBe(true);
   });
 
+  it('resource ownership does not bypass the department allowlist', async () => {
+    const engine = new RBACEngine();
+    engine.registerRole(role('employee', { permissions: [perm('hr', 'READ')] }));
+
+    const result = await engine.checkPermission(
+      identity('u', ['employee'], {
+        resourceOwner: 'u',
+        department: 'sales',
+        allowedDepartments: ['hr'],
+      }),
+      perm('hr', 'READ'),
+    );
+    expect(result.allowed).toBe(false);
+    expect(result.reason).toContain('department');
+  });
+
+  it('resource ownership does not bypass working-hours restriction', async () => {
+    const engine = new RBACEngine();
+    engine.registerRole(role('employee', { permissions: [perm('hr', 'READ')] }));
+
+    const ctx: RBACEvaluationContext = { timestamp: Date.UTC(2026, 0, 1, 20, 0, 0) };
+    const result = await engine.checkPermission(
+      identity('u', ['employee'], { resourceOwner: 'u', workingHoursOnly: true }),
+      perm('hr', 'READ'),
+      ctx,
+    );
+    expect(result.allowed).toBe(false);
+    expect(result.reason).toContain('working hours');
+  });
+
   it('department-based access restricts unlisted departments', async () => {
     const engine = new RBACEngine();
     engine.registerRole(role('employee', { permissions: [perm('hr', 'READ')] }));

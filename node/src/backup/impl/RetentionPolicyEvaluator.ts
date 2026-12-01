@@ -196,7 +196,9 @@ export class RetentionPolicyEvaluator implements IBackupRetentionPolicy {
    * alternative is the state this class shipped in, where the window and the
    * interval were two constants with no relationship and no way to notice.
    */
-  private readonly windows: RetentionWindows | null;
+  private windows: RetentionWindows | null;
+  /** The deployment's snapshot interval, retained for windows re-derived later. */
+  private readonly snapshotIntervalMs: number | undefined;
 
   /**
    * @param policy count, byte ceiling, age floors and `keepRecent`
@@ -207,16 +209,20 @@ export class RetentionPolicyEvaluator implements IBackupRetentionPolicy {
    */
   constructor(policy: RetentionPolicy, options: { snapshotIntervalMs?: number } = {}) {
     this.policy = { ...policy };
+    this.snapshotIntervalMs = options.snapshotIntervalMs;
     assertFloorsAreReadable(this.policy);
+    this.windows = this.deriveWindows(this.policy);
+  }
 
-    const keepRecentMs = this.policy.keepRecent === undefined ? undefined : parseDurationToMs(this.policy.keepRecent);
-    this.windows =
-      keepRecentMs === undefined
-        ? null
-        : deriveRetentionWindows({
-            keepRecentMs,
-            ...(options.snapshotIntervalMs === undefined ? {} : { snapshotIntervalMs: options.snapshotIntervalMs }),
-          });
+  /** Derive windows from a policy and the interval the deployment was built with. */
+  private deriveWindows(policy: RetentionPolicy): RetentionWindows | null {
+    const keepRecentMs = policy.keepRecent === undefined ? undefined : parseDurationToMs(policy.keepRecent);
+    return keepRecentMs === undefined
+      ? null
+      : deriveRetentionWindows({
+          keepRecentMs,
+          ...(this.snapshotIntervalMs === undefined ? {} : { snapshotIntervalMs: this.snapshotIntervalMs }),
+        });
   }
 
   /**
@@ -323,7 +329,10 @@ export class RetentionPolicyEvaluator implements IBackupRetentionPolicy {
   updateConfig(config: Partial<RetentionPolicy>): void {
     const next = { ...this.policy, ...config };
     assertFloorsAreReadable(next);
+    // Derive first: a rejected window must leave both policy and windows as they were.
+    const nextWindows = this.deriveWindows(next);
     this.policy = next;
+    this.windows = nextWindows;
   }
 }
 

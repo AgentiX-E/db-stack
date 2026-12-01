@@ -211,6 +211,24 @@ describe('InMemoryAuditStore', () => {
     expect(deleteCount).toBe(1);
   });
 
+  // ── count ignores query pagination, like FileAuditStore.count ─
+  it('count returns the full filtered total even past the default query limit', async () => {
+    for (let i = 0; i < 150; i++) {
+      await makeEntry(store, { actor: 'alice', operation: `alice-${i}` });
+    }
+    for (let i = 0; i < 50; i++) {
+      await makeEntry(store, { actor: 'bob', operation: `bob-${i}` });
+    }
+
+    expect(await store.count()).toBe(200);
+    expect(await store.count({})).toBe(200);
+    expect(await store.count({ actor: 'alice' })).toBe(150);
+    expect(await store.count({ actor: 'alice', offset: 25 })).toBe(150);
+    expect(await store.count({ actor: 'alice', limit: 3 })).toBe(150);
+    expect(await store.count({ offset: 25, limit: 3 })).toBe(200);
+    expect(await store.count({ actor: 'nobody' })).toBe(0);
+  });
+
   // ── A15: write creates entry with correct timestamp ────────────
   it('A15: write creates entry with correct timestamp', async () => {
     const before = new Date();

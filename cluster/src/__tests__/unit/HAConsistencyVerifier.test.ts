@@ -370,4 +370,39 @@ describe('HAConsistencyVerifier — Unit', () => {
     const result = await verifier.verifyNewLeaderConsistency('node-1', 's0', consensus);
     expect(result).toBe(true);
   });
+
+  //
+  // Cross-id-space leader identity: consensus reports a raft index ("2"),
+  // while the failover coordinator passes a topology node id ("node-2").
+  //
+  it('verifyNewLeaderConsistency — raft-index leader matches topology node id', async () => {
+    const consensus = createMockConsensusLayer({ getLeader: () => '2' });
+    const verifier = new HAConsistencyVerifier();
+    await expect(verifier.verifyNewLeaderConsistency('node-2', 's0', consensus)).resolves.toBe(true);
+  });
+
+  it('verifyNewLeaderConsistency — topology leader matches numeric participant id', async () => {
+    const consensus = createMockConsensusLayer({ getLeader: () => 'node-2' });
+    const verifier = new HAConsistencyVerifier();
+    await expect(verifier.verifyNewLeaderConsistency('2', 's0', consensus)).resolves.toBe(true);
+  });
+
+  it.each([
+    ['2', 'node-2', true],
+    ['node-2', '2', true],
+    [2, 'node-2', true],
+    ['node-2', 'node-2', true],
+    ['node-12', 'node-2', false],
+    ['node-1', 'node-2', false],
+    ['leader-a', 'leader-a', true],
+    [null, 'node-2', false],
+    [undefined, 'node-2', false],
+    ['node-2', null, false],
+    ['node-2', undefined, false],
+    ['', 'node-2', false],
+  ])('nodeIdsMatch normalizes %s against %s to %s', async (left, right, expected) => {
+    // Dynamic import keeps the RED phase runnable before the export exists.
+    const mod: any = await import('../../ha/HAConsistencyVerifier');
+    expect(mod.nodeIdsMatch(left, right)).toBe(expected);
+  });
 });
