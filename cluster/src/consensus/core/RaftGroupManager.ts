@@ -286,6 +286,22 @@ export class RaftGroupManager implements IConsensusLayer {
    */
   setEngineHooks(hooks: EngineIOHooks): void {
     this._engineHooks = { ...hooks };
+    // A group registered before the hooks still has to answer engine reads.
+    // Installing here and again in registerShardWithReplica covers both orders.
+    if (hooks.read) {
+      for (const group of this.groups.values()) group.setReadHandler(hooks.read);
+    }
+  }
+
+  /**
+   * Leader locality for the current node, from the engine's resolver when one
+   * is installed and from the legacy PG-port map otherwise.
+   */
+  private _isLocalLeader(leaderId: number): boolean {
+    const resolver = this._engineHooks.isLocalLeader;
+    if (resolver) return resolver(leaderId);
+    const addr = this.peerPgPorts.get(leaderId);
+    return !!addr && addr.port === this.localPgPort;
   }
 
   /**
@@ -490,6 +506,7 @@ export class RaftGroupManager implements IConsensusLayer {
 
     const group = new RaftGroup(shardId, raftConfig, replica, this.outboxManager, undefined, this.flexQuorumConfig);
 
+    if (this._engineHooks.read) group.setReadHandler(this._engineHooks.read);
     this.groups.set(shardId, group);
   }
 
@@ -834,8 +851,7 @@ export class RaftGroupManager implements IConsensusLayer {
       // Only retry if getLeader() returns null (election still in progress).
       const selfLeaderId = await group.getLeader();
       if (selfLeaderId !== null && selfLeaderId !== undefined) {
-        const isUs =
-          this.peerPgPorts.has(selfLeaderId) && this.peerPgPorts.get(selfLeaderId)!.port === this.localPgPort;
+        const isUs = this._isLocalLeader(selfLeaderId);
         if (isUs) {
           // We ARE the leader — propose directly
           await group.propose(valueOrEntry);
@@ -849,8 +865,7 @@ export class RaftGroupManager implements IConsensusLayer {
           await new Promise((r) => setTimeout(r, 10));
           const retryLeaderId = await group.getLeader();
           if (retryLeaderId !== null && retryLeaderId !== undefined) {
-            const isUs =
-              this.peerPgPorts.has(retryLeaderId) && this.peerPgPorts.get(retryLeaderId)!.port === this.localPgPort;
+            const isUs = this._isLocalLeader(retryLeaderId);
             if (isUs) {
               await group.propose(valueOrEntry);
               return;
@@ -908,12 +923,7 @@ export class RaftGroupManager implements IConsensusLayer {
       // the Raft state machine has elected us but the isLeader() flag
       // is stale. Propose directly.
       const selfLeaderIdPw = await group.getLeader();
-      if (
-        selfLeaderIdPw !== null &&
-        selfLeaderIdPw !== undefined &&
-        this.peerPgPorts.has(selfLeaderIdPw) &&
-        this.peerPgPorts.get(selfLeaderIdPw)!.port === this.localPgPort
-      ) {
+      if (selfLeaderIdPw !== null && selfLeaderIdPw !== undefined && this._isLocalLeader(selfLeaderIdPw)) {
         await group.proposeAndWait(entry);
         return;
       }
@@ -1023,9 +1033,27 @@ export class RaftGroupManager implements IConsensusLayer {
       throw new Error(`RaftGroup for shard ${shardId} not found on this node`);
     }
     if (!(await group.isLeader())) {
-      // Not the leader — extract SQL statements and forward as a multi-statement SQL entry.
-      // The leader will propose a single 'exec' entry; ShardReplica.apply() handles it.
       if (this.autoForwardEnabled) {
+        const forward = this._engineHooks.forward;
+        if (forward) {
+          // The batch is opaque to the middleware. Hand every entry over
+          // untouched: the legacy SQL extraction silently discarded any entry
+          // without `data.sql`, which lost non-SQL writes on a follower.
+          const leaderId = await group.getLeader();
+          if (!leaderId) {
+            throw new Error(`This node is not the Raft leader for shard ${shardId} (no leader known)`);
+          }
+          if (this._isLocalLeader(leaderId)) {
+            await group.proposeBatch(entries);
+            return;
+          }
+          for (const entry of entries) {
+            await forward(shardId, leaderId, entry as ApplyEntry);
+          }
+          return;
+        }
+        // Not the leader — extract SQL statements and forward as a multi-statement SQL entry.
+        // The leader will propose a single 'exec' entry; ShardReplica.apply() handles it.
         const sqls = entries.map((e: any) => e?.data?.sql).filter(Boolean);
         if (sqls.length === 0) return;
         const batchSql = sqls.join(';\n');
@@ -1212,6 +1240,18 @@ export class RaftGroupManager implements IConsensusLayer {
         logger.debug({ port }, 'Closed idle PG pool connection');
       }
     }
+  }
+
+  /**
+   * Evaluate an opaque read request with the engine's installed handler.
+   * The request and response bytes are never interpreted by the middleware.
+   */
+  async readBytes(shardId: number, request: Buffer): Promise<Buffer> {
+    const group = this.groups.get(shardId);
+    if (!group) {
+      throw new Error(`RaftGroup for shard ${shardId} not found on this node`);
+    }
+    return group.readBytes(request);
   }
 
   /**

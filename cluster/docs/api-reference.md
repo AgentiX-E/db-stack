@@ -261,6 +261,7 @@ class RaftGroupManager {
   proposeBatch(shardId: number, entries: any[]): Promise<void>;
   proposeAndWait(shardId: number, entry: any): Promise<void>;
   read(shardId: number, sql: string, params?: any[]): Promise<any[]>;
+  readBytes(shardId: number, request: EngineReadRequest): Promise<EngineReadResponse>;
   setEngineHooks(hooks: EngineIOHooks): void;
   proposeRead(
     shardId: number,
@@ -302,11 +303,14 @@ interface EngineIOHooks {
 `RaftGroup.setReadHandler` installs `read`; `RaftGroup.readBytes` evaluates an
 opaque request and throws if no handler was installed — it never silently falls
 back to interpreting the bytes as SQL. `RaftGroupManager.setEngineHooks`
-installs all three at once. Once `forward` is installed, `_execOnLeader` hands
-the **whole entry** to the engine, so a non-SQL payload is no longer dropped,
-and leader locality comes from `isLocalLeader` instead of a PostgreSQL port.
-Omitting a callback keeps the corresponding legacy behaviour. Call both setters
-before `start()`.
+installs all three at once and propagates `read` to groups registered both
+before and after the call; `RaftGroupManager.readBytes` routes an opaque request
+to a shard's handler. Once `forward` is installed, both `_execOnLeader` and the
+follower branch of `proposeBatch` hand the **whole entry** to the engine, so a
+non-SQL payload is no longer dropped. `isLocalLeader` defines locality on the
+`propose`, `proposeAndWait`, `proposeBatch` and forwarding paths instead of a
+PostgreSQL port. Omitting a callback keeps the corresponding legacy behaviour.
+Call both setters before `start()`.
 
 ### `ShardStateMachine`
 
