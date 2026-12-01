@@ -14,6 +14,7 @@
 
 import { RaftAdapter, RaftConfig, ShardSnapshotMeta } from './RaftAdapter';
 import { IShardReplica, ApplyEntry } from '../../interfaces/IShardReplica';
+import type { EngineReadHandler } from '../../interfaces/EngineIO';
 import { IOutboxWriter, OutboxRecord } from '../../interfaces/IOutboxWriter';
 import { SqliteStorage } from '../storage/SqliteStorage';
 import { mintFencingToken, stampFencingTokenOnEntry, type FencingToken } from '../fencing/FencingToken';
@@ -60,6 +61,8 @@ export class RaftGroup {
 
   private raft: RaftAdapter;
   private replica: IShardReplica;
+  /** Engine-supplied evaluator for the opaque-byte read path. */
+  private _readHandler: EngineReadHandler | null = null;
   private outboxManager: IOutboxWriter;
   private snapshotDir: string;
   private maxLogEntries: number;
@@ -1051,6 +1054,29 @@ export class RaftGroup {
   // ──────────────────────────────────────────
   //  Read path
   // ──────────────────────────────────────────
+
+  /**
+   * Install the engine's read evaluator. Request and response bytes are opaque
+   * to the middleware: the same group can serve SQL, protobuf or a KV command
+   * without the cluster knowing which.
+   */
+  setReadHandler(handler: EngineReadHandler): void {
+    this._readHandler = handler;
+  }
+
+  /**
+   * Evaluate an opaque read against local applied state.
+   *
+   * Fails loudly when no engine handler is installed. Falling back to the
+   * legacy SQL path would interpret engine bytes as a statement and turn a
+   * missing registration into an apparently valid data error.
+   */
+  async readBytes(request: Buffer): Promise<Buffer> {
+    if (!this._readHandler) {
+      throw new Error(`RaftGroup ${this.shardId} has no read handler installed`);
+    }
+    return this._readHandler(request);
+  }
 
   async read(sql: string, params?: any[]): Promise<any[]> {
     // readBarrier removed: pgbench transactions write to SQLite directly

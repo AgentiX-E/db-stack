@@ -18,6 +18,7 @@ import { EventEmitter } from 'events';
 import { RaftGroup } from './RaftGroup';
 import { RaftConfig } from './RaftAdapter';
 import { IShardReplica, ApplyEntry } from '../../interfaces/IShardReplica';
+import type { EngineIOHooks } from '../../interfaces/EngineIO';
 import { IOutboxWriter } from '../../interfaces/IOutboxWriter';
 import {
   MembershipChange,
@@ -152,6 +153,8 @@ export class RaftGroupManager implements IConsensusLayer {
   private peerPgPorts: Map<number, { host: string; port: number }> = new Map();
   private localPgPort: number = 0;
   private autoForwardEnabled: boolean = true;
+  /** Engine-supplied I/O seams; empty keeps the legacy SQL/PG behaviour. */
+  private _engineHooks: EngineIOHooks = {};
 
   // ── Batch propose buffer (Option B) ───────────────────────
   /** Per-shard buffer of batchable entries awaiting batch propose. */
@@ -273,6 +276,16 @@ export class RaftGroupManager implements IConsensusLayer {
     for (const [raftIndex, port] of Object.entries(pgPortsByRaftIndex)) {
       this.peerPgPorts.set(Number(raftIndex), { host, port });
     }
+  }
+
+  /**
+   * Install the engine-neutral I/O seams. A callback replaces the corresponding
+   * legacy behaviour entirely: after `forward` is installed, the middleware no
+   * longer inspects SQL, looks up a PG port, or drops entries it cannot parse.
+   * Call before `start()`; omitted callbacks keep the legacy path.
+   */
+  setEngineHooks(hooks: EngineIOHooks): void {
+    this._engineHooks = { ...hooks };
   }
 
   /**
@@ -1055,8 +1068,35 @@ export class RaftGroupManager implements IConsensusLayer {
    * which proposes to ALL shards, causing infinite leader→PG→leader recursion.
    */
   private async _execOnLeader(shardId: number, entry: any): Promise<void> {
+    const hooks = this._engineHooks;
+
+    // ── Engine-neutral path ──────────────────────────────────────────
+    // The whole entry is handed over untouched. No SQL extraction, no PG
+    // port lookup, and no silent drop for entries the middleware cannot parse.
+    if (hooks.forward) {
+      const group = this.groups.get(shardId);
+      if (!group) {
+        throw new Error(`RaftGroup for shard ${shardId} not found on this node`);
+      }
+      const leaderId = await group.getLeader();
+      if (!leaderId) {
+        throw new Error(`This node is not the Raft leader for shard ${shardId} (no leader known)`);
+      }
+      if (hooks.isLocalLeader?.(leaderId)) {
+        await group.propose(entry);
+        return;
+      }
+      await hooks.forward(shardId, leaderId, entry as ApplyEntry);
+      return;
+    }
+
+    // ── Legacy PG path ───────────────────────────────────────────────
+    // Kept byte-for-byte in behaviour: the no-SQL short circuit still comes
+    // before any group or leader lookup, so an opaque entry is a no-op for a
+    // caller that has not installed an engine hook.
     const sql = entry?.data?.sql;
     if (!sql) return;
+
     const group = this.groups.get(shardId);
     if (!group) {
       throw new Error(`RaftGroup for shard ${shardId} not found on this node`);
@@ -1065,7 +1105,6 @@ export class RaftGroupManager implements IConsensusLayer {
     if (!leaderId) {
       throw new Error(`This node is not the Raft leader for shard ${shardId} (no leader known)`);
     }
-
     const pgAddr = this.peerPgPorts.get(leaderId);
     if (!pgAddr) {
       throw new Error(
@@ -1074,8 +1113,10 @@ export class RaftGroupManager implements IConsensusLayer {
     }
 
     // ── Self-leader guard ────────────────────────────────────────────
-    // If getLeader() maps to our own PG port, propose directly — no recursion risk.
-    if (pgAddr.port === this.localPgPort) {
+    // An installed resolver defines locality; otherwise the legacy PG port
+    // mapping is the only identity the middleware has.
+    const leaderIsLocal = hooks.isLocalLeader ? hooks.isLocalLeader(leaderId) : pgAddr.port === this.localPgPort;
+    if (leaderIsLocal) {
       await group.propose(entry);
       return;
     }

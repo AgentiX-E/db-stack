@@ -183,6 +183,8 @@ class RaftGroup {
   proposeAndWait(entry: ApplyEntry): Promise<void>;
   proposeAsync(entry: ApplyEntry): void;
   read(sql: string, params?: any[]): Promise<any[]>;
+  readBytes(request: EngineReadRequest): Promise<EngineReadResponse>;
+  setReadHandler(handler: EngineReadHandler): void;
   isLeader(): Promise<boolean>;
   getLeader(): Promise<number>;
   getTerm(): Promise<number>;
@@ -259,6 +261,7 @@ class RaftGroupManager {
   proposeBatch(shardId: number, entries: any[]): Promise<void>;
   proposeAndWait(shardId: number, entry: any): Promise<void>;
   read(shardId: number, sql: string, params?: any[]): Promise<any[]>;
+  setEngineHooks(hooks: EngineIOHooks): void;
   proposeRead(
     shardId: number,
     sql: string,
@@ -281,6 +284,29 @@ class RaftGroupManager {
 `getHealthStatus()` reports `applyLag` (`lastLogIndex - appliedIndex`) per
 group — the depth of the apply queue, not the replication position, because an
 apply backlog and a replication lag need different responses.
+
+### `EngineIOHooks`
+
+The engine-neutral I/O seams. The cluster replicates and routes bytes; it never
+interprets them. An engine that does not speak SQL installs these callbacks and
+leaves the legacy `read(sql, params)` / PG-forward path unused.
+
+```typescript
+interface EngineIOHooks {
+  read?: (request: Buffer) => Promise<Buffer>;
+  forward?: (shardId: number, leaderId: number, entry: ApplyEntry) => Promise<void>;
+  isLocalLeader?: (leaderId: number) => boolean;
+}
+```
+
+`RaftGroup.setReadHandler` installs `read`; `RaftGroup.readBytes` evaluates an
+opaque request and throws if no handler was installed — it never silently falls
+back to interpreting the bytes as SQL. `RaftGroupManager.setEngineHooks`
+installs all three at once. Once `forward` is installed, `_execOnLeader` hands
+the **whole entry** to the engine, so a non-SQL payload is no longer dropped,
+and leader locality comes from `isLocalLeader` instead of a PostgreSQL port.
+Omitting a callback keeps the corresponding legacy behaviour. Call both setters
+before `start()`.
 
 ### `ShardStateMachine`
 
@@ -1585,32 +1611,33 @@ The three Raft roles: `ConsensusRole.Follower`, `ConsensusRole.Candidate`,
 
 ## Types
 
-| Type                                                                                    | What it describes                                                                                                                                                                                         |
-| --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `RaftConfig`                                                                            | Node id, peers, election and heartbeat ticks, storage, transport, snapshot interval, pre-vote and check-quorum flags                                                                                      |
-| `Membership` / `MembershipChange` / `MembershipChangeResult`                            | Voters, learners, the change being proposed, and whether it committed                                                                                                                                     |
-| `QuorumHealth`                                                                          | Window size, majority, whether a quorum was heard inside it, and which peers were not                                                                                                                     |
-| `CommittedEntry`                                                                        | `{ index, term, data }` — a log position and its payload                                                                                                                                                  |
-| `ApplyEntry`                                                                            | The entry shape a replica applies, including the idempotency `msgId`                                                                                                                                      |
-| `RaftHealthStatus`                                                                      | Per-shard leader, term, commit index, applied index, last log index and `applyLag`                                                                                                                        |
-| `RaftPeerStatus`                                                                        | Per-shard peer list, connected count and learner count                                                                                                                                                    |
-| `RaftGroupQuorumResult`                                                                 | `{ quorumMet, required, actual, total, type }`                                                                                                                                                            |
-| `LearnerInfo`                                                                           | A learner's matched index and catch-up state                                                                                                                                                              |
-| `SnapshotMeta` / `SnapshotDescriptor` / `SnapshotEnvelope`                              | Snapshot position, on-disk record, and the checksummed wire form                                                                                                                                          |
-| `ShardSnapshotMeta`                                                                     | What a node recorded about a snapshot it took: shard, node, log position and timestamp                                                                                                                    |
-| `RaftSnapshotMeta`                                                                      | raft-core's log-level snapshot record: `snapshotIndex`, `snapshotTerm` and the `hardState` beside it                                                                                                      |
-| `TransitionPhase` / `TransitionResult` / `TransitionOptions`                            | Joint-consensus phase, outcome, and retry policy                                                                                                                                                          |
-| `FencingConfig` / `FencingStatus` / `FenceState`                                        | Lease length, escalation action, and the state machine                                                                                                                                                    |
-| `SessionConfig` / `SessionEntry` / `ISessionManager`                                    | Session TTL, the entry, and the interface                                                                                                                                                                 |
-| `RaftEvent` and its variants                                                            | `LeaderElectedEvent`, `LeaderLostEvent`, `StepDownEvent`, `ProposalCommittedEvent`, `ProposalAppliedEvent`, `SnapshotCreatedEvent`, `SnapshotRestoredEvent`, `RoleChangedEvent`, `MembershipChangedEvent` |
-| `IConsensusLayer` / `IClusterTopology` / `IOutboxWriter` / `IShardReplica`              | The seams the HA and consensus layers are built on                                                                                                                                                        |
-| `IShardStrategy` / `IShardManager` / `IReshardPlanner` / `IOnlineShardMigration`        | The sharding seams                                                                                                                                                                                        |
-| `IShardMigrationSource` / `IShardMigrationSink` / `ShardScanEntry` / `ShardVolumeStats` | The two ports a hot migration reads and writes through                                                                                                                                                    |
-| `RaftMessage` / `RaftEntry`                                                             | The wire shape a transport sends: numeric `msgType`, decimal-string ids, and the entries it carries                                                                                                       |
-| `FramesDroppedEvent`                                                                    | Why the transport discarded frames: `buffer-full` or `flush-failed`, with the count and the head of the oldest                                                                                            |
-| `RaftConsensusPhase`                                                                    | The phase a joint-consensus transition is in: `stable`, `joint`, `transitional`                                                                                                                           |
-| `SqlVecErrorCode`                                                                       | The stable codes `SqlVecError` carries across the package boundary                                                                                                                                        |
-| `OperationResult`                                                                       | `{ success, error? }` — the sharding layer's non-throwing result                                                                                                                                          |
+| Type                                                                                     | What it describes                                                                                                                                                                                         |
+| ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RaftConfig`                                                                             | Node id, peers, election and heartbeat ticks, storage, transport, snapshot interval, pre-vote and check-quorum flags                                                                                      |
+| `Membership` / `MembershipChange` / `MembershipChangeResult`                             | Voters, learners, the change being proposed, and whether it committed                                                                                                                                     |
+| `QuorumHealth`                                                                           | Window size, majority, whether a quorum was heard inside it, and which peers were not                                                                                                                     |
+| `CommittedEntry`                                                                         | `{ index, term, data }` — a log position and its payload                                                                                                                                                  |
+| `ApplyEntry`                                                                             | The entry shape a replica applies, including the idempotency `msgId`                                                                                                                                      |
+| `EngineIOHooks` / `EngineReadHandler` / `EntryForwardHandler` / `LeaderLocalityResolver` | Engine-supplied read, forward and locality callbacks that carry opaque bytes without SQL or PG-port assumptions                                                                                           |
+| `RaftHealthStatus`                                                                       | Per-shard leader, term, commit index, applied index, last log index and `applyLag`                                                                                                                        |
+| `RaftPeerStatus`                                                                         | Per-shard peer list, connected count and learner count                                                                                                                                                    |
+| `RaftGroupQuorumResult`                                                                  | `{ quorumMet, required, actual, total, type }`                                                                                                                                                            |
+| `LearnerInfo`                                                                            | A learner's matched index and catch-up state                                                                                                                                                              |
+| `SnapshotMeta` / `SnapshotDescriptor` / `SnapshotEnvelope`                               | Snapshot position, on-disk record, and the checksummed wire form                                                                                                                                          |
+| `ShardSnapshotMeta`                                                                      | What a node recorded about a snapshot it took: shard, node, log position and timestamp                                                                                                                    |
+| `RaftSnapshotMeta`                                                                       | raft-core's log-level snapshot record: `snapshotIndex`, `snapshotTerm` and the `hardState` beside it                                                                                                      |
+| `TransitionPhase` / `TransitionResult` / `TransitionOptions`                             | Joint-consensus phase, outcome, and retry policy                                                                                                                                                          |
+| `FencingConfig` / `FencingStatus` / `FenceState`                                         | Lease length, escalation action, and the state machine                                                                                                                                                    |
+| `SessionConfig` / `SessionEntry` / `ISessionManager`                                     | Session TTL, the entry, and the interface                                                                                                                                                                 |
+| `RaftEvent` and its variants                                                             | `LeaderElectedEvent`, `LeaderLostEvent`, `StepDownEvent`, `ProposalCommittedEvent`, `ProposalAppliedEvent`, `SnapshotCreatedEvent`, `SnapshotRestoredEvent`, `RoleChangedEvent`, `MembershipChangedEvent` |
+| `IConsensusLayer` / `IClusterTopology` / `IOutboxWriter` / `IShardReplica`               | The seams the HA and consensus layers are built on                                                                                                                                                        |
+| `IShardStrategy` / `IShardManager` / `IReshardPlanner` / `IOnlineShardMigration`         | The sharding seams                                                                                                                                                                                        |
+| `IShardMigrationSource` / `IShardMigrationSink` / `ShardScanEntry` / `ShardVolumeStats`  | The two ports a hot migration reads and writes through                                                                                                                                                    |
+| `RaftMessage` / `RaftEntry`                                                              | The wire shape a transport sends: numeric `msgType`, decimal-string ids, and the entries it carries                                                                                                       |
+| `FramesDroppedEvent`                                                                     | Why the transport discarded frames: `buffer-full` or `flush-failed`, with the count and the head of the oldest                                                                                            |
+| `RaftConsensusPhase`                                                                     | The phase a joint-consensus transition is in: `stable`, `joint`, `transitional`                                                                                                                           |
+| `SqlVecErrorCode`                                                                        | The stable codes `SqlVecError` carries across the package boundary                                                                                                                                        |
+| `OperationResult`                                                                        | `{ success, error? }` — the sharding layer's non-throwing result                                                                                                                                          |
 
 ## Where the exhaustive list lives
 

@@ -224,6 +224,14 @@ export {
 export type { EngineBackedReplicaOptions, SnapshotEnvelope } from './engines/EngineBackedReplica';
 export type { IStorageEngine, EngineApplyContext } from './interfaces/IStorageEngine';
 export type { IShardReplica, ApplyEntry } from './interfaces/IShardReplica';
+export type {
+  EngineReadRequest,
+  EngineReadResponse,
+  EngineReadHandler,
+  EntryForwardHandler,
+  LeaderLocalityResolver,
+  EngineIOHooks,
+} from './interfaces/EngineIO';
 export type { IPITRHook } from './interfaces/IPITRHook';
 export type { Entry, IMerkleTreeSync } from './interfaces/IMerkleTreeSync';
 
