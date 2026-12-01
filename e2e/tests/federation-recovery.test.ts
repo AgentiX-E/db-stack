@@ -162,7 +162,19 @@ describe('Federation recovery (two real clusters, mTLS, cold restarts)', () => {
       async () => {
         const [eastStatus, westStatus] = await Promise.all([tx.status('east'), tx.status('west')]);
         const delivered = keys.every((k) => westStatus.state[k] === `v-${k}`);
-        return delivered && eastStatus.deadLetters === 0 ? { eastStatus, westState: westStatus.state } : undefined;
+        // The snapshot must describe a *settled* recovery, not the instant the
+        // dead letters were revived. `retryDeadLetters` moves entries back to
+        // pending and zeroes the dead-letter count before the peer confirms
+        // them, so `deadLetters === 0` alone can be observed while acks are
+        // still in flight — on a slow runner that window is long enough for the
+        // pending assertion below to read a stale count. Require the queue to be
+        // fully drained here as well, so every downstream assertion reads the
+        // same settled snapshot. If delivery genuinely never settles, the wait
+        // times out with a diagnostic dump instead of misreporting a defect.
+        const drained = (eastStatus.pending['dc-west-gw'] ?? 0) === 0;
+        return delivered && eastStatus.deadLetters === 0 && drained
+          ? { eastStatus, westState: westStatus.state }
+          : undefined;
       },
       90_000,
       'the revived entries to reach the restarted datacenter',

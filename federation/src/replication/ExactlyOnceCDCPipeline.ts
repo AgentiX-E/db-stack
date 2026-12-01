@@ -297,7 +297,7 @@ export class ExactlyOnceCDCPipeline {
    * worker needs, and one implementation of "wait, but not for ever, and answer
    * `aborted` when *we* stopped".
    */
-  private readonly acks: AckTracker;
+  private acks: AckTracker;
 
   /** The transport subscription that carries acks back. Detached on `stop()`. */
   private detachAcks: (() => void) | null = null;
@@ -374,6 +374,15 @@ export class ExactlyOnceCDCPipeline {
     this.cdc.onChange((event: CDCChangeEvent) => {
       this.onCDCEvent(event);
     });
+
+    // `stop()` released the previous tracker, and a released tracker answers
+    // every wait with `aborted`. Replace it before subscribing so the handler
+    // below reads the live one; otherwise a pipeline restarted on the same
+    // instance keeps sending frames nothing can confirm, and its outbox never
+    // drains. A first start has a fresh, open tracker and skips this.
+    if (this.acks.isClosed) {
+      this.acks = new AckTracker({ timeoutMs: this.config.ackTimeoutMs });
+    }
 
     // Listen for the peer's confirmations before the first frame leaves, so a
     // cycle that starts immediately cannot miss an ack that arrives immediately.
