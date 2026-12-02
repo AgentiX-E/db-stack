@@ -306,7 +306,21 @@ describe('AntiEntropyProtocol — failure modes', () => {
         JSON.stringify({
           kind: 'reply',
           shardId: 'default',
-          digest: { shardId: 'default', depth: 4, root: 'r', total: 0, leaves: [] },
+          digest: {
+            shardId: 'default',
+            depth: 4,
+            root: 'r',
+            total: 0,
+            // A complete empty tree: the digest is well-formed, so the reply
+            // reaches the unsolicited-answer check this case is about. A
+            // malformed digest (e.g. leaves: []) is rejected at decode time and
+            // never gets here (antientropyFrames.ts decodeDigest).
+            leaves: Array.from({ length: 16 }, (_, i) => ({
+              prefix: i.toString(2).padStart(4, '0'),
+              hash: 'h',
+              count: 0,
+            })),
+          },
           want: [],
         }),
       ),

@@ -213,6 +213,12 @@ function decodeDigest(raw: unknown): DatasetDigest | null {
   if (typeof input.total !== 'number' || !Number.isFinite(input.total)) return null;
   if (typeof input.depth !== 'number' || !Number.isInteger(input.depth) || input.depth < 1) return null;
   if (!Array.isArray(input.leaves)) return null;
+  // A complete tree has exactly 2 ** depth leaves — AntiEntropy.ts emits one
+  // for every bucket, empty ones included. Fewer leaves (notably `[]`) means a
+  // peer that could not encode its answer, which must not be read as "I hold
+  // nothing" and trigger a full push; the depth is checked against the leaves
+  // actually present here, not just each prefix's length below.
+  if (input.leaves.length !== 2 ** input.depth) return null;
 
   const leaves: DatasetDigest['leaves'] = [];
   for (const rawLeaf of input.leaves) {

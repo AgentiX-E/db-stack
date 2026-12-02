@@ -1,6 +1,6 @@
 # @agentix-e/db-node
 
-**Everything a single database node needs — 20 modules, 3 365 test cases in 190 files, every
+**Everything a single database node needs — 20 modules, 3 369 test cases in 191 files, every
 coverage dimension at or above 95 %.**
 
 Twenty modules that operate on **one node**, in one package. A probe probes its own
@@ -42,11 +42,11 @@ node.health.HealthOrchestrator;
 | [`observability`](./src/observability/)   | W3C trace context and spans.                                                                                | 50    |
 | [`otel`](./src/otel/)                     | The OpenTelemetry bridge.                                                                                   | 18    |
 | [`rollingupgrade`](./src/rollingupgrade/) | Upgrade plans, batching, version verification and health gating.                                            | 150   |
-| [`security`](./src/security/)             | TLS, RBAC and encryption at rest — the implementation of `auth`.                                            | 646   |
+| [`security`](./src/security/)             | TLS, RBAC and encryption at rest — the implementation of `auth`.                                            | 650   |
 | [`slacollector`](./src/slacollector/)     | SLA event collection.                                                                                       | 13    |
 
-**Total: `pnpm coverage` reports 190 files and 3 365 tests, 0 failures** (`test:unit`: 171 files /
-3 033; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
+**Total: `pnpm coverage` reports 191 files and 3 369 tests, 0 failures** (`test:unit`: 172 files /
+3 037; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
 column adds up to the total. `pnpm check:test-counts` reads the runner's JSON report and fails when
 any of these numbers disagrees with it — a number in prose has no compiler, so this gate is that
 compiler.
@@ -98,7 +98,7 @@ the one to read first: it states what the module decides and what it deliberatel
 does not.
 
 ```bash
-npm test              # 190 files, 3 365 tests
+npm test              # 191 files, 3 369 tests
 npm run coverage      # writes coverage/test-report.json, the file check:test-counts reads
 ```
 

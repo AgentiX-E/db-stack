@@ -282,6 +282,15 @@ export class CDCSubscriptionPump {
       }
     }
 
+    // A subscription that failed to open lives only in `unopened`. When it is
+    // dropped from the catalogue, no close() runs for it, so without this sweep
+    // its id would stay in getStatus().unopened forever — a phantom failure
+    // that never clears and disagrees with the catalogue ("close what was
+    // dropped").
+    for (const id of Array.from(this.unopened.keys())) {
+      if (!live.has(id)) this.unopened.delete(id);
+    }
+
     for (const subscription of subscriptions) {
       if (this.opened.has(subscription.subscriptionId)) continue;
       await this.open(subscription);

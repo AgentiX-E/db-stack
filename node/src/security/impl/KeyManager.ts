@@ -169,6 +169,22 @@ export class KeyManager {
     if (!Number.isInteger(resolved.iterations) || resolved.iterations < 1) {
       throw new Error(`KeyManager: iterations must be a positive integer (got ${resolved.iterations})`);
     }
+    // The salt travels into every wrapped key this manager mints, and unwrapping
+    // refuses a salt outside the same bounds. Without this check a manager built
+    // with a short/long salt produced keys its own unwrapKey() could never read
+    // — a silent, unrecoverable key-loss bug. Refuse the config up front, using
+    // the identical bounds the unwrapper enforces (production.md: "Both ends
+    // are refused").
+    if (
+      !Buffer.isBuffer(resolved.salt) ||
+      resolved.salt.length < MIN_SALT_BYTES ||
+      resolved.salt.length > MAX_SALT_BYTES
+    ) {
+      throw new Error(
+        `KeyManager: salt must be ${MIN_SALT_BYTES}–${MAX_SALT_BYTES} bytes ` +
+          `(got ${resolved.salt?.length ?? 'none'})`,
+      );
+    }
     // The ceiling is a construction-time contract, not just an unwrap-time
     // one. Refusing here means a configuration cannot make the process derive
     // for a minute at the first generateKey(); the unwrapper keeps the same
