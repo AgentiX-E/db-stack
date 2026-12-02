@@ -24,11 +24,14 @@ export class InMemoryDeadlockDetector {
   private readonly _callbacks: Array<(info: IDeadlockInfo) => void> = [];
   /** Default timeout in ms. */
   private readonly _timeoutMs = 5000;
+  /** Whether eager detection is active (toggled by start()/stop()). */
+  private _started = false;
 
   /**
    * Start monitoring for deadlocks.
    */
   start(): Promise<void> {
+    this._started = true;
     return Promise.resolve();
   }
 
@@ -36,6 +39,7 @@ export class InMemoryDeadlockDetector {
    * Stop monitoring for deadlocks.
    */
   stop(): Promise<void> {
+    this._started = false;
     return Promise.resolve();
   }
 
@@ -48,13 +52,18 @@ export class InMemoryDeadlockDetector {
 
   /**
    * Report that a transaction is waiting for a resource.
-   * Triggers eager deadlock detection.
+   * Triggers eager deadlock detection while monitoring is active (after
+   * start()); callers that drive detection manually can still use
+   * detectDeadlocks() without starting the monitor.
    */
   reportLockWait(txId: string, resourceId: string): void {
     if (!this._waitFor.has(txId)) {
       this._waitFor.set(txId, new Set());
     }
     this._waitFor.get(txId)!.add(resourceId);
+    if (this._started) {
+      this._detect();
+    }
   }
 
   /**
