@@ -126,6 +126,13 @@ export class TopologyManager {
     const oldPeers = new Map(this.peers.map((p) => [p.nodeId, p]));
     const newPeersMap = new Map(newPeers.map((p) => [p.nodeId, p]));
 
+    // Install the new set before notifying. "Replace all peers atomically"
+    // means an observer woken by peer-added/peer-removed/peer-changed sees the
+    // post-replacement topology when it calls getPeer() or getAllPeers(); a
+    // listener resolving the address or backoff of the peer it was told about
+    // must not read the old set.
+    this.peers = [...newPeers];
+
     // Detect removals
     for (const [id, peer] of oldPeers) {
       if (!newPeersMap.has(id) && id !== this.localNodeId) {
@@ -143,8 +150,6 @@ export class TopologyManager {
         this.emit('peer-changed', peer);
       }
     }
-
-    this.peers = [...newPeers];
   }
 
   // ── Events ─────────────────────────────────────

@@ -64,6 +64,13 @@ export class InProcessTransport implements ITransport {
 
   /** Cached list of peer infos — rebuilt lazily */
   private _peerCache: PeerInfo[] = [];
+  /**
+   * The earliest wall-clock instant the next frame may be delivered to each
+   * peer. Bumped past the previous frame's delivery instant so jitter shortens
+   * individual waits without ever letting a later send overtake an earlier one
+   * (api-reference.md: per-peer send order is promised to onMessage).
+   */
+  private readonly _nextDeliveryAt = new Map<string, number>();
 
   constructor(config: InProcessTransportConfig) {
     this.nodeId = config.nodeId;
@@ -104,12 +111,9 @@ export class InProcessTransport implements ITransport {
 
     // Simulate latency
     if (this.latencyMs > 0 || this.jitterMs > 0) {
-      const jitter = this.jitterMs > 0 ? Math.floor(Math.random() * this.jitterMs) : 0;
-      const delay = this.latencyMs + jitter;
-
       setTimeout(() => {
         target._receive(this._stamped(message));
-      }, delay);
+      }, this._deliveryDelay(message.targetPeerId));
     } else {
       // Synchronous delivery for zero-latency tests
       target._receive(this._stamped(message));
@@ -140,11 +144,9 @@ export class InProcessTransport implements ITransport {
       const payloadSize = message.payload.byteLength;
 
       if (this.latencyMs > 0 || this.jitterMs > 0) {
-        const jitter = this.jitterMs > 0 ? Math.floor(Math.random() * this.jitterMs) : 0;
-        const delay = this.latencyMs + jitter;
         setTimeout(() => {
           transport._receive(this._stampedFor(message, peerId));
-        }, delay);
+        }, this._deliveryDelay(peerId));
       } else {
         transport._receive(this._stampedFor(message, peerId));
       }
@@ -165,6 +167,20 @@ export class InProcessTransport implements ITransport {
    * retry that re-sends the same message has to be stamped by the transport that
    * sends *that* attempt, not by the first one.
    */
+  /**
+   * Delay for the next frame to a peer, keeping delivery instants monotonic.
+   * Jitter still varies each wait, but a later send can never be scheduled
+   * before an earlier one to the same peer — the ordering send() promises.
+   */
+  private _deliveryDelay(targetId: string): number {
+    const jitter = this.jitterMs > 0 ? Math.floor(Math.random() * this.jitterMs) : 0;
+    const now = Date.now();
+    const earliest = this._nextDeliveryAt.get(targetId) ?? now;
+    const deliveryAt = Math.max(now + this.latencyMs + jitter, earliest + 1);
+    this._nextDeliveryAt.set(targetId, deliveryAt);
+    return Math.max(0, deliveryAt - now);
+  }
+
   private _stamped(message: TransportMessage): TransportMessage {
     return { ...message, sourceEpoch: this.epoch };
   }
