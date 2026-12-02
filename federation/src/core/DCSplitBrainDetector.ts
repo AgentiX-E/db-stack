@@ -324,7 +324,11 @@ export class DCSplitBrainDetector {
       // lets an older datacenter win a fence and drops the newer one's
       // acknowledged writes (MA8). Compare the full timestamp instead.
       let winningDc = divergedList[0]!;
-      let latest: { wallTime: number; logical: number } | null = null;
+      // Keep the winning DC's identity alongside its clock: compareHLC's final
+      // tiebreak is nodeId, so on a wallTime/logical tie the two sides must carry
+      // their *own* dcId or the tiebreak collapses to equality and the first DC
+      // in iteration order wins by accident.
+      let latest: { wallTime: number; logical: number; dcId: string } | null = null;
 
       for (const dcId of divergedList) {
         const chain = this.dcHlcChains.get(dcId);
@@ -334,10 +338,10 @@ export class DCSplitBrainDetector {
             latest === null ||
             compareHLC(
               makeHLC(BigInt(last.wallTime), last.logical, dcId),
-              makeHLC(BigInt(latest.wallTime), latest.logical, dcId),
+              makeHLC(BigInt(latest.wallTime), latest.logical, latest.dcId),
             ) > 0
           ) {
-            latest = last;
+            latest = { ...last, dcId };
             winningDc = dcId;
           }
         }

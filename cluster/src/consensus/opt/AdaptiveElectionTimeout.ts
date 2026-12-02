@@ -99,9 +99,12 @@ export class AdaptiveElectionTimeout {
   }
 
   /**
-   * Recalculate the election tick based on RTT samples.
+   * Recalculate the election tick based on the RTT samples collected so far.
+   *
+   * Public API (see docs/api-reference.md): operators and the periodic timer
+   * both drive the same recomputation on demand.
    */
-  private recalculate(): void {
+  recalculate(): void {
     const avgRtt = this.getAvgRtt();
     if (avgRtt <= 0) return;
 

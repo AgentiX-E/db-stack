@@ -1,6 +1,6 @@
 # @agentix-e/db-node
 
-**Everything a single database node needs — 20 modules, 3 346 test cases in 182 files, every
+**Everything a single database node needs — 20 modules, 3 349 test cases in 183 files, every
 coverage dimension at or above 95 %.**
 
 Twenty modules that operate on **one node**, in one package. A probe probes its own
@@ -41,12 +41,12 @@ node.health.HealthOrchestrator;
 | [`monitor`](./src/monitor/)               | Slow-query, connection-pool and deadlock detection.                                                         | 139   |
 | [`observability`](./src/observability/)   | W3C trace context and spans.                                                                                | 50    |
 | [`otel`](./src/otel/)                     | The OpenTelemetry bridge.                                                                                   | 16    |
-| [`rollingupgrade`](./src/rollingupgrade/) | Upgrade plans, batching, version verification and health gating.                                            | 147   |
+| [`rollingupgrade`](./src/rollingupgrade/) | Upgrade plans, batching, version verification and health gating.                                            | 150   |
 | [`security`](./src/security/)             | TLS, RBAC and encryption at rest — the implementation of `auth`.                                            | 643   |
 | [`slacollector`](./src/slacollector/)     | SLA event collection.                                                                                       | 13    |
 
-**Total: `pnpm coverage` reports 182 files and 3 346 tests, 0 failures** (`test:unit`: 163 files /
-3 014; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
+**Total: `pnpm coverage` reports 183 files and 3 349 tests, 0 failures** (`test:unit`: 164 files /
+3 017; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
 column adds up to the total. `pnpm check:test-counts` reads the runner's JSON report and fails when
 any of these numbers disagrees with it — a number in prose has no compiler, so this gate is that
 compiler.
@@ -98,7 +98,7 @@ the one to read first: it states what the module decides and what it deliberatel
 does not.
 
 ```bash
-npm test              # 182 files, 3 346 tests
+npm test              # 183 files, 3 349 tests
 npm run coverage      # writes coverage/test-report.json, the file check:test-counts reads
 ```
 

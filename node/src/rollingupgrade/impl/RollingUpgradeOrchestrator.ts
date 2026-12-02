@@ -277,6 +277,14 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
         throw new Error(`Health check "${name}" is not registered`);
       }
     }
+    // A canary may gate promotion on required checks that are not part of the
+    // batch checks. Validate them here too so a typo fails at plan time rather
+    // than silently skipping the gate during promotion.
+    for (const name of plan.canary?.requiredChecks ?? []) {
+      if (!this.healthChecks.has(name)) {
+        throw new Error(`required check "${name}" is not registered`);
+      }
+    }
     // A plan without a probe is a plan whose outcome nobody can check. Refusing
     // here costs a millisecond; the alternative is a `completed` batch of nodes
     // that are still on the old version, which is the failure mode this
@@ -367,9 +375,11 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
     // Mark nodes as upgrading
     await this._drainAndUpgrade(batch);
 
-    // Check canary health
+    // Check canary health. The canary gate is the union of the plan-wide
+    // batch checks and the canary-specific required checks; a required check
+    // that fails must block promotion even when no batch check is configured.
     batch.status = 'running';
-    const health = await this._checkBatchHealth(batch);
+    const health = await this._checkBatchHealth(batch, config.requiredChecks);
     this._emit('canary_health_checked', { batchIndex: batch.index, healthy: health.healthy }, batch.index);
 
     if (!health.healthy) {
@@ -551,8 +561,10 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
 
   // ── Internal: Health Checking ─────────────────────────────
 
-  private async _checkBatchHealth(batch: UpgradeBatch): Promise<BatchHealth> {
-    const checks = this.plan!.healthCheckNames;
+  private async _checkBatchHealth(batch: UpgradeBatch, extraChecks: readonly string[] = []): Promise<BatchHealth> {
+    // De-duplicate so a check named both plan-wide and as a canary required
+    // check runs exactly once per node.
+    const checks = [...new Set([...this.plan!.healthCheckNames, ...extraChecks])];
     if (checks.length === 0) {
       return { healthy: true, nodes: [], evaluatedAt: Date.now() };
     }
