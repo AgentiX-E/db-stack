@@ -181,3 +181,55 @@ export function parseCron(expression: string): CronSchedule {
     daysOfWeek: parseCronField(fields[4]!, 0, 6),
   };
 }
+
+const MINUTE_MS = 60_000;
+/** Four years of minutes covers a leap day (29 Feb) for any start instant. */
+const DEFAULT_SEARCH_MS = 4 * 366 * 24 * 60 * MINUTE_MS;
+
+/**
+ * The first minute strictly after `afterMs` at which every cron field matches,
+ * or null when no minute matches within `limitMs`.
+ *
+ * Fields combine with AND — the same rule occurrence projection uses — so a
+ * value the schedule cannot name (30 February) reports "no slot" instead of a
+ * nearer minute that only looks valid. The search is bounded: an expression no
+ * minute can satisfy must return null rather than loop forever, and the bound is
+ * an argument so a caller that knows its range can tighten or widen it.
+ *
+ * @param schedule a schedule returned by {@link parseCron}
+ * @param afterMs  epoch milliseconds; a matching instant equal to this is skipped
+ * @param limitMs  how far ahead to search (default: four years, enough for a leap day)
+ */
+export function nextCronOccurrence(
+  schedule: CronSchedule,
+  afterMs: number,
+  limitMs = DEFAULT_SEARCH_MS,
+): number | null {
+  const firstMinute = Math.floor(afterMs / MINUTE_MS) + 1;
+  const deadlineMinute = firstMinute + Math.floor(limitMs / MINUTE_MS);
+
+  // Walk by day, then enumerate only the hour/minute pairs the schedule names.
+  // An unreachable expression (30 February) therefore costs one pass over the
+  // days in the bound, not one pass over every minute of those days.
+  const hours = [...schedule.hours].sort((a, b) => a - b);
+  const minutes = [...schedule.minutes].sort((a, b) => a - b);
+  let dayStart = Math.floor(firstMinute / 1440) * 1440;
+
+  while (dayStart <= deadlineMinute) {
+    const moment = new Date(dayStart * MINUTE_MS);
+    if (
+      schedule.months.has(moment.getUTCMonth() + 1) &&
+      schedule.daysOfMonth.has(moment.getUTCDate()) &&
+      schedule.daysOfWeek.has(moment.getUTCDay())
+    ) {
+      for (const hour of hours) {
+        for (const minute of minutes) {
+          const at = dayStart + hour * 60 + minute;
+          if (at >= firstMinute && at <= deadlineMinute) return at * MINUTE_MS;
+        }
+      }
+    }
+    dayStart += 1440; // one day, in minutes
+  }
+  return null;
+}

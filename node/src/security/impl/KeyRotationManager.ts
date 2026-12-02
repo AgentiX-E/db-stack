@@ -32,6 +32,7 @@ import {
 } from '../interfaces/IKeyRotationManager.js';
 import type { IEncryptionManager } from '../interfaces/index.js';
 import { createMonotonicClock, type MonotonicClock } from '../../core/index.js';
+import { parseCron, nextCronOccurrence } from '../../maintenance/index.js';
 import { KeyManager } from './KeyManager.js';
 
 // ── Constants ──────────────────────────────────────────────
@@ -491,8 +492,12 @@ export class KeyRotationManager implements IKeyRotationManager {
       return Date.now() + policy.trigger.maxAgeMs;
     }
     if (policy.trigger.kind === 'schedule') {
-      // Approximate next cron; for simplicity, return 1 hour from now
-      return Date.now() + 3_600_000;
+      // The trigger names a real cron expression. Resolve the next matching
+      // minute instead of approximating every schedule as one hour — a monthly
+      // `0 0 1 * *` policy must wait for the first of the month, not rotate
+      // hourly. An expression no minute can satisfy (30 February) has no slot.
+      const schedule = parseCron(policy.trigger.cron);
+      return nextCronOccurrence(schedule, Date.now());
     }
     return null;
   }

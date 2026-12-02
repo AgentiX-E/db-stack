@@ -77,6 +77,27 @@ parseCron("0 3 * *");                      // throws: expected 5 fields
 `CronSchedule` carries `minutes`, `hours`, `daysOfMonth`, `months` and
 `daysOfWeek` (Sunday is `0`).
 
+### `nextCronOccurrence(schedule, afterMs, limitMs?)`
+
+The first minute strictly after `afterMs` at which every field matches, as epoch
+milliseconds — or `null` when no minute matches within the bound. Fields combine
+with AND, the same rule occurrence projection uses. The default bound is four
+years, long enough to reach a leap day; pass `limitMs` to tighten or widen it.
+
+```ts
+import { parseCron, nextCronOccurrence } from "@agentix-e/db-node/maintenance";
+
+const monthly = parseCron("0 0 1 * *");
+nextCronOccurrence(monthly, Date.parse("2026-11-16T00:00:00Z")); // 2026-12-01T00:00:00Z
+nextCronOccurrence(parseCron("0 0 30 2 *"), Date.now());         // null: 30 Feb never matches
+```
+
+An instant that itself matches is skipped: asking from `01:00` for `0 * * * *`
+returns `02:00`. This is what a scheduler needs when it has just acted on a slot
+and must not act on the same one twice. The search walks by day and enumerates
+only the named hour/minute pairs, so an unreachable expression costs one pass
+over the days in the bound rather than one pass over every minute.
+
 ### `parseCronField(field, min, max)`
 
 One field, resolved against its own bounds. This is exported because a field is
