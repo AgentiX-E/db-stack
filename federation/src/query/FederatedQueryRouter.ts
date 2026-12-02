@@ -321,21 +321,29 @@ export class FederatedQueryRouter implements IFederatedQueryRouter {
         };
       }
 
-      for (const nid of failedNodeIds) {
-        this.totalFailovers++;
-        const event = this._failover(nid, plan, retries);
-        this.failoverHistory.push(event);
-      }
-
       // Preserve the real error from this attempt regardless of whether we
       // re-plan, so callers never lose the underlying failure reason. If this
       // attempt produced no error string (e.g. all nodes were excluded), keep
       // the previous lastError.
-      const attemptError = result.nodeResults
-        .filter((r) => !r.success)
+      const failedResults = result.nodeResults.filter((r) => !r.success);
+      const attemptError = failedResults
         .map((r) => r.error)
+        .filter((e): e is string => Boolean(e))
         .join('; ');
       if (attemptError) lastError = attemptError;
+
+      for (const nid of failedNodeIds) {
+        // Each failover event carries the reason its own node failed, not a
+        // hardcoded string — FailoverEvent.error is "the error that caused the
+        // failure" and the history is the operator's attribution record.
+        const nodeError =
+          failedResults.find((r) => r.nodeId === nid)?.error ??
+          lastError ??
+          `Node ${nid} failed during query ${plan.query.id}`;
+        this.totalFailovers++;
+        const event = this._failover(nid, plan, retries, nodeError);
+        this.failoverHistory.push(event);
+      }
 
       if (retries < this.policy.maxRetries) {
         // Re-plan with fallback strategy. The gate's eligible set travels with
@@ -726,7 +734,7 @@ export class FederatedQueryRouter implements IFederatedQueryRouter {
 
   // ── Internal: Failover ────────────────────────────────────
 
-  private _failover(failedNodeId: string, plan: QueryPlan, retryAttempt: number): FailoverEvent {
+  private _failover(failedNodeId: string, plan: QueryPlan, retryAttempt: number, error?: string): FailoverEvent {
     // Try to find a replacement
     const failed = this.nodes.get(failedNodeId);
     const shards = failed?.shardIds ?? [];
@@ -756,7 +764,7 @@ export class FederatedQueryRouter implements IFederatedQueryRouter {
 
     return {
       failedNodeId,
-      error: `Node ${failedNodeId} failed during query ${plan.query.id}`,
+      error: error ?? `Node ${failedNodeId} failed during query ${plan.query.id}`,
       timestamp: Date.now(),
       failoverNodeId: fbNode?.id,
       success: fbNode !== undefined,

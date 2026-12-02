@@ -60,7 +60,11 @@ export class InMemoryConnectionMonitor implements IConnectionMonitor {
   reportConnectionClosed(poolId: string): void {
     const pool = this._poolStats.get(poolId);
     if (pool && pool.active > 0) {
+      // A closed connection returns to the pool as idle: the reported total is
+      // active + idle, so dropping active without raising idle understated the
+      // pool's real capacity and skewed idle-based exhaustion statistics.
       pool.active--;
+      pool.idle++;
     }
   }
 

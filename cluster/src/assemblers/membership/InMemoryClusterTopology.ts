@@ -39,6 +39,13 @@ export class InMemoryClusterTopology implements IMemberSet {
     }
     const ids = new Set<string>();
     for (const member of this.state) {
+      // The same rule addNode enforces: a blank id is not a member. Refusing it
+      // here keeps the constructor from accepting a topology addNode would
+      // reject, which would let rollout and scaling treat a whitespace id as a
+      // real quorum participant.
+      if (member.id.trim() === '') {
+        throw new ClusterMembershipError('unsupported', 'a member needs a non-empty id');
+      }
       if (ids.has(member.id)) {
         throw new ClusterMembershipError('duplicate-member', `member ${member.id} listed twice`);
       }

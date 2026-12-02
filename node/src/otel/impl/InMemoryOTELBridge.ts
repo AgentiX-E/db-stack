@@ -44,6 +44,10 @@ export class InMemoryOTELBridge implements IOTELBridge {
       status: 'ok',
     };
     this.active.set(spanId, span);
+    // Record at start, not at end: an end() that is never called must still
+    // leave a span with no endTime in getSpans(), which is what makes a leaked
+    // or truncated trace visible. end() finishes the same object in place.
+    this.spans.push(span);
 
     return {
       spanId,
@@ -53,7 +57,6 @@ export class InMemoryOTELBridge implements IOTELBridge {
         s.endTime = Date.now();
         s.status = status ?? 'ok';
         this.active.delete(spanId);
-        this.spans.push(s);
       },
     };
   }

@@ -198,7 +198,7 @@ export class EventBus implements IEventBus {
     if (this._emitInProgress.get(event.type)) return;
     this._emitInProgress.set(event.type, true);
 
-    const toRemove: EventHandler[] = [];
+    const toRemove: EventSubscription[] = [];
 
     try {
       for (const sub of subs) {
@@ -223,22 +223,24 @@ export class EventBus implements IEventBus {
           // the once handler installed forever, so every later emit called a
           // subscriber the contract says was already removed.
           if (sub.once) {
-            toRemove.push(sub.handler);
+            toRemove.push(sub);
           }
           continue;
         }
         if (sub.once) {
-          toRemove.push(sub.handler);
+          toRemove.push(sub);
         }
       }
     } finally {
       this._emitInProgress.set(event.type, false);
     }
 
-    for (const h of toRemove) {
-      for (const s of subs) {
-        if (s.handler === h) subs.delete(s);
-      }
+    // Remove by subscription identity, not by handler reference: a permanent
+    // on() and a once() may legitimately share the same function. Deleting by
+    // handler killed both, silently ending the permanent subscription after
+    // the first event.
+    for (const sub of toRemove) {
+      subs.delete(sub);
     }
   }
 

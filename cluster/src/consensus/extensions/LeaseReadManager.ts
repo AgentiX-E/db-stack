@@ -98,5 +98,9 @@ export class LeaseReadManager {
    */
   reset(): void {
     this.lastQuorumTime = 0;
+    // Clearing only the timestamp left hasQuorumAck true. On an epoch-0 clock
+    // that made `0 - 0 < leaseMs` report a valid lease after leadership was
+    // lost — a ghost leader serving local linearizable reads with no quorum.
+    this.hasQuorumAck = false;
   }
 }
