@@ -90,6 +90,19 @@ export class LeaderTransferHandler {
     getLeaderFn: () => Promise<number | null>,
     isLeaderFn: () => Promise<boolean>,
   ): Promise<LeaderTransferResult> {
+    // IT-145 D3: `enabled` is documented as "Enable leader transfer" but was
+    // never read — a handler built with enabled:false still proposed a no-op,
+    // called transferLeadership and started an election. Honour the flag by
+    // name before any side effect.
+    if (!this.config.enabled) {
+      return {
+        success: false,
+        newLeader: undefined,
+        durationMs: 0,
+        error: 'Leader transfer is disabled',
+      };
+    }
+
     if (this.transferInProgress) {
       return {
         success: false,

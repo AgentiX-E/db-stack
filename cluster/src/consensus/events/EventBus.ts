@@ -218,6 +218,13 @@ export class EventBus implements IEventBus {
         } catch (error) {
           // One crashed subscriber must not affect the others (C-04: report it).
           this._safeReport('EventBus.sync', error, event.type);
+          // IT-145 D1: a one-shot subscriber is consumed by the first event
+          // even if its handler throws. Skipping this on the error path left
+          // the once handler installed forever, so every later emit called a
+          // subscriber the contract says was already removed.
+          if (sub.once) {
+            toRemove.push(sub.handler);
+          }
           continue;
         }
         if (sub.once) {

@@ -287,12 +287,18 @@ export class InstallSnapshotHandler {
 
         const isLast = offset + thisChunkSize >= fileSize;
 
+        // IT-145 D2: `offset` on the wire is the 0-based chunk *sequence
+        // number*, which is what handleChunk validates (`lastOffset + 1`) and
+        // what every assembly test uses. The byte offset below is only the
+        // file-read cursor; emitting it here made the second chunk carry
+        // offset=chunkSize, which the receiver treats as a gap and discards —
+        // no multi-chunk snapshot could ever install.
         yield {
           term: Number(meta.lastIncludedTerm),
           leaderId,
           lastIncludedIndex: Number(meta.lastIncludedIndex),
           lastIncludedTerm: Number(meta.lastIncludedTerm),
-          offset,
+          offset: chunkIndex,
           data: Buffer.from(chunkBuffer),
           done: isLast,
           _checksum: checksum,

@@ -172,6 +172,17 @@ export class SessionManager implements ISessionManager {
     const entry = this._sessions.get(id);
     if (!entry) return null;
 
+    // IT-145 D4: the contract is "the removed session (if it existed and had
+    // not expired)" and expiry callbacks fire exactly once. get()/extend()
+    // already observe expiry here; delete() skipped it, returning a dead
+    // session and losing the callback forever. Treat an expired entry as
+    // already gone, fire the same one-shot expiry, and return null.
+    if (Date.now() > entry.expiresAt) {
+      this._sessions.delete(id);
+      this._expireOne(entry);
+      return null;
+    }
+
     this._sessions.delete(id);
     return { ...entry };
   }
