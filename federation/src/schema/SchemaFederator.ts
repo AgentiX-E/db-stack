@@ -34,7 +34,21 @@ import type {
   DriftMonitorStats,
   ReferenceStrategy,
   SchemaRule,
+  SchemaRepairExecutor,
 } from './types.js';
+
+/**
+ * Repair actions that require real engine work (migrations or a full resync).
+ * Unlike `mark_resolved`/`force_version`, these cannot be completed by the
+ * federator's own bookkeeping: without an injected engine-agnostic executor a
+ * success result would be a lie and would silently retire the drift.
+ */
+const ENGINE_BACKED_ACTIONS = new Set<RepairAction>([
+  'apply_migration',
+  'rollback_migration',
+  'reorder_migrations',
+  'resync_snapshot',
+]);
 
 // ── Hashing ────────────────────────────────────────────────
 
@@ -300,7 +314,18 @@ export class SchemaFederator implements ISchemaFederator {
         return repair;
       }
 
-      // External repair executor (set via injection in tests)
+      // Bookkeeping-only actions need no engine. Everything else must be
+      // delegated: the federator is engine-agnostic and never runs DDL itself,
+      // so reporting success without an executor would retire a drift no one
+      // actually repaired.
+      const needsExecutor = ENGINE_BACKED_ACTIONS.has(repair.action);
+      if (needsExecutor && !this._repairExecutor) {
+        repair.success = false;
+        repair.error = `No repair executor configured for action '${repair.action}'; inject one with setRepairExecutor()`;
+        repair.executedAt = Date.now();
+        return repair;
+      }
+
       if (this._repairExecutor) {
         await this._repairExecutor(repair, drift);
       }
@@ -769,6 +794,18 @@ export class SchemaFederator implements ISchemaFederator {
   /** Set by tests to intercept repair execution. */
   private _repairExecutor?: (repair: DriftRepair, drift: SchemaDrift) => Promise<void>;
 
+  // ── Engine-agnostic executor (public seam) ────────────
+
+  /**
+   * Install the executor that performs engine-backed repairs. The federator
+   * plans repairs but never applies them itself, so a caller integrating any
+   * database engine or cluster supplies the one callback that performs the
+   * actual migration/resync work against its own shards.
+   */
+  setRepairExecutor(executor: SchemaRepairExecutor): void {
+    this._repairExecutor = executor;
+  }
+
   // ── Test Hooks (not part of ISchemaFederator) ──────────
 
   /** Set the snapshot injection function (test-only). */
@@ -776,9 +813,9 @@ export class SchemaFederator implements ISchemaFederator {
     this._snapshotInject = fn;
   }
 
-  /** Set the repair executor function (test-only). */
-  _setRepairExecutor(fn: (repair: DriftRepair, drift: SchemaDrift) => Promise<void>): void {
-    this._repairExecutor = fn;
+  /** Legacy test-only alias; delegates to the public executor seam. */
+  _setRepairExecutor(fn: SchemaRepairExecutor): void {
+    this.setRepairExecutor(fn);
   }
 
   /** Set the reference strategy directly (test-only). */

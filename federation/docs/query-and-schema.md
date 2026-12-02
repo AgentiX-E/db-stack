@@ -74,12 +74,20 @@ function that uses it.
 const federator = new SchemaFederator();
 federator.registerShard(await federator.captureSnapshot("shard-a"));
 
+// The federator is engine-agnostic: it plans repairs but never runs DDL. Supply
+// the one callback that applies a plan against your own database engine / cluster.
+federator.setRepairExecutor(async (repair, drift) => {
+  await myEngine.apply(repair, drift); // your engine-specific implementation
+});
+
 const drifts = await federator.detectAllDrifts();
 for (const drift of drifts) {
   const repair = federator.planRepair(drift);
-  if (repair.action !== "mark_resolved") await federator.executeRepair(repair);
+  await federator.executeRepair(repair);
 }
 ```
+
+`SchemaRepairExecutor` is the callback type: `(repair: DriftRepair, drift: SchemaDrift) => Promise<void>`.
 
 | Member | Contract |
 |---|---|
@@ -89,7 +97,8 @@ for (const drift of drifts) {
 | `detectAllDrifts()` | Every shard against the reference |
 | `getDrift(id)` / `getActiveDrifts()` / `getDriftsForShard(id)` / `getDriftHistory()` | Read views. `getActiveDrifts` excludes resolved entries |
 | `planRepair(drift)` | The repair a drift calls for, without performing it |
-| `executeRepair(repair)` | Perform it and return the outcome |
+| `setRepairExecutor(executor)` | Install the engine-agnostic `SchemaRepairExecutor` that performs engine-backed repairs. Required for migration/resync actions; without one those repairs fail explicitly instead of reporting an unperformed success |
+| `executeRepair(repair)` | Perform it and return the outcome. Actions needing real engine work fail with an error when no executor is installed; bookkeeping-only actions (`mark_resolved`, `force_version`) succeed without one |
 | `autoRepair()` | Plan and execute for every repairable drift. Returns the ones it attempted |
 | `resolveManually(driftId, resolution)` | Mark a drift resolved with a reason, when the repair is a decision rather than an action |
 | `startCoordinatedMigration(plan, mode?, verify?)` | Roll a migration across shards as one operation |

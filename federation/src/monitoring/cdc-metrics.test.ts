@@ -168,3 +168,20 @@ describe('cdc-metrics', () => {
     expect(rendered.endsWith('\n')).toBe(true);
   });
 });
+
+// ── IT-149: restart accounting reaches the exposition ───────────────
+describe('IT-149 — renderPipelineMetrics honours pre-existing outbox entries', () => {
+  it('accounts for entries produced by an earlier process', () => {
+    // This process produced 1 change; 3 more were already in the outbox at
+    // start. All 4 are still pending. Without the pre-existing term the
+    // exposition reports produced(1) - pending(4) = -3, a gap that is not one.
+    const m = metrics({ totalProduced: 1, pendingCount: 4, outboxDelivered: 0, deadLetterCount: 0 });
+    const rendered = renderPipelineMetrics(m, {}, 3);
+    expect(rendered).toContain('db_federation_cdc_pipeline_unaccounted 0');
+  });
+
+  it('CONTROL: no pre-existing entries keeps the current accounting', () => {
+    const rendered = renderPipelineMetrics(metrics());
+    expect(rendered).toContain('db_federation_cdc_pipeline_unaccounted 0');
+  });
+});

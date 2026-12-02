@@ -85,6 +85,19 @@ export type RepairAction =
   | 'mark_resolved' // manual resolution (no-op)
   | 'force_version'; // force-set version without running migrations
 
+/**
+ * Engine-agnostic repair executor — the seam through which a caller applies a
+ * planned repair on the drifted shard.
+ *
+ * The federator never opens a connection or runs DDL: it detects drift and
+ * plans a repair, but the action itself belongs to whatever database engine or
+ * cluster the caller integrates. An executor receives the plan and the drift
+ * and performs the engine-specific work. Repair actions that need such work
+ * (apply/rollback/reorder migrations, resync) fail explicitly when no executor
+ * is installed, rather than reporting a success nobody performed.
+ */
+export type SchemaRepairExecutor = (repair: DriftRepair, drift: SchemaDrift) => Promise<void>;
+
 /** A single repair plan targeting one drift. */
 export interface DriftRepair {
   /** Drift being repaired. */
@@ -289,6 +302,13 @@ export interface ISchemaFederator {
 
   /** Execute a repair plan. */
   executeRepair(repair: DriftRepair): Promise<DriftRepair>;
+
+  /**
+   * Install the engine-agnostic executor that performs planned repairs.
+   * Required for actions that need real engine work; bookkeeping-only actions
+   * (mark_resolved, force_version) succeed without one.
+   */
+  setRepairExecutor(executor: SchemaRepairExecutor): void;
 
   /** Auto-repair all non-critical drifts. */
   autoRepair(): Promise<DriftRepair[]>;

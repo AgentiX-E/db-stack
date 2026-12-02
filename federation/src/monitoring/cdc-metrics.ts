@@ -178,8 +178,15 @@ export function renderPumpMetrics(status: CDCSubscriptionPumpStatus, labels: Met
   return `${lines.join('\n')}\n`;
 }
 
-/** Render the cross-datacenter pipeline's metrics as Prometheus text. */
-export function renderPipelineMetrics(metrics: CDCPipelineMetrics, labels: MetricLabels = {}): string {
+/**
+ * Render the cross-datacenter pipeline's metrics as Prometheus text.
+ *
+ * @param preExisting entries the outbox held before this process started. The
+ *   conservation identity needs the same term the collector uses; without it
+ *   a restart reports a negative unaccounted gap for work an earlier process
+ *   produced. Defaults to 0 so existing callers are unchanged.
+ */
+export function renderPipelineMetrics(metrics: CDCPipelineMetrics, labels: MetricLabels = {}, preExisting = 0): string {
   const lines: string[] = [
     ...counter(
       'cdc_pipeline_produced_total',
@@ -221,7 +228,7 @@ export function renderPipelineMetrics(metrics: CDCPipelineMetrics, labels: Metri
     ...gauge('cdc_pipeline_pending', 'Outbox entries not yet sent', metrics.pendingCount, labels),
     ...gauge('cdc_pipeline_pump_active', '1 while an outbox pump cycle is running', metrics.pumpActive ? 1 : 0, labels),
   ];
-  const conservation = pipelineConservation(metrics);
+  const conservation = pipelineConservation(metrics, preExisting);
   lines.push(
     ...gauge(
       'cdc_pipeline_unaccounted',

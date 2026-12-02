@@ -498,7 +498,7 @@ describe('repair error path', () => {
     expect(r.error).toBe('boom');
   });
 
-  it('returns success=true for a resolvable drift', async () => {
+  it('returns success=true for an engine-backed repair when an executor is installed', async () => {
     const f = new SchemaFederator();
     f.registerShard(makeSnapshot('s0', [makeMigration(2)]));
     f.registerShard(makeSnapshot('s1', [makeMigration(1)]));
@@ -507,8 +507,11 @@ describe('repair error path', () => {
     const drifts = f.getActiveDrifts();
     expect(drifts.length).toBeGreaterThan(0);
 
-    // Plan repairs for the first tracked drift and execute; a resolvable
-    // action (mark_resolved / apply_migration) must set success=true.
+    // The version gap yields an apply_migration plan — real engine work — so
+    // it needs an injected executor to succeed. Without one the outcome is now
+    // an explicit failure (pinned in IT149-repair-executor.test.ts); asserting
+    // success on an empty executor encoded that defect.
+    f.setRepairExecutor(async () => {});
     const plan = f.planRepair(drifts[0]!);
     const r = await f.executeRepair(plan);
     expect(r.success).toBe(true);

@@ -68,7 +68,13 @@ export class InMemoryDistributedTracer implements IDistributedTracer {
         s.errorMessage = errorMessage;
         this.active.delete(spanId);
         this.spans.push(s);
-        this.currentSpanId = this.determineReturnParent(spanId);
+        // Rewind only when the span that just ended was the current one. If an
+        // ancestor is closed while a descendant is still active, the current
+        // span must stay on the descendant: "no span is active" is the only
+        // condition under which getCurrentSpan may report undefined.
+        if (this.currentSpanId === spanId) {
+          this.currentSpanId = this.determineReturnParent(spanId);
+        }
       },
     };
   }
