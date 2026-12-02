@@ -169,6 +169,16 @@ export class KeyManager {
     if (!Number.isInteger(resolved.iterations) || resolved.iterations < 1) {
       throw new Error(`KeyManager: iterations must be a positive integer (got ${resolved.iterations})`);
     }
+    // The ceiling is a construction-time contract, not just an unwrap-time
+    // one. Refusing here means a configuration cannot make the process derive
+    // for a minute at the first generateKey(); the unwrapper keeps the same
+    // check for a header an attacker edited after construction.
+    if (resolved.iterations > MAX_DERIVATION_ITERATIONS) {
+      throw new Error(
+        `KeyManager: iterations must not exceed MAX_DERIVATION_ITERATIONS ` +
+          `(${MAX_DERIVATION_ITERATIONS}) (got ${resolved.iterations})`,
+      );
+    }
 
     this.config = resolved;
   }

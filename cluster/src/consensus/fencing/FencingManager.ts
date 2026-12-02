@@ -289,7 +289,11 @@ export class FencingManager {
       // still unfenced (e.g., during a decommissioning/shutdown transition).
       // It is intentionally stricter than the default 'block_writes' action,
       // which only rejects writes on shards that have actually been fenced.
-      if (shard && this.config.action === 'block_all') {
+      // Deliberately not gated on `shard`: an untracked or removed shard has no
+      // heartbeat lease to fence, but block_all still forbids its writes. During
+      // decommission the shard may drop out of the map entirely — that is the
+      // moment this guard must still hold.
+      if (this.config.action === 'block_all') {
         return {
           allowed: false,
           reason: `Writes are blocked by 'block_all' fencing action for shard ${sid}`,

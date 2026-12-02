@@ -91,7 +91,10 @@ export class FederatedQueryRouter implements IFederatedQueryRouter {
   // ── Policy ────────────────────────────────────────────────
 
   setRoutingPolicy(policy: Partial<RoutingPolicy>): void {
-    this.policy = { ...DEFAULT_POLICY, ...policy };
+    // Merge into the current policy, not the defaults: a partial update must
+    // not discard fields an earlier call set. The initial value is already
+    // DEFAULT_POLICY, so the first call still overlays the documented defaults.
+    this.policy = { ...this.policy, ...policy };
   }
 
   // ── Consistency gate ──────────────────────────────────────
