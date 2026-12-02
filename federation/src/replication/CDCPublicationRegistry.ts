@@ -64,12 +64,18 @@ export class CDCPublicationRegistry implements ICDCManager {
     const pub = this.publications.get(name);
     if (!pub) throw new Error(`Publication "${name}" not found`);
 
-    // Unregister tables no longer watched by any publication
+    // Unregister tables no longer watched by anybody. A live subscription is
+    // a reader too: its pump resolves the subscription's tables against the
+    // engine, so unwatching a table under a subscription silently stops delivery
+    // (CDCPublicationRegistry.ts: "unwatching tables nobody else reads").
     const stillWatched = new Set<string>();
     for (const [, p] of this.publications) {
       if (p.publicationId !== name) {
         for (const t of p.tables) stillWatched.add(t);
       }
+    }
+    for (const sub of this.subscriptions.values()) {
+      for (const t of sub.tables) stillWatched.add(t);
     }
 
     for (const table of pub.tables) {

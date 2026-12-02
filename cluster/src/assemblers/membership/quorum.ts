@@ -62,11 +62,19 @@ export function leaderOf(members: readonly ClusterMember[]): ClusterMember | nul
  * previous configuration is what the other replicas still believe in until the
  * change is committed.
  *
+ * The overlap is by identity, not by count. Counting only the voters in `after`
+ * lets a wholesale replacement of every member pass as "still holding quorum",
+ * which is the split brain this gate exists to prevent: the replicas the others
+ * still believe in are the ones `before` listed, so those are the votes that
+ * must survive.
+ *
  * A `before` with no voters is satisfied by any `after`, and that falls out of
  * the arithmetic rather than out of a guard: `quorumOf(0)` is `0`, and `0 >= 0`.
  * The guard that used to sit here returned `true` on the same input, which made
  * it a branch whose removal changed nothing.
  */
 export function holdsQuorumOf(before: readonly ClusterMember[], after: readonly ClusterMember[]): boolean {
-  return votersOf(after).length >= quorumOf(votersOf(before).length);
+  const beforeVoterIds = new Set(votersOf(before).map((member) => member.id));
+  const overlap = votersOf(after).filter((member) => beforeVoterIds.has(member.id)).length;
+  return overlap >= quorumOf(votersOf(before).length);
 }

@@ -135,6 +135,13 @@ export class MaintenanceWindowScheduler implements IMaintenanceScheduler {
 
   registerWindow(window: MaintenanceWindow): void {
     this._validateWindow(window);
+    // Ids are unique: a duplicate is refused rather than silently replacing
+    // the earlier definition (docs/maintenance/api/scheduling.md). Replacing
+    // an already-scheduled window would change its time, priority or approval
+    // requirement without telling the operator who approved the original.
+    if (this.windows.has(window.id)) {
+      throw new Error(`A maintenance window with id "${window.id}" is already registered`);
+    }
     this.windows.set(window.id, { ...window });
   }
 

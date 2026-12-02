@@ -157,6 +157,19 @@ export class InMemoryAutoScaler implements IAutoScaler {
   registerPolicy(policy: ScalingPolicy): void {
     this.policy = { ...policy };
     this.configure(policy.minNodes, policy.maxNodes, policy.cpuTarget, this.scaleDownThreshold);
+    // Registering replaces the policy and resets everything derived from the
+    // old one (docs/autoscaler/api/scaling.md: "resets the derived state").
+    // A cooldown or history earned under the replaced policy must not suppress
+    // the new policy's first decision. The current node count is not derived —
+    // configure() has already clamped it to the new bounds and it stays.
+    this.history = [];
+    this.totalScaleUps = 0;
+    this.totalScaleDowns = 0;
+    this.lastActionAt = null;
+    this.lastEvaluationAt = 0;
+    this.evaluationIntervals = [];
+    this.scaleUpUntil = 0;
+    this.scaleDownUntil = 0;
   }
 
   getPolicy(): ScalingPolicy | null {
