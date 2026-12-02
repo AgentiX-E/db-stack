@@ -497,6 +497,15 @@ export class SchemaFederator implements ISchemaFederator {
 
   startMonitor(cfg?: Partial<DriftMonitorConfig>): void {
     this.monitorCfg = { ...DEFAULT_MONITOR_CFG, ...cfg };
+    // IT-144: `referenceStrategy` is documented as the reference-shard policy,
+    // but merging it into `monitorCfg` alone left it dead — `_getReference()`
+    // reads the separate `refStrategy` field. Apply the configured value only
+    // when the caller supplied it, so a strategy already chosen through
+    // `setCanonicalShard()` / `_setReferenceStrategy()` is not silently reset to
+    // the default by a monitoring-only `startMonitor({ scanIntervalMs })` call.
+    if (cfg?.referenceStrategy !== undefined) {
+      this.refStrategy = this.monitorCfg.referenceStrategy;
+    }
     if (this.monitorTimer) this.stopMonitor();
     this.monitorTimer = setInterval(() => {
       this.detectAllDrifts().catch(() => {
