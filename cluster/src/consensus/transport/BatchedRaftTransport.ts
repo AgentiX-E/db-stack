@@ -276,9 +276,11 @@ export class BatchedRaftTransport implements Transport {
     if (chunk) this.claimSnapshotTransfer(peerNumId, chunk);
 
     let answered = false;
+    let responseSuccess: boolean | undefined;
     try {
       const response = await this.sendFrame(peerNumId, requestId, message);
       answered = true;
+      responseSuccess = (response as { payload?: { success?: boolean } }).payload?.success;
       counts.answered += 1;
       return response;
     } catch (err) {
@@ -286,7 +288,7 @@ export class BatchedRaftTransport implements Transport {
       else counts.failed += 1;
       throw err;
     } finally {
-      if (chunk) this.settleSnapshotTransfer(peerNumId, chunk, answered);
+      if (chunk) this.settleSnapshotTransfer(peerNumId, chunk, answered, responseSuccess);
     }
   }
 
@@ -340,10 +342,17 @@ export class BatchedRaftTransport implements Transport {
    *
    * A failed chunk means the accepted transfer is over — raft-core aborts the
    * whole transfer on a failed response or a thrown send — so the next attempt
-   * must be free to start from offset 0 immediately.
+   * must be free to start from offset 0 immediately. A `success: false` reply
+   * from the follower is such a failure: the leader aborts, and holding the
+   * slot until the lease expires would fence the retry that must follow.
    */
-  private settleSnapshotTransfer(peer: number, chunk: SnapshotChunk, answered: boolean): void {
-    if (chunk.done || !answered) {
+  private settleSnapshotTransfer(
+    peer: number,
+    chunk: SnapshotChunk,
+    answered: boolean,
+    responseSuccess: boolean | undefined,
+  ): void {
+    if (chunk.done || !answered || responseSuccess === false) {
       this.snapshotTransfers.delete(peer);
     }
   }

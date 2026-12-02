@@ -1,8 +1,22 @@
 import type { IDistributedTracer, Span } from '../interfaces/index.js';
 
-function nanoId(): string {
-  return crypto.randomUUID();
+/**
+ * Generate a lowercase hex identifier of an exact character length.
+ *
+ * W3C Trace Context fixes trace IDs at 32 hex chars and span IDs at 16. A
+ * UUID (36 chars including hyphens) is not a legal traceparent component, so a
+ * header built from one is rejected by any compliant consumer — including this
+ * package's own strict `W3CTraceContextProvider.extract`. Emitting the exact
+ * widths keeps `inject` compatible with the propagation contract it advertises.
+ */
+function randomHex(len: number): string {
+  const bytes = new Uint8Array(len / 2);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
+
+const TRACE_ID_HEX_LEN = 32;
+const SPAN_ID_HEX_LEN = 16;
 
 /**
  * In-memory distributed tracer for testing.
@@ -27,9 +41,9 @@ export class InMemoryDistributedTracer implements IDistributedTracer {
     spanId: string;
     end: (status?: 'ok' | 'error', errorMessage?: string) => void;
   } {
-    const spanId = nanoId();
+    const spanId = randomHex(SPAN_ID_HEX_LEN);
     const current = this.currentSpanId ? this.active.get(this.currentSpanId) : undefined;
-    const traceId = options?.traceId ?? current?.traceId ?? nanoId();
+    const traceId = options?.traceId ?? current?.traceId ?? randomHex(TRACE_ID_HEX_LEN);
     const parentSpanId = options?.parentSpanId ?? this.currentSpanId;
     const span: Span = {
       spanId,

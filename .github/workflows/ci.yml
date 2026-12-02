@@ -40,6 +40,12 @@ jobs:
           - package: node
           - package: cluster # needs the node build: the assemblers import its autoscaler types
           - package: federation # needs both builds
+          # The e2e harness is 22 TypeScript files importing every package's
+          # public surface. Until it joined this matrix its type errors were
+          # invisible to CI: the e2e jobs transpile on demand and a broken
+          # import only surfaced at runtime on the Runner. Same two steps as
+          # the others; its tsconfig already covers tests/harness/bench.
+          - package: e2e # needs all three builds; both steps share one tsconfig
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
