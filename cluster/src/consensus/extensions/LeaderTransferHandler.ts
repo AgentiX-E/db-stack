@@ -203,6 +203,11 @@ export class LeaderTransferHandler {
     const currentLeader = Number(currentLeaderId);
 
     for (let i = 0; i < this.config.maxPollAttempts; i++) {
+      // The wait is bounded by the wall clock, not only by the poll budget:
+      // a target that cannot win must not freeze the group for the full poll
+      // count when timeoutMs says to give up sooner.
+      const remainingMs = startTime + this.config.timeoutMs - Date.now();
+      if (remainingMs <= 0) break;
       const newLeader = await getLeaderFn();
       if (newLeader !== null && newLeader !== currentLeader) {
         const durationMs = Date.now() - startTime;
@@ -212,7 +217,8 @@ export class LeaderTransferHandler {
           durationMs,
         };
       }
-      await new Promise((resolve) => setTimeout(resolve, this.config.pollIntervalMs));
+      // Never sleep past the deadline, even if the poll interval is larger.
+      await new Promise((resolve) => setTimeout(resolve, Math.min(this.config.pollIntervalMs, remainingMs)));
     }
 
     // Timeout — leadership didn't change

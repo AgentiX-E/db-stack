@@ -217,7 +217,13 @@ export class CatastrophicFailoverManager {
       return;
     }
     status.lastSeen = this.clock.now();
-    if (!status.healthy) {
+    // A heartbeat is evidence that the transport reached the DC, not evidence
+    // that its resources were reconfigured. When a `recover` hook owns that
+    // boundary, only a resolved recovery may declare the DC healthy again;
+    // letting a heartbeat flip it would route writes into a DC whose pending
+    // work has not been replayed. Without a hook the historical state-only
+    // flip still applies.
+    if (!status.healthy && !this.hooks.recover) {
       status.healthy = true;
     }
   }

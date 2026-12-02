@@ -93,9 +93,15 @@ export class PredictiveScalingEngine implements IAutoScaler {
 
   registerPolicy(policy: ScalingPolicy): void {
     this.policy = { ...policy };
-    // Clamp current count to new policy bounds
+    // Clamp current count to the new policy bounds before clearing derived
+    // state: the cluster's actual size carries over, it is not re-derived from
+    // the new minimum. A cooldown, history or metric window earned under the
+    // replaced policy must not survive into the new one, or the first decision
+    // under the replacement is silently suppressed by the old policy's penalty
+    // box (docs/autoscaler/api/scaling.md: "resets the derived state").
     const clamped = Math.max(this.policy.minNodes, this.currentCount);
     this.currentCount = Math.min(this.policy.maxNodes, clamped);
+    this._clearDerivedState(this.currentCount);
   }
 
   getPolicy(): ScalingPolicy | null {
@@ -309,10 +315,16 @@ export class PredictiveScalingEngine implements IAutoScaler {
   }
 
   reset(): void {
+    this.currentCount = this.policy.minNodes;
+    this._clearDerivedState(this.currentCount);
+  }
+
+  /** Clear everything derived from evaluations under a policy, keeping `count` as the current size. */
+  private _clearDerivedState(count: number): void {
     this.history = [];
     this.cooldown = { scaleUpUntil: 0, scaleDownUntil: 0, lastEvaluationAt: 0 };
-    this.currentCount = this.policy.minNodes;
-    this.peakCount = this.currentCount;
+    this.currentCount = count;
+    this.peakCount = count;
     this.metricsHistory = [];
     this.evaluationCount = 0;
   }

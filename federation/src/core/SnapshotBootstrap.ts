@@ -113,6 +113,8 @@ interface InboundTransfer {
   highWaterMark: number;
   applied: Set<number>;
   entriesApplied: number;
+  /** Handoff entries applied by this transfer alone, not the running total. */
+  handoffApplied: number;
   phase: 'snapshot' | 'handoff' | 'done';
   startedAt: number;
   updatedAt: number;
@@ -270,6 +272,7 @@ export class SnapshotBootstrap {
       // duplicate rather than a gap.
       applied: new Set(Array.from({ length: nextChunk }, (_, index) => index)),
       entriesApplied: 0,
+      handoffApplied: 0,
       phase: 'snapshot',
       startedAt: now,
       updatedAt: now,
@@ -327,6 +330,7 @@ export class SnapshotBootstrap {
           highWaterMark: transfer.highWaterMark,
           applied: transfer.applied.size,
           entriesApplied: transfer.entriesApplied,
+          handoffApplied: transfer.handoffApplied,
           phase: transfer.phase,
           startedAt: transfer.startedAt,
           updatedAt: transfer.updatedAt,
@@ -598,6 +602,7 @@ export class SnapshotBootstrap {
     transfer.highWaterMark = body.lsn;
     transfer.updatedAt = Date.now();
     this.handoffApplied += 1;
+    transfer.handoffApplied += 1;
   }
 
   private finishHandoff(body: HandoffEndBody): void {
@@ -632,7 +637,7 @@ export class SnapshotBootstrap {
       role: 'receiver',
       chunks: transfer.applied.size,
       entriesApplied: transfer.entriesApplied,
-      handoffApplied: this.handoffApplied,
+      handoffApplied: transfer.handoffApplied,
       highWaterMark: transfer.highWaterMark,
       startedAt: transfer.startedAt,
       completedAt: Date.now(),
