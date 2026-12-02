@@ -380,13 +380,15 @@ export class MultiLeaderReplication implements IMultiLeaderReplication {
   private scheduleTick(worker: TargetWorker, delayMs: number = worker.tickMs): void {
     if (worker.stopRequested) return;
 
-    // Cap delay between ticks
-    const cappedDelay = Math.min(delayMs, 5000); // never more than 5s
-
+    // Honour the delay the caller computed. A cross-DC or edge target's
+    // topology backoff is 60s/300s by contract; clamping every delay to 5s
+    // here silently reduced it and made maxBackoffSeconds a dead config. The
+    // backoff path already caps its own exponent at 300s, and normal ticks
+    // pass the small tickMs, so no additional ceiling is needed.
     worker.tickTimer = setTimeout(() => {
       if (worker.stopRequested) return;
       this.doTick(worker);
-    }, cappedDelay);
+    }, delayMs);
   }
 
   private async doTick(worker: TargetWorker): Promise<void> {

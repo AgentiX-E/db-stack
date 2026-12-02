@@ -10,6 +10,8 @@ export class InMemoryCircuitBreaker implements ICircuitBreaker {
   private successCount = 0;
   private lastFailureTime = 0;
   private callCount = 0;
+  /** Guards the single trial half-open permits at a time. */
+  private halfOpenProbeInFlight = false;
   private config: CircuitBreakerConfig;
   private readonly _clock: MonotonicClock;
 
@@ -43,6 +45,18 @@ export class InMemoryCircuitBreaker implements ICircuitBreaker {
       throw new Error(`Circuit breaker '${this.name}' is OPEN`);
     }
 
+    // Half-open is a single-probe state: a second concurrent call must be
+    // refused rather than queued, so the recovering dependency sees the
+    // smallest possible load. The probe slot is released in `finally` whatever
+    // the outcome, including a thrown `fn`.
+    if (currentState === 'half-open') {
+      if (this.halfOpenProbeInFlight) {
+        if (fallback) return fallback();
+        throw new Error(`Circuit breaker '${this.name}' has a half-open probe in flight`);
+      }
+      this.halfOpenProbeInFlight = true;
+    }
+
     try {
       const result = await fn();
       if (currentState === 'half-open') {
@@ -53,6 +67,10 @@ export class InMemoryCircuitBreaker implements ICircuitBreaker {
       this.onFailure();
       if (fallback) return fallback();
       throw err;
+    } finally {
+      if (currentState === 'half-open') {
+        this.halfOpenProbeInFlight = false;
+      }
     }
   }
 
@@ -93,5 +111,6 @@ export class InMemoryCircuitBreaker implements ICircuitBreaker {
     this.successCount = 0;
     this.lastFailureTime = 0;
     this.callCount = 0;
+    this.halfOpenProbeInFlight = false;
   }
 }

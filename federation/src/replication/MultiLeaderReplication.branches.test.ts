@@ -11,7 +11,7 @@
  *     worker reset + immediate-tick path
  *   - doTick(): empty batch, full success (clears error + resets failures),
  *     transport rejection, partial failure backoff, and worker-level throw
- *   - scheduleTick(): stop-requested early return + 5s cap on backoff
+ *   - scheduleTick(): stop-requested early return + large topology delay
  *   - stop(): clears workers + removes listeners
  */
 
@@ -718,9 +718,9 @@ describe('MultiLeaderReplication — scheduleTick cap & stop', () => {
     }
   });
 
-  it('caps backoff delay at 5000ms', () => {
-    // Directly exercise scheduleTick with a huge delay and assert the worker
-    // tickTimer is scheduled (cap is internal; verify stop clears it).
+  it('schedules a large topology backoff without shortening it', () => {
+    // scheduleTick honours the caller's delay (a cross-DC/edge backoff can be
+    // 60s/300s). Verify the timer is scheduled; stop clears it.
     const { store } = mockOutbox();
     const { transport } = mockTransport();
     const mlr = new MultiLeaderReplication({

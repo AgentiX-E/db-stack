@@ -31,6 +31,9 @@ const DEFAULT_LEASE_MS = 500;
 export class LeaseReadManager {
   /** Timestamp (ms since epoch) of the last quorum heartbeat acknowledgment */
   private lastQuorumTime: number = 0;
+  /** Whether a quorum has ever acknowledged. A timestamp alone cannot tell
+   * "never acked at epoch 0" from "acked at epoch 0". */
+  private hasQuorumAck = false;
 
   /** Lease duration in milliseconds */
   private leaseMs: number;
@@ -55,6 +58,7 @@ export class LeaseReadManager {
    */
   onQuorumHeartbeatAck(now?: number): void {
     this.lastQuorumTime = now ?? this._clock.now();
+    this.hasQuorumAck = true;
   }
 
   /**
@@ -66,7 +70,7 @@ export class LeaseReadManager {
    * @returns true if within lease (safe for linearizable read)
    */
   isLeaseValid(): boolean {
-    if (this.leaseMs <= 0) return false;
+    if (this.leaseMs <= 0 || !this.hasQuorumAck) return false;
     return this._clock.now() - this.lastQuorumTime < this.leaseMs;
   }
 
@@ -76,7 +80,7 @@ export class LeaseReadManager {
    * @returns ms remaining in lease (0 if expired or disabled)
    */
   getLeaseRemaining(): number {
-    if (this.leaseMs <= 0) return 0;
+    if (this.leaseMs <= 0 || !this.hasQuorumAck) return 0;
     const elapsed = this._clock.now() - this.lastQuorumTime;
     const remaining = this.leaseMs - elapsed;
     return Math.max(0, remaining);
