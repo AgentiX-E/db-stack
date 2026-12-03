@@ -108,7 +108,7 @@ export class ClockCompensator {
       }
     }
 
-    return maxAbsOffset <= this.config.maxAllowedOffsetMs;
+    return maxAbsOffset < this.config.maxAllowedOffsetMs;
   }
 
   /**

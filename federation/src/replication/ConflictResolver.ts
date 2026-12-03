@@ -406,6 +406,7 @@ export class ConflictResolver {
   private findCustomResolver(key: string): CustomResolver | null {
     let fallback: CustomResolver | null = null;
     let bestPrefix: { length: number; resolver: CustomResolver } | null = null;
+    let bestTable: { length: number; resolver: CustomResolver } | null = null;
 
     for (const [, entry] of this.customResolvers) {
       const { tableName, keyPrefix } = entry.predicate;
@@ -414,15 +415,22 @@ export class ConflictResolver {
         continue;
       }
       // A table names a whole token in `table:key` / `table/key` keys.
-      // Without the boundary, `user` also matches `users_archive:1`.
+      // Without the boundary, `user` also matches `users_archive:1`. Two table
+      // predicates can match one key (`user` and `user:1` for `user:1:2`), so
+      // picking the first in map order made the result registration-order
+      // dependent. Like prefixes, the most specific (longest) table wins —
+      // deterministic and independent of registration order.
       if (tableName && ConflictResolver.matchesTable(key, tableName)) {
-        return entry.resolver;
+        if (bestTable === null || tableName.length > bestTable.length) {
+          bestTable = { length: tableName.length, resolver: entry.resolver };
+        }
       }
       if (keyPrefix && key.startsWith(keyPrefix) && (bestPrefix === null || keyPrefix.length > bestPrefix.length)) {
         bestPrefix = { length: keyPrefix.length, resolver: entry.resolver };
       }
     }
 
+    if (bestTable !== null) return bestTable.resolver;
     if (bestPrefix !== null) return bestPrefix.resolver;
     return fallback;
   }

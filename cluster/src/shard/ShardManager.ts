@@ -62,6 +62,16 @@ export class ShardManager implements IShardManager {
     }
   }
 
+  /**
+   * The promise in docs/api-reference.md is that every OperationResult method
+   * returns a result rather than throwing. Those methods check this guard and
+   * return an error result; getStrategy() is the exception — it returns an
+   * IShardStrategy, not an OperationResult, so it keeps the throwing check.
+   */
+  private _ready(): boolean {
+    return this.initialized && this.strategy !== null;
+  }
+
   getStrategy(): IShardStrategy {
     this.ensureInitialized();
     return this.strategy;
@@ -70,12 +80,16 @@ export class ShardManager implements IShardManager {
   // ── Query ─────────────────────────────────────────────────
 
   async listShards(): Promise<OperationResult<string[]>> {
-    this.ensureInitialized();
+    if (!this._ready()) {
+      return { success: false, error: 'ShardManager not initialized. Call initialize() first.' };
+    }
     return { success: true, data: [...this.shards.keys()].sort() };
   }
 
   async getShardNodes(shardId: string): Promise<OperationResult<string[]>> {
-    this.ensureInitialized();
+    if (!this._ready()) {
+      return { success: false, error: 'ShardManager not initialized. Call initialize() first.' };
+    }
     const entry = this.shards.get(shardId);
     if (!entry) {
       return { success: false, error: `shard ${shardId} not found` };
@@ -84,14 +98,18 @@ export class ShardManager implements IShardManager {
   }
 
   async getShardForKey(key: string): Promise<OperationResult<string>> {
-    this.ensureInitialized();
+    if (!this._ready()) {
+      return { success: false, error: 'ShardManager not initialized. Call initialize() first.' };
+    }
     // Delegate to strategy for mapping — uses a default total of existing shards
     const totalShards = this.shards.size || 1;
     return this.strategy.getShardForKey(key, totalShards);
   }
 
   async getDistribution(): Promise<OperationResult<Record<string, string[]>>> {
-    this.ensureInitialized();
+    if (!this._ready()) {
+      return { success: false, error: 'ShardManager not initialized. Call initialize() first.' };
+    }
     const dist: Record<string, string[]> = {};
     for (const [shardId, entry] of this.shards) {
       dist[shardId] = [...entry.nodeIds];
@@ -102,7 +120,9 @@ export class ShardManager implements IShardManager {
   // ── Mutation ──────────────────────────────────────────────
 
   async assignShard(shardId: string, nodeIds: string[]): Promise<OperationResult> {
-    this.ensureInitialized();
+    if (!this._ready()) {
+      return { success: false, error: 'ShardManager not initialized. Call initialize() first.' };
+    }
     if (nodeIds.length === 0) {
       return { success: false, error: 'must assign at least one node' };
     }
@@ -131,7 +151,9 @@ export class ShardManager implements IShardManager {
   }
 
   async removeShard(shardId: string): Promise<OperationResult> {
-    this.ensureInitialized();
+    if (!this._ready()) {
+      return { success: false, error: 'ShardManager not initialized. Call initialize() first.' };
+    }
     if (!this.shards.has(shardId)) {
       return { success: false, error: `shard ${shardId} not found` };
     }
@@ -146,7 +168,9 @@ export class ShardManager implements IShardManager {
   // ── Rebalance ─────────────────────────────────────────────
 
   async rebalance(nodeIds: string[]): Promise<OperationResult> {
-    this.ensureInitialized();
+    if (!this._ready()) {
+      return { success: false, error: 'ShardManager not initialized. Call initialize() first.' };
+    }
 
     if (this.rebalancing) {
       return { success: false, error: 'rebalance already in progress' };
@@ -186,7 +210,9 @@ export class ShardManager implements IShardManager {
   }
 
   async addNode(nodeId: string): Promise<OperationResult> {
-    this.ensureInitialized();
+    if (!this._ready()) {
+      return { success: false, error: 'ShardManager not initialized. Call initialize() first.' };
+    }
 
     const currentDist: Record<string, string[]> = {};
     for (const [id, entry] of this.shards) {
@@ -210,7 +236,9 @@ export class ShardManager implements IShardManager {
   }
 
   async removeNode(nodeId: string): Promise<OperationResult> {
-    this.ensureInitialized();
+    if (!this._ready()) {
+      return { success: false, error: 'ShardManager not initialized. Call initialize() first.' };
+    }
 
     const currentDist: Record<string, string[]> = {};
     for (const [id, entry] of this.shards) {

@@ -475,7 +475,11 @@ export class ConfigWatcher implements IConfigWatcherV2 {
   // ── Schema ────────────────────────────────────────────────
 
   registerSchema(schema: ConfigSchema): void {
-    this.schema = { ...schema };
+    // "Adds fields. Registering a key twice replaces its definition"
+    // (docs/configwatcher/api/config-watching.md). Merge into the existing
+    // schema so distinct keys accumulate; a repeated key is replaced by the
+    // spread of the newer definition.
+    this.schema = { ...this.schema, ...schema };
   }
 
   validateAll(): ValidationResult {

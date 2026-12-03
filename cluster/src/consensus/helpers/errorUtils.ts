@@ -23,7 +23,14 @@ export function getErrorMessage(err: unknown, fallback = 'Unknown error'): strin
   if (err && typeof err === 'object') {
     const msg = (err as Record<string, unknown>).message;
     if (typeof msg === 'string') return msg;
-    return JSON.stringify(err);
+    // A value with no message still goes through stringify, but circular
+    // references and BigInt make stringify throw — and this helper's contract
+    // is "never throws". Fall back on those, as on every other unreadable value.
+    try {
+      return JSON.stringify(err);
+    } catch {
+      return fallback;
+    }
   }
   return fallback;
 }
