@@ -1,6 +1,6 @@
 # @agentix-e/db-node
 
-**Everything a single database node needs — 20 modules, 3 378 test cases in 195 files, every
+**Everything a single database node needs — 20 modules, 3 386 test cases in 198 files, every
 coverage dimension at or above 95 %.**
 
 Twenty modules that operate on **one node**, in one package. A probe probes its own
@@ -29,12 +29,12 @@ node.health.HealthOrchestrator;
 | [`auth`](./src/auth/)                     | Authentication interfaces. Interfaces only — `security` implements them.                                    | 32    |
 | [`autoscaler`](./src/autoscaler/)         | Scaling decisions from multi-dimensional metrics.                                                           | 178   |
 | [`autotuner`](./src/autotuner/)           | Tuning recommendations for engine parameters.                                                               | 28    |
-| [`backup`](./src/backup/)                 | Real capture, digests, bucket confirmation, a durable inventory, chains, PITR.                              | 351   |
-| [`chaosengine`](./src/chaosengine/)       | Fault definitions and the scenario runner.                                                                  | 132   |
+| [`backup`](./src/backup/)                 | Real capture, digests, bucket confirmation, a durable inventory, chains, PITR.                              | 352   |
+| [`chaosengine`](./src/chaosengine/)       | Fault definitions and the scenario runner.                                                                  | 135   |
 | [`circuitbreaker`](./src/circuitbreaker/) | Breaker state per call site.                                                                                | 23    |
 | [`configwatcher`](./src/configwatcher/)   | Configuration watching and change notification.                                                             | 130   |
 | [`health`](./src/health/)                 | Liveness, readiness and startup probes, awaited, with a bounded deadline.                                   | 103   |
-| [`logger`](./src/logger/)                 | The `ILogger` port and an in-memory implementation.                                                         | 55    |
+| [`logger`](./src/logger/)                 | The `ILogger` port and an in-memory implementation.                                                         | 59    |
 | [`maintenance`](./src/maintenance/)       | VACUUM / ANALYZE / REINDEX scheduling.                                                                      | 401   |
 | [`memoryguard`](./src/memoryguard/)       | Heap-pressure guard.                                                                                        | 13    |
 | [`metrics`](./src/metrics/)               | Counters, gauges and histograms.                                                                            | 39    |
@@ -45,8 +45,8 @@ node.health.HealthOrchestrator;
 | [`security`](./src/security/)             | TLS, RBAC and encryption at rest — the implementation of `auth`.                                            | 650   |
 | [`slacollector`](./src/slacollector/)     | SLA event collection.                                                                                       | 13    |
 
-**Total: `pnpm coverage` reports 195 files and 3 378 tests, 0 failures** (`test:unit`: 176 files /
-3 046; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
+**Total: `pnpm coverage` reports 198 files and 3 386 tests, 0 failures** (`test:unit`: 179 files /
+3 054; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
 column adds up to the total. `pnpm check:test-counts` reads the runner's JSON report and fails when
 any of these numbers disagrees with it — a number in prose has no compiler, so this gate is that
 compiler.
@@ -98,7 +98,7 @@ the one to read first: it states what the module decides and what it deliberatel
 does not.
 
 ```bash
-npm test              # 195 files, 3 378 tests
+npm test              # 198 files, 3 386 tests
 npm run coverage      # writes coverage/test-report.json, the file check:test-counts reads
 ```
 

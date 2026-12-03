@@ -41,10 +41,10 @@ import type { DatasetDigest } from '../interfaces/replication/IAntiEntropy';
 import type { DataEntry } from '../replication/AntiEntropy';
 
 /** The `TransportMessage.type` of a digest request or its answer. */
-export const AE_SUMMARY_TYPE = 'ae_summary';
+export const AE_SUMMARY_TYPE = 'fed_ae_summary';
 
 /** The `TransportMessage.type` of a bucket being handed over. */
-export const AE_PUSH_TYPE = 'ae_push';
+export const AE_PUSH_TYPE = 'fed_ae_push';
 
 /** "Here is my digest — what does yours look like?" */
 export interface SummaryRequestBody {

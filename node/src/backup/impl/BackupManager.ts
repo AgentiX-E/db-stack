@@ -667,6 +667,9 @@ export class BackupManager implements IBackupManager {
 
       await this.storage.upload(staging, key);
       if (deadline !== null && this.clock().getTime() > deadline) {
+        // The bucket kept the bytes; a `success: false` must not leave an
+        // artefact a later reconcile would call orphaned. Take it back first.
+        await this.abandon([key]);
         throw new Error(`the upload finished after the ${options.timeoutMs} ms budget`);
       }
 

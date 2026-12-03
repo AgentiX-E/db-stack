@@ -240,7 +240,11 @@ export class SchemaFederator implements ISchemaFederator {
   }
 
   getDriftHistory(): SchemaDrift[] {
-    return Array.from(this.drifts.values()).filter((d) => d.resolved);
+    const resolved = Array.from(this.drifts.values()).filter((d) => d.resolved);
+    // `maxDriftHistory` is a cap on what history holds, not just a stored
+    // number. Keep the most recently detected entries, in insertion order.
+    const cap = this.monitorCfg.maxDriftHistory;
+    return resolved.length > cap ? resolved.slice(resolved.length - cap) : resolved;
   }
 
   // ── Repair ─────────────────────────────────────────────

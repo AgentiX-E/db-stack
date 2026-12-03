@@ -358,7 +358,9 @@ export class ChaosEngineV2 implements IChaosEngineV2 {
       }
 
       case 'message-loss': {
-        const rate = (fault.config.lossRate as number) ?? 0.3;
+        // Documented key `rate` first; `lossRate` stays accepted for callers
+        // written against the older config shape.
+        const rate = (fault.config.rate as number) ?? (fault.config.lossRate as number) ?? 0.3;
         for (const target of targets) {
           target.setMessageLoss(rate);
         }
@@ -366,7 +368,9 @@ export class ChaosEngineV2 implements IChaosEngineV2 {
       }
 
       case 'latency-injection': {
-        const latencyMs = (fault.config.latencyMs as number) ?? 200;
+        // Documented key `ms` first; `latencyMs` stays accepted for callers
+        // written against the older config shape.
+        const latencyMs = (fault.config.ms as number) ?? (fault.config.latencyMs as number) ?? 200;
         for (const target of targets) {
           target.setLatency(latencyMs);
         }

@@ -679,7 +679,10 @@ export class RaftGroup {
 
     return {
       entries,
-      snapshotAvailable: this.snapshotExists(),
+      // A range already dropped by compaction needs the snapshot even when
+      // snapshot metadata was not refreshed on this group: reporting an empty
+      // window would ask the learner to fetch entries that no longer exist.
+      snapshotAvailable: this.snapshotExists() || (bounds !== null && fromIndex < bounds.firstIndex),
       firstAvailableIndex: bounds?.firstIndex ?? 0,
       lastIndex: bounds?.lastIndex ?? 0,
       lastTerm: bounds?.lastTerm ?? 0,

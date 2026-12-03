@@ -213,6 +213,15 @@ export class InMemoryLogger implements ILogger {
           name: err.name,
         };
         this._pushEntry(entry);
+      } else if (
+        typeof first === 'string' &&
+        second !== null &&
+        typeof second === 'object' &&
+        !(second instanceof Error)
+      ) {
+        // error(msg, context) — the documented message-first form. Without
+        // this branch the generic else below reversed the two arguments.
+        this._pushEntry(this._makeEntry(level, first, second as Record<string, unknown>));
       } else {
         // error(context, msg)
         const ctx = first as Record<string, unknown>;

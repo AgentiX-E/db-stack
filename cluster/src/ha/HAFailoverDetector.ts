@@ -115,10 +115,10 @@ export interface HAFailoverDetectorConfig {
 
 const DEFAULT_CONFIG: HAFailoverDetectorConfig = {
   checkIntervalMs: 2000,
-  leaderlessFailoverTimeoutMs: 8000,
+  leaderlessFailoverTimeoutMs: 15000,
   leaderStagnationTimeoutMs: 120000,
   missedHeartbeatThreshold: 3,
-  startupGracePeriodMs: 5000,
+  startupGracePeriodMs: 15000,
 };
 
 /** Default RTT sample window size for adaptive election timeout. */

@@ -12,9 +12,12 @@
  */
 
 import { EventEmitter } from 'events';
+import pino from 'pino';
 import { IShardManager } from '../interfaces/shard/IShardManager';
 import { IShardStrategy } from '../interfaces/shard/IShardStrategy';
 import { OperationResult } from '../interfaces/types';
+
+const logger = pino({ name: 'ShardManager' });
 
 // ── Internal Types ──────────────────────────────────────────
 
@@ -142,9 +145,14 @@ export class ShardManager implements IShardManager {
       });
     }
 
-    // Fire assignment event
+    // Fire assignment event. A throwing subscriber must not turn a committed
+    // assignment into a rejected promise — every method returns an OperationResult.
     for (const cb of this.onAssignedCallbacks) {
-      cb(shardId, [...nodeIds]);
+      try {
+        cb(shardId, [...nodeIds]);
+      } catch (err) {
+        logger.error({ err, shardId }, 'Shard-assigned callback error');
+      }
     }
 
     return { success: true };
@@ -160,7 +168,11 @@ export class ShardManager implements IShardManager {
     this.shards.delete(shardId);
 
     for (const cb of this.onRemovedCallbacks) {
-      cb(shardId);
+      try {
+        cb(shardId);
+      } catch (err) {
+        logger.error({ err, shardId }, 'Shard-removed callback error');
+      }
     }
     return { success: true };
   }

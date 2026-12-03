@@ -167,7 +167,12 @@ export function renderPumpMetrics(status: CDCSubscriptionPumpStatus, labels: Met
   // instead of a human having to subtract four series.
   const conservation = pumpConservation(status);
   lines.push(
-    ...gauge('cdc_pump_accounted', 'accepted minus the sum of its outcomes', conservation.accounted, labels),
+    ...gauge(
+      'cdc_pump_accounted',
+      "sum of the pump's outcomes (delivered + failed + dropped + pending)",
+      conservation.accounted,
+      labels,
+    ),
     ...gauge(
       'cdc_pump_unaccounted',
       'Changes accepted and not accounted for anywhere',

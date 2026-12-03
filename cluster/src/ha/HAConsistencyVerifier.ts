@@ -270,11 +270,19 @@ export class HAConsistencyVerifier {
       const hasCommits = commitIndex >= 0;
       checks.push({
         name: 'commit-progress',
-        passed: true,
+        passed: hasCommits,
         detail:
           `Leader commitIndex=${commitIndex} for shard ${shardId}` +
           (commitIndex === 0 ? ' (no committed entries yet — acceptable on fresh shard)' : ''),
       });
+
+      if (!hasCommits) {
+        logger.error({ commitIndex, shardId }, 'Commit progress check failed — negative commit index');
+        throw new Error(
+          `[HAConsistencyVerifier] Commit progress check FAILED for shard ${shardId}: ` +
+            `commitIndex=${commitIndex} is negative`,
+        );
+      }
 
       // ════════════════════════════════════════════════════════════════
       //  Check 3: Non-Regression (commit index didn't regress)
