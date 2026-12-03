@@ -24,6 +24,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
+import { MessageCompressor } from '../helpers/MessageCompressor';
 import { InstallSnapshotRequest, InstallSnapshotResponse } from '../../interfaces/types';
 import { RaftAdapter, ShardSnapshotMeta } from '../core/RaftAdapter';
 
@@ -83,6 +84,7 @@ export class InstallSnapshotHandler {
   /** Incoming chunk assembly state (key = leaderId-lastIncludedIndex). */
   private incomingState: Map<string, ChunkAssemblyState> = new Map();
   private nodeId: number;
+  private compressor = new MessageCompressor();
 
   constructor(snapshotDir: string, nodeId: number, config?: Partial<InstallSnapshotHandlerConfig>) {
     this.nodeId = nodeId;
@@ -181,8 +183,10 @@ export class InstallSnapshotHandler {
       checksum = hash.digest('hex');
     }
 
-    // Store chunk
-    const chunkData = Buffer.from(req.data);
+    // Store chunk. Reverse the wire compression when configured; the
+    // self-describing frame makes this a no-op for uncompressed chunks.
+    const wireData = Buffer.from(req.data);
+    const chunkData = await this.compressor.decompress(wireData);
     state.chunks.push(chunkData);
     state.checksums.push(checksum);
     state.totalBytesReceived += chunkData.length;
@@ -277,11 +281,17 @@ export class InstallSnapshotHandler {
         // Truncate to actual bytes read
         const chunkBuffer = bytesRead < thisChunkSize ? buf.subarray(0, bytesRead) : buf;
 
-        // Compute SHA-256 checksum
+        // Compress on the wire when configured. MessageCompressor emits a
+        // self-describing ZSTC frame, so the receiver can detect and reverse it.
+        const wireBuffer =
+          this.config.compression === 'zstd' ? await this.compressor.compress(chunkBuffer) : chunkBuffer;
+
+        // Checksum the bytes that actually go on the wire, so verification on
+        // receipt covers exactly what was transmitted.
         let checksum = '';
         if (this.config.enableChecksum) {
           const hash = crypto.createHash('sha256');
-          hash.update(chunkBuffer);
+          hash.update(wireBuffer);
           checksum = hash.digest('hex');
         }
 
@@ -299,7 +309,7 @@ export class InstallSnapshotHandler {
           lastIncludedIndex: Number(meta.lastIncludedIndex),
           lastIncludedTerm: Number(meta.lastIncludedTerm),
           offset: chunkIndex,
-          data: Buffer.from(chunkBuffer),
+          data: Buffer.from(wireBuffer),
           done: isLast,
           _checksum: checksum,
         } as unknown as InstallSnapshotRequest & { _checksum?: string };

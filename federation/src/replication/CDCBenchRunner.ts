@@ -104,19 +104,31 @@ export class CDCBenchRunner {
     // Warmup
     await this._emitWarmup(sink, batchSize);
 
-    // Measurement
-    let emitted = 0;
-    while (emitted < total) {
-      const batchCount = Math.min(batchSize, total - emitted);
-      const events = this._generateEvents(batchCount, emitted);
-
-      const t0 = Date.now();
-      await sink.emit(events);
-      const t1 = Date.now();
-
-      latencies.push(t1 - t0);
-      emitted += batchCount;
+    // Measurement. Batches are planned up front so each worker emits a distinct
+    // slice; concurrency > 1 overlaps emits, while the default of 1 keeps the
+    // original serial behaviour. Latencies stay indexed by batch order.
+    const batches: Array<{ events: CDCSinkEvent[]; count: number }> = [];
+    let planned = 0;
+    while (planned < total) {
+      const batchCount = Math.min(batchSize, total - planned);
+      batches.push({ events: this._generateEvents(batchCount, planned), count: batchCount });
+      planned += batchCount;
     }
+    const batchLatencies = new Array<number>(batches.length).fill(0);
+    const workerCount = Math.max(1, Math.min(this.config.concurrency || 1, batches.length));
+    let nextBatch = 0;
+    const worker = async (): Promise<void> => {
+      for (;;) {
+        const index = nextBatch++;
+        if (index >= batches.length) return;
+        const t0 = Date.now();
+        await sink.emit(batches[index]!.events);
+        batchLatencies[index] = Date.now() - t0;
+      }
+    };
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+    latencies.push(...batchLatencies);
+    const emitted = planned;
 
     const batchDurationMs = Date.now() - batchStart;
 

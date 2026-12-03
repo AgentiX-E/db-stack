@@ -721,11 +721,13 @@ export class SqliteStorage {
     this._batchMode = false;
     this.fsync();
 
-    // Auto-compaction: check if log size exceeds maxLogSize
-    if (this.opts.maxLogSize > 0) {
+    // Auto-compaction: the configured threshold overrides maxLogSize when it is
+    // non-zero (0 means "use the constructor default", per CompactionConfig).
+    const threshold = this.compactionConfig?.threshold || this.opts.maxLogSize;
+    if (threshold > 0) {
       const countRow = this.stmtCountLogs!.get() as any;
       const count = countRow?.count ?? 0;
-      if (count > this.opts.maxLogSize) {
+      if (count > threshold) {
         const snapshotIdx = this.getSnapshotIndex();
         if (snapshotIdx > 0) {
           await this.compactLogs(snapshotIdx);
@@ -930,8 +932,10 @@ export class SqliteStorage {
   }
 
   /**
-   * Compact logs: delete all entries with index <= snapshotIndex
-   * and store the snapshot metadata.
+   * Compact logs: delete applied entries up to snapshotIndex and store the
+   * snapshot metadata. When compactTarget is configured, keep up to that many
+   * of the newest applied entries as a tail, subject to the safety boundary
+   * that no entry beyond snapshotIndex may be removed.
    */
   async compactLogs(snapshotIndex: number): Promise<number> {
     if (!this.db) throw new Error('Database not open');
@@ -939,9 +943,18 @@ export class SqliteStorage {
     // Flush PITR WAL before compaction (pre-truncation safety)
     await this.preTruncationHook?.();
 
+    // By default the whole applied prefix is removed (index <= snapshotIndex).
+    // compactTarget narrows that deletion to leave a bounded tail; it can only
+    // reduce the effective index, never push it past the applied boundary.
+    let effectiveIndex = snapshotIndex;
+    const target = this.compactionConfig?.compactTarget ?? 0;
+    if (target > 0) {
+      effectiveIndex = Math.min(snapshotIndex, this.getLastIndex() - target);
+    }
+
     const before = this.countLogs();
     this.setSnapshotIndex(snapshotIndex);
-    await this.truncateLogsBefore(snapshotIndex);
+    await this.truncateLogsBefore(effectiveIndex);
     const after = this.countLogs();
 
     logger.info(`[SqliteStorage] Compacted logs at index ${snapshotIndex}: ${before} → ${after} entries`);

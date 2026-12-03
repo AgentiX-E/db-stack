@@ -299,6 +299,15 @@ function _matchesFilter(event: ConfigChangeEvent, filter: NotificationFilter): b
     if (filter.excludeSources.includes(event.source)) return false;
   }
 
+  // Minimum severity: an event with validation errors is critical, one with
+  // warnings is warning, otherwise info. Reject anything below the threshold.
+  if (filter.minSeverity) {
+    const rank = { info: 0, warning: 1, critical: 2 };
+    const severity =
+      event.validation.errors.length > 0 ? 'critical' : event.validation.warnings.length > 0 ? 'warning' : 'info';
+    if (rank[severity] < rank[filter.minSeverity]) return false;
+  }
+
   return true;
 }
 

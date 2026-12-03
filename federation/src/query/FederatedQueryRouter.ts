@@ -472,6 +472,16 @@ export class FederatedQueryRouter implements IFederatedQueryRouter {
       candidates = candidates.filter((n) => n.health === 'healthy');
     }
 
+    // geoAffinity narrows candidates to the preferred region before the strategy
+    // ranks them (docs/query-and-schema.md). The 'geo_affinity' strategy already
+    // prefers the region itself, so skip the extra narrowing there to keep its
+    // documented local-then-remote ordering. If no node matches the region,
+    // keep the full set rather than leaving no usable candidate.
+    if (this.policy.geoAffinity && this.policy.preferredRegion && strategy !== 'geo_affinity') {
+      const local = candidates.filter((n) => n.region === this.policy.preferredRegion);
+      if (local.length > 0) candidates = local;
+    }
+
     // Exclude failed nodes during retry
     if (excludeNodeIds.length > 0) {
       candidates = candidates.filter((n) => !excludeNodeIds.includes(n.id));

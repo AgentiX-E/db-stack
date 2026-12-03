@@ -9,6 +9,18 @@ export class InMemoryAutoTuner implements IAutoTuner {
     this.config = { ...config };
   }
 
+  /**
+   * Scale a recommendation's move from its current value. The documented
+   * baseline learningRate is 0.1, at which the move is unchanged; a higher rate
+   * moves further and a lower one moves less. The result is rounded to an
+   * integer so parameters stay in the units their callers expect.
+   */
+  private _scaled(currentValue: number, baselineTarget: number): number {
+    const factor = this.config.learningRate / 0.1;
+    const move = (baselineTarget - currentValue) * factor;
+    return Math.round(currentValue + move);
+  }
+
   async analyze(metrics: AutoScalerMetrics): Promise<TuningRecommendation[]> {
     const recommendations: TuningRecommendation[] = [];
 
@@ -17,7 +29,7 @@ export class InMemoryAutoTuner implements IAutoTuner {
       recommendations.push({
         parameter: 'max_connections',
         currentValue: 100,
-        recommendedValue: 150,
+        recommendedValue: this._scaled(100, 150),
         confidence: 0.85,
         reason: `CPU at ${(metrics.cpu * 100).toFixed(0)}% suggests higher connection pool`,
       });
@@ -28,7 +40,7 @@ export class InMemoryAutoTuner implements IAutoTuner {
       recommendations.push({
         parameter: 'query_timeout_ms',
         currentValue: 5000,
-        recommendedValue: 10000,
+        recommendedValue: this._scaled(5000, 10000),
         confidence: 0.75,
         reason: `Latency at ${metrics.latency}ms exceeds threshold`,
       });
@@ -36,10 +48,11 @@ export class InMemoryAutoTuner implements IAutoTuner {
 
     // QPS-based recommendation
     if (metrics.qps > 5000) {
+      const baseline = Math.min(20, Math.ceil(metrics.qps / 500));
       recommendations.push({
         parameter: 'pool_size',
         currentValue: 10,
-        recommendedValue: Math.min(20, Math.ceil(metrics.qps / 500)),
+        recommendedValue: Math.min(20, this._scaled(10, baseline)),
         confidence: 0.9,
         reason: `QPS at ${metrics.qps} suggests pool increase`,
       });
