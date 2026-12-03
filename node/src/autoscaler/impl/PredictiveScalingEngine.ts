@@ -232,17 +232,25 @@ export class PredictiveScalingEngine implements IAutoScaler {
 
   async forceScale(direction: ScaleDirection, amount: number, reason: string): Promise<ScaleAction> {
     if (direction === 'none') {
-      // Rejected: no-op
-      return {
+      // A no-op is still an action: record it with the caller's reason so the
+      // history is a complete audit trail (matches InMemoryAutoScaler). It must
+      // not change the node count or clear a cooldown, but it is not invisible.
+      const action: ScaleAction = {
         action: 'none',
         amount: 0,
-        reason: 'Force scale cancelled',
-        triggeredBy: [],
+        reason,
+        triggeredBy: ['manual_override'],
         targetCount: this.currentCount,
         timestamp: Date.now(),
         policy: 'override',
         confidence: 1.0,
       };
+      this.history.push({
+        action,
+        metricsSnapshot: { cpu: 0, qps: 0, latencyP95: 0, connectionCount: 0 },
+        cooldownAfter: { ...this.cooldown },
+      });
+      return action;
     }
 
     // Display timestamp only: forceScale clears both cooldowns explicitly, so

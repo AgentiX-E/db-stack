@@ -27,7 +27,7 @@ import type { InboundMessage } from '../interfaces/transport/InboundMessage';
 import type { PeerInfo, TransportStats } from '../interfaces/types';
 import { RaftTcpTransport } from '@agentix-e/db-cluster';
 import { makeHLC } from '../hlc/HLC';
-import type { RaftTcpTransportConfig } from '@agentix-e/db-cluster';
+import type { PeerTlsVerifyOptions, RaftTcpTransportConfig } from '@agentix-e/db-cluster';
 
 /**
  * The envelope this gateway puts on the wire around a federation payload.
@@ -101,11 +101,12 @@ export interface TcpSecureTransportConfig {
    * index + 1 and logical ids default to `node-<index+1>`.
    */
   peerAddresses?: string[];
-  /** TLS material: node certificate, private key, and the CA to verify peers. */
+  /** TLS material: node certificate, private key, the CA, and peer verification options. */
   tls: {
     cert: string | Buffer;
     key: string | Buffer;
     ca: string | Buffer;
+    verify?: PeerTlsVerifyOptions;
   };
   /** Connection timeout in ms (default 5000). */
   connectTimeoutMs?: number;
@@ -204,7 +205,7 @@ export class TcpSecureTransport implements ITransport {
           host: p.host,
           port: p.port,
         })),
-        tls: { cert: config.tls.cert, key: config.tls.key, ca: config.tls.ca },
+        tls: { cert: config.tls.cert, key: config.tls.key, ca: config.tls.ca, verify: config.tls.verify },
         connectTimeoutMs: config.connectTimeoutMs ?? 5000,
         initialRetryMs: config.initialRetryMs ?? 100,
         maxRetryMs: config.maxRetryMs ?? 30000,

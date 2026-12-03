@@ -166,6 +166,9 @@ export class CDCFailureInjector implements ICDCSink {
     const drop = this._entry('connection_drop', 'connect');
     if (drop && this._shouldFail(drop, 'connect')) {
       drop.injected += 1;
+      // A dropped handshake leaves no live connection, matching the emit() branch
+      // and the documented meaning of connection_drop.
+      this._connected = false;
       throw new Error(`${this.name}: injected connection failure`);
     }
     await this.sink.connect();

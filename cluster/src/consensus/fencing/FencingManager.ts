@@ -231,6 +231,17 @@ export class FencingManager {
         return;
       }
 
+      // A lower term is a stale leader from before the current term. It must be
+      // ignored entirely: recording it would rewind currentTerm and renew the
+      // lease, letting an old leader keep a shard unfenced past its deadline.
+      if (term < existing.currentTerm) {
+        logger.warn(
+          { shardId, term, leaderId, currentTerm: existing.currentTerm },
+          '[FencingManager] Ignored heartbeat from stale term',
+        );
+        return;
+      }
+
       // Same term: refresh the heartbeat timestamp
       // Don't recover from fenced on same-term heartbeat — the old leader shouldn't be trusted
       if (existing.state === 'unfenced' || existing.state === 'unknown') {

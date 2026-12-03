@@ -687,7 +687,20 @@ export class FederatedQueryRouter implements IFederatedQueryRouter {
         shardIds.push(...node.shardIds);
       }
 
-      return executor(node, plan.query, shardIds);
+      // Keep the failing node's identity even when the executor throws, so the
+      // failover history can attribute the failure instead of naming 'unknown'.
+      return executor(node, plan.query, shardIds).catch((err: unknown) => ({
+        nodeId,
+        shardIds,
+        rows: [],
+        rowCount: 0,
+        durationMs: 0,
+        success: false,
+        // Mirror the downstream allSettled branch: a reason carrying a message
+        // keeps it, otherwise use the same generic fallback. Callers then see
+        // one error vocabulary regardless of the rejection shape.
+        error: (err as { message?: string })?.message ?? 'Promise rejected',
+      }));
     });
 
     const settled = await Promise.allSettled(promises);

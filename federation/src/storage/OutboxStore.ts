@@ -662,6 +662,13 @@ export class OutboxStore implements IOutboxStore {
     })) {
       entries.push(item.value as DeadLetterEntry);
     }
+    // LMDB iterates keys lexicographically, so entry:10 sorted before entry:2.
+    // The contract is "newest last": order by dead-letter time, with the entry
+    // sequence as a stable tiebreaker when two entries share a clock reading.
+    entries.sort((a, b) => {
+      const byTime = (a.deadAt ?? 0) - (b.deadAt ?? 0);
+      return byTime !== 0 ? byTime : seqOfEntryId(a.id) - seqOfEntryId(b.id);
+    });
     return entries;
   }
 

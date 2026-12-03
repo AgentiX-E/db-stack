@@ -79,8 +79,24 @@ export class SqliteMetaStorage implements MetaStorage {
   }
 
   async write(term: number, votedFor: string | null): Promise<void> {
-    this.sqlite.setKv(KV_META_TERM, Buffer.from(String(term)));
-    this.sqlite.setKv(KV_META_VOTEDFOR, Buffer.from(votedFor ?? ''));
+    const db = this.sqlite.getDb();
+    if (!db) throw new Error('Database not open');
+    // Term and vote are one durable decision: a crash between the two writes
+    // must not leave a vote that disagrees with its term. Wrap both in a single
+    // transaction and defer fsync until it commits (batch mode), restoring the
+    // batch flag even if a write throws.
+    const persist = db.transaction(() => {
+      this.sqlite.setKv(KV_META_TERM, Buffer.from(String(term)));
+      this.sqlite.setKv(KV_META_VOTEDFOR, Buffer.from(votedFor ?? ''));
+    });
+    this.sqlite.beginBatch();
+    try {
+      persist();
+    } finally {
+      // Commit's fsync happens here on success; on failure the transaction has
+      // already rolled back, and this still restores the batch flag.
+      this.sqlite.endBatch();
+    }
   }
 }
 

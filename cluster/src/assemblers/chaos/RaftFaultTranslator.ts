@@ -143,6 +143,20 @@ export class RaftFaultTranslator {
     }
 
     const [left, right] = groups;
+    // A group may name ids that fault.targets did not. Those must be refused too,
+    // or translation emits an isolate instruction for a node that does not exist
+    // and reports it as injected until apply() fails later.
+    const known = new Set(members.map((member) => member.id));
+    const groupUnknown = [...left, ...right].filter((id) => !known.has(id));
+    const allUnknown = [...unknownTargets, ...groupUnknown.filter((id) => !unknownTargets.includes(id))];
+    if (allUnknown.length > 0) {
+      return {
+        fault,
+        instructions: [],
+        refusal: `no member matches target(s) ${allUnknown.join(', ')}`,
+        unknownTargets: allUnknown,
+      };
+    }
     const instructions: TransportInstruction[] = [];
     const oneWay = fault.config.direction === 'one-way';
 

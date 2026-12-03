@@ -251,7 +251,9 @@ export class PeerConnection extends EventEmitter {
       if (!this._socket || !this._connected) {
         throw new Error(`PeerConnection(${this.peerId}): connection lost during write`);
       }
-      return new Promise<void>((resolve, reject) => {
+      // Await the socket callback before the finally releases the lock, so a
+      // second writer cannot interleave a frame while this one is still in flight.
+      return await new Promise<void>((resolve, reject) => {
         this._socket!.write(data, (err?: Error | null) => {
           if (err) {
             reject(err);

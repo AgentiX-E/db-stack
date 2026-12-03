@@ -141,7 +141,9 @@ export class W3CTraceContextProvider implements ITraceContextProvider {
 
       setStatus: (code: 'ok' | 'error', description?: string): void => {
         span.status = code;
-        if (description) span.errorMessage = description;
+        // An explicitly empty description is still a value: end() keeps it, so
+        // setStatus must too — otherwise the two paths disagree on presence.
+        if (description !== undefined) span.errorMessage = description;
       },
     };
   }

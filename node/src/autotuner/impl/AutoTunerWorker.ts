@@ -165,8 +165,11 @@ export class AutoTunerWorker {
     for (const rec of raw) {
       if (applied.length >= this.config.maxRecommendations) break;
 
-      // Check cooldown
-      const lastApplied = this.appliedHistory.find((h) => h.parameter === rec.parameter);
+      // Check cooldown against the MOST RECENT application of this parameter.
+      // The cooldown separates a decision from the measurement of that same
+      // decision, so the earliest record is irrelevant once the parameter has
+      // been tuned again.
+      const lastApplied = [...this.appliedHistory].reverse().find((h) => h.parameter === rec.parameter);
       if (lastApplied && now - lastApplied.appliedAt < this.config.cooldownMs) {
         continue;
       }
