@@ -22,6 +22,14 @@ export class InMemoryDeadlockDetector {
   private readonly _deadlocks: DeadlockEvent[] = [];
   /** Callbacks invoked on deadlock detection. */
   private readonly _callbacks: Array<(info: IDeadlockInfo) => void> = [];
+  /**
+   * First-report sequence per transaction. The written contract (docs/monitor/
+   * architecture.md) chooses the oldest transaction in a cycle as victim.
+   * Arrival order is the available age signal: the transaction that first
+   * reported a lock is the oldest participant.
+   */
+  private readonly _firstSeen = new Map<string, number>();
+  private _nextSeen = 0;
   /** Default timeout in ms. */
   private readonly _timeoutMs = 5000;
   /** Whether eager detection is active (toggled by start()/stop()). */
@@ -57,6 +65,7 @@ export class InMemoryDeadlockDetector {
    * detectDeadlocks() without starting the monitor.
    */
   reportLockWait(txId: string, resourceId: string): void {
+    if (!this._firstSeen.has(txId)) this._firstSeen.set(txId, this._nextSeen++);
     if (!this._waitFor.has(txId)) {
       this._waitFor.set(txId, new Set());
     }
@@ -70,6 +79,7 @@ export class InMemoryDeadlockDetector {
    * Report that a transaction acquired a lock on a resource.
    */
   reportLockAcquired(txId: string, resourceId: string): void {
+    if (!this._firstSeen.has(txId)) this._firstSeen.set(txId, this._nextSeen++);
     if (!this._acquired.has(txId)) {
       this._acquired.set(txId, new Set());
     }
@@ -188,9 +198,20 @@ export class InMemoryDeadlockDetector {
    * Build a DeadlockEvent for a detected cycle and notify registered callbacks.
    */
   private _makeCycleEvent(cycle: string[]): DeadlockEvent {
-    const victimTx = cycle[0];
+    // Contract: choose the oldest transaction in the cycle as victim. The DFS
+    // path head is not the oldest — it is just where traversal began. Pick the
+    // participant with the smallest first-report sequence, falling back to the
+    // path head only for transactions that were never reported (defensive).
+    let victimTx = cycle[0];
     if (victimTx === undefined) {
       throw new Error('_makeCycleEvent requires a non-empty cycle');
+    }
+    for (const tx of cycle) {
+      const txSeen = this._firstSeen.get(tx);
+      const victimSeen = this._firstSeen.get(victimTx);
+      if (txSeen !== undefined && (victimSeen === undefined || txSeen < victimSeen)) {
+        victimTx = tx;
+      }
     }
 
     const resourceList: string[] = [];
@@ -207,9 +228,7 @@ export class InMemoryDeadlockDetector {
         }
     }
 
-    // Victim: pick the first transaction in the detected cycle.
-    // (There is no timestamp here, so the earliest DFS-path node is
-    // used as a deterministic victim to break the deadlock.)
+    // Victim: the oldest transaction in the cycle, per the written contract.
     const victim = victimTx;
 
     const event: DeadlockEvent = {

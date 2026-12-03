@@ -283,7 +283,7 @@ export class FencingManager {
    * @param token - The fencing token the writer carries, if its engine has one
    * @returns Object with `allowed` boolean and optional `reason` if blocked
    */
-  checkWriteAllowed(shardId: string | number, token?: FencingToken | null): { allowed: boolean; reason?: string } {
+  checkWriteAllowed(shardId: string | number = 0, token?: FencingToken | null): { allowed: boolean; reason?: string } {
     const sid = typeof shardId === 'string' ? parseInt(shardId, 10) : shardId;
 
     if (this.config.enabled) {

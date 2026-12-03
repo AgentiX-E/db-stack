@@ -99,7 +99,10 @@ export class DCSplitBrainDetector {
       heartbeatIntervalMs: config.heartbeatIntervalMs ?? 1000,
       missedHeartbeatThreshold: config.missedHeartbeatThreshold ?? 3,
       autoRecover: config.autoRecover ?? true,
-      clock: config.clock ?? createMonotonicClock(),
+      // Even an injected epoch source is wrapped: the contract promises the
+      // clamp applies to a caller-supplied clock too, so a backwards step
+      // cannot hide a silent datacenter through the documented seam.
+      clock: createMonotonicClock(() => (config.clock ?? { now: Date.now }).now()),
     };
     this.hlc = config.hlc;
     this.clock = this.config.clock;

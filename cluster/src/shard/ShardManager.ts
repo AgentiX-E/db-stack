@@ -147,6 +147,13 @@ export class ShardManager implements IShardManager {
 
     // Fire assignment event. A throwing subscriber must not turn a committed
     // assignment into a rejected promise — every method returns an OperationResult.
+    this._fireAssigned(shardId, nodeIds);
+
+    return { success: true };
+  }
+
+  /** Notify subscribers of a committed assignment change, isolating each callback. */
+  private _fireAssigned(shardId: string, nodeIds: string[]): void {
     for (const cb of this.onAssignedCallbacks) {
       try {
         cb(shardId, [...nodeIds]);
@@ -154,8 +161,6 @@ export class ShardManager implements IShardManager {
         logger.error({ err, shardId }, 'Shard-assigned callback error');
       }
     }
-
-    return { success: true };
   }
 
   async removeShard(shardId: string): Promise<OperationResult> {
@@ -206,12 +211,17 @@ export class ShardManager implements IShardManager {
         return { success: false, error: result.error ?? 'strategy failed' };
       }
 
-      // Apply new distribution
+      // Apply new distribution. Every committed reassignment fires the same
+      // onShardAssigned event as assignShard — topology changes are assignment
+      // changes (IShardManager: "fires when shard assignments change").
       for (const [shardId, newNodeIds] of Object.entries(result.data)) {
         const entry = this.shards.get(shardId);
         if (entry) {
+          const changed =
+            entry.nodeIds.length !== newNodeIds.length || entry.nodeIds.some((id, i) => id !== newNodeIds[i]);
           entry.nodeIds = [...newNodeIds];
           entry.updatedAt = Date.now();
+          if (changed) this._fireAssigned(shardId, newNodeIds);
         }
       }
 
@@ -239,8 +249,11 @@ export class ShardManager implements IShardManager {
     for (const [shardId, newNodeIds] of Object.entries(result.data)) {
       const entry = this.shards.get(shardId);
       if (entry) {
+        const changed =
+          entry.nodeIds.length !== newNodeIds.length || entry.nodeIds.some((id, i) => id !== newNodeIds[i]);
         entry.nodeIds = [...newNodeIds];
         entry.updatedAt = Date.now();
+        if (changed) this._fireAssigned(shardId, newNodeIds);
       }
     }
 
@@ -265,8 +278,11 @@ export class ShardManager implements IShardManager {
     for (const [shardId, newNodeIds] of Object.entries(result.data)) {
       const entry = this.shards.get(shardId);
       if (entry) {
+        const changed =
+          entry.nodeIds.length !== newNodeIds.length || entry.nodeIds.some((id, i) => id !== newNodeIds[i]);
         entry.nodeIds = [...newNodeIds];
         entry.updatedAt = Date.now();
+        if (changed) this._fireAssigned(shardId, newNodeIds);
       }
     }
 

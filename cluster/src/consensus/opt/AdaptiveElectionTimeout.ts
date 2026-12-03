@@ -33,6 +33,18 @@ export class AdaptiveElectionTimeout {
 
   constructor(config?: Partial<AdaptiveElectionConfig>, onChange?: (newTick: number, oldTick: number) => void) {
     this.config = { ...DEFAULT_ADAPTIVE_ELECTION_CONFIG, ...config };
+    // The written interface (src/interfaces/types.ts) declares `multiplier`
+    // and `windowSize` as the canonical fields and `rttMultiplier` /
+    // `rttSampleWindow` as compatibility aliases. Honour both: an explicitly
+    // supplied alias wins, otherwise the canonical field seeds it. This keeps
+    // every alias-based caller working while making the documented fields
+    // actually drive the algorithm.
+    if (this.config.rttMultiplier === undefined && config?.multiplier !== undefined) {
+      this.config.rttMultiplier = config.multiplier;
+    }
+    if (this.config.rttSampleWindow === undefined && config?.windowSize !== undefined) {
+      this.config.rttSampleWindow = config.windowSize;
+    }
     this.currentTick = this.config.baseElectionTick;
     this.onChange = onChange;
   }
@@ -92,10 +104,14 @@ export class AdaptiveElectionTimeout {
    */
   setConfig(config: Partial<AdaptiveElectionConfig>): void {
     if (config.baseElectionTick !== undefined) this.config.baseElectionTick = config.baseElectionTick;
-    if (config.rttMultiplier !== undefined) this.config.rttMultiplier = Math.max(1, config.rttMultiplier);
+    // An explicit alias takes precedence; the canonical field is the fallback,
+    // mirroring the constructor so both names keep working after construction.
+    const multiplier = config.rttMultiplier ?? config.multiplier;
+    if (multiplier !== undefined) this.config.rttMultiplier = Math.max(1, multiplier);
     if (config.minTick !== undefined) this.config.minTick = Math.max(1, config.minTick);
     if (config.maxTick !== undefined) this.config.maxTick = Math.max(this.config.minTick, config.maxTick);
-    if (config.rttSampleWindow !== undefined) this.config.rttSampleWindow = Math.max(2, config.rttSampleWindow);
+    const window = config.rttSampleWindow ?? config.windowSize;
+    if (window !== undefined) this.config.rttSampleWindow = Math.max(2, window);
   }
 
   /**

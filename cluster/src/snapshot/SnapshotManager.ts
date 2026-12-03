@@ -515,8 +515,12 @@ export class SnapshotManager implements ISnapshotManager {
       return eligible.slice(0, cutoff);
     }
 
-    // "merge" strategy: take up to maxMergeCount consecutive snapshots
-    return eligible.slice(0, Math.min(options.maxMergeCount, eligible.length));
+    // "merge" strategy: take up to maxMergeCount consecutive snapshots, but
+    // never dip below the documented keepUncompacted floor — the same reserve
+    // the selective branch applies. Without it a large maxMergeCount compacts
+    // past the minimum the config promises to leave intact.
+    const mergeCount = Math.min(options.maxMergeCount, Math.max(0, eligible.length - options.keepUncompacted));
+    return eligible.slice(0, mergeCount);
   }
 
   private async _mergeSnapshots(candidates: SnapshotDescriptor[]): Promise<Buffer> {

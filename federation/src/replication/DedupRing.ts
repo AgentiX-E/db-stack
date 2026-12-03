@@ -66,7 +66,10 @@ export class DedupRing {
     this.ttlMs = config?.ttlMs ?? 60_000;
     this.maxCapacity = config?.maxCapacity ?? 100_000;
     this.nodeId = config?.nodeId ?? 'anon';
-    this.clock = config?.clock ?? createMonotonicClock();
+    // Even an injected epoch source is wrapped: the contract promises the
+    // clamp applies to a caller-supplied clock too, so a raw wall-clock source
+    // cannot reopen the backwards-step defect through the documented seam.
+    this.clock = createMonotonicClock(() => (config?.clock ?? { now: Date.now }).now());
   }
 
   /**

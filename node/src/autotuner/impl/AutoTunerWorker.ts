@@ -102,22 +102,26 @@ export class AutoTunerWorker {
    * Feed this from your monitoring pipeline.
    */
   feedMetrics(raw: AutoScalerMetrics): void {
-    // EMA smoothing
-    const alpha = this.config.smoothingAlpha;
-    if (this.metricHistory.length === 0) {
-      this.smoothed = { ...raw };
-    } else {
-      this.smoothed = {
-        cpu: alpha * raw.cpu + (1 - alpha) * this.smoothed.cpu,
-        latency: alpha * raw.latency + (1 - alpha) * this.smoothed.latency,
-        qps: alpha * raw.qps + (1 - alpha) * this.smoothed.qps,
-      };
-    }
-
+    // The smoothed value an analysis sees is the EMA *over the configured
+    // window* (docs/autotuner/api/tuning.md). Keep the raw samples bounded by
+    // metricWindowSize and recompute the EMA from the oldest retained sample,
+    // so a spike older than the window cannot remain in the smoothed value.
     this.metricHistory.push({ ...raw });
     if (this.metricHistory.length > this.config.metricWindowSize) {
       this.metricHistory.shift();
     }
+
+    const alpha = this.config.smoothingAlpha;
+    let smoothed = { ...this.metricHistory[0]! };
+    for (let i = 1; i < this.metricHistory.length; i++) {
+      const sample = this.metricHistory[i]!;
+      smoothed = {
+        cpu: alpha * sample.cpu + (1 - alpha) * smoothed.cpu,
+        latency: alpha * sample.latency + (1 - alpha) * smoothed.latency,
+        qps: alpha * sample.qps + (1 - alpha) * smoothed.qps,
+      };
+    }
+    this.smoothed = smoothed;
   }
 
   /**

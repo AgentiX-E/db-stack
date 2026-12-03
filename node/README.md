@@ -1,6 +1,6 @@
 # @agentix-e/db-node
 
-**Everything a single database node needs — 20 modules, 3 398 test cases in 204 files, every
+**Everything a single database node needs — 20 modules, 3 401 test cases in 206 files, every
 coverage dimension at or above 95 %.**
 
 Twenty modules that operate on **one node**, in one package. A probe probes its own
@@ -28,7 +28,7 @@ node.health.HealthOrchestrator;
 | [`audit`](./src/audit/)                   | Append-only audit log: crash-safe segments, a hash chain per writer, rotation, export, query, verification. | 313   |
 | [`auth`](./src/auth/)                     | Authentication interfaces. Interfaces only — `security` implements them.                                    | 32    |
 | [`autoscaler`](./src/autoscaler/)         | Scaling decisions from multi-dimensional metrics.                                                           | 180   |
-| [`autotuner`](./src/autotuner/)           | Tuning recommendations for engine parameters.                                                               | 31    |
+| [`autotuner`](./src/autotuner/)           | Tuning recommendations for engine parameters.                                                               | 33    |
 | [`backup`](./src/backup/)                 | Real capture, digests, bucket confirmation, a durable inventory, chains, PITR.                              | 352   |
 | [`chaosengine`](./src/chaosengine/)       | Fault definitions and the scenario runner.                                                                  | 135   |
 | [`circuitbreaker`](./src/circuitbreaker/) | Breaker state per call site.                                                                                | 23    |
@@ -38,26 +38,26 @@ node.health.HealthOrchestrator;
 | [`maintenance`](./src/maintenance/)       | VACUUM / ANALYZE / REINDEX scheduling.                                                                      | 401   |
 | [`memoryguard`](./src/memoryguard/)       | Heap-pressure guard.                                                                                        | 13    |
 | [`metrics`](./src/metrics/)               | Counters, gauges and histograms.                                                                            | 39    |
-| [`monitor`](./src/monitor/)               | Slow-query, connection-pool and deadlock detection.                                                         | 141   |
+| [`monitor`](./src/monitor/)               | Slow-query, connection-pool and deadlock detection.                                                         | 142   |
 | [`observability`](./src/observability/)   | W3C trace context and spans.                                                                                | 52    |
 | [`otel`](./src/otel/)                     | The OpenTelemetry bridge.                                                                                   | 18    |
 | [`rollingupgrade`](./src/rollingupgrade/) | Upgrade plans, batching, version verification and health gating.                                            | 150   |
 | [`security`](./src/security/)             | TLS, RBAC and encryption at rest — the implementation of `auth`.                                            | 650   |
 | [`slacollector`](./src/slacollector/)     | SLA event collection.                                                                                       | 13    |
 
-**Total: `pnpm coverage` reports 204 files and 3 398 tests, 0 failures** (`test:unit`: 185 files /
-3 066; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
+**Total: `pnpm coverage` reports 206 files and 3 401 tests, 0 failures** (`test:unit`: 187 files /
+3 069; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
 column adds up to the total. `pnpm check:test-counts` reads the runner's JSON report and fails when
 any of these numbers disagrees with it — a number in prose has no compiler, so this gate is that
 compiler.
 
 ## Quality
 
-| Measure                                              | Result                                                                                                                                                |
-| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Coverage — lines / statements / functions / branches | 99.66 % / 99.66 % / 99.88 % / 98.82 %, every file gated at 95 %                                                                                       |
+| Measure                                               | Result                                                                                                                                                |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Coverage — lines / statements / functions / branches  | 99.66 % / 99.66 % / 99.88 % / 98.82 %, every file gated at 95 %                                                                                       |
 | Mutation — eighteen files in five modules, gate at 86 | each mutant read against the tests the report attributes to it; the score and the survivor arguments are in [`docs/maturity.md`](../docs/maturity.md) |
-| Published surface                                    | 22 entry points, 405 exports, 69 documents, and `pnpm check:docs-api` fails if a documented symbol is not exported                                    |
+| Published surface                                     | 22 entry points, 405 exports, 69 documents, and `pnpm check:docs-api` fails if a documented symbol is not exported                                    |
 
 The eighteen mutated files — in `backup`, `audit`, `security`, `maintenance` and `core` — are the
 ones that decide what gets deleted, whether a backup can be restored, which key material survives
@@ -98,7 +98,7 @@ the one to read first: it states what the module decides and what it deliberatel
 does not.
 
 ```bash
-npm test              # 204 files, 3 398 tests
+npm test              # 206 files, 3 401 tests
 npm run coverage      # writes coverage/test-report.json, the file check:test-counts reads
 ```
 
