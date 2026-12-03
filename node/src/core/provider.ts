@@ -114,8 +114,8 @@ export class ProviderRegistry {
     RegistrationEntry<unknown>[]
   >();
 
-  /** Track lifecycle-managed providers for start/stop orchestration. */
-  private _lifecycleProviders = new Map<string, IProviderLifecycle>();
+  /** Track lifecycle-managed providers with their registration priority. */
+  private _lifecycleProviders = new Map<string, { provider: IProviderLifecycle; priority: number }>();
 
   /** Current registry lifecycle phase. */
   private _phase: LifecyclePhase = 'created';
@@ -158,10 +158,14 @@ export class ProviderRegistry {
     entries.push(entry as RegistrationEntry<unknown>);
     entries.sort((a, b) => b.priority - a.priority);
 
-    // If the instance is lifecycle-managed, track it.
+    // If the instance is lifecycle-managed, track it with its priority so the
+    // lifecycle phase can start/stop in the documented priority order.
     if (this._isLifecycleManaged(instance)) {
       const lifecycle = instance as unknown as IProviderLifecycle;
-      this._lifecycleProviders.set(lifecycle.providerId, lifecycle);
+      this._lifecycleProviders.set(lifecycle.providerId, {
+        provider: lifecycle,
+        priority: entry.priority,
+      });
     }
 
     return this;
@@ -211,8 +215,8 @@ export class ProviderRegistry {
     // entries whose instance is among the removed registrations — matching by
     // id could evict a still-registered provider that shares the same id.
     const removedInstances = new Set(removed.map((entry) => entry.instance));
-    for (const [id, provider] of this._lifecycleProviders) {
-      if (removedInstances.has(provider)) this._lifecycleProviders.delete(id);
+    for (const [id, record] of this._lifecycleProviders) {
+      if (removedInstances.has(record.provider)) this._lifecycleProviders.delete(id);
     }
   }
 
@@ -253,16 +257,18 @@ export class ProviderRegistry {
 
   /**
    * Start all lifecycle-managed providers.
-   * Providers are started in registration order.
+   * Providers are started in priority order (highest first).
    */
   async start(): Promise<void> {
     if (this._phase === 'started' || this._phase === 'starting') return;
     this._phase = 'starting';
 
     const errors: Array<{ id: string; error: Error }> = [];
-    for (const [id, provider] of this._lifecycleProviders) {
+    // A stable sort keeps registration order among equal priorities.
+    const ordered = [...this._lifecycleProviders.entries()].sort((a, b) => b[1].priority - a[1].priority);
+    for (const [id, record] of ordered) {
       try {
-        await provider.start();
+        await record.provider.start();
       } catch (err) {
         errors.push({
           id,
@@ -282,17 +288,19 @@ export class ProviderRegistry {
 
   /**
    * Stop all lifecycle-managed providers.
-   * Providers are stopped in reverse registration order.
+   * Providers are stopped in reverse priority order (lowest first).
    */
   async stop(): Promise<void> {
     if (this._phase === 'stopped' || this._phase === 'stopping') return;
     this._phase = 'stopping';
 
-    const providers = Array.from(this._lifecycleProviders.entries()).reverse();
+    // Reverse first so equal priorities keep the historical reverse-registration
+    // order; the stable sort then puts lowest priority first without disturbing ties.
+    const providers = [...this._lifecycleProviders.entries()].reverse().sort((a, b) => a[1].priority - b[1].priority);
     const errors: Array<{ id: string; error: Error }> = [];
-    for (const [id, provider] of providers) {
+    for (const [id, record] of providers) {
       try {
-        await provider.stop();
+        await record.provider.stop();
       } catch (err) {
         errors.push({
           id,
