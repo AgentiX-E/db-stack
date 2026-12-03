@@ -166,10 +166,16 @@ export class CDCBenchRunner {
   // ── Internal ─────────────────────────────────────────────
 
   private async _emitWarmup(sink: ICDCSink, batchSize: number): Promise<void> {
-    const warmupBatches = Math.ceil(this.config.warmupEvents / batchSize);
-    for (let i = 0; i < warmupBatches; i++) {
-      const events = this._generateEvents(batchSize, i * batchSize);
+    // Emit exactly warmupEvents events (the documented count), not
+    // ceil(warmupEvents / batchSize) * batchSize. The final batch is sized to
+    // the remaining events and the id offset accumulates, keeping ids
+    // contiguous evt-0 .. evt-(warmupEvents-1).
+    let emitted = 0;
+    while (emitted < this.config.warmupEvents) {
+      const count = Math.min(batchSize, this.config.warmupEvents - emitted);
+      const events = this._generateEvents(count, emitted);
       await sink.emit(events);
+      emitted += count;
     }
   }
 

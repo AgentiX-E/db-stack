@@ -176,8 +176,11 @@ export class InMemoryDeadlockDetector {
           const event = this._makeCycleEvent(cycle);
           events.push(event);
           this._deadlocks.push(event);
-          const cycleHead = cycle[0];
-          if (cycleHead !== undefined) this._waitFor.delete(cycleHead);
+          // Resolve by removing the chosen victim — the same transaction the
+          // event records in resolvedBy (oldest in cycle) — not the DFS head.
+          // Removing the wrong waiter leaves the victim's cycle edges intact
+          // and the deadlock undetected on the next pass.
+          this._waitFor.delete(event.resolvedBy);
         }
       }
 

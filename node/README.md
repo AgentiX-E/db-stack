@@ -1,6 +1,6 @@
 # @agentix-e/db-node
 
-**Everything a single database node needs — 20 modules, 3 401 test cases in 206 files, every
+**Everything a single database node needs — 20 modules, 3 404 test cases in 208 files, every
 coverage dimension at or above 95 %.**
 
 Twenty modules that operate on **one node**, in one package. A probe probes its own
@@ -33,20 +33,20 @@ node.health.HealthOrchestrator;
 | [`chaosengine`](./src/chaosengine/)       | Fault definitions and the scenario runner.                                                                  | 135   |
 | [`circuitbreaker`](./src/circuitbreaker/) | Breaker state per call site.                                                                                | 23    |
 | [`configwatcher`](./src/configwatcher/)   | Configuration watching and change notification.                                                             | 132   |
-| [`health`](./src/health/)                 | Liveness, readiness and startup probes, awaited, with a bounded deadline.                                   | 103   |
+| [`health`](./src/health/)                 | Liveness, readiness and startup probes, awaited, with a bounded deadline.                                   | 105   |
 | [`logger`](./src/logger/)                 | The `ILogger` port and an in-memory implementation.                                                         | 59    |
 | [`maintenance`](./src/maintenance/)       | VACUUM / ANALYZE / REINDEX scheduling.                                                                      | 401   |
 | [`memoryguard`](./src/memoryguard/)       | Heap-pressure guard.                                                                                        | 13    |
 | [`metrics`](./src/metrics/)               | Counters, gauges and histograms.                                                                            | 39    |
-| [`monitor`](./src/monitor/)               | Slow-query, connection-pool and deadlock detection.                                                         | 142   |
+| [`monitor`](./src/monitor/)               | Slow-query, connection-pool and deadlock detection.                                                         | 143   |
 | [`observability`](./src/observability/)   | W3C trace context and spans.                                                                                | 52    |
 | [`otel`](./src/otel/)                     | The OpenTelemetry bridge.                                                                                   | 18    |
 | [`rollingupgrade`](./src/rollingupgrade/) | Upgrade plans, batching, version verification and health gating.                                            | 150   |
 | [`security`](./src/security/)             | TLS, RBAC and encryption at rest — the implementation of `auth`.                                            | 650   |
 | [`slacollector`](./src/slacollector/)     | SLA event collection.                                                                                       | 13    |
 
-**Total: `pnpm coverage` reports 206 files and 3 401 tests, 0 failures** (`test:unit`: 187 files /
-3 069; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
+**Total: `pnpm coverage` reports 208 files and 3 404 tests, 0 failures** (`test:unit`: 189 files /
+3 072; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
 column adds up to the total. `pnpm check:test-counts` reads the runner's JSON report and fails when
 any of these numbers disagrees with it — a number in prose has no compiler, so this gate is that
 compiler.
@@ -98,7 +98,7 @@ the one to read first: it states what the module decides and what it deliberatel
 does not.
 
 ```bash
-npm test              # 206 files, 3 401 tests
+npm test              # 208 files, 3 404 tests
 npm run coverage      # writes coverage/test-report.json, the file check:test-counts reads
 ```
 

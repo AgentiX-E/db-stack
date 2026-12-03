@@ -125,6 +125,10 @@ export class PITRManager {
     this.checkpoints.delete(shardId);
     this.walEntries.delete(shardId);
     this.lastCheckpointTime.delete(shardId);
+    // The compression tally is stored data too: leaving it behind makes
+    // getCompressionStats() report checkpoints and bytes for a shard whose
+    // PITR was disabled.
+    this.compression.delete(shardId);
   }
 
   isEnabled(): boolean {

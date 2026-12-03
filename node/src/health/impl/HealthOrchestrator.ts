@@ -192,22 +192,37 @@ export class HealthOrchestrator implements IHealthOrchestrator {
     const total = components.length;
     if (total === 0) return { status: 'healthy', count: 0 };
 
-    const healthy = components.filter((c) => c.liveness.ok && c.readiness.ok).length;
-    const allUnhealthy = components.every((c) => !(c.liveness.ok || c.readiness.ok));
+    // Only critical components determine the overall status: the registration
+    // contract says a non-critical component's failure does not degrade it.
+    // `count` stays the number of registered components.
+    const critical = components.filter((c) => this._probes.get(c.componentId)?.critical !== false);
+    if (critical.length === 0) return { status: 'healthy', count: total };
+
+    const healthy = critical.filter((c) => c.liveness.ok && c.readiness.ok).length;
+    const allUnhealthy = critical.every((c) => !(c.liveness.ok || c.readiness.ok));
 
     if (allUnhealthy) return { status: 'unhealthy', count: total };
-    if (healthy === total) return { status: 'healthy', count: total };
+    if (healthy === critical.length) return { status: 'healthy', count: total };
     return { status: 'degraded', count: total };
   }
 
   async getHealthStatus(): Promise<HealthStatus> {
     const components = await this.getComponentHealth();
     const total = components.length;
-    const healthy = components.filter((c) => c.liveness.ok && c.readiness.ok).length;
-    const allUnhealthy = total > 0 && components.every((c) => !(c.liveness.ok || c.readiness.ok));
+    // Non-critical components are reported in `components` but excluded from
+    // the overall status, per the registration contract.
+    const critical = components.filter((c) => this._probes.get(c.componentId)?.critical !== false);
+    const healthy = critical.filter((c) => c.liveness.ok && c.readiness.ok).length;
+    const allUnhealthy = critical.length > 0 && critical.every((c) => !(c.liveness.ok || c.readiness.ok));
 
     const status: 'healthy' | 'degraded' | 'unhealthy' =
-      total === 0 ? 'healthy' : allUnhealthy ? 'unhealthy' : healthy === total ? 'healthy' : 'degraded';
+      critical.length === 0
+        ? 'healthy'
+        : allUnhealthy
+          ? 'unhealthy'
+          : healthy === critical.length
+            ? 'healthy'
+            : 'degraded';
 
     const errored = components.find((c) => c.lastError !== null);
     const lastError = errored ? errored.lastError : null;

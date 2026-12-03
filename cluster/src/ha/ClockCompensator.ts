@@ -220,15 +220,20 @@ export class ClockCompensator {
       this.peerOffsets.set(peerNodeId, state);
     }
 
-    // Sliding window
+    // Sliding window: the EMA is computed over the retained samples, so an
+    // offset older than sampleWindowSize cannot keep influencing the peer's
+    // estimate (docs: "Sliding window size for offset samples per peer").
     state.samples.push(offset);
     if (state.samples.length > this.config.sampleWindowSize) {
       state.samples.shift();
     }
 
-    // EMA update
     const alpha = this.config.emaAlpha;
-    state.emaOffset = alpha * offset + (1 - alpha) * state.emaOffset;
+    let ema = state.samples[0]!;
+    for (let i = 1; i < state.samples.length; i++) {
+      ema = alpha * state.samples[i]! + (1 - alpha) * ema;
+    }
+    state.emaOffset = ema;
     state.lastUpdate = Date.now();
   }
 }

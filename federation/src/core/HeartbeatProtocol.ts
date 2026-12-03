@@ -229,7 +229,10 @@ export class HeartbeatProtocol {
       // backwards between two beats — a stepped clock, or a restored backup.
       // Accepted, because refusing it would freeze the peer's liveness on the
       // last good beat, but recorded, because it is why the detector's HLC chain
-      // is about to look strange.
+      // is about to look strange. The status JSDoc counts frames "older by
+      // sentAt" as outOfOrder too, so increment here as well — operators read
+      // this counter to gauge clock-step / late-frame incidence.
+      this.outOfOrder += 1;
       this.lastError = `heartbeat from ${body.nodeId} arrived out of order by sentAt (${body.sentAt} < ${previous.sentAt})`;
     }
 

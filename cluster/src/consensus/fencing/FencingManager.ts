@@ -428,6 +428,17 @@ export class FencingManager {
         shard.state = 'fenced';
         this._fenceCount++;
         fenced++;
+        // A forced fence is still a shard becoming fenced: the subscription
+        // contract ("fires when a shard becomes fenced") must notify here too,
+        // not only on lease expiry, or HA-driven fences go unreported.
+        const reason = `Shard ${shard.shardId}: forced fence of node ${nodeId}`;
+        for (const cb of this.fenceCallbacks) {
+          try {
+            cb(reason);
+          } catch (err: unknown) {
+            logger.error({ err: getErrorMessage(err) }, '[FencingManager] Fence callback error');
+          }
+        }
       }
     }
     if (fenced > 0) {
