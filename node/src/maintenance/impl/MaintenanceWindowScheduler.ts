@@ -159,7 +159,15 @@ export class MaintenanceWindowScheduler implements IMaintenanceScheduler {
 
   cancelWindow(instanceId: string, reason: string): void {
     const inst = this._getInstance(instanceId);
-    if (inst.state === 'completed' || inst.state === 'cancelled') {
+    // cancelWindow terminates an occurrence that has not started. Once a run
+    // is in_progress (startWindow) or force_override (forceStart), it has
+    // started and an illegal transition must throw rather than record success.
+    if (
+      inst.state === 'completed' ||
+      inst.state === 'cancelled' ||
+      inst.state === 'in_progress' ||
+      inst.state === 'force_override'
+    ) {
       throw new Error(`Cannot cancel instance in state "${inst.state}"`);
     }
     inst.state = 'cancelled';

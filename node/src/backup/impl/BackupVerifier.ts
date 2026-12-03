@@ -74,15 +74,25 @@ export class BackupVerifier implements IBackupVerifier {
   private _checksums = new Map<string, string>();
 
   /**
+   * A chunkSize that is non-positive or fractional would make a chunked walk
+   * loop forever or cut a piece at a fractional byte. verify() and
+   * verifyStream() accept the same VerifyOptions, so both must refuse it.
+   */
+  private validateChunkSize(options: VerifyOptions): void {
+    const chunkSize = options.chunkSize ?? DEFAULT_CHUNK_SIZE;
+    if (!Number.isInteger(chunkSize) || chunkSize <= 0) {
+      throw new Error(`chunkSize must be a positive integer, got ${String(options.chunkSize)}`);
+    }
+  }
+
+  /**
    * Verify backup integrity.
    */
   async verify(backupId: string, data: Buffer, options: VerifyOptions = {}): Promise<VerifyResult> {
     const start = Date.now();
 
+    this.validateChunkSize(options);
     const chunkSize = options.chunkSize ?? DEFAULT_CHUNK_SIZE;
-    if (!Number.isInteger(chunkSize) || chunkSize <= 0) {
-      throw new Error(`chunkSize must be a positive integer, got ${String(options.chunkSize)}`);
-    }
 
     // Pieces, not one call. `chunkCount` used to be `ceil(length / chunkSize)`
     // beside a single `update(buffer)` — a count of pieces that were never taken.
@@ -130,6 +140,9 @@ export class BackupVerifier implements IBackupVerifier {
    * and whose value disagreed.
    */
   async verifyStream(data: AsyncIterable<Buffer>, options: VerifyOptions = {}): Promise<VerifyResult> {
+    // Same contract as verify(): refuse a broken chunkSize before consuming
+    // the stream, so a caller gets the same answer whichever entry point it uses.
+    this.validateChunkSize(options);
     const start = Date.now();
     const hash = crypto.createHash('sha256');
     let totalSize = 0;

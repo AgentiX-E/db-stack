@@ -155,10 +155,10 @@ solves three problems that a single consensus group cannot:
 ## Testing
 
 ```bash
-npm test    # 1 723 tests, 126 test files
+npm test    # 1 726 tests, 127 test files
 ```
 
-- **126 test files, 1 723 tests** — unit, integration, batch, performance, chaos
+- **127 test files, 1 726 tests** — unit, integration, batch, performance, chaos
 - **CDC exactly-once chaos tests** — crash & restart resilience
 - **Cross-repo end-to-end** — db-node + db-cluster + db-federation integration
 - **Stage isolation chaos** — fault injection & latency validation

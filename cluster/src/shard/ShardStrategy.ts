@@ -137,14 +137,26 @@ export class RangeShardStrategy implements IShardStrategy {
 
   private boundaries: RangeShardBoundary[] = [];
 
+  /**
+   * Sort with the same code-point ordering the binary search in
+   * getShardForKey uses (< / >=). localeCompare orders mixed-case keys by
+   * locale collation, so a sorted array could disagree with the lookup and
+   * the binary search would silently skip the range containing a key.
+   */
+  private static compareStart(a: RangeShardBoundary, b: RangeShardBoundary): number {
+    if (a.rangeStart < b.rangeStart) return -1;
+    if (a.rangeStart > b.rangeStart) return 1;
+    return 0;
+  }
+
   constructor(boundaries: RangeShardBoundary[] = []) {
-    this.boundaries = [...boundaries].sort((a, b) => a.rangeStart.localeCompare(b.rangeStart));
+    this.boundaries = [...boundaries].sort(RangeShardStrategy.compareStart);
   }
 
   /** Add a new range boundary. */
   addBoundary(boundary: RangeShardBoundary): void {
     this.boundaries.push(boundary);
-    this.boundaries.sort((a, b) => a.rangeStart.localeCompare(b.rangeStart));
+    this.boundaries.sort(RangeShardStrategy.compareStart);
   }
 
   /** Split a shard at the given key. */
@@ -175,7 +187,7 @@ export class RangeShardStrategy implements IShardStrategy {
     };
 
     this.boundaries.splice(idx, 1, left, right);
-    this.boundaries.sort((a, b) => a.rangeStart.localeCompare(b.rangeStart));
+    this.boundaries.sort(RangeShardStrategy.compareStart);
 
     return { success: true, data: [...this.boundaries] };
   }

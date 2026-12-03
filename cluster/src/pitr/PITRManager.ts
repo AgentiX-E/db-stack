@@ -253,10 +253,15 @@ export class PITRManager {
       ? this.decompressSnapshot(checkpoint.snapshotData)
       : checkpoint.snapshotData.toString();
 
-    // 3. Replay WAL entries from checkpoint → targetTimestamp
+    // 3. Replay WAL entries from checkpoint index → targetTimestamp.
+    // The checkpoint covers every entry through its snapshotIndex, and
+    // trimWALBeforeIndex already removed older ones. The replay boundary is
+    // therefore the index, not the checkpoint's wall-clock stamp: an entry
+    // past the checkpoint but stamped before it (clock skew / out-of-order
+    // apply) is still unwritten state and must be replayed.
     const walEntries = this.walEntries.get(shardId) ?? [];
     const entriesToReplay = walEntries.filter(
-      (e) => e.timestamp > checkpoint.timestamp && e.timestamp <= targetTimestamp,
+      (e) => e.index > checkpoint.snapshotIndex && e.timestamp <= targetTimestamp,
     );
 
     for (const entry of entriesToReplay) {

@@ -156,8 +156,21 @@ export class ChaosEngineV2 implements IChaosEngineV2 {
 
   async injectMany(faults: ChaosFaultV2[]): Promise<string[]> {
     const ids: string[] = [];
-    for (const fault of faults) {
-      ids.push(await this.inject(fault));
+    try {
+      for (const fault of faults) {
+        ids.push(await this.inject(fault));
+      }
+    } catch (err) {
+      // "Injects a set atomically from the caller's point of view": a fault
+      // that fails part-way through must not leave the earlier ones applied.
+      // resolve() already undoes the transport effect, clears the timer, drops
+      // the active entry and fires onFaultResolved — reuse that single path.
+      // faultHistory is left intact: it records everything that ever was
+      // injected, including a fault that was immediately rolled back.
+      for (const injectedId of ids) {
+        await this.resolve(injectedId);
+      }
+      throw err;
     }
     return ids;
   }

@@ -326,7 +326,12 @@ export class SchemaFederator implements ISchemaFederator {
         return repair;
       }
 
-      if (this._repairExecutor) {
+      // The executor is the engine-agnostic seam for engine-backed work only.
+      // Bookkeeping-only actions need no engine and must succeed on their own,
+      // even when an executor is installed (it may legitimately refuse work it
+      // does not perform). Handing them to it would fail a repair the contract
+      // says succeeds without one.
+      if (needsExecutor && this._repairExecutor) {
         await this._repairExecutor(repair, drift);
       }
 

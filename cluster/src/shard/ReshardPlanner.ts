@@ -487,6 +487,13 @@ export class ReshardPlanner implements IReshardPlanner {
    * receiving events for migrations it no longer knows about.
    */
   reset(): void {
+    // Forget the plans AND detach from the coordinator. Without this, a reset
+    // planner keeps receiving progress for migrations it no longer knows about
+    // — exactly what this method's contract says must not happen. dispose()
+    // uses the same unsubscribe slot, so a planner disposed before reset is a
+    // no-op here (unsubscribe is nulled on the first detach).
+    this.unsubscribe?.();
+    this.unsubscribe = null;
     this.plans.clear();
     this.progressMap.clear();
     this.activePlans.clear();
