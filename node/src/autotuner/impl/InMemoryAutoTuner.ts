@@ -22,6 +22,9 @@ export class InMemoryAutoTuner implements IAutoTuner {
   }
 
   async analyze(metrics: AutoScalerMetrics): Promise<TuningRecommendation[]> {
+    // A fresh `analyze` cycle starts from an unapplied view. `getHistory()`
+    // records every recommendation produced so far, so mark each new one
+    // explicitly; `apply()` flips the flag on the one actually adopted.
     const recommendations: TuningRecommendation[] = [];
 
     // CPU-based tuning recommendation
@@ -58,16 +61,39 @@ export class InMemoryAutoTuner implements IAutoTuner {
       });
     }
 
+    // The audit trail is "every recommendation produced so far", not only the
+    // ones that survived the worker's cooldown/cap filters. Record each one as
+    // unapplied here; apply() flips the flag on the one actually adopted. This
+    // keeps skipped suggestions visible so an operator can ask why they were
+    // never applied.
+    for (const rec of recommendations) {
+      this.history.push({ ...rec, applied: false });
+    }
+
     return recommendations;
   }
 
   async apply(recommendation: TuningRecommendation): Promise<void> {
     if (recommendation.confidence >= this.config.minConfidence) {
-      this.history.push({ ...recommendation });
+      // Prefer marking the produced record rather than appending a duplicate:
+      // the worker passes back an recommendation that analyze() already emitted.
+      const produced = this.history.find((h) => h.parameter === recommendation.parameter && !h.applied);
+      if (produced) {
+        produced.applied = true;
+      } else {
+        // A caller applying an externally created recommendation (no preceding
+        // analyze) still leaves a trace, recorded as applied.
+        this.history.push({ ...recommendation, applied: true });
+      }
     }
   }
 
   getHistory(): TuningRecommendation[] {
-    return [...this.history];
+    return this.history.map((rec) => ({ ...rec }));
+  }
+
+  /** The applied-only view that getHistory() used to provide. */
+  getAppliedHistory(): TuningRecommendation[] {
+    return this.history.filter((rec) => rec.applied === true).map((rec) => ({ ...rec }));
   }
 }

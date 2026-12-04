@@ -394,9 +394,15 @@ const transport = new RaftTcpTransport({
   connectTimeoutMs: 5_000,
   initialRetryMs: 100,
   maxRetryMs: 30_000,
-  compression: { algorithm: 'zstd', thresholdBytes: 4096 },
+  compression: { enabled: true, algorithm: 'zstd', threshold: 4096, level: 3 },
 });
 ```
+
+`algorithm` is a first-class selector: `'zstd'` compresses frames above
+`threshold`, while `'none'` bypasses compression entirely (no ZSTC frame is
+written), regardless of `threshold` or `level`. Omitting it keeps `'zstd'` as
+the backward-compatible default. `threshold` is in bytes and `level` is the
+zstd compression level.
 
 * TLS **1.3 only**, with mutual certificate verification.
 * Peer identity is checked against the certificate's CN/SAN (`raft-node-<id>` by default);

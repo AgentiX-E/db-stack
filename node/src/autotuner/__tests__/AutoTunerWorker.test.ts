@@ -152,9 +152,16 @@ describe('AutoTunerWorker — AC 53.x: Auto Tuner Worker', () => {
     // three changes reported, one made.
     expect(recs.length).toBe(1);
 
-    // maxRecommendations = 1, so at most 1 was applied
+    // getHistory() now records every produced recommendation (the contract's
+    // "every recommendation produced so far"), so all three show up here —
+    // including the two the per-cycle cap skipped. The cap is observable on
+    // the applied-only view.
     const historyAfter = tuner.getHistory().length;
-    expect(historyAfter - historyBefore).toBeLessThanOrEqual(1);
+    expect(historyAfter - historyBefore).toBe(3);
+
+    // maxRecommendations = 1, so at most 1 was applied
+    const appliedAfter = tuner.getAppliedHistory().length;
+    expect(appliedAfter).toBeLessThanOrEqual(1);
   });
 
   // AC 53.5: Feedback tracking

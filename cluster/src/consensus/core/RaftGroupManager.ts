@@ -194,6 +194,14 @@ export class RaftGroupManager implements IConsensusLayer {
   //  G4: Adaptive Election Timeout
   // ════════════════════════════════════════════════════════════
 
+  /**
+   * Shards whose Raft group was stopped by pauseShard() and is awaiting a
+   * matching resumeShard(). resumeShard() is a silent no-op for a shard that is
+   * not in this set — re-initialising a group that is already running would
+   * restart its election timers and log replication for no reason.
+   */
+  private readonly pausedShards: Set<number> = new Set();
+
   /** Per-shard Raft group context (shardId → RaftGroupContext). */
   private groupContexts: Map<number, RaftGroupContext> = new Map();
   /** Whether adaptive election timeout is enabled (default: true). */
@@ -529,6 +537,9 @@ export class RaftGroupManager implements IConsensusLayer {
 
     this.groups.delete(shardId);
     this.shardReplicas.delete(shardId);
+    // A deregistered shard is gone for good; a stale pause marker would make a
+    // later re-registration of the same id resume into an unnecessary init().
+    this.pausedShards.delete(shardId);
 
     // G4: Clean up adaptive election context
     const ctx = this.groupContexts.get(shardId);
@@ -563,6 +574,9 @@ export class RaftGroupManager implements IConsensusLayer {
 
     try {
       group.stop();
+      // Remember the paused state so a later resume knows this group needs a
+      // fresh init(); pause is idempotent, so a repeated pause is harmless.
+      this.pausedShards.add(shardId);
       logger.info({ shardId }, '[RaftGroupManager] Shard Raft group paused');
     } catch (err: unknown) {
       logger.error({ err, shardId }, '[RaftGroupManager] Error pausing shard');
@@ -592,8 +606,18 @@ export class RaftGroupManager implements IConsensusLayer {
       return;
     }
 
+    // The Raft node is already running unless a matching pauseShard() stopped
+    // it. Re-initialising a running group would silently restart its election
+    // timers and replication, so only consume a recorded pause here.
+    if (!this.pausedShards.has(shardId)) {
+      return;
+    }
+
     try {
       await group.init(this.sharedTransport);
+      // Consume the pause only after a successful init: a failed resume keeps
+      // the shard marked paused, so a retry can still bring it back.
+      this.pausedShards.delete(shardId);
       logger.info({ shardId }, '[RaftGroupManager] Shard Raft group resumed');
     } catch (err: unknown) {
       logger.error({ err, shardId }, '[RaftGroupManager] Error resuming shard');

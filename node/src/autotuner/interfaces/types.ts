@@ -11,6 +11,12 @@ export interface TuningRecommendation {
   recommendedValue: number;
   confidence: number;
   reason: string;
+  /**
+   * Whether this recommendation was actually applied. Produced by
+   * `analyze()` (false) and set to true by `apply()`; optional so callers that
+   * construct recommendations by hand keep compiling.
+   */
+  applied?: boolean;
 }
 
 export interface TuningConfig {

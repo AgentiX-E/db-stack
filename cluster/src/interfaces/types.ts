@@ -219,7 +219,9 @@ export interface AdaptiveElectionConfig {
 }
 
 export const DEFAULT_ADAPTIVE_ELECTION_CONFIG: AdaptiveElectionConfig = {
-  enabled: false,
+  // Adaptive election is the Raft availability baseline (etcd/Consul randomise
+  // the timeout by default), so it is on unless an operator explicitly opts out.
+  enabled: true,
   windowSize: 10,
   multiplier: 2.0,
   minTick: 5,

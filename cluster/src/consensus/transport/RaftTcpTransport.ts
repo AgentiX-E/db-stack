@@ -164,9 +164,18 @@ export class RaftTcpTransport extends EventEmitter {
     super();
     this.config = config;
 
-    // D2: Initialize message compressor
-    const compConfig = config.compression ?? { enabled: true, threshold: 1024, level: 3 };
-    this._compressionEnabled = compConfig.enabled;
+    // D2: Initialize message compressor. `algorithm: 'none'` is a first-class
+    // selector that bypasses compression entirely (mirroring RocksDB's
+    // kNoCompression and Kafka's `uncompressed`), not a zstd level — a caller
+    // that opts out must never see a ZSTC frame on the wire. Omitting the
+    // algorithm keeps zstd as the backward-compatible default.
+    const compConfig: CompressionConfig = config.compression ?? {
+      enabled: true,
+      algorithm: 'zstd',
+      threshold: 1024,
+      level: 3,
+    };
+    this._compressionEnabled = compConfig.enabled && (compConfig.algorithm ?? 'zstd') !== 'none';
     this._compressor = new MessageCompressor({
       threshold: compConfig.threshold ?? 1024,
       level: compConfig.level ?? 3,

@@ -375,6 +375,7 @@ describe('RaftGroupManager — reconnect / retry / pg-forward / cleanup', () => 
 
     it('resumeShard re-init and throws on error', async () => {
       const g = registerOne();
+      await manager.pauseShard(1);
       g.init = vi.fn().mockRejectedValue(new Error('init fail'));
       await expect(manager.resumeShard(1)).rejects.toThrow('init fail');
     });
@@ -385,6 +386,7 @@ describe('RaftGroupManager — reconnect / retry / pg-forward / cleanup', () => 
 
     it('resumeShard re-initializes a paused group', async () => {
       const g = registerOne();
+      await manager.pauseShard(1);
       await manager.resumeShard(1);
       expect(g._initArgs.length).toBe(1);
     });

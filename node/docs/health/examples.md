@@ -12,13 +12,13 @@ const app = express();
 // Register probes for each subsystem
 health.registerFunctional('database', 'SQLite Engine', {
   liveness: () => ({ ok: true }),
-  // Probes are synchronous: `readiness()` has to *return* a result on the
-  // `/readyz` path, so a check that needs I/O reports what the last attempt
-  // learned rather than awaiting a new one. Refresh the value on a timer or from
-  // the connection's own state; a probe that returns a promise is refused and
-  // named as such.
-  readiness: () => {
-    const last = db.lastPing(); // { at: number; error: string | null }
+  // Probes may be synchronous or return a promise. An async probe is awaited
+  // under a deadline (the readiness budget), so a dependency that stalls turns
+  // into a named failure instead of a `/readyz` request that never answers. A
+  // probe that needs I/O can therefore do a fresh check here; the verdict is
+  // awaited before the endpoint responds.
+  readiness: async () => {
+    const last = await db.ping(); // { at: number; error: string | null }
     return last.error === null
       ? { ok: true, details: { ageMs: Date.now() - last.at } }
       : { ok: false, message: last.error };

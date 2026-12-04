@@ -50,9 +50,11 @@ export class AdaptiveElectionTimeout {
   }
 
   /**
-   * Start the periodic recalculation timer.
+   * Start the periodic recalculation timer. An explicit `enabled: false` is a
+   * real opt-out: no timer is installed and the recommended tick stays put.
    */
   start(): void {
+    if (this.recalcTimer || !this.config.enabled) return;
     this.recalcTimer = setInterval(() => this.recalculate(), this.config.recalculationIntervalMs);
   }
 
@@ -103,6 +105,12 @@ export class AdaptiveElectionTimeout {
    * Update configuration at runtime.
    */
   setConfig(config: Partial<AdaptiveElectionConfig>): void {
+    if (config.enabled !== undefined) {
+      this.config.enabled = config.enabled;
+      // Turning the feature off mid-flight must also stop the running timer;
+      // turning it back on leaves it to the next start() call.
+      if (!config.enabled) this.stop();
+    }
     if (config.baseElectionTick !== undefined) this.config.baseElectionTick = config.baseElectionTick;
     // An explicit alias takes precedence; the canonical field is the fallback,
     // mirroring the constructor so both names keep working after construction.
