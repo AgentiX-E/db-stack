@@ -32,6 +32,13 @@ import { SqlVecError, SqlVecErrorCode } from '../interfaces/types';
 import { crc32 } from '../consensus/helpers/crc32';
 import { getErrorMessage } from '../consensus/helpers/errorUtils';
 
+/** One validated sub-entry decoded from a proposeBatch envelope (IT-175). */
+interface DecodedBatchSub {
+  msgId: string;
+  data: string;
+  type?: string;
+}
+
 /** Envelope magic. Chosen so a mis-framed buffer fails fast on the first four bytes. */
 const MAGIC = Buffer.from('DBSE', 'utf8');
 
@@ -148,6 +155,18 @@ export class EngineBackedReplica implements IShardReplica {
   /** Non-zero while an apply is running, so `snapshot()` can detect re-entrancy. */
   private _applyDepth = 0;
   /**
+   * Sub-entry msgIds already applied from proposeBatch batches (IT-175).
+   *
+   * proposeBatch packs N logical writes into one Raft log entry, so all sub-entries
+   * share a single index and the index-based dedup above cannot distinguish them.
+   * Each sub-entry is keyed by its own msgId instead: a replay skips a sub-entry
+   * only when its msgId is already here, never because an earlier sub-entry moved
+   * the shared index. The set is in-memory on purpose — a restored snapshot has
+   * already replaced the engine state, so raft will not replay entries the
+   * snapshot covers, and restore() clears this set to match.
+   */
+  private readonly _appliedSubMsgIds = new Set<string>();
+  /**
    * The error from the last failed `restore()`, cleared by the next successful one.
    *
    * A failed install is not a transient miss: raft has already discarded the log
@@ -219,6 +238,18 @@ export class EngineBackedReplica implements IShardReplica {
         { cause: this._restoreFailure },
       );
     }
+
+    // IT-175: a proposeBatch entry packs N sub-entries under one Raft index.
+    // Dispatch before the index-based dedup below: a replay of an already-known
+    // batch index can still carry a *new* sub-msgId, and the sub-item is the
+    // idempotency authority — dropping it because the index moved would swallow
+    // a write. The batch handler applies each unseen sub-msgId in order.
+    const batch = this.decodeBatch(entry);
+    if (batch !== null) {
+      await this.applyBatchOnce(entry, batch);
+      return;
+    }
+
     if (index <= this._appliedIndex) {
       this._skippedReplays += 1;
       return;
@@ -241,6 +272,88 @@ export class EngineBackedReplica implements IShardReplica {
     try {
       await this.engine.apply(context, payload);
       this._appliedIndex = index;
+      this._appliedTerm = entry.term;
+    } finally {
+      this._applyDepth -= 1;
+    }
+  }
+
+  /**
+   * Decode a proposeBatch envelope, or null for an ordinary entry.
+   *
+   * A malformed `__batch` envelope is a programming error in the producer, not
+   * a transient condition: fail loudly rather than handing the batch blob to an
+   * engine that will reject it with an opaque "missing op" error.
+   */
+  private decodeBatch(entry: ApplyEntry): DecodedBatchSub[] | null {
+    if (Buffer.isBuffer(entry.data)) return null;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(entry.data);
+    } catch {
+      return null;
+    }
+    if (parsed === null || typeof parsed !== 'object') return null;
+    const record = parsed as Record<string, unknown>;
+    if (record['__batch'] !== true || !Array.isArray(record['entries'])) return null;
+    const subEntries: DecodedBatchSub[] = [];
+    for (const raw of record['entries'] as unknown[]) {
+      if (raw === null || typeof raw !== 'object') {
+        throw new SqlVecError('proposeBatch entry contains a non-object sub-entry', SqlVecErrorCode.INVALID_ARGUMENT);
+      }
+      const sub = raw as Record<string, unknown>;
+      if (typeof sub['msgId'] !== 'string' || sub['msgId'].trim() === '') {
+        throw new SqlVecError('proposeBatch sub-entry is missing a non-empty msgId', SqlVecErrorCode.INVALID_ARGUMENT);
+      }
+      if (typeof sub['data'] !== 'string') {
+        throw new SqlVecError('proposeBatch sub-entry data must be a string', SqlVecErrorCode.INVALID_ARGUMENT);
+      }
+      subEntries.push({
+        msgId: sub['msgId'] as string,
+        data: sub['data'] as string,
+        ...(typeof sub['type'] === 'string' ? { type: sub['type'] as string } : {}),
+      });
+    }
+    return subEntries;
+  }
+
+  /**
+   * Apply a decoded batch atomically at the engine level: every sub-entry shares
+   * the batch's Raft position, and each sub-entry is keyed by its own msgId.
+   *
+   * The whole-batch fast path is only an optimisation: skip the loop when every
+   * sub-msgId is already applied. If a replay of a known batch carries a new
+   * sub-msgId, the loop still runs and applies only the unseen ones — the
+   * sub-item, not the batch id, is the correctness authority.
+   */
+  private async applyBatchOnce(entry: ApplyEntry, subEntries: DecodedBatchSub[]): Promise<void> {
+    const allApplied = subEntries.every((sub) => this._appliedSubMsgIds.has(sub.msgId));
+    if (allApplied) {
+      this._skippedReplays += 1;
+      // Still advance the watermark: the batch is a committed Raft entry even
+      // when every logical sub-write was already seen.
+      if (entry.index > this._appliedIndex) this._appliedIndex = entry.index;
+      if (entry.term >= this._appliedTerm) this._appliedTerm = entry.term;
+      return;
+    }
+
+    this._applyDepth += 1;
+    try {
+      for (const sub of subEntries) {
+        if (this._appliedSubMsgIds.has(sub.msgId)) continue;
+        const context = {
+          shardId: this._shardId,
+          index: entry.index,
+          applyTerm: entry.term,
+          ...(sub.type === undefined ? {} : { operation: sub.type }),
+          msgId: sub.msgId,
+        };
+        await this.engine.apply(context, Buffer.from(sub.data, 'utf8'));
+        // Record only after the engine accepted the write: a rejected apply must
+        // be retried on the next delivery, not silently marked as done.
+        this._appliedSubMsgIds.add(sub.msgId);
+      }
+      this._appliedIndex = entry.index;
       this._appliedTerm = entry.term;
     } finally {
       this._applyDepth -= 1;
@@ -303,6 +416,10 @@ export class EngineBackedReplica implements IShardReplica {
     this._restoreFailure = null;
     this._appliedIndex = envelope.index;
     this._appliedTerm = envelope.term;
+    // The snapshot replaced the entire engine state. Sub-msgIds applied before
+    // it are now reflected in that state, and raft will not replay entries the
+    // snapshot covers, so a fresh set matches the restored reality.
+    this._appliedSubMsgIds.clear();
   }
 
   async dataSize(): Promise<number> {

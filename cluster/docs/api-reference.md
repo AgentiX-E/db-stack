@@ -225,10 +225,13 @@ class RaftGroup {
 ```
 
 `proposeBatch()` is the batch path: one `__batch` command carries N entries and
-costs one commit, which is what the write path uses. `requestForLearner()` reads
-the leader's retained log for a learner that fell behind; when the requested
-range is already compacted it reports `snapshotAvailable: true` instead of
-pretending the range is empty.
+costs one commit, which is what the write path uses. On the receiver the batch
+is decoded and applied sub-entry by sub-entry, each keyed by its own `msgId`;
+the batch id is only a whole-batch fast path, so a replay of a known batch that
+carries a new sub-`msgId` still applies that sub-entry instead of swallowing it.
+`requestForLearner()` reads the leader's retained log for a learner that fell
+behind; when the requested range is already compacted it reports
+`snapshotAvailable: true` instead of pretending the range is empty.
 
 ### `RaftGroupManager`
 
