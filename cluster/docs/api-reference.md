@@ -665,16 +665,59 @@ class EventBus {
 ### `WatchApi`
 
 Prefix-scoped watches over the event bus: a subscriber registers a key prefix
-and receives the matching events until it disposes the subscription.
+and receives the matching events until it disposes the subscription. By default
+a watch is future-only. History replay is opt-in: inject an `IWatchHistorySource`
+and pass `startIndex` (resume from an inclusive checkpoint) or `includeHistory`
+(replay the whole retained window) in `WatchOptions`. A replay request with no
+source throws, as does a `startIndex` below the retained window (compacted) or
+beyond committed history — neither is silently clamped.
 
 ```typescript
 class WatchApi {
-  constructor(eventBus: IEventBus);
+  constructor(
+    eventBus: IEventBus,
+    onListenerFailure?: ListenerFailureReporter,
+    historySource?: IWatchHistorySource,
+  );
   watch(keyPrefix: string, handler: WatchHandler, options?: WatchOptions): IDisposable;
   activeWatchCount(): number;
   shutdown(): void;
 }
+
+interface WatchOptions {
+  timeoutMs?: number;
+  includeHistory?: boolean;
+  startIndex?: number;
+}
+
+interface WatchHistoryEntry {
+  key: string;
+  value: string;
+  index: number;
+  term: number;
+  timestamp: number;
+}
+
+interface IWatchHistorySource {
+  firstIndex(): number | null;
+  nextIndex(): number;
+  readFrom(fromIndexInclusive: number, keyPrefix: string): WatchHistoryEntry[];
+}
+
+class InMemoryWatchHistorySource implements IWatchHistorySource {
+  constructor(seed?: WatchHistoryEntry[]);
+  append(entry: WatchHistoryEntry): void;
+  dropBefore(index: number): void;
+  firstIndex(): number | null;
+  nextIndex(): number;
+  readFrom(fromIndexInclusive: number, keyPrefix: string): WatchHistoryEntry[];
+}
 ```
+
+`InMemoryWatchHistorySource` is a caller-controlled reference implementation:
+`dropBefore()` models compaction, so the retention window is a policy decision
+rather than something the watch layer owns. Producers of a batch write are
+applied sub-entry by sub-entry on the receiver (see `proposeBatch` above).
 
 ### `AdaptiveElectionTimeout`
 

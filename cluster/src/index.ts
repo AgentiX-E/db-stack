@@ -91,8 +91,8 @@ export type {
   IDisposable,
   EventBusOptions,
 } from './consensus/events/EventBus';
-export { WatchApi } from './consensus/watch/WatchApi';
-export type { WatchOptions } from './consensus/watch/WatchApi';
+export { WatchApi, InMemoryWatchHistorySource } from './consensus/watch/WatchApi';
+export type { WatchOptions, WatchEvent, WatchHistoryEntry, IWatchHistorySource } from './consensus/watch/WatchApi';
 export { AdaptiveElectionTimeout } from './consensus/opt/AdaptiveElectionTimeout';
 export { PeerCircuitBreakerWrapper } from './consensus/opt/CircuitBreaker';
 export type { CircuitBreakerMetric, PeerCircuitBreakerOptions } from './consensus/opt/CircuitBreaker';
