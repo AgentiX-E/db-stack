@@ -36,6 +36,7 @@ vi.mock('../../consensus/core/RaftGroup', () => {
       public _stopped = false;
       public _leader: number | null = null;
       public _proposed: any[] = [];
+      public _batched: any[][] = [];
       public _appliedOK = 0;
       public _isLeader: boolean | undefined = undefined;
       public _progress: { commit: number; applied: number } | undefined = undefined;
@@ -71,6 +72,10 @@ vi.mock('../../consensus/core/RaftGroup', () => {
 
       async propose(data: any) {
         this._proposed.push(data);
+      }
+
+      async proposeBatch(entries: any[]) {
+        this._batched.push(entries);
       }
 
       async getProgress() {

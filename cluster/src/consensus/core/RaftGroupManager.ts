@@ -992,8 +992,19 @@ export class RaftGroupManager implements IConsensusLayer {
 
     try {
       await this.proposeBatch(shardId, cleanEntries);
-    } catch {
-      // Non-fatal: data loss possible but no crash. Retry on next flush.
+    } catch (err: unknown) {
+      // The entries were spliced out before the commit. Put them back at the
+      // head and re-arm their waiters, so a later flush re-proposes the same
+      // batch. Releasing the waiters here would tell callers their write
+      // committed when it did not — a silent data loss the "blocks until
+      // committed" contract forbids. The safety-net timer drives the retry.
+      buffer.unshift(...entries);
+      const armed = this._batchWaiters.get(shardId);
+      if (armed) armed.unshift(...waiters);
+      else this._batchWaiters.set(shardId, [...waiters]);
+      this.ensureBatchTimer();
+      logger.warn({ shardId, err }, '[RaftGroupManager] Batch commit failed; re-queued entries for retry');
+      return;
     }
 
     for (const resolve of waiters) resolve();
