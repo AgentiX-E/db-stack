@@ -241,8 +241,14 @@ export class EdgeReplica implements IEdgeReplica {
 
       // Two writers claimed the same position: let the engine arbitrate. With
       // no resolver the first value stands, which is deterministic and keeps
-      // the stream a log rather than a last-write-wins cache.
-      const decided = this._options.resolveConflict?.(lsn, existing, payload) ?? existing;
+      // the stream a log rather than a last-write-wins cache. When a resolver
+      // IS configured its answer is stored verbatim — including null/undefined,
+      // which is a legitimate engine value (a tombstone or delete marker), not
+      // a missing decision. A nullish coalescing fallback here would impose a
+      // value-format rule on the engine and leave getAllData() disagreeing with
+      // what onEvent reports for the same LSN.
+      const resolver = this._options.resolveConflict;
+      const decided = resolver ? resolver(lsn, existing, payload) : existing;
       this._data[existingIndex] = { lsn, payload: decided };
 
       // The decision has to reach the event subscribers as well: an engine
