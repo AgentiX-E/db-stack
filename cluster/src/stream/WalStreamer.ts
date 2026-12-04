@@ -89,8 +89,14 @@ export class WalStreamer implements IWalStreamer {
   async stop(): Promise<void> {
     this._active = false;
     this._stopPolling();
-    // Drain all subscription buffers
+    // Contract (IWalStreamer.stop): "Stop streaming and close all
+    // subscriptions." Draining the buffers alone left every subscription
+    // advertising `active: true` on getSubscriptions(), so a stopped stream
+    // still claimed to have live consumers. Closing means marking each one
+    // inactive; the subscription objects are retained so a later start() can
+    // re-use them, but they are no longer live.
     for (const sub of this.subscriptions.values()) {
+      sub.active = false;
       sub.buffer.length = 0;
     }
   }

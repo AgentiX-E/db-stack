@@ -468,12 +468,31 @@ export class CDCSubscriptionPump {
       while (!opened.closed && opened.queue.length > 0) {
         const event = opened.queue[0]!;
         await this.deliver(opened, event);
-        // `stop()` may have emptied the queue while the emit was in flight.
+        // deliver() removes the head before it emits the terminal counter, so
+        // the conservation identity holds inside the onEvent callback. This
+        // guarded shift is an idempotent fallback for a path that returned
+        // early (e.g. the subscription closed mid-emit) and never reached it.
         if (opened.queue[0] === event) opened.queue.shift();
       }
     } finally {
       opened.draining = false;
     }
+  }
+
+  /**
+   * Remove `event` from the head of the queue when it is still there.
+   *
+   * The ledger is exact only if a change is retired from `pending` in the
+   * same step that increments `delivered`/`failed`. An onEvent listener runs
+   * synchronously inside emit(), so if the head were still queued while the
+   * counter had already moved, `pumpConservation()` would count the change
+   * twice — once delivered, once pending — and report `unaccounted: -1`.
+   * Removing the head first (guarded, because stop() may have drained it while
+   * the sink call was in flight, and close() already counted it as dropped)
+   * makes the identity hold at the instant the event is observable.
+   */
+  private retireHead(opened: OpenedSubscription, event: CDCSinkEvent): void {
+    if (opened.queue[0] === event) opened.queue.shift();
   }
 
   private async deliver(opened: OpenedSubscription, event: CDCSinkEvent): Promise<void> {
@@ -487,6 +506,7 @@ export class CDCSubscriptionPump {
         // on — `close()` already counted the change as abandoned — so counting
         // it as delivered here would report the same change twice.
         if (opened.closed) return;
+        this.retireHead(opened, event);
         this.delivered += 1;
         this.emit({
           type: 'delivered',
@@ -497,7 +517,7 @@ export class CDCSubscriptionPump {
         return;
       } catch (error) {
         if (attempt >= this.config.maxEmitAttempts) {
-          this.recordFailure(id, event, attempt, messageOf(error));
+          this.recordFailure(opened, event, attempt, messageOf(error));
           return;
         }
         await this.delay(this.config.retryBaseMs * Math.pow(2, attempt - 1));
@@ -505,7 +525,11 @@ export class CDCSubscriptionPump {
     }
   }
 
-  private recordFailure(subscriptionId: string, event: CDCSinkEvent, attempts: number, error: string): void {
+  private recordFailure(opened: OpenedSubscription, event: CDCSinkEvent, attempts: number, error: string): void {
+    const subscriptionId = opened.subscription.subscriptionId;
+    // Retire before the counter and the event so a listener observing the
+    // failure sees the change in `failed`, not in `failed` *and* `pending`.
+    this.retireHead(opened, event);
     this.failed += 1;
     this.failures.push({
       subscriptionId,
