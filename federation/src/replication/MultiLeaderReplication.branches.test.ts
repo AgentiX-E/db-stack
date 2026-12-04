@@ -796,6 +796,7 @@ describe('MultiLeaderReplication — scheduleTick cap & stop', () => {
       lastErrorMessage: null,
       consecutiveFailures: 0,
       running: true,
+      connected: true,
       stopRequested: true,
       tickTimer: null,
     };

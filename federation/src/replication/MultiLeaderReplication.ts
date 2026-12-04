@@ -56,6 +56,8 @@ interface TargetWorker {
   lastErrorMessage: string | null;
   consecutiveFailures: number;
   running: boolean;
+  /** Last observed link state, so a disconnect is reported once per outage. */
+  connected: boolean;
   stopRequested: boolean;
   tickTimer: ReturnType<typeof setTimeout> | null;
 }
@@ -366,6 +368,9 @@ export class MultiLeaderReplication implements IMultiLeaderReplication {
       lastErrorMessage: null,
       consecutiveFailures: 0,
       running: true,
+      // The link exists when the worker starts: transport registration happened
+      // before start(). `target-connected` below names that same fact.
+      connected: true,
       stopRequested: false,
       tickTimer: null,
     };
@@ -394,6 +399,20 @@ export class MultiLeaderReplication implements IMultiLeaderReplication {
   private async doTick(worker: TargetWorker): Promise<void> {
     if (worker.stopRequested) return;
 
+    // `onTargetDisconnected` promises "fires when a target disconnects". The
+    // link state is observable here on every tick, including an idle queue:
+    // a partition with nothing owed is still a disconnect. Emit only on the
+    // reachable → unreachable transition so a backoff series is one outage.
+    const reachable = this.isPeerReachable(worker.nodeId);
+    if (worker.connected && !reachable) {
+      worker.connected = false;
+      this.emitter.emit('target-disconnected', worker.nodeId);
+    } else if (!worker.connected && reachable) {
+      // Record the heal here, on the link itself, so the next partition is a
+      // new outage even when the queue was idle and no delivery observed it.
+      worker.connected = true;
+    }
+
     try {
       // Fetch oldest pending for this target
       const batchSize = this.config.batchSize ?? 1000;
@@ -406,7 +425,7 @@ export class MultiLeaderReplication implements IMultiLeaderReplication {
         // Nothing is owed. This is also the only place the dead-letter corner
         // can be observed: if every entry was written off, the success branch
         // below never runs, so recovery must be read from the link instead.
-        if (worker.consecutiveFailures > 0 && this.isPeerReachable(worker.nodeId)) {
+        if (worker.consecutiveFailures > 0 && reachable) {
           worker.consecutiveFailures = 0;
           worker.lastErrorMessage = null;
           this.emitter.emit('target-recovered', worker.nodeId);

@@ -46,6 +46,7 @@ function worker(backoffMs = 60_000) {
     lastErrorMessage: null,
     consecutiveFailures: 1,
     running: true,
+    connected: true,
     stopRequested: false,
     tickTimer: null,
   };
