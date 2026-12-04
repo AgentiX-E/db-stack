@@ -118,12 +118,22 @@ export interface RollingUpgradeOrchestratorOptions {
 
 /** Graceful drain configuration for nodes being replaced. */
 export interface DrainConfig {
-  /** Drain timeout (ms) before force-kill. */
+  /**
+   * Drain timeout (ms). A graceful window (`connectionDrainMs`) longer than
+   * this budget is a drain timeout, not a wait that simply continues.
+   */
   timeoutMs: number;
   /** Whether to wait for in-flight requests to complete. */
   waitForInflight: boolean;
   /** Connection draining delay before shutdown (ms). */
   connectionDrainMs: number;
+  /**
+   * Engine-agnostic port that forcibly stops a node whose drain exceeded its
+   * budget. The framework cannot own a kill signal for every engine, so the
+   * caller supplies it. When a drain times out and this port is absent, the
+   * orchestrator fails fast instead of silently pretending the drain finished.
+   */
+  forceStop?: (nodeId: string) => Promise<void>;
 }
 
 // ── Plan ────────────────────────────────────────────────────
@@ -222,6 +232,8 @@ export interface RollingUpgradeEvent {
   type:
     | 'plan_validated'
     | 'batch_started'
+    | 'drain_timeout'
+    | 'force_stop_applied'
     | 'batch_health_checked'
     | 'batch_promoted'
     | 'node_version_confirmed'

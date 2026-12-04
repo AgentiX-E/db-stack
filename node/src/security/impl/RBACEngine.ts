@@ -182,7 +182,25 @@ export class RBACEngine implements IRBACEngine {
   // ── Effective Permissions ─────────────────────────────────
 
   getEffectivePermissions(identity: RBACIdentity): RBACPermission[] {
-    return this._resolveEffectivePermissions(identity);
+    const resolved = this._resolveEffectivePermissions(identity);
+    // A read view has no evaluation context. Without this annotation a grant
+    // behind a time/IP/MFA constraint looks identical to an ungated one, and a
+    // caller treating the view as authoritative grants access checkPermission
+    // would have refused. Mark each permission honestly; never mutate the
+    // cached resolution — the cache is shared with checkPermission.
+    return resolved.map((permission) => ({
+      ...permission,
+      constraintState: this._isConstrained(permission) ? 'conditional' : 'unconditional',
+    }));
+  }
+
+  /** Whether any registered constraint applies to this permission. */
+  private _isConstrained(permission: RBACPermission): boolean {
+    return this.constraints.some(
+      (c) =>
+        (c.resource === '*' || c.resource === permission.resource) &&
+        (c.action === '*' || c.action === permission.action),
+    );
   }
 
   // ── Constraints ───────────────────────────────────────────

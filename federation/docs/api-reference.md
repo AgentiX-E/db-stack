@@ -444,6 +444,18 @@ class MultiLeaderReplication implements IMultiLeaderReplication {
 }
 ```
 
+`getStatus()` returns a `ReplicationStatus` whose `targets[].connected` is the
+legacy flag for "the sender worker loop is running"; it is not a link assertion.
+Each target also carries `linkState` (`'reachable' | 'unreachable' | 'unknown'`)
+from the transport's live peer view, so a partitioned target with a live worker
+is reported honestly. A cluster-agnostic transport with no connection concept
+may report `'unknown'` and fall back to the worker's running state.
+
+`onHighLag` has exactly one emission point: `HealthMonitor` thresholds the lag
+that replication exposes and emits the event. The replication layer only
+registers callbacks and never emits `high-lag` itself, so the same outage cannot
+double-fire or race between two emitters.
+
 `MultiLeaderReplicationOptions`: `transport`, `outbox`, `config`
 (`ReplicationConfig`), and an optional `hlc` for deterministic tests.
 `ReplicationConfig`: `nodeId`, `dc`, `targets` (`ReplicationTarget[]`),
@@ -1790,7 +1802,7 @@ entry; the provider only proposes values and reports local leadership.
 | `OutboxStats`                                 | Total, pending and delivered entries, oldest pending timestamp    |
 | `HLCStatus`                                   | Physical and logical clock components with the owning node id     |
 | `ReplicationTarget`                           | A replication peer: node id, DC, role, address                    |
-| `ReplicationStatus`                           | Per-target lag and pending counts                                 |
+| `ReplicationStatus`                           | Per-target lag, pending counts, and link state (`linkState`)      |
 | `CDCChangeEvent`                              | One row change: table, operation, before/after, lsn, txId, HLC    |
 | `CDCSubscription` / `ICDCPublication`         | Slot-side bookkeeping                                             |
 | `ReplicationSlot` / `IReplicationSlotManager` | The engine-neutral slot seam                                      |

@@ -23,6 +23,7 @@ import type {
   IMultiLeaderReplication,
   ReplicationConfig,
   ReplicationStatus,
+  ReplicationLinkState,
 } from '../interfaces/replication/IMultiLeaderReplication';
 import type { TopologyType } from '../interfaces/replication/IMultiLeaderReplication';
 import type { ITransport } from '../interfaces/transport/ITransport';
@@ -266,9 +267,14 @@ export class MultiLeaderReplication implements IMultiLeaderReplication {
       const owed = backlog[targetNodeId];
       const oldest = owed?.oldestCreatedAt ?? null;
 
+      // The legacy boolean tracks the worker loop, not the link. Report the
+      // transport's live peer view separately so a partitioned target with a
+      // running worker is no longer indistinguishable from a healthy one.
+      const linkState: ReplicationLinkState = this.isPeerReachable(targetNodeId) ? 'reachable' : 'unreachable';
       return {
         targetNodeId,
         connected: worker.running,
+        linkState,
         lagMs: oldest === null ? 0 : Math.max(0, now - oldest),
         pendingCount: owed?.count ?? 0,
         lastSuccessAt: worker.lastSuccessAt,
@@ -365,9 +371,6 @@ export class MultiLeaderReplication implements IMultiLeaderReplication {
   }
 
   /**
-   * Event: fires when replication lag exceeds threshold.
-   */
-  /**
    * Register a callback for when a target that had been failing delivers again.
    */
   onTargetRecovered(callback: (targetNodeId: string) => void): () => void {
@@ -377,6 +380,11 @@ export class MultiLeaderReplication implements IMultiLeaderReplication {
     };
   }
 
+  /**
+   * Registration surface only. `HealthMonitor` is the single emission point for
+   * high-lag events; this layer exposes the lag value and does not emit, so
+   * there is no second source to double-fire or race with the monitor.
+   */
   onHighLag(callback: (targetNodeId: string, lagMs: number) => void): () => void {
     this.emitter.on('high-lag', callback);
     return () => {

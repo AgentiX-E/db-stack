@@ -19,6 +19,16 @@ export interface RBACPermission {
   action: string;
   /** Optional resource scope (e.g., "sales.*" for all in schema). */
   scope?: string;
+  /**
+   * Whether this grant is gated by a constraint that needs evaluation context.
+   *
+   * `getEffectivePermissions` has no context, so it cannot decide a constrained
+   * grant. It marks such permissions `conditional` rather than silently dropping
+   * them or reporting them as outright effective; the authoritative verdict
+   * belongs to `checkPermission` with a real context. Absent on engines that do
+   * not expose the distinction — the field is optional for compatibility.
+   */
+  constraintState?: 'unconditional' | 'conditional';
 }
 
 // ── Role ────────────────────────────────────────────────────

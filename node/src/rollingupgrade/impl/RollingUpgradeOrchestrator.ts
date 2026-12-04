@@ -30,8 +30,8 @@ import type {
 } from '../interfaces/index.js';
 import { createMonotonicClock, type MonotonicClock } from '../../core/index.js';
 
-/** Default drain configuration. */
-const DEFAULT_DRAIN: Required<DrainConfig> = {
+/** Default drain configuration (forceStop is caller-supplied, never defaulted). */
+const DEFAULT_DRAIN: DrainConfig = {
   timeoutMs: 30_000,
   waitForInflight: true,
   connectionDrainMs: 5_000,
@@ -61,6 +61,24 @@ class UpgradeNotVerified extends Error {
   ) {
     super(message);
     this.name = 'UpgradeNotVerified';
+  }
+}
+
+/**
+ * A drain could not finish inside its configured budget and no `forceStop`
+ * port was supplied.
+ *
+ * Propagated out of `execute()` rather than converted into a failed batch: a
+ * node still holding connections is a safety boundary, not a health failure to
+ * be rolled back over. The caller must decide whether to supply a stop port.
+ */
+class DrainTimeoutError extends Error {
+  constructor(
+    readonly nodeId: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'DrainTimeoutError';
   }
 }
 
@@ -195,6 +213,10 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
         try {
           await this._executeCanary(canaryBatch, plan.canary);
         } catch (err) {
+          // A drain timeout is a safety boundary, not a canary health verdict:
+          // it must reach the caller as an error instead of being rolled back
+          // over as if the node were merely unhealthy.
+          if (err instanceof DrainTimeoutError) throw err;
           // Canary failed — rollback trigger. The reason is the actual one: a
           // canary that never reported the target version and a canary that
           // reported it and then failed its health check are different incidents.
@@ -476,7 +498,40 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
         if (drain.waitForInflight) {
           node.status = 'draining';
           node.startedAt = Date.now();
+          // Keep the wait itself first: an injected sleep that throws is an
+          // interrupted drain (the node stays observable in `draining` for
+          // rollback), not a timeout verdict. `timeoutMs` bounds how long a
+          // graceful window is allowed to take.
           await this._sleepFn(drain.connectionDrainMs);
+
+          if (drain.connectionDrainMs > drain.timeoutMs) {
+            this._emit(
+              'drain_timeout',
+              {
+                nodeId: node.nodeId,
+                connectionDrainMs: drain.connectionDrainMs,
+                timeoutMs: drain.timeoutMs,
+                hasForceStop: typeof drain.forceStop === 'function',
+              },
+              undefined,
+              node.nodeId,
+            );
+            if (drain.forceStop) {
+              await drain.forceStop(node.nodeId);
+              this._emit('force_stop_applied', { nodeId: node.nodeId }, undefined, node.nodeId);
+            } else {
+              // Fail fast: mark the plan aborted and surface the safety boundary
+              // to the caller. Never silently continue upgrading a node that
+              // still holds connections.
+              this.phase = 'aborted';
+              this._emit('upgrade_aborted', { reason: 'drain timeout without forceStop', nodeId: node.nodeId });
+              throw new DrainTimeoutError(
+                node.nodeId,
+                `drain for ${node.nodeId} took ${drain.connectionDrainMs}ms, exceeding the ` +
+                  `${drain.timeoutMs}ms budget, and no forceStop callback was provided`,
+              );
+            }
+          }
         }
 
         // Phase 2: Upgrade, and wait for the node to say so

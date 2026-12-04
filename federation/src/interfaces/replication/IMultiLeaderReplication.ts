@@ -47,12 +47,29 @@ export interface ReplicationConfig {
   ackTimeoutMs?: number;
 }
 
+/**
+ * The observed state of the link to one replication target.
+ *
+ * `reachable` / `unreachable` come from the transport's live peer view. A
+ * cluster-agnostic transport that has no notion of a connection may report
+ * `unknown`; such an implementation should fall back to whether its worker is
+ * running, and must document that choice rather than claiming link truth.
+ */
+export type ReplicationLinkState = 'reachable' | 'unreachable' | 'unknown';
+
 export interface ReplicationStatus {
   nodeId: string;
   dc: string;
   targets: Array<{
     targetNodeId: string;
+    /**
+     * Legacy field: whether the sender-side worker loop is running. Kept for
+     * compatibility. It does NOT assert the link is up — use `linkState` for
+     * that, since a running worker can be partitioned.
+     */
     connected: boolean;
+    /** Link reachability as observed by the transport. */
+    linkState?: ReplicationLinkState;
     lagMs: number;
     pendingCount: number;
     lastSuccessAt: number | null;
@@ -102,7 +119,16 @@ export interface IMultiLeaderReplication {
    */
   isPeerReachable(targetNodeId: string): boolean;
 
-  /** Event: fires when replication lag exceeds threshold */
+  /**
+   * Registration hook for high-lag callbacks.
+   *
+   * There is exactly one emission point: `HealthMonitor`, which thresholds the
+   * lag value this replication exposes through `getStatus()` and emits the
+   * event. The replication layer deliberately does NOT emit `high-lag` itself —
+   * adding a second emitter would double-fire on the same outage and race. This
+   * method is retained so callers have a single subscription surface; it is not
+   * a second source of the event.
+   */
   onHighLag(callback: (targetNodeId: string, lagMs: number) => void): () => void;
 
   /**
