@@ -65,8 +65,13 @@ interface TargetWorker {
 export class MultiLeaderReplication implements IMultiLeaderReplication {
   private readonly transport: ITransport;
   private readonly outbox: IOutboxStore;
-  private readonly config: ReplicationConfig;
-  private readonly hlc: HLC;
+  // Mutable: start(config?) is an optional override of the constructor config.
+  // Every field derived from it at construction is re-derived when a caller
+  // supplies an override, so no path keeps reading the stale constructor config.
+  private config: ReplicationConfig;
+  private hlc: HLC;
+  /** Whether the HLC was supplied as a test seam; such a clock must survive an override. */
+  private readonly hlcInjected: boolean;
   private readonly emitter = new EventEmitter();
 
   private started = false;
@@ -86,7 +91,7 @@ export class MultiLeaderReplication implements IMultiLeaderReplication {
   private acks: AckTracker;
 
   /** True when an entry is retired on the peer's confirmation. */
-  private readonly acked: boolean;
+  private acked: boolean;
 
   /** The transport subscription that carries confirmations back. */
   private detachAcks: (() => void) | null = null;
@@ -95,9 +100,25 @@ export class MultiLeaderReplication implements IMultiLeaderReplication {
     this.transport = options.transport;
     this.outbox = options.outbox;
     this.config = options.config;
+    this.hlcInjected = options.hlc !== undefined;
     this.hlc = options.hlc ?? new HLC(options.config.nodeId);
     this.acked = (options.config.acknowledgement ?? 'peer') === 'peer';
     this.acks = new AckTracker({ timeoutMs: options.config.ackTimeoutMs ?? 5_000 });
+  }
+
+  /**
+   * Apply a config to every field derived from it. The constructor and
+   * `start(config?)` both go through here so an override cannot leave a path
+   * reading the old node id, acknowledgement policy, clock or targets.
+   * An injected HLC is a test seam and is deliberately preserved.
+   */
+  private applyConfig(config: ReplicationConfig): void {
+    this.config = config;
+    this.acked = (config.acknowledgement ?? 'peer') === 'peer';
+    this.acks = new AckTracker({ timeoutMs: config.ackTimeoutMs ?? 5_000 });
+    if (!this.hlcInjected) {
+      this.hlc = new HLC(config.nodeId);
+    }
   }
 
   /**
@@ -130,14 +151,23 @@ export class MultiLeaderReplication implements IMultiLeaderReplication {
 
   async start(_config?: ReplicationConfig): Promise<void> {
     if (this.started) return;
-    const cfg = _config ?? this.config;
+
+    // An override replaces the config for the whole engine, not just for the
+    // workers below: status, replicate targets, node id, ack policy and the
+    // clock must all report and act on the same effective config. Without this
+    // a caller that overrides targets drained one set while writing to another.
+    if (_config !== undefined) {
+      this.applyConfig(_config);
+    }
+    const cfg = this.config;
 
     // `stop()` released the old tracker, and a released tracker cannot wait for
     // anything again. Replace it before subscribing so the handler below reads
     // the live one; otherwise every frame after a restart is answered by a wait
-    // nobody registered, and the outbox never drains.
+    // nobody registered, and the outbox never drains. applyConfig() already
+    // rebuilt it when an override was supplied, so this covers the restart path.
     if (this.acks.isClosed) {
-      this.acks = new AckTracker({ timeoutMs: this.config.ackTimeoutMs ?? 5_000 });
+      this.acks = new AckTracker({ timeoutMs: cfg.ackTimeoutMs ?? 5_000 });
     }
 
     // Subscribed before the first frame leaves: an in-process transport delivers

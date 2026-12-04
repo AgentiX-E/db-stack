@@ -154,13 +154,13 @@ the packages needs.
 
 ## Benchmarks and authoritative measures
 
-| Measure                                 | Tool                                                           | Where                                                           |
-| --------------------------------------- | -------------------------------------------------------------- | --------------------------------------------------------------- |
-| Throughput / latency percentiles        | **YCSB** core workloads A–F against a real 3-node cluster      | `e2e/bench/real-ycsb.ts`, nightly workflow                      |
-| Linearizability of concurrent histories | Wing & Gong / Knossos-style checker (`LinearizabilityChecker`) | `cluster/src/testing`, chaos suites                             |
-| Consensus safety                        | **TLA+** specs for joint consensus and log replication         | `cluster/tla/`                                                  |
-| Crash/partition behaviour               | Jepsen-style chaos harness (partitions, drops, leader kills)   | `cluster/src/__tests__/chaos`, `federation/src/__tests__/chaos` |
-| Package consumability                   | import every published entry point from `dist` in plain Node   | `scripts/check-package.mjs`                                     |
+| Measure                                 | Tool                                                                                                                                                                      | Where                                                           |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| Throughput / latency percentiles        | **YCSB** core workloads A, B, C, D, F against a real 3-node cluster (E is scan-as-read, a degraded measure — the engine-agnostic node protocol has no range-scan command) | `e2e/bench/real-ycsb.ts`, nightly workflow                      |
+| Linearizability of concurrent histories | Wing & Gong / Knossos-style checker (`LinearizabilityChecker`)                                                                                                            | `cluster/src/testing`, chaos suites                             |
+| Consensus safety                        | **TLA+** specs for joint consensus and log replication                                                                                                                    | `cluster/tla/`                                                  |
+| Crash/partition behaviour               | Jepsen-style chaos harness (partitions, drops, leader kills)                                                                                                              | `cluster/src/__tests__/chaos`, `federation/src/__tests__/chaos` |
+| Package consumability                   | import every published entry point from `dist` in plain Node                                                                                                              | `scripts/check-package.mjs`                                     |
 
 ## CI
 

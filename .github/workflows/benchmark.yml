@@ -11,9 +11,9 @@ on:
   workflow_dispatch:
     inputs:
       workloads:
-        description: "Comma separated YCSB workloads (A,B,C,D,E,F)"
+        description: "Comma separated YCSB workloads (A,B,C,D,F; E is a degraded scan-as-read measure)"
         required: false
-        default: "A,B,C,F"
+        default: "A,B,C,D,F"
       records:
         description: "Records to load"
         required: false
@@ -55,7 +55,7 @@ jobs:
       - name: Run YCSB workloads
         working-directory: e2e
         env:
-          WORKLOADS: ${{ inputs.workloads || 'A,B,C,F' }}
+          WORKLOADS: ${{ inputs.workloads || 'A,B,C,D,F' }}
           RECORDS: ${{ inputs.records || '300' }}
           OPS: ${{ inputs.ops || '900' }}
           THREADS: ${{ inputs.threads || '4' }}
