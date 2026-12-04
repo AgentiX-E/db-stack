@@ -279,6 +279,19 @@ export class ChaosEngineV2 implements IChaosEngineV2 {
       await this.healAll();
     }
 
+    // CHAOS6 (v2-types.ts:15): after recovery all replicas must be eventually
+    // consistent. A violation that appears only while the cluster converges is
+    // invisible to the in-step checks, so run one final round over the union of
+    // all invariants after healAll() and let it fail the scenario.
+    const finalInvariants = [...new Set(invariantResults.map((r) => r.invariant))];
+    if (finalInvariants.length > 0) {
+      try {
+        invariantResults.push(...(await checker.checkAll(finalInvariants)));
+      } catch (err) {
+        errorLog.push(`Invariant check failed after recovery: ${String(err)}`);
+      }
+    }
+
     const passed = errorLog.length === 0 && invariantResults.every((r) => r.passed);
     const result: ScenarioRunResult = {
       scenarioName: scenario.name,

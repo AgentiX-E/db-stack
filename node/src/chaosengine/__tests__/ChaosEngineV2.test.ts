@@ -316,13 +316,45 @@ describe('CHAOS4 — Scenario Runner', () => {
 
   it('CHAOS4.2 — scenario records invariant results', async () => {
     const result = await engine.runScenario(simpleScenario, checker);
-    expect(result.invariantResults).toHaveLength(3); // 1 from step1, 2 from step2
+    // 1 from step1 + 2 from step2 + 3 from the post-recovery final round
+    // (the union of all invariants, re-checked after healAll).
+    expect(result.invariantResults).toHaveLength(6);
     expect(result.invariantResults.every((r) => r.passed)).toBe(true);
   });
 
   it('CHAOS4.3 — scenario fails when invariants fail', async () => {
     checker.failOn.add('eventual-consistency');
     const result = await engine.runScenario(simpleScenario, checker);
+    expect(result.passed).toBe(false);
+  });
+
+  it('IT-173 — invariants are re-checked after recovery (CHAOS6)', async () => {
+    // Contract (v2-types.ts:15 CHAOS6): "After recovery, all replicas eventually
+    // consistent". A violation that appears only during convergence must fail
+    // the scenario even if every in-step check passed. The checker below passes
+    // the first (in-step) check and fails the post-heal final check.
+    // simpleScenario has two steps, each with invariants. The first two
+    // checkAll rounds are those in-step checks; the third round, if any, can
+    // only be the post-recovery final check added by this fix.
+    let checkRound = 0;
+    const recoveryChecker: IChaoticInvariantChecker = {
+      async check(invariant) {
+        return { invariant, passed: checkRound <= 2, detail: `round ${checkRound}` };
+      },
+      async checkAll(invariants) {
+        checkRound++;
+        return invariants.map((invariant) => ({
+          invariant,
+          passed: checkRound <= 2, // in-step rounds pass; a post-heal round fails
+          detail: `round ${checkRound}`,
+        }));
+      },
+    };
+
+    const result = await engine.runScenario(simpleScenario, recoveryChecker);
+    // A third, post-recovery round must exist and expose the divergence.
+    expect(checkRound).toBe(3);
+    expect(result.invariantResults.some((r) => !r.passed)).toBe(true);
     expect(result.passed).toBe(false);
   });
 

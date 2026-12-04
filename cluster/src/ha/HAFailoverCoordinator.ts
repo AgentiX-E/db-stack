@@ -631,7 +631,7 @@ export class HAFailoverCoordinator {
       // Safety check 2: Target log must be caught up
       if (matchIndex !== undefined && lastLogIndex !== undefined) {
         const logGap = lastLogIndex - matchIndex;
-        if (logGap > this.maxTransferLagMs) {
+        if (logGap >= this.maxTransferLagMs) {
           logger.warn(
             { shardId, targetNodeId, logGap, maxLag: this.maxTransferLagMs },
             'Target node log gap exceeds max transfer lag — transfer aborted',
@@ -648,7 +648,7 @@ export class HAFailoverCoordinator {
           if (targetInfo) {
             const targetIdx = targetInfo.matchIndex ?? targetInfo.commitIndex ?? 0;
             const localIdx = await this.consensusLayer.getCommitIndex(shardId);
-            if (localIdx - targetIdx > this.maxTransferLagMs) {
+            if (localIdx - targetIdx >= this.maxTransferLagMs) {
               logger.warn(
                 { shardId, targetNodeId, logGap: localIdx - targetIdx },
                 'Target node commit index gap exceeds max transfer lag — aborted',

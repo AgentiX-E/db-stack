@@ -808,6 +808,22 @@ describe('HAFailoverCoordinator — transferLeadership', () => {
     expect(r).toBe(false);
   });
 
+  it('IT-172: log gap exactly at the threshold is rejected (strict <)', async () => {
+    // Contract (HAFailoverCoordinator.ts:595): "Target node's lag < maxTransferLagMs".
+    // A gap equal to the bound is NOT strictly less, so transfer must be aborted.
+    // The old `logGap > max` let equality through; the later gates then reported
+    // a successful transfer to a target sitting exactly on the safety boundary.
+    const consensus = createMockConsensus({
+      getLeader: vi.fn().mockResolvedValue('node-2'),
+      notifyTopologyChange: vi.fn().mockResolvedValue(undefined),
+    });
+    const { coord } = build({ consensus });
+    coord.setTransferConfig({ maxTransferLagMs: 100 }); // clamp floor is 100
+    // gap = 100 - 0 = 100, exactly the threshold.
+    const r = await coord.transferLeadership('s0', 'node-2', 0, 100);
+    expect(r).toBe(false);
+  });
+
   it('AC 31.17: successful transfer', async () => {
     const consensus = createMockConsensus({
       getLeader: vi.fn().mockResolvedValue('node-2'),

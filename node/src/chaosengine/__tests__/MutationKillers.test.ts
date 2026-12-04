@@ -795,7 +795,9 @@ describe('CHAOS-M: ChaosEngineV2 Scenario Runner', () => {
     );
 
     expect(checker.checkAll).toHaveBeenCalled();
-    expect(result.invariantResults).toHaveLength(1);
+    // One in-step check plus one post-recovery final check (IT-173/CHAOS6).
+    expect(result.invariantResults).toHaveLength(2);
+    expect(checker.checkAll).toHaveBeenCalledTimes(2);
   });
 
   it('M49: runScenario passes when invariants pass', async () => {

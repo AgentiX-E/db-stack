@@ -41,6 +41,16 @@ export interface LeaderTransferHandlerConfig {
   maxPollAttempts: number;
   /** Whether to append a no-op entry before transfer (default: true). */
   appendNoopEntry: boolean;
+  /**
+   * Optional source of the target's replication progress. When supplied, the
+   * handler confirms the target is up-to-date (matchIndex ≈ commitIndex)
+   * before any side effect, as the protocol requires. Returning null or a
+   * lagging target fails the transfer closed. When omitted, the historical
+   * best-effort path is preserved for callers without progress visibility.
+   */
+  getTargetProgress?: (targetNodeId: string) => Promise<{ matchIndex: number; commitIndex: number } | null>;
+  /** Allowed lag (commit - match) that still counts as up-to-date (default: 0). */
+  allowedLag?: number;
 }
 
 const DEFAULT_CONFIG: LeaderTransferHandlerConfig = {
@@ -125,6 +135,30 @@ export class LeaderTransferHandler {
     this.transferInProgress = true;
 
     try {
+      // Step 0 (contract step 1): confirm the target is up-to-date before any
+      // side effect. When a progress source is available, a lagging or unknown
+      // target is refused outright — starting an election on a target that has
+      // not committed the leader's log is exactly the availability wobble this
+      // check exists to prevent. Fail closed here, without the campaign
+      // fallback below (which is for transport-level failures, not eligibility).
+      if (this.config.getTargetProgress) {
+        const progress = await this.config.getTargetProgress(targetNodeId);
+        const allowedLag = this.config.allowedLag ?? 0;
+        const upToDate = progress !== null && progress.matchIndex >= progress.commitIndex - allowedLag;
+        if (!upToDate) {
+          this.transferInProgress = false;
+          return {
+            success: false,
+            newLeader: undefined,
+            durationMs: Date.now() - startTime,
+            error:
+              progress === null
+                ? 'Cannot confirm target is up-to-date: progress unknown'
+                : `Target is not up-to-date (lagging): matchIndex ${progress.matchIndex} < commitIndex ${progress.commitIndex}`,
+          };
+        }
+      }
+
       // Step 1: Append a no-op entry to ensure all prior entries are committed
       if (this.config.appendNoopEntry) {
         try {
