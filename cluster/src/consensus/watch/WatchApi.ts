@@ -138,14 +138,17 @@ export class WatchApi implements IWatchApi {
             term: committed.term,
             timestamp: committed.timestamp,
           };
-          handler(watchEvent);
+          const result = handler(watchEvent);
+          // A handler is typed as possibly asynchronous. A synchronous throw is
+          // caught below; a rejected promise is not, and would otherwise become
+          // an unhandled rejection with no report at all. Route both through the
+          // same reporting path so C-04 holds for either form.
+          if (result) {
+            result.catch((error: unknown) => this.reportHandlerFailure(error));
+          }
         } catch (error) {
           // C-04: isolate the other watches, but make this failure observable.
-          try {
-            this._report({ source: 'WatchApi.handler', error, at: Date.now() });
-          } catch {
-            // A broken reporter must not affect other watches either.
-          }
+          this.reportHandlerFailure(error);
         }
       }
     });
@@ -188,6 +191,15 @@ export class WatchApi implements IWatchApi {
       this._cleanup(watchId);
     }
     this._watches.clear();
+  }
+
+  /** Report a swallowed handler failure without letting a broken reporter spread. */
+  private reportHandlerFailure(error: unknown): void {
+    try {
+      this._report({ source: 'WatchApi.handler', error, at: Date.now() });
+    } catch {
+      // A broken reporter must not affect other watches either.
+    }
   }
 
   private _cleanup(watchId: string): void {
