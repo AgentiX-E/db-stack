@@ -17,7 +17,13 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -395,10 +401,16 @@ test("the repository's table adds up to the totals the page states, by its own a
     );
   assert.ok(stated, "the total sentence is gone from node/README.md");
 
+  const moduleDirs = readdirSync(resolve(ROOT, "node/src"), {
+    withFileTypes: true,
+  }).filter(
+    (entry) =>
+      entry.isDirectory() && !["__tests__", "interfaces"].includes(entry.name),
+  );
   assert.equal(
     rows.length,
-    20,
-    "the table has one row per module: twenty directories under node/src",
+    moduleDirs.length,
+    "the table has one row per module: one for each directory under node/src",
   );
   assert.equal(
     sum,
