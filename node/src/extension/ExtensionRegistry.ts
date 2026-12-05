@@ -1,0 +1,159 @@
+/**
+ * IT-179 — Engine-agnostic extension registry.
+ *
+ * A slot holds at most two live versions: one `active` version serving calls and
+ * one `retiring` version whose references are allowed to drain. Registering a new
+ * version over an active one is the hot-reload trigger; `retire` is the commit step
+ * that revokes the old version once nothing references it any more.
+ *
+ * All engine knowledge lives behind callback ports supplied by the host:
+ *   - IExtensionConfigSource reports the currently configured version;
+ *   - IReferenceGuard reports whether an old version still has live references.
+ * The registry keeps no filesystem, database, or runtime dependency of its own.
+ */
+
+export type SlotState = 'empty' | 'active' | 'retiring' | 'revoked';
+
+export interface SlotInfo {
+  slotId: string;
+  version: string;
+  state: SlotState;
+}
+
+/** Port through which the host reports the configured version of a slot. */
+export interface IExtensionConfigSource {
+  version(slotId: string): string | undefined;
+}
+
+/** Port through which the host reports whether old-version references are live. */
+export interface IReferenceGuard {
+  inUse(slotId: string, version: string): boolean;
+}
+
+export interface RegistrationResult {
+  slotId: string;
+  fromVersion?: string;
+  toVersion: string;
+  state: SlotState;
+  deferred: boolean;
+}
+
+export interface ReloadResult {
+  slotId: string;
+  reloaded: boolean;
+  reason?: string;
+}
+
+interface SlotRecord {
+  active: SlotInfo;
+  retiring?: SlotInfo;
+  revoked: SlotInfo[];
+}
+
+const snapshot = (info: SlotInfo): SlotInfo => ({ ...info });
+
+/** Stable, locale-independent ordering by slotId; ties keep insertion order. */
+const bySlotId = (a: SlotInfo, b: SlotInfo): number => (a.slotId < b.slotId ? -1 : a.slotId > b.slotId ? 1 : 0);
+
+export class ExtensionRegistry {
+  private readonly slots = new Map<string, SlotRecord>();
+
+  constructor(
+    private readonly config?: IExtensionConfigSource,
+    private readonly guard?: IReferenceGuard,
+  ) {}
+
+  /** Resolve a slot into its two-version lease by registering the target version. */
+  register(slotId: string, version: string): RegistrationResult {
+    if (this.config === undefined) {
+      throw new Error('E_CAPABILITY_GAP: config source is not registered');
+    }
+    if (!slotId) {
+      throw new Error('invalid slotId');
+    }
+    if (!version) {
+      throw new Error('invalid version');
+    }
+
+    const record = this.slots.get(slotId);
+    const previousVersion = record?.active.version ?? this.config.version(slotId);
+
+    if (record !== undefined && record.active.version === version) {
+      return { slotId, toVersion: version, state: 'active', deferred: false };
+    }
+
+    if (previousVersion === undefined) {
+      this.slots.set(slotId, {
+        active: { slotId, version, state: 'active' },
+        revoked: [],
+      });
+      return { slotId, toVersion: version, state: 'active', deferred: false };
+    }
+
+    // A third registration evicts the older retiring lease into the history,
+    // preserving the two-version limit while keeping revoked state observable.
+    if (record?.retiring !== undefined) {
+      record.retiring.state = 'revoked';
+      record.revoked.push(snapshot(record.retiring));
+    }
+
+    const retiring: SlotInfo = { slotId, version: previousVersion, state: 'retiring' };
+    if (record !== undefined) {
+      record.retiring = retiring;
+      record.active = { slotId, version, state: 'active' };
+    } else {
+      this.slots.set(slotId, {
+        active: { slotId, version, state: 'active' },
+        retiring,
+        revoked: [],
+      });
+    }
+
+    return {
+      slotId,
+      fromVersion: previousVersion,
+      toVersion: version,
+      state: 'active',
+      deferred: this.guard !== undefined && this.guard.inUse(slotId, previousVersion),
+    };
+  }
+
+  /** Return the current active lease for a slot, if one has been registered. */
+  resolve(slotId: string): SlotInfo | undefined {
+    const record = this.slots.get(slotId);
+    return record === undefined ? undefined : snapshot(record.active);
+  }
+
+  /** Attempt to finalize the retiring lease once its references have drained. */
+  retire(slotId: string): ReloadResult {
+    const record = this.slots.get(slotId);
+    const retiring = record?.retiring;
+    if (record === undefined || retiring === undefined) {
+      return { slotId, reloaded: false, reason: 'no-retiring-version' };
+    }
+
+    if (this.guard !== undefined && this.guard.inUse(slotId, retiring.version)) {
+      return { slotId, reloaded: false, reason: 'E_REFERENCES_LIVE' };
+    }
+
+    retiring.state = 'revoked';
+    record.revoked.push(snapshot(retiring));
+    delete record.retiring;
+    return { slotId, reloaded: true };
+  }
+
+  /** List every known lease, ordered by slotId and then oldest version first. */
+  list(): SlotInfo[] {
+    const infos: SlotInfo[] = [];
+    for (const record of this.slots.values()) {
+      for (const revoked of record.revoked) {
+        infos.push(snapshot(revoked));
+      }
+      if (record.retiring !== undefined) {
+        infos.push(snapshot(record.retiring));
+      }
+      infos.push(snapshot(record.active));
+    }
+    return infos.sort(bySlotId);
+  }
+}

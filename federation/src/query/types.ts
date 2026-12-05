@@ -60,7 +60,25 @@ export interface NodeLoad {
 export type QueryIntent = 'read' | 'write' | 'analytics';
 
 /** Consistency level for cross-node reads. */
-export type ConsistencyLevel = 'eventual' | 'strong' | 'read_your_writes';
+export type ConsistencyLevel = 'eventual' | 'strong' | 'read_your_writes' | 'bounded_stale';
+
+/**
+ * Engine-supplied follower-read signals for one node, resolved synchronously
+ * so the router's single verdict seam stays pure and non-async. The host
+ * derives these numbers from its own Raft group (`ReadIndex`, applied index,
+ * closed timestamp); the router knows no Raft internals.
+ */
+export interface FollowerReadSignal {
+  /** Leader ReadIndex and its quorum confirmation, for `strong` reads. */
+  readIndex?: { index: number; quorumConfirmed: boolean };
+  /** The serving replica's applied index, for `strong` reads. */
+  appliedIndex?: number;
+  /** The group's closed timestamp, for `bounded_stale` reads. */
+  closedTs?: number;
+}
+
+/** Engine-agnostic callback that supplies follower-read signals for a node. */
+export type FollowerReadGate = (queryId: string, nodeId: string) => FollowerReadSignal | undefined;
 
 /**
  * Freshness of one node, supplied by the engine through a {@link FreshnessProvider}.
@@ -89,7 +107,16 @@ export type FreshnessProvider = (nodeId: string) => NodeFreshness | undefined;
 
 /** Why a consistency-gated route could not be satisfied. */
 export type ConsistencyRejectReason =
-  'stale-replica' | 'no-freshness-signal' | 'lag-exceeded' | 'missing-session-lsn' | 'no-eligible-node';
+  | 'stale-replica'
+  | 'no-freshness-signal'
+  | 'lag-exceeded'
+  | 'missing-session-lsn'
+  | 'no-eligible-node'
+  | 'E_FOLLOWER_BEHIND'
+  | 'E_QUORUM_UNCONFIRMED'
+  | 'E_STALE_BOUND_EXCEEDED'
+  | 'E_NO_CLOSED_TS'
+  | 'E_CAPABILITY_GAP';
 
 /**
  * The decision the router made for one query's requested consistency level.
@@ -321,6 +348,13 @@ export interface IFederatedQueryRouter {
 
   /** Inject the engine's freshness source, activating the consistency gate. */
   setFreshnessProvider(provider: FreshnessProvider): void;
+
+  /**
+   * Inject the engine's follower-read signal source. Activates the
+   * `bounded_stale` level and tightens `strong` reads with ReadIndex/quorum.
+   * Absent means the historical freshness-only behaviour.
+   */
+  setFollowerReadGate(gate: FollowerReadGate): void;
 
   /**
    * Decide whether the query's consistency level can be met, without executing.

@@ -34,7 +34,10 @@ import type {
   ConsistencyVerdict,
   ConsistencyRejectReason,
   RoutingDecision,
+  FollowerReadGate,
+  FollowerReadSignal,
 } from './types.js';
+import { evaluateStrongSignal, evaluateBoundedStaleSignal, type FollowerReadDecision } from './FollowerReadGate.js';
 
 // ── Router Implementation ────────────────────────────────────
 
@@ -52,6 +55,7 @@ export class FederatedQueryRouter implements IFederatedQueryRouter {
   private lastQueryTimestamp: number | null = null;
   private roundRobinCounter = 0;
   private _freshnessProvider: FreshnessProvider | undefined;
+  private _followerReadGate: FollowerReadGate | undefined;
   private _lastConsistencyVerdict: ConsistencyVerdict | undefined;
 
   // Injectable clock for deterministic timing. Defaults to the real monotonic
@@ -103,6 +107,10 @@ export class FederatedQueryRouter implements IFederatedQueryRouter {
     this._freshnessProvider = provider;
   }
 
+  setFollowerReadGate(gate: FollowerReadGate): void {
+    this._followerReadGate = gate;
+  }
+
   getLastConsistencyVerdict(): ConsistencyVerdict | undefined {
     return this._lastConsistencyVerdict;
   }
@@ -149,8 +157,45 @@ export class FederatedQueryRouter implements IFederatedQueryRouter {
    */
   getConsistencyVerdict(query: FederatedQuery): ConsistencyVerdict {
     const level = query.consistency;
-    const isGated = level !== 'eventual' && this._freshnessProvider !== undefined;
+    const followerGate = this._followerReadGate;
 
+    // An engine that manages consistency outside the router is unaffected:
+    // `eventual` keeps the ungated, byte-identical historical behaviour.
+    if (level === 'eventual') {
+      const ids = Array.from(this.nodes.keys());
+      return {
+        level,
+        requiredLsn: query.minLsn ?? 0,
+        satisfied: true,
+        gateActive: false,
+        eligibleNodeIds: ids,
+        blockedNodeIds: [],
+      };
+    }
+
+    // `bounded_stale` is governed solely by the follower gate: the group's
+    // closed timestamp must cover the query's minLsn. No gate (or no minLsn)
+    // is a named refusal, never an optimistic serve.
+    if (level === 'bounded_stale') {
+      if (followerGate === undefined) {
+        return this.followerRefusal(query, level, 'E_CAPABILITY_GAP', 'follower read gate is not registered');
+      }
+      if (query.minLsn === undefined) {
+        return this.followerRefusal(query, level, 'E_CAPABILITY_GAP', 'bounded_stale requires minLsn');
+      }
+      return this.followerVerdict(query, level, (nodeId, signal) =>
+        evaluateBoundedStaleSignal(query.id, nodeId, signal, query.minLsn!),
+      );
+    }
+
+    // A registered follower gate tightens `strong` reads with a quorum-
+    // confirmed ReadIndex and appliedIndex catch-up. Without one the path
+    // below is byte-for-byte the historical freshness-only gate.
+    if (level === 'strong' && followerGate !== undefined) {
+      return this.followerVerdict(query, level, (nodeId, signal) => evaluateStrongSignal(query.id, nodeId, signal));
+    }
+
+    const isGated = this._freshnessProvider !== undefined;
     if (!isGated) {
       const ids = Array.from(this.nodes.keys());
       return {
@@ -227,6 +272,73 @@ export class FederatedQueryRouter implements IFederatedQueryRouter {
       eligibleNodeIds,
       blockedNodeIds,
       reason,
+      detail: detail ?? 'no nodes registered',
+    };
+  }
+
+  /** A named refusal that blocks every candidate for a follower-gated level. */
+  private followerRefusal(
+    query: FederatedQuery,
+    level: ConsistencyVerdict['level'],
+    reason: ConsistencyRejectReason,
+    detail: string,
+  ): ConsistencyVerdict {
+    return {
+      level,
+      requiredLsn: query.minLsn ?? 0,
+      satisfied: false,
+      gateActive: true,
+      eligibleNodeIds: [],
+      blockedNodeIds: Array.from(this.nodes.keys()),
+      reason,
+      detail,
+    };
+  }
+
+  /** Evaluate every node through the follower gate and one pure evaluator. */
+  private followerVerdict(
+    query: FederatedQuery,
+    level: ConsistencyVerdict['level'],
+    evaluate: (nodeId: string, signal: FollowerReadSignal | undefined) => FollowerReadDecision,
+  ): ConsistencyVerdict {
+    const requiredLsn = query.minLsn ?? 0;
+    const eligibleNodeIds: string[] = [];
+    const blockedNodeIds: string[] = [];
+    const blockers: string[] = [];
+    let firstReason: ConsistencyRejectReason | undefined;
+
+    for (const node of this.nodes.values()) {
+      const signal = this._followerReadGate!(query.id, node.id);
+      const decision = evaluate(node.id, signal);
+      if (decision.allowed) {
+        eligibleNodeIds.push(node.id);
+      } else {
+        blockedNodeIds.push(node.id);
+        blockers.push(`${node.id}: ${decision.detail}`);
+        firstReason ??= decision.reason;
+      }
+    }
+
+    const detail = blockers.join('; ') || undefined;
+    if (eligibleNodeIds.length > 0) {
+      return {
+        level,
+        requiredLsn,
+        satisfied: true,
+        gateActive: true,
+        eligibleNodeIds,
+        blockedNodeIds,
+        detail,
+      };
+    }
+    return {
+      level,
+      requiredLsn,
+      satisfied: false,
+      gateActive: true,
+      eligibleNodeIds,
+      blockedNodeIds,
+      reason: firstReason ?? 'no-eligible-node',
       detail: detail ?? 'no nodes registered',
     };
   }
