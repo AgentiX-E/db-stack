@@ -353,8 +353,12 @@ export class EngineBackedReplica implements IShardReplica {
         // be retried on the next delivery, not silently marked as done.
         this._appliedSubMsgIds.add(sub.msgId);
       }
-      this._appliedIndex = entry.index;
-      this._appliedTerm = entry.term;
+      // A replay of an older batch can still carry a new sub-msgId, so this
+      // path is reached with an index already below the watermark. Applying the
+      // new sub-write is correct; moving the watermark backwards is not. Match
+      // the fast path above and only ever advance the two positions.
+      if (entry.index > this._appliedIndex) this._appliedIndex = entry.index;
+      if (entry.term >= this._appliedTerm) this._appliedTerm = entry.term;
     } finally {
       this._applyDepth -= 1;
     }

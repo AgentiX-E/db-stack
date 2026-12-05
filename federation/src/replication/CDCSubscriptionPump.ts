@@ -516,6 +516,11 @@ export class CDCSubscriptionPump {
         });
         return;
       } catch (error) {
+        // stop() or sync() may have closed the subscription while this emit was
+        // in flight. close() already counted the change as dropped, so spending
+        // the retry budget here would account for one change twice and break
+        // the conservation identity. The success branch makes the same check.
+        if (opened.closed) return;
         if (attempt >= this.config.maxEmitAttempts) {
           this.recordFailure(opened, event, attempt, messageOf(error));
           return;

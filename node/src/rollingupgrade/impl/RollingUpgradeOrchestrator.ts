@@ -90,6 +90,8 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
   private batches: UpgradeBatch[] = [];
   private events: RollingUpgradeEvent[] = [];
   private paused = false;
+  /** The phase to restore when the operator resumes a paused run. */
+  private phaseBeforePause: UpgradePhase | null = null;
   private stats: RollingUpgradeStats | null = null;
   private healthChecks = new Map<string, (nodeId: string) => Promise<BatchHealth>>();
   private startTime = 0;
@@ -134,12 +136,22 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
   }
 
   async pause(): Promise<void> {
+    // `paused` is a declared UpgradePhase and one of the values getPhase()
+    // promises to report. Remember where the run was so resume() can put it
+    // back: a pause after completion must leave the phase `completed`, not
+    // strand it in `paused`. A repeated pause keeps the first phase.
+    if (!this.paused) this.phaseBeforePause = this.phase;
     this.paused = true;
+    this.phase = 'paused';
     this._emit('paused', { phase: this.phase });
   }
 
   async resume(): Promise<void> {
     this.paused = false;
+    if (this.phaseBeforePause !== null) {
+      this.phase = this.phaseBeforePause;
+      this.phaseBeforePause = null;
+    }
     this._emit('resumed', { phase: this.phase });
   }
 
@@ -197,6 +209,7 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
     this.batches = this._buildBatches();
     this.events = [];
     this.paused = false;
+    this.phaseBeforePause = null;
     this.phase = 'validating';
 
     this._emit('plan_validated', {
@@ -240,10 +253,13 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
         return this._abort('Maximum duration exceeded');
       }
 
-      // Pause gate
+      // Pause gate. The wait happens here, not inside _executeBatch, so a
+      // caller polling getPhase() must see `paused` for the whole wait.
       while (this.paused) {
+        this.phase = 'paused';
         await this._sleepFn(100);
       }
+      this.phase = 'rolling';
 
       const ok = await this._executeBatch(batch, i);
       if (!ok) break; // Failure occurred, stop rolling

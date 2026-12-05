@@ -212,7 +212,11 @@ export class WalStreamer implements IWalStreamer {
       // fromIdx < currentLastIndex: replay range
 
       const replayed = await this.replay(fromIdx, currentLastIndex, sub.handler, sub.filter);
-      sub.lastAckedIndex = currentLastIndex;
+      // Delivery is not acknowledgement. IWalStreamer makes `ack()` the only
+      // thing that advances a subscriber's resume position: catch-up starts
+      // from the last acknowledged index so unacked entries are redelivered.
+      // Advancing lastAckedIndex here silently turned at-least-once into
+      // at-most-once for every entry a catch-up delivered.
       sub.eventsEmitted += replayed;
       totalReplayed += replayed;
     }

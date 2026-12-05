@@ -151,6 +151,10 @@ export class PrometheusPushExporter {
    */
   start(): void {
     if (this.config.pushIntervalMs && this.config.pushIntervalMs > 0) {
+      // One exporter owns one interval. A repeated start must retire the one it
+      // already scheduled, otherwise stop() clears only the newer handle and
+      // the older loop keeps pushing after the caller stopped the exporter.
+      if (this.timer) clearInterval(this.timer);
       this.timer = setInterval(() => {
         this.push().catch((err) => {
           console.error('[PrometheusPushExporter] Push failed:', err);
