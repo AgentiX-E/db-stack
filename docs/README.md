@@ -16,6 +16,7 @@ Pick the path that matches what you are doing.
 | Replicate between two datacenters                        | [Federation guide](user-guide/federation.md)                                        |
 | Operate the database (health, backup, metrics, security) | [Operations guide](user-guide/operations.md)                                        |
 | Plug in **your own** database engine                     | [Engine adapters](user-guide/engine-adapters.md)                                    |
+| Put a protocol face in front of the cluster              | [Access layer guide](user-guide/access-layer.md)                                    |
 | Run it in production                                     | [Production runbook](user-guide/production-runbook.md)                              |
 | Decide whether it is mature enough for my use case       | [Maturity and coverage](maturity.md)                                                |
 | Look up a term                                           | [Glossary](glossary.md)                                                             |

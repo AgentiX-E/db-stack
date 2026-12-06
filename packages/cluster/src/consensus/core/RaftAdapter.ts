@@ -29,6 +29,7 @@ import { SqlVecError, SqlVecErrorCode } from '../../interfaces/types';
 import type { SharedTransport } from '../../interfaces/types';
 import type { ApplyEntry } from '../../interfaces/IShardReplica';
 import { getErrorMessage } from '../helpers/errorUtils';
+import { SUBMIT_PIPELINE_MAX } from '../../limits';
 import pino from 'pino';
 import { resolveLogLevel } from '../../observability/logLevel';
 
@@ -398,17 +399,30 @@ export class RaftAdapter {
   /** Storage opened from `storagePath`. Only this one is ours to close. */
   private _ownsStorage = false;
 
-  /** Concurrency limiter for proposeAndWait (CONCURRENCY_MAX=128).
+  /** Concurrency limiter for proposeAndWait.
    * Prevents burst-induced mass timeouts: Raft serializes through a single
    * pipeline, so 1K simultaneous proposals would all time out at ~5s.
    * The internal queue + queue timeout ensures controlled pipeline depth
    * without blocking callers indefinitely.
-   * Sized at 16: measured against @maboke123/raft-core, whose commit path is a
-   * single pipeline guarded by one mutex. At depth 128 a 100-proposal burst
-   * lost ~93% of entries (7 committed); at depth 16 the queue absorbs the burst
-   * and every entry commits. Deeper pipelines only move the failure from the
-   * queue to the RPC timeout. */
-  private static readonly CONCURRENCY_MAX = 16;
+   * Sized by `SUBMIT_PIPELINE_MAX`: measured against @maboke123/raft-core,
+   * whose commit path is a single pipeline guarded by one mutex. At depth 128 a
+   * 100-proposal burst lost ~93% of entries (7 committed); at depth 16 the queue
+   * absorbs the burst and every entry commits. Deeper pipelines only move the
+   * failure from the queue to the RPC timeout. The number is stated once, in
+   * `consensus/limits.ts`, so an access layer can size its own queue from the
+   * same value instead of restating it. */
+  private static readonly CONCURRENCY_MAX = SUBMIT_PIPELINE_MAX;
+
+  /**
+   * The commit-pipeline ceiling.
+   *
+   * Public because the queue in front of the pipeline has to be sized from it:
+   * a face that admits 64 concurrent requests while the core accepts 16 has
+   * moved the queue away from the resource it exists to protect.
+   */
+  static get submitPipelineMax(): number {
+    return RaftAdapter.CONCURRENCY_MAX;
+  }
   private _proposeQueue: Array<{
     data: string;
     resolve: (result: { index: string; term: string }) => void;

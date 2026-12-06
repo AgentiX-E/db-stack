@@ -82,6 +82,11 @@
       "import": "./dist/assemblers/index.js",
       "default": "./dist/assemblers/index.js"
     },
+    "./edge": {
+      "types": "./dist/edge/index.d.ts",
+      "import": "./dist/edge/index.js",
+      "default": "./dist/edge/index.js"
+    },
     "./package.json": "./package.json"
   },
   "repository": {

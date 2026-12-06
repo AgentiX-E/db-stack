@@ -107,7 +107,21 @@ halves of the outcome: every key is back, and the cluster accepts writes.
 | Transport            | `TcpSecureTransport` (mTLS), `InProcessTransport`                               | Wire transport, swappable for tests                                                                                                       |
 | Operations           | `HealthMonitor`, `FederatedQueryRouter`                                         | Per-target health scoring, cross-cluster query routing                                                                                    |
 
-### 2.3 The three publishable packages
+### 2.3 The access layer (optional)
+
+`@agentix-e/db-cluster/edge` is a protocol face that can run as its own process:
+a length-prefixed JSON frame wire, a bounded queue whose window equals the
+commit pipeline ceiling, a client that multiplexes and reconnects once, and a
+host that maps command names onto a caller-supplied port. It holds no
+application state and imports nothing from the consensus implementation — the
+closure is `node:*`, its own directory and a dependency-free constant.
+
+It is optional by design: a single client can talk to the cluster directly. The
+face exists for the cases where the client-facing tier has a different failure
+budget and a different release cadence than the node that owns the log. See the
+[access layer guide](user-guide/access-layer.md).
+
+### 2.4 The three publishable packages
 
 The split is by the deployment a consumer has — one process, one datacenter, several
 datacenters — and inside each package by one question: **does this code need to know how
@@ -179,13 +193,14 @@ divergence.
 
 ## 4. Deployment topologies
 
-| Topology                | Shape                                           | Use when                                            |
-| ----------------------- | ----------------------------------------------- | --------------------------------------------------- |
-| Single DC, 3 AZ         | 3 voters, one per AZ                            | Standard HA; tolerates one AZ loss                  |
-| Single DC + read region | 3 voters local + 1 learner remote               | Reads near users without cross-region write latency |
-| Two DC, synchronous     | 5 voters split 3/2                              | Cross-DC RPO 0; writes pay the WAN RTT              |
-| Two DC, asynchronous    | 3 voters per DC, federation between them        | Low write latency, eventual cross-DC consistency    |
-| Edge fan-out            | 3 voters per region + `EdgeReplica` at the edge | Read-mostly edge workloads                          |
+| Topology                 | Shape                                           | Use when                                                        |
+| ------------------------ | ----------------------------------------------- | --------------------------------------------------------------- |
+| Single DC, 3 AZ          | 3 voters, one per AZ                            | Standard HA; tolerates one AZ loss                              |
+| Single DC + read region  | 3 voters local + 1 learner remote               | Reads near users without cross-region write latency             |
+| Two DC, synchronous      | 5 voters split 3/2                              | Cross-DC RPO 0; writes pay the WAN RTT                          |
+| Two DC, asynchronous     | 3 voters per DC, federation between them        | Low write latency, eventual cross-DC consistency                |
+| Edge fan-out             | 3 voters per region + `EdgeReplica` at the edge | Read-mostly edge workloads                                      |
+| Protocol face (optional) | 1–N stateless faces in front of the voters      | Bursty clients, protocol isolation, independent release cadence |
 
 ---
 
