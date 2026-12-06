@@ -41,6 +41,95 @@ export interface YcsbLatency {
   max: number;
 }
 
+// ── Failed-op latency ledger (IT-183) ──────────────────────────────────────
+// The two authoritative YCSB sources (core issue #506; FoundationDB
+// performance notes) agree that failed-op latency must be bucketed apart from
+// successful latency. YCSB core additionally counts failed attempts towards
+// the throughput denominator, so an `OpOutcome` records both the outcome and
+// the measured duration; the runner feeds one per attempt.
+
+/** One attempted operation: whether it succeeded and its measured duration. */
+export interface OpOutcome {
+  ok: boolean;
+  durationMs: number;
+}
+
+/** Record one attempt. Kept as a function so the runner and tests share one shape. */
+export function recordOutcome(ok: boolean, durationMs: number): OpOutcome {
+  return { ok, durationMs };
+}
+
+/** Nearest-rank percentile over an already sorted array (legacy-compatible). */
+export function percentileOf(sorted: number[], p: number): number {
+  if (sorted.length === 0) return 0;
+  const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
+  return sorted[index]!;
+}
+
+function latencyOf(sorted: number[]): YcsbLatency {
+  return {
+    p50: percentileOf(sorted, 50),
+    p95: percentileOf(sorted, 95),
+    p99: percentileOf(sorted, 99),
+    max: sorted.length === 0 ? 0 : sorted[sorted.length - 1]!,
+  };
+}
+
+export interface LatencySummaryOptions {
+  /** Optional health threshold: a run failing more than this fraction is invalid. */
+  maxFailureRate?: number;
+}
+
+export interface LatencySummary {
+  totalOps: number;
+  successCount: number;
+  failedCount: number;
+  failureRate: number;
+  successLatencyMs: YcsbLatency;
+  /** Absent when there were no failures, keeping all-success output unchanged. */
+  failedLatencyMs?: YcsbLatency;
+  valid: boolean;
+  /** Present only when `valid` is false and a threshold was configured. */
+  invalidReason?: 'E_FAILURE_RATE_EXCEEDED';
+}
+
+/**
+ * Bucket a run's attempts into success/failed latency distributions.
+ * Failed attempts count towards `totalOps` (YCSB core throughput semantics)
+ * but never enter `successLatencyMs`. `failureRate` is opt-in gated: without
+ * `maxFailureRate` a run is always valid, so existing all-success numbers are
+ * byte-identical to the previous build.
+ */
+export function summarizeLatencies(ledger: OpOutcome[], options: LatencySummaryOptions = {}): LatencySummary {
+  const success: number[] = [];
+  const failed: number[] = [];
+  for (const outcome of ledger) {
+    (outcome.ok ? success : failed).push(outcome.durationMs);
+  }
+  success.sort((a, b) => a - b);
+  failed.sort((a, b) => a - b);
+
+  const totalOps = ledger.length;
+  const failureRate = totalOps === 0 ? 0 : failed.length / totalOps;
+
+  const summary: LatencySummary = {
+    totalOps,
+    successCount: success.length,
+    failedCount: failed.length,
+    failureRate,
+    successLatencyMs: latencyOf(success),
+    valid: true,
+  };
+  if (failed.length > 0) {
+    summary.failedLatencyMs = latencyOf(failed);
+  }
+  if (options.maxFailureRate !== undefined && failureRate > options.maxFailureRate) {
+    summary.valid = false;
+    summary.invalidReason = 'E_FAILURE_RATE_EXCEEDED';
+  }
+  return summary;
+}
+
 export interface YcsbResultRow {
   workload: Workload;
   description: string;
@@ -48,6 +137,12 @@ export interface YcsbResultRow {
   throughputOpsPerSec: number;
   latencyMs: YcsbLatency;
   degraded?: string;
+  /** Failed-op accounting (IT-183). Absent on legacy callers. */
+  failedOps?: number;
+  failureRate?: number;
+  failedLatencyMs?: YcsbLatency;
+  valid?: boolean;
+  invalidReason?: 'E_FAILURE_RATE_EXCEEDED';
 }
 
 /**

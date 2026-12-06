@@ -726,6 +726,17 @@ export class RaftJointConsensusEngine implements IClusterMembershipTransition {
 
     state.finishedAt = Date.now();
 
+    // K-21: 'new' is not a legal terminal phase (TransitionResult.phase excludes
+    // it). A committed C_NEW means the cluster is stable; a failure after
+    // C_JOINT committed leaves the cluster jointly configured; a failure before
+    // that leaves it in the old stable config. Never report the intermediate
+    // 'new' phase that was set on entering phase 2.
+    const terminalPhase: TransitionResult['phase'] = result.success
+      ? 'stable'
+      : result.committedStep === 'joint'
+        ? 'joint'
+        : 'stable';
+
     const ret: TransitionResult = {
       success: result.success,
       error: result.error,
@@ -734,7 +745,7 @@ export class RaftJointConsensusEngine implements IClusterMembershipTransition {
       jointConfig: this._computeJointConfig(),
       committedStep: result.committedStep,
       duration: state.finishedAt - state.startedAt,
-      phase: (result.success ? 'stable' : state.phase) as any,
+      phase: terminalPhase,
     };
 
     this._state = null;

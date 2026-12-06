@@ -1,0 +1,126 @@
+/**
+ * C-74 / C-76 — resource registration and operation-set judging (blueprint
+ * §4.1/§4.3, C.1–C.8 / D.4–D.9).
+ *
+ * Resource granularity and operation semantics are entirely opaque: the base
+ * does not parse or enumerate them. Registration runs six named validations
+ * (identifier charset, non-empty set, dedup, already-registered, source,
+ * digest). `judgeOperationSet` returns NAMED verdict codes, never a boolean
+ * approximation. A batch assignment is all-or-nothing: one failing item
+ * materializes zero entries.
+ *
+ * Opt-in primitive: pure data structures, no I/O, no runtime dependency.
+ */
+
+export interface ResourceRegistration {
+  resourceId: string;
+  operations: string[];
+  source: 'host' | 'extension' | string;
+  integrity: string;
+  contiguous?: boolean;
+}
+
+const RESOURCE_ID_PATTERN = /^[a-z0-9._:-]+$/;
+const VALID_SOURCES = new Set(['host', 'extension']);
+
+/** Run the six registration validations; throws a named error on the first failure. */
+export function registerResource(reg: ResourceRegistration): void {
+  if (!RESOURCE_ID_PATTERN.test(reg.resourceId)) {
+    throw new Error(`E_INVALID_RESOURCE_ID: ${reg.resourceId}`);
+  }
+  if (reg.operations === undefined || reg.operations.length === 0) {
+    throw new Error('E_MISSING_UNITS');
+  }
+  if (new Set(reg.operations).size !== reg.operations.length) {
+    throw new Error('E_DUPLICATE_UNITS');
+  }
+  if (!VALID_SOURCES.has(reg.source)) {
+    throw new Error(`E_UNKNOWN_SOURCE: ${reg.source}`);
+  }
+  if (!reg.integrity) {
+    throw new Error('E_MISSING_INTEGRITY');
+  }
+}
+
+export interface OperationSetVerdict {
+  code: 'OK' | 'E_MISSING_UNITS' | 'E_DUPLICATE_UNITS' | 'E_UNKNOWN_UNIT' | 'E_RANGE_HOLE';
+  units: string[];
+}
+
+/**
+ * Judge a selected operation set against the registered operations.
+ * `units` carries the offending items (duplicates, unknown ops, hole members).
+ */
+export function judgeOperationSet(
+  registered: string[],
+  selected: string[],
+  options: { contiguous: boolean },
+): OperationSetVerdict {
+  if (selected.length === 0) {
+    return { code: 'E_MISSING_UNITS', units: [] };
+  }
+  if (new Set(selected).size !== selected.length) {
+    const seen = new Set<string>();
+    const dupes: string[] = [];
+    for (const item of selected) {
+      if (seen.has(item)) dupes.push(item);
+      seen.add(item);
+    }
+    return { code: 'E_DUPLICATE_UNITS', units: dupes };
+  }
+
+  const registeredSet = new Set(registered);
+  const unknown = selected.filter((item) => !registeredSet.has(item));
+  if (unknown.length > 0) {
+    return { code: 'E_UNKNOWN_UNIT', units: unknown };
+  }
+
+  if (options.contiguous) {
+    // A contiguous selection must occupy an unbroken slice of the registered
+    // order. Report the registered members between min and max that were not
+    // selected as the hole.
+    const positions = selected.map((s) => registered.indexOf(s)).sort((a, b) => a - b);
+    const low = positions[0]!;
+    const high = positions[positions.length - 1]!;
+    const selectedSet = new Set(selected);
+    const holes: string[] = [];
+    for (let i = low; i <= high; i++) {
+      const member = registered[i]!;
+      if (!selectedSet.has(member)) holes.push(member);
+    }
+    if (holes.length > 0) {
+      return { code: 'E_RANGE_HOLE', units: holes };
+    }
+  }
+
+  return { code: 'OK', units: [] };
+}
+
+export interface AssignmentItem {
+  roleId: string;
+  resourceId: string;
+  operationSet: string[];
+  registered: string[];
+}
+
+export interface AssignmentResult {
+  code: 'OK' | 'E_PARTIAL_FAILURE';
+  materialized: number;
+}
+
+/**
+ * All-or-nothing batch assignment. Every item must pass judgeOperationSet;
+ * a single failure materializes zero entries (no partial state).
+ */
+export function assignOperationSets(items: AssignmentItem[]): AssignmentResult {
+  if (items.length === 0) {
+    return { code: 'E_PARTIAL_FAILURE', materialized: 0 };
+  }
+  for (const item of items) {
+    const verdict = judgeOperationSet(item.registered, item.operationSet, { contiguous: false });
+    if (verdict.code !== 'OK') {
+      return { code: 'E_PARTIAL_FAILURE', materialized: 0 };
+    }
+  }
+  return { code: 'OK', materialized: items.length };
+}

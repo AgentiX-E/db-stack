@@ -4,7 +4,7 @@
 
 This package defines the identity and access control abstraction layers: authenticating users, checking role-based permissions, managing TLS certificates, and recording audit events. All types are interface-only — concrete implementations live in `@agentix-e/db-node/security` and `@agentix-e/db-node/audit`.
 
-> **Note:** This package currently exports only **type definitions** (interfaces). No implementation classes are included. For implementations, see `@agentix-e/db-node/security` and `@agentix-e/db-node/audit`.
+> **Note:** The provider/TLS/audit surface of this package is **type definitions** (interfaces). Implementations live in `@agentix-e/db-node/security` and `@agentix-e/db-node/audit`. This package additionally exports a set of **opt-in, host-injected identity decision primitives** (bootstrap boundary, single log root, access context, decision engine, catalog judging and superadmin gate). They are pure functions with no I/O and are never wired into the data plane; see [Identity Decision Primitives](api/identity.md).
 
 ---
 

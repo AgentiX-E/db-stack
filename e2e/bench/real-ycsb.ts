@@ -37,7 +37,10 @@ import {
 import {
   annotateDegradation,
   degradedReasonOf,
+  recordOutcome,
   renderYcsbTable,
+  summarizeLatencies,
+  type OpOutcome,
   type Workload,
   type YcsbResultRow,
 } from './ycsb-report.js';
@@ -80,12 +83,6 @@ function arg(name: string, fallback: string): string {
   return index >= 0 && process.argv[index + 1] ? process.argv[index + 1]! : fallback;
 }
 
-function percentile(sorted: number[], p: number): number {
-  if (sorted.length === 0) return 0;
-  const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
-  return sorted[index]!;
-}
-
 function pickOp(workload: Workload, random: () => number): 'read' | 'update' | 'insert' | 'rmw' | 'scan' {
   const roll = random();
   let cumulative = 0;
@@ -112,6 +109,8 @@ interface Options {
   ops: number;
   threads: number;
   nodes: number;
+  /** Optional health threshold; when set, a run above it is marked invalid. */
+  maxFailureRate?: number;
 }
 
 async function startCluster(nodes: number): Promise<{
@@ -203,7 +202,7 @@ async function runWorkload(options: Options): Promise<
     const loadMs = Date.now() - loadStart;
 
     // ── Run phase ──
-    const latencies: number[] = [];
+    const outcomes: OpOutcome[] = [];
     let inserts = options.records;
 
     const worker = async (): Promise<void> => {
@@ -212,6 +211,7 @@ async function runWorkload(options: Options): Promise<
         const key = `user${Math.floor(localRandom() * options.records)}`;
         const op = pickOp(options.workload, localRandom);
         const started = process.hrtime.bigint();
+        let ok = true;
         try {
           if (op === 'read' || op === 'scan') {
             await read(leader, key);
@@ -223,9 +223,9 @@ async function runWorkload(options: Options): Promise<
             await propose(leader, target, JSON.stringify({ field0: `v-${Date.now()}` }));
           }
         } catch {
-          // A failed op still counts towards latency distribution.
+          ok = false;
         }
-        latencies.push(Number(process.hrtime.bigint() - started) / 1e6);
+        outcomes.push(recordOutcome(ok, Number(process.hrtime.bigint() - started) / 1e6));
       }
     };
 
@@ -233,8 +233,11 @@ async function runWorkload(options: Options): Promise<
     await Promise.all(Array.from({ length: options.threads }, () => worker()));
     const runMs = Date.now() - runStart;
 
-    const sorted = [...latencies].sort((a, b) => a - b);
-    const totalOps = latencies.length;
+    const summary = summarizeLatencies(
+      outcomes,
+      options.maxFailureRate === undefined ? {} : { maxFailureRate: options.maxFailureRate },
+    );
+    const round2 = (n: number): number => Number(n.toFixed(2));
 
     return annotateDegradation(
       {
@@ -242,17 +245,32 @@ async function runWorkload(options: Options): Promise<
         description: DESCRIPTION[options.workload],
         nodes: options.nodes,
         records: options.records,
-        operations: totalOps,
+        operations: summary.totalOps,
         threads: options.threads,
         loadSeconds: Number((loadMs / 1000).toFixed(2)),
         runSeconds: Number((runMs / 1000).toFixed(2)),
-        throughputOpsPerSec: Number(((totalOps / runMs) * 1000).toFixed(1)),
+        throughputOpsPerSec: Number(((summary.totalOps / runMs) * 1000).toFixed(1)),
         latencyMs: {
-          p50: Number(percentile(sorted, 50).toFixed(2)),
-          p95: Number(percentile(sorted, 95).toFixed(2)),
-          p99: Number(percentile(sorted, 99).toFixed(2)),
-          max: Number((sorted[sorted.length - 1] ?? 0).toFixed(2)),
+          p50: round2(summary.successLatencyMs.p50),
+          p95: round2(summary.successLatencyMs.p95),
+          p99: round2(summary.successLatencyMs.p99),
+          max: round2(summary.successLatencyMs.max),
         },
+        failedOps: summary.failedCount,
+        failureRate: Number(summary.failureRate.toFixed(4)),
+        ...(summary.failedLatencyMs
+          ? {
+              failedLatencyMs: {
+                p50: round2(summary.failedLatencyMs.p50),
+                p95: round2(summary.failedLatencyMs.p95),
+                p99: round2(summary.failedLatencyMs.p99),
+                max: round2(summary.failedLatencyMs.max),
+              },
+            }
+          : {}),
+        ...(options.maxFailureRate !== undefined
+          ? { valid: summary.valid, ...(summary.invalidReason ? { invalidReason: summary.invalidReason } : {}) }
+          : {}),
         commitIndex: (await leader.status<{ commitIndex: number }>()).commitIndex,
       },
       options.workload,
@@ -264,11 +282,14 @@ async function runWorkload(options: Options): Promise<
 
 async function main(): Promise<void> {
   const workloads = arg('workload', 'A').split(',') as Workload[];
+  const rawThreshold = arg('max-failure-rate', '');
+  const maxFailureRate = rawThreshold === '' ? undefined : Number(rawThreshold);
   const options: Omit<Options, 'workload'> = {
     records: Number(arg('records', '200')),
     ops: Number(arg('ops', '600')),
     threads: Number(arg('threads', '4')),
     nodes: Number(arg('nodes', '3')),
+    ...(maxFailureRate !== undefined && Number.isFinite(maxFailureRate) ? { maxFailureRate } : {}),
   };
 
   const results: YcsbResultRow[] = [];
