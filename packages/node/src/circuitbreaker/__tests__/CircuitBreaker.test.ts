@@ -1,6 +1,25 @@
 import { describe, it, expect } from 'vitest';
 import { InMemoryCircuitBreaker } from '../impl/InMemoryCircuitBreaker.js';
 
+/**
+ * A clock the case advances by hand.
+ *
+ * `timeoutMs: 1` against the wall clock made four cases depend on how fast the
+ * machine was: on a fast host the timeout had not elapsed when the assertion
+ * ran, on a slower one it had, and the first CI run of the iteration that added
+ * this comment failed exactly there. Time is an input the breaker accepts, so
+ * the case owns it instead of racing it.
+ */
+function testClock(start = 1_000): { clock: { now: () => number }; advance: (ms: number) => void } {
+  let current = start;
+  return {
+    clock: { now: () => current },
+    advance: (ms: number) => {
+      current += ms;
+    },
+  };
+}
+
 describe('InMemoryCircuitBreaker', () => {
   it('starts in closed state', () => {
     const cb = new InMemoryCircuitBreaker('test');
@@ -42,39 +61,44 @@ describe('InMemoryCircuitBreaker', () => {
     expect(result).toBe('fallback');
   });
 
-  it('transitions from open to half-open after timeout', async () => {
+  it('transitions from open to half-open after timeout', () => {
+    const { clock, advance } = testClock();
     const cb = new InMemoryCircuitBreaker('test', {
       failureThreshold: 1,
       timeoutMs: 1,
+      clock,
     });
     cb.onFailure();
     expect(cb.getState()).toBe('open');
-    await new Promise((r) => setTimeout(r, 5));
+    advance(1);
     expect(cb.getState()).toBe('half-open');
   });
 
   it('closes from half-open on success', () => {
+    const { clock, advance } = testClock();
     const cb = new InMemoryCircuitBreaker('test', {
       failureThreshold: 1,
       successThreshold: 1,
       timeoutMs: 1,
+      clock,
     });
     cb.onFailure();
-    cb.getState(); // force transition to half-open after timeout
-    // Manually set to half-open
-    (cb as any).state = 'half-open';
+    advance(1);
+    expect(cb.getState()).toBe('half-open');
     cb.onSuccess();
     expect(cb.getState()).toBe('closed');
   });
 
   it('call() transitions half-open to closed on successful execution', async () => {
+    const { clock, advance } = testClock();
     const cb = new InMemoryCircuitBreaker('test', {
       failureThreshold: 1,
       successThreshold: 1,
       timeoutMs: 1,
+      clock,
     });
     cb.onFailure(); // open the circuit
-    await new Promise((r) => setTimeout(r, 5)); // let timeoutMs elapse
+    advance(1); // let timeoutMs elapse
     expect(cb.getState()).toBe('half-open');
 
     // A successful call while half-open must hit the `currentState === 'half-open'`
@@ -162,13 +186,16 @@ describe('InMemoryCircuitBreaker', () => {
   // closes only after that many consecutive successes. Before the fix, onSuccess
   // closed on the first success and the config was dead.
   it('stays half-open until successThreshold consecutive successes are reached', () => {
+    const { clock, advance } = testClock();
     const cb = new InMemoryCircuitBreaker('threshold', {
       failureThreshold: 1,
       successThreshold: 3,
       timeoutMs: 1,
+      clock,
     });
     cb.onFailure();
-    (cb as any).state = 'half-open';
+    advance(1);
+    expect(cb.getState()).toBe('half-open');
 
     cb.onSuccess();
     expect(cb.getState()).toBe('half-open');
@@ -179,31 +206,37 @@ describe('InMemoryCircuitBreaker', () => {
   });
 
   it('resets the success streak when a call fails during half-open', () => {
+    const { clock, advance } = testClock();
     const cb = new InMemoryCircuitBreaker('streak', {
       failureThreshold: 2,
       successThreshold: 2,
       timeoutMs: 1,
+      clock,
     });
-    cb.onFailure();
-    (cb as any).state = 'half-open';
+    cb.onFailure(); // 1 of 2
+    cb.onFailure(); // 2 of 2, the circuit opens
+    advance(1);
+    expect(cb.getState()).toBe('half-open');
 
     cb.onSuccess(); // streak = 1
     cb.onFailure(); // a failed probe reopens the circuit and clears the streak
     expect(cb.getState()).toBe('open');
-    cb.onFailure();
-    (cb as any).state = 'half-open';
+    advance(1);
+    expect(cb.getState()).toBe('half-open');
     cb.onSuccess(); // streak restarts at 1, not carried over
     expect(cb.getState()).toBe('half-open');
   });
 
   it('honours successThreshold through call()', async () => {
+    const { clock, advance } = testClock();
     const cb = new InMemoryCircuitBreaker('call-threshold', {
       failureThreshold: 1,
       successThreshold: 2,
       timeoutMs: 1,
+      clock,
     });
     cb.onFailure();
-    await new Promise((r) => setTimeout(r, 5)); // half-open
+    advance(1); // half-open
     expect(cb.getState()).toBe('half-open');
 
     await cb.call(() => Promise.resolve('first'));
