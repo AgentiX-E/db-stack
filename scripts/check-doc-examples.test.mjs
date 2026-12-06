@@ -299,11 +299,17 @@ test("every published package maps its entry points to sources", () => {
   // A page is judged against the code, not against whatever `dist/` contained
   // when the gate ran, so the alias table has to point at `src/`.
   const aliases = sourceAliases(ROOT);
-  assert.equal(aliases["@agentix-e/db-cluster"][0], "cluster/src/index.ts");
-  assert.equal(aliases["@agentix-e/db-node/core"][0], "node/src/core/index.ts");
+  assert.equal(
+    aliases["@agentix-e/db-cluster"][0],
+    "packages/cluster/src/index.ts",
+  );
+  assert.equal(
+    aliases["@agentix-e/db-node/core"][0],
+    "packages/node/src/core/index.ts",
+  );
   assert.equal(
     aliases["@agentix-e/db-node/security"][0],
-    "node/src/security/index.ts",
+    "packages/node/src/security/index.ts",
   );
   // Twenty-two: the twenty node modules plus the two subpath entries that are not
   // modules (`core/types` and the bare package name).
@@ -325,9 +331,11 @@ test("the repository's own examples are all read", () => {
   // `monitor` is a directory inside `db-node`, not a package of its own, and the
   // package now sits at the top level rather than under `operations/packages/`.
   assert.ok(
-    pages.includes(resolve(ROOT, "node", "docs", "monitor", "README.md")),
+    pages.includes(
+      resolve(ROOT, "packages", "node", "docs", "monitor", "README.md"),
+    ),
   );
-  assert.ok(pages.includes(resolve(ROOT, "node", "README.md")));
+  assert.ok(pages.includes(resolve(ROOT, "packages", "node", "README.md")));
 });
 
 test("the real repository's examples all type-check", () => {

@@ -144,11 +144,11 @@ is the leader, how many may be down before a write stops, which order they may r
 | `federation` | Federated node identity, cross-cluster query routing, repair execution                                                                     | U · I        |
 
 Twenty of the twenty-one former packages are directories now, under
-`node/src/<module>/`, and they are still twenty entry points —
+`packages/node/src/<module>/`, and they are still twenty entry points —
 `@agentix-e/db-node/audit`, `…/core`, `…/slacollector` — because a module is a
 directory, not a package. Twenty npm names for code that cannot be misused without a topology
 would have been twenty version numbers and twenty release notes describing one decision.
-`node/src/index.ts` is the whole list: twenty namespace re-exports under a header that
+`packages/node/src/index.ts` is the whole list: twenty namespace re-exports under a header that
 states the property deciding placement, so a module that starts asking about the other nodes is a
 module that has to move, rather than one that quietly grows a dependency on a group.
 
@@ -156,7 +156,7 @@ module that has to move, rather than one that quietly grows a dependency on a gr
 change to a base type was a change to a published dependency graph. The imports are relative now;
 the nine edges between former packages that disappeared took their version constraints with them.
 `node` publishes 405 exports across its twenty-two entry points, and every one is named somewhere
-under `node/docs/`.
+under `packages/node/docs/`.
 
 | Module           | Capability                                                           | Verification  |
 | ---------------- | -------------------------------------------------------------------- | ------------- |
@@ -198,7 +198,7 @@ ids before oldest. A partition emits both directions, because `isolate` on `n1` 
 transport cannot express is a refusal rather than an empty instruction list, since an empty list
 reads as "injected, no effect".
 
-Every one of the twenty modules ships a `docs/` tree — at `node/docs/<module>/` — and since iteration 54 that is enforced rather than observed: ten of them shipped none and
+Every one of the twenty modules ships a `docs/` tree — at `packages/node/docs/<module>/` — and since iteration 54 that is enforced rather than observed: ten of them shipped none and
 were skipped by the documentation gate, because the loop read a package's documents to decide
 whether it had any. `pnpm check:docs-api` now reads 34 entry points across 3 packages, requires
 every published value to be named somewhere under its package's `docs/`, resolves every import in
@@ -332,9 +332,9 @@ Both passed every run on an idle machine, which is what a flaky test does. That 
 definition of a test that cannot fail for the right reason, and the fix is to assert the
 property rather than the timing.
 
-The same applied to the API references. `cluster/docs/api-reference.md` opened with four classes
+The same applied to the API references. `packages/cluster/docs/api-reference.md` opened with four classes
 that were never written (`RaftCluster`, `ClusterConfig`, `FencingToken`, `ITransport`), and
-`federation/docs/api-reference.md` documented five more (`FederationEngine`, `FederationConfig`,
+`packages/federation/docs/api-reference.md` documented five more (`FederationEngine`, `FederationConfig`,
 `DataChange`, `PipelineBuilder`, `HeartbeatStatus`) plus a constructor, a dedup ring and an error
 hierarchy the package does not have. Both pages had been written from a design sketch before the
 code existed and were never compared to it; a reader following either one wrote code that failed
@@ -366,7 +366,7 @@ documentation whatsoever.** Three rules replaced the one:
    not a skip.
 3. **Every named import in a fenced example resolves** against the package and entry point it
    names — in a package's own `docs/` **and** in the repository's `docs/`, which belongs to no
-   package and was read by nothing. `node/docs/getting-started.md` told readers to
+   package and was read by nothing. `packages/node/docs/getting-started.md` told readers to
    `import { HealthOrchestrator, ComponentProbe }` from a package that exports `componentProbe`;
    another snippet imported `IBackupManager` from `core` and a `BackupType` that exists nowhere,
    and returned `{ snapshotId, type, state }` where `BackupResult` is `{ success, snapshot }`.
@@ -458,19 +458,19 @@ nobody calls is a benchmark that stays broken.
 
 **How the mutation score is produced.** Thirty-four files are under mutation testing, chosen by one
 rule — _mutate what decides deletion, durability, or when work runs_: durable state
-(`cluster/.../SqliteStorage.ts`), the wire (`federation/.../TcpSecureTransport.ts`), what gets
-deleted (`node/.../RetentionPolicyEvaluator.ts`, `node/.../FileAuditStore.ts`), what a
-durable write costs (`node/.../DurableFileSystem.ts`), whether
-a backup can be replayed at all (`node/.../backupChain.ts`,
-`node/.../BackupManager.ts`), which key material survives at all
-(`node/.../KeyManager.ts`), which key material survives a rotation
-(`node/.../KeyRotationManager.ts`), which key a blob was sealed with
-(`node/.../EnvelopeEncryptionProvider.ts`), what a cipher does when it is initialised twice
-(`node/.../AES256GCMEncryptionProvider.ts`), when a window runs
-(`node/.../MaintenanceWindowScheduler.ts`), what time it runs at
-(`node/.../cron.ts`), whether a compliance window passed
-(`node/.../RotationAuditor.ts`) and whether evidence is tamper-evident
-(`node/.../AuditLogManager.ts`). The four assemblers the split introduced are mutated for a
+(`packages/cluster/.../SqliteStorage.ts`), the wire (`packages/federation/.../TcpSecureTransport.ts`), what gets
+deleted (`packages/node/.../RetentionPolicyEvaluator.ts`, `packages/node/.../FileAuditStore.ts`), what a
+durable write costs (`packages/node/.../DurableFileSystem.ts`), whether
+a backup can be replayed at all (`packages/node/.../backupChain.ts`,
+`packages/node/.../BackupManager.ts`), which key material survives at all
+(`packages/node/.../KeyManager.ts`), which key material survives a rotation
+(`packages/node/.../KeyRotationManager.ts`), which key a blob was sealed with
+(`packages/node/.../EnvelopeEncryptionProvider.ts`), what a cipher does when it is initialised twice
+(`packages/node/.../AES256GCMEncryptionProvider.ts`), when a window runs
+(`packages/node/.../MaintenanceWindowScheduler.ts`), what time it runs at
+(`packages/node/.../cron.ts`), whether a compliance window passed
+(`packages/node/.../RotationAuditor.ts`) and whether evidence is tamper-evident
+(`packages/node/.../AuditLogManager.ts`). The four assemblers the split introduced are mutated for a
 different reason: `.../cluster/membership/quorum.ts` decides what a majority is, and
 `.../scaling/ClusterScalingExecutor.ts`, `.../rollout/ClusterRolloutPlanner.ts` and
 `.../chaos/RaftFaultTranslator.ts` decide which member leaves, which batch runs, and which
@@ -1134,7 +1134,7 @@ committed). The residue is named rather than hidden: an entry that does reach ra
 between losing a majority and the watchdog noticing — stays in its in-memory active set, and that node
 refuses further changes until it restarts; `getMembership()` is unaffected, because it reports what was
 committed. `AC-C13` restarts one node and then commits a removal, so a refusal is measured as a refusal
-and not as a wedge. The public contract in `cluster/docs/api-reference.md` asserted the old reading and
+and not as a wedge. The public contract in `packages/cluster/docs/api-reference.md` asserted the old reading and
 now states the measured one.
 
 **A `require` that only the test runner had.** Three published features called the CommonJS `require`
@@ -1674,7 +1674,7 @@ right default: a majority is the whole point of Raft, and three is the smallest
 number that has one to lose. The cost of that default is that a group of one is
 never exercised — and a group of one is not a hypothetical. It is the development
 deployment, the edge site, the shard that has not been given replicas yet, and it
-is described in `cluster/docs/api-reference.md` in as many words: _"its committed
+is described in `packages/cluster/docs/api-reference.md` in as many words: _"its committed
 configuration names one voter, one answer is a majority, and `hasQuorum` is `true`
 because it has to be."_
 
@@ -1802,7 +1802,7 @@ Iteration 70 fixed a real reordering: `_sendFrame` wrote the frame inside the
 compressor's `.then()`, and zstd runs on libuv's pool, so the wire order became the
 completion order. The fix — one promise chain per peer, each link doing
 compress-then-write — is correct for the route it covers. The contract that was
-written down afterwards, in `federation/docs/api-reference.md`, is broader than the
+written down afterwards, in `packages/federation/docs/api-reference.md`, is broader than the
 route: _the frames of one peer reach `onMessage` in the order `send()` was called._
 
 By the end of iteration 72 that class had three routes to the socket:

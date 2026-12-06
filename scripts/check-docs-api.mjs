@@ -114,7 +114,7 @@ export function workspacePackages(root = ROOT) {
   if (!existsSync(workspaceFile)) return [];
   const patterns = [
     ...readFileSync(workspaceFile, "utf8").matchAll(
-      /^\s*-\s*'?([^'\n#]+?)'?\s*$/gm,
+      /^\s*-\s*['"]?([^'"\n#]+?)['"]?\s*$/gm,
     ),
   ].map((match) => match[1].trim());
 

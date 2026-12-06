@@ -62,18 +62,18 @@ const NON_EXECUTION = new Set(["skipped", "todo", "pending"]);
  */
 export const TARGETS = [
   {
-    page: "node/README.md",
-    report: "node/coverage/test-report.json",
+    page: "packages/node/README.md",
+    report: "packages/node/coverage/test-report.json",
     shapes: "modules",
   },
   {
-    page: "cluster/README.md",
-    report: "cluster/coverage/test-report.json",
+    page: "packages/cluster/README.md",
+    report: "packages/cluster/coverage/test-report.json",
     shapes: "summary",
   },
   {
-    page: "federation/README.md",
-    report: "federation/coverage/test-report.json",
+    page: "packages/federation/README.md",
+    report: "packages/federation/coverage/test-report.json",
     shapes: "summary",
   },
 ];
@@ -162,23 +162,26 @@ export function measure(report, owner = packageOf) {
 }
 
 /**
- * The module a file counts towards.
+ * The module a test file counts towards.
  *
- * Two layouts, one function. While the modules were twenty-one packages a file
- * looked like `operations/packages/<package>/src/<module>/…` and the interesting
- * segment was the one after `packages/`. Now they are twenty directories inside
- * one package — `node/src/<module>/…` — and it is the one after `src/`.
+ * Every module is a directory directly under `src/`, and the README tables have
+ * one row per such directory. IT-184 moved the packages themselves under
+ * `packages/`, so a real file now looks like
+ * `packages/node/src/core/__tests__/x.test.ts`: the package (`node`) precedes the
+ * module (`core`). The segment the tables need is the one after `src/`, whatever
+ * sits in front of it. Matching `packages/` first would collapse all modules of
+ * a package into a single bucket — one row's worth of data for twenty rows of
+ * claims — which is exactly the drift this gate exists to catch.
  *
- * `packages/` is tried first so a path that still names the old layout (the
- * fixtures in this file's own tests do) resolves the way it always did; a path
- * with no `packages/` segment falls through to `src/`, which is what every real
- * file in this repository now looks like.
+ * The `src/` match is therefore tried first. A path with no `src/` segment but
+ * with a `packages/` segment (the old twenty-one-package layout, still used by
+ * the fixtures in this file's own tests) falls back to the package name.
  */
 function packageOf(file) {
+  const module = /[/\\]src[/\\]([^/\\]+)[/\\]/.exec(file);
+  if (module) return module[1];
   const nested = /[/\\]packages[/\\]([^/\\]+)[/\\]/.exec(file);
-  if (nested) return nested[1];
-  const flat = /[/\\]src[/\\]([^/\\]+)[/\\]/.exec(file);
-  return flat ? flat[1] : null;
+  return nested ? nested[1] : null;
 }
 
 /**
@@ -534,8 +537,10 @@ export function run(argv = process.argv.slice(2), options = {}) {
  * is written by the filter whose package is `db-cluster`.
  */
 export function coverageCommand(base, reportPath) {
-  const dir = relative(base, reportPath).split(sep)[0];
-  return `pnpm --filter @agentix-e/db-${dir || "node"} run coverage`;
+  const parts = relative(base, reportPath).split(sep);
+  const coverage = parts.indexOf("coverage");
+  const dir = coverage > 0 ? parts[coverage - 1] : "node";
+  return `pnpm --filter @agentix-e/db-${dir} run coverage`;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {

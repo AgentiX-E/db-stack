@@ -37,15 +37,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - package: node
-          - package: cluster # needs the node build: the assemblers import its autoscaler types
-          - package: federation # needs both builds
+          - package: packages/node
+          - package: packages/cluster # needs the node build: the assemblers import its autoscaler types
+          - package: packages/federation # needs both builds
           # The e2e harness is 22 TypeScript files importing every package's
           # public surface. Until it joined this matrix its type errors were
           # invisible to CI: the e2e jobs transpile on demand and a broken
           # import only surfaced at runtime on the Runner. Same two steps as
           # the others; its tsconfig already covers tests/harness/bench.
-          - package: e2e # needs all three builds; both steps share one tsconfig
+          - package: e2e # needs all three builds; stays at the root; both steps share one tsconfig
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -127,7 +127,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [node, cluster, federation]
+        package: [packages/node, packages/cluster, packages/federation]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -195,7 +195,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Run the conformance suite
-        working-directory: cluster
+        working-directory: packages/cluster
         run: npx vitest run src/__tests__/engines --reporter=verbose -t "${{ matrix.filter }}"
 
   # ── Integration tests (Raft groups, CDC pipelines, chaos) ─────────
@@ -206,7 +206,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [node, cluster, federation]
+        package: [packages/node, packages/cluster, packages/federation]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -225,7 +225,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [node, cluster, federation]
+        package: [packages/node, packages/cluster, packages/federation]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -313,21 +313,21 @@ jobs:
       # contract is checked first: a harness that resolves a promise too early or
       # stops reading a child's stdout produces confident, meaningless passes.
       - name: Harness contract (no cluster, seconds)
-        run: pnpm --filter @agentix-e/db-stack-e2e run test:harness
+        run: pnpm --filter @agentix-e/db-e2e run test:harness
       - name: Raft cluster over mTLS (AC-C1..C6)
-        run: pnpm --filter @agentix-e/db-stack-e2e run test:cluster
+        run: pnpm --filter @agentix-e/db-e2e run test:cluster
       # Own invocation, not a third file in the same vitest process: this suite
       # restarts every node and drives snapshots every 15 entries, and running it
       # beside two other multi-process clusters made the result depend on how many
       # sibling processes were live rather than on the code.
       - name: Engine durability across restart (AC-C7..C9)
-        run: pnpm --filter @agentix-e/db-stack-e2e run test:engine
+        run: pnpm --filter @agentix-e/db-e2e run test:engine
       # The same three processes again, driven through a *scaling* plan rather than
       # a write: the member set an executor reads is the committed configuration,
       # and a suite that no job invoked would have been green in the coverage run
       # and absent from every job that keeps its own logs.
       - name: Shard scaling against a committed configuration (AC-C25..C27)
-        run: pnpm --filter @agentix-e/db-stack-e2e run test:scaling
+        run: pnpm --filter @agentix-e/db-e2e run test:scaling
       # The three published features that once shipped green while broken (a
       # `require` in an ESM artefact, a trace id lost across an async boundary, a
       # subscription pump that delivered to no sink). They used to live inside the
@@ -335,12 +335,12 @@ jobs:
       # the part of a gate no test could reach. Here there is a build, and the probe
       # resolves the package by name, which is one step further than the gate goes.
       - name: Published artefacts behave (AC-P1..P2)
-        run: pnpm --filter @agentix-e/db-stack-e2e run test:artefact
+        run: pnpm --filter @agentix-e/db-e2e run test:artefact
       # Five voters, six processes, real signals. A configuration change is the one
       # operation whose answer depends on how the *other* processes reply, so it is
       # the one operation no single-node test can judge.
       - name: Membership change in a five-voter cluster (AC-C10..C14)
-        run: pnpm --filter @agentix-e/db-stack-e2e run test:membership
+        run: pnpm --filter @agentix-e/db-e2e run test:membership
       - name: Upload E2E logs
         if: failure()
         uses: actions/upload-artifact@v4
@@ -365,27 +365,27 @@ jobs:
       - name: Build workspace packages (E2E loads the published dist)
         run: pnpm build
       - name: Cross-cluster sync over mTLS (AC-F1..F5)
-        run: pnpm --filter @agentix-e/db-stack-e2e run test:federation
+        run: pnpm --filter @agentix-e/db-e2e run test:federation
       # An edge replica driven by a real TLS socket in a second process: a
       # custom resolver changes the outcome of a genuine two-writer conflict,
       # and the case fails if the resolver is never consulted (AC-F13, P3-82).
       - name: Edge CDC intake over mTLS (AC-F13)
-        run: pnpm --filter @agentix-e/db-stack-e2e run test:edge
+        run: pnpm --filter @agentix-e/db-e2e run test:edge
       # Its own invocation: this suite kills a quorum and cold-restarts nodes to
       # supersede a fencing token, so it needs the machine to itself for the
       # election timings to mean anything (AC-F22).
       - name: Stale fencing token refused by the resource (AC-F22)
-        run: pnpm --filter @agentix-e/db-stack-e2e run test:fencing
+        run: pnpm --filter @agentix-e/db-e2e run test:fencing
       # Its own invocation: this suite kills a datacenter and cold-restarts it,
       # and the restart has to be the only thing competing for the machine's
       # sockets and CPU if the recovery timings are to mean anything.
       - name: Retry window, dead letters and cold restart (AC-F6..F7)
-        run: pnpm --filter @agentix-e/db-stack-e2e run test:recovery
+        run: pnpm --filter @agentix-e/db-e2e run test:recovery
       # A log written by one process, tailed by another, shipped over TLS, and
       # delivered to a real HTTP receiver — the CDC path end to end, with the
       # conservation identity read from the process that ran.
       - name: CDC from a real log to a real sink (AC-C15..C19)
-        run: pnpm --filter @agentix-e/db-stack-e2e run test:cdc
+        run: pnpm --filter @agentix-e/db-e2e run test:cdc
       - name: Upload E2E logs
         if: failure()
         uses: actions/upload-artifact@v4
@@ -416,7 +416,7 @@ jobs:
       - name: Build workspace packages (E2E loads the published dist)
         run: pnpm build
       - name: Audit trail across a kill, a rotation and a half-written archive (AC-O1..O3)
-        run: pnpm --filter @agentix-e/db-stack-e2e run test:operations
+        run: pnpm --filter @agentix-e/db-e2e run test:operations
       - name: Upload E2E logs
         if: failure()
         uses: actions/upload-artifact@v4
@@ -447,7 +447,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Build workspace packages (the harness loads the published dist)
         run: pnpm build
-      - run: pnpm --filter @agentix-e/db-stack-e2e run coverage
+      - run: pnpm --filter @agentix-e/db-e2e run coverage
       - uses: actions/upload-artifact@v4
         with:
           name: coverage-e2e

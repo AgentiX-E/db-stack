@@ -30,15 +30,15 @@ const DIMENSIONS = ["lines", "statements", "functions", "branches"];
 const MAX_LISTED = 60;
 
 export const PACKAGES = [
-  { name: "@agentix-e/db-cluster", dir: "cluster" },
-  { name: "@agentix-e/db-federation", dir: "federation" },
-  { name: "@agentix-e/db-node", dir: "node" },
+  { name: "@agentix-e/db-cluster", dir: "packages/cluster" },
+  { name: "@agentix-e/db-federation", dir: "packages/federation" },
+  { name: "@agentix-e/db-node", dir: "packages/node" },
   // The end-to-end harness is production code by any useful definition: it
   // starts real processes, mints certificates and drives the TLS handshakes the
   // acceptance results depend on. Leaving it out of the gate meant its coverage
   // could rot silently; it is measured over `harness/**` only, because the
   // suites themselves are the instrument, not the subject.
-  { name: "@agentix-e/db-stack-e2e (harness/**/*.ts)", dir: "e2e" },
+  { name: "@agentix-e/db-e2e (harness/**/*.ts)", dir: "e2e" },
 ];
 
 const DEFAULT_ROOT = resolve(import.meta.dirname, "..");

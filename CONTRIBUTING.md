@@ -2,16 +2,16 @@
 
 One monorepo, four workspace directories, three published packages:
 
-| Directory     | Package                    | Published |
-| ------------- | -------------------------- | --------- |
-| `node/`       | `@agentix-e/db-node`       | yes       |
-| `cluster/`    | `@agentix-e/db-cluster`    | yes       |
-| `federation/` | `@agentix-e/db-federation` | yes       |
-| `e2e/`        | `@agentix-e/db-stack-e2e`  | no        |
+| Directory              | Package                    | Published |
+| ---------------------- | -------------------------- | --------- |
+| `packages/node/`       | `@agentix-e/db-node`       | yes       |
+| `packages/cluster/`    | `@agentix-e/db-cluster`    | yes       |
+| `packages/federation/` | `@agentix-e/db-federation` | yes       |
+| `e2e/`                 | `@agentix-e/db-e2e`        | no        |
 
 The split follows the deployment a consumer has — one node, one datacenter, several
 datacenters — and `e2e/` holds the acceptance suites that drive all three as real
-processes. Nothing below `node/` imports anything above it; see
+processes. Nothing below `packages/node/` imports anything above it; see
 [docs/architecture.md](docs/architecture.md) for the dependency rule and why it holds.
 
 ## Commit Convention

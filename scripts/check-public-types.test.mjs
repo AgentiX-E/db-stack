@@ -234,8 +234,11 @@ test("reports each missing type once, not once per mention", () => {
 });
 
 test("resolves the export surface of a real package", () => {
-  const entry = resolve(ROOT, "cluster", "src", "index.ts");
-  const program = auditPackage(entry, resolve(ROOT, "cluster") + "/");
+  const entry = resolve(ROOT, "packages", "cluster", "src", "index.ts");
+  const program = auditPackage(
+    entry,
+    resolve(ROOT, "packages", "cluster") + "/",
+  );
   assert.ok(
     program.exported > 100,
     `expected a real surface, got ${program.exported}`,
@@ -245,7 +248,7 @@ test("resolves the export surface of a real package", () => {
 test("finds the workspace packages, and finds more than one", () => {
   // A walk over zero packages reports perfect compliance for the same reason a
   // walk over zero documents does.
-  const packages = ["node", "cluster", "federation"];
+  const packages = ["packages/node", "packages/cluster", "packages/federation"];
   for (const dir of packages) {
     const result = auditPackage(
       resolve(ROOT, dir, "src", "index.ts"),

@@ -112,7 +112,7 @@ export async function audit(root, options = {}) {
 
   const workspaceYaml = readText(resolve(root, "pnpm-workspace.yaml"));
   const patterns = [
-    ...workspaceYaml.matchAll(/^\s*-\s*'?([^'\n#]+?)'?\s*$/gm),
+    ...workspaceYaml.matchAll(/^\s*-\s*['"]?([^'"\n#]+?)['"]?\s*$/gm),
   ].map((m) => m[1].trim());
 
   /** Expand the small subset of glob syntax the workspace file uses. */
@@ -633,7 +633,10 @@ export async function audit(root, options = {}) {
       // `test:mutation` has to reach the root: `pnpm -w` is the only way a script can
       // start a run where the sandbox can see `tsconfig.base.json` and `scripts/`.
       const owner = packages.find(
-        (p) => relative(root, p.dir).replaceAll("\\", "/") === target,
+        (p) =>
+          relative(root, p.dir).replaceAll("\\", "/") === target ||
+          relative(root, p.dir).replaceAll("\\", "/").split("/").at(-1) ===
+            target,
       );
       if (!owner) {
         failures.push(

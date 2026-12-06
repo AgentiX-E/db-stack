@@ -98,9 +98,12 @@ test("accepts the workspace's own scripts when every binary is present", () => {
 
 test("scans more than one manifest", () => {
   const dirs = workspaceDirs(ROOT);
-  assert.ok(dirs.includes("cluster"));
-  assert.ok(dirs.includes("federation"));
-  assert.ok(dirs.includes("node"), `expected node in ${dirs.join(", ")}`);
+  assert.ok(dirs.includes("packages/cluster"));
+  assert.ok(dirs.includes("packages/federation"));
+  assert.ok(
+    dirs.includes("packages/node"),
+    `expected node in ${dirs.join(", ")}`,
+  );
 });
 
 test("installedBinaries unions the .bin directories of the root and every package", () => {
@@ -114,7 +117,7 @@ test("installedBinaries unions the .bin directories of the root and every packag
     install(".", ["turbo"]);
     install("cluster", ["vitest"]);
     // A package with no node_modules contributes nothing rather than failing.
-    mkdirSync(join(root, "federation"), { recursive: true });
+    mkdirSync(join(root, "packages/federation"), { recursive: true });
 
     const bins = installedBinaries(root, ["cluster", "federation"]);
 
@@ -195,20 +198,24 @@ test("workspaceDirs keeps the four trees, and only those that carry a manifest",
     // Four trees, one level. `operations/packages/*` used to need a second pass;
     // the packages moved to the top level, so a scan for a nested tree is gone
     // rather than kept as a branch that can never run.
-    mkdirSync(join(root, "cluster"), { recursive: true });
-    writeFileSync(join(root, "cluster", "package.json"), "{}");
-    mkdirSync(join(root, "federation"), { recursive: true });
-    mkdirSync(join(root, "node"), { recursive: true });
+    mkdirSync(join(root, "packages/cluster"), { recursive: true });
+    writeFileSync(join(root, "packages/cluster", "package.json"), "{}");
+    mkdirSync(join(root, "packages/federation"), { recursive: true });
+    mkdirSync(join(root, "packages/node"), { recursive: true });
 
     // `node` and `federation` exist as directories but carry no manifest yet, so
     // neither is a package the gate can read scripts from.
-    assert.deepEqual(workspaceDirs(root), ["cluster"]);
+    assert.deepEqual(workspaceDirs(root), ["packages/cluster"]);
 
-    writeFileSync(join(root, "node", "package.json"), "{}");
+    writeFileSync(join(root, "packages/node", "package.json"), "{}");
     mkdirSync(join(root, "e2e"), { recursive: true });
     writeFileSync(join(root, "e2e", "package.json"), "{}");
 
-    assert.deepEqual(workspaceDirs(root), ["node", "cluster", "e2e"]);
+    assert.deepEqual(workspaceDirs(root), [
+      "packages/node",
+      "packages/cluster",
+      "e2e",
+    ]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

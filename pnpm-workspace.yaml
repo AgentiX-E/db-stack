@@ -1,7 +1,5 @@
 packages:
-  - node
-  - cluster
-  - federation
+  - "packages/*"
   - e2e
 
 # @mongodb-js/zstd ships a native prebuilt binary fetched at install time.

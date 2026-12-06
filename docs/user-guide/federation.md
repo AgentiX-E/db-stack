@@ -529,6 +529,6 @@ const injector = new CDCFailureInjector(mySink, [
 Then drive the pipeline and assert what reached the sink underneath. A fault the injector did not
 actually fire is not counted, so `injectedBy('connection_drop')` tells you whether your test
 measured a fault or a quiet run — which is the difference between a passing test and a meaningful
-one. The reference page is [../federation/docs/testing.md](../../federation/docs/testing.md), and it
+one. The reference page is [../federation/docs/testing.md](../../packages/federation/docs/testing.md), and it
 ships inside the published package at `docs/testing.md` — every package here now carries its
 documentation in the tarball, not only in the repository.

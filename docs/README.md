@@ -66,7 +66,7 @@ deployment installs `db-node` and never loads the other two.
 
 Each published package also ships its own `README.md` and `CHANGELOG.md`; those are the
 closest thing to per-symbol API reference. The cluster package additionally documents
-its public surface in [`cluster/docs/api-reference.md`](../cluster/docs/api-reference.md).
+its public surface in [`cluster/docs/api-reference.md`](../packages/cluster/docs/api-reference.md).
 
 ## Versioning and support
 

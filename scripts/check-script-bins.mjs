@@ -97,11 +97,17 @@ export function isResolvable(word, bins) {
 
 /** Every package directory that carries a package.json. */
 export function workspaceDirs(root = ROOT) {
-  // Four packages, one level: `node`, `cluster`, `federation`, `e2e`. A nested
-  // `operations/packages/*` tree used to need a second pass; there is no such
-  // tree any more, and a scan for one that cannot exist is a scan that silently
-  // reports nothing rather than failing.
-  const dirs = ["node", "cluster", "federation", "e2e"];
+  // Five packages under `packages/*`, plus the root-level `e2e` harness. A
+  // scan that misses one of them reports nothing rather than failing, so the
+  // list is explicit and mirrors the workspace manifest.
+  const dirs = [
+    "packages/node",
+    "packages/cluster",
+    "packages/federation",
+    "packages/specs",
+    "packages/extension",
+    "e2e",
+  ];
   return dirs.filter((dir) => existsSync(join(root, dir, "package.json")));
 }
 

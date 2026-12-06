@@ -49,7 +49,12 @@ import { pathToFileURL } from "node:url";
 const ROOT = resolve(import.meta.dirname, "..");
 
 /** Package roots that may declare `"type": "module"`. */
-const PACKAGE_ROOTS = ["node", "cluster", "federation", "e2e"];
+const PACKAGE_ROOTS = [
+  "packages/node",
+  "packages/cluster",
+  "packages/federation",
+  "e2e",
+];
 
 const SOURCE_EXTENSIONS = [".ts", ".mts", ".js", ".mjs"];
 

@@ -287,7 +287,9 @@ test("run with nothing injected still reports a verdict", () => {
       console.error = original.error;
     }
     assert.ok(
-      written.some((line) => line === "✗ cluster: package.json missing"),
+      written.some(
+        (line) => line === "✗ packages/cluster: package.json missing",
+      ),
       "the default error sink received the findings",
     );
   });

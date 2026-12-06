@@ -2,12 +2,14 @@
 
 One monorepo for the three layers of the AgentiX-E database platform:
 
-| Package                    | Directory     | Role                                                                                                          |
-| -------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------- |
-| `@agentix-e/db-node`       | `node/`       | Everything one node needs — audit, backup, security, health, metrics, logging, observability: 20 modules      |
-| `@agentix-e/db-cluster`    | `cluster/`    | One datacenter: Raft consensus, membership, scaling, rollout, chaos translation, HA/fencing, WAL + PITR, mTLS |
-| `@agentix-e/db-federation` | `federation/` | Several datacenters: CDC, outbox, conflict resolution, anti-entropy, identity, query and schema federation    |
-| `@agentix-e/db-stack-e2e`  | `e2e/`        | End-to-end acceptance suites + benchmarks (private, not published)                                            |
+| Package                    | Directory                                          | Role                                                                                                          |
+| -------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `@agentix-e/db-node`       | [`./packages/node/`](./packages/node/)             | Everything one node needs — audit, backup, security, health, metrics, logging, observability: 20 modules      |
+| `@agentix-e/db-cluster`    | [`./packages/cluster/`](./packages/cluster/)       | One datacenter: Raft consensus, membership, scaling, rollout, chaos translation, HA/fencing, WAL + PITR, mTLS |
+| `@agentix-e/db-federation` | [`./packages/federation/`](./packages/federation/) | Several datacenters: CDC, outbox, conflict resolution, anti-entropy, identity, query and schema federation    |
+| `@agentix-e/db-specs`      | [`./packages/specs/`](./packages/specs/)           | Type-only contract layer: shared aliases and interfaces, zero runtime dependencies (private)                  |
+| `@agentix-e/db-extension`  | [`./packages/extension/`](./packages/extension/)   | Optional extension registry, type-only over db-specs (private)                                                |
+| `@agentix-e/db-e2e`        | `e2e/`                                             | End-to-end acceptance suites + benchmarks (private, not published)                                            |
 
 The three publishable packages are divided by the deployment a consumer has, not by a
 control-plane/data-plane split: a single node needs `db-node` and nothing else, one
@@ -92,7 +94,7 @@ and progress reports — live in the companion repository
 ## Repository layout
 
 ```
-node/
+packages/node/
   src/core/           provider registry, tokens, every shared type
   src/audit/          FileAuditStore: durable segments, archives, repair
   src/backup/         chains, retention, verification, S3 backend
@@ -105,7 +107,7 @@ node/
   docs/<module>/      one reference tree per module, 69 documents
   bench/              YCSB-style operations benchmark
 
-cluster/
+packages/cluster/
   src/consensus/      RaftAdapter, groups, joint consensus, snapshots, sessions, watch
   src/consensus/transport/  RaftTcpTransport (TLS 1.3 + mTLS), batching, compression
   src/consensus/storage/    SQLite WAL, log compaction, snapshot storage
@@ -117,7 +119,7 @@ cluster/
   tla/                TLA+ specs (JointConsensus, LogReplication)
   bench/              YCSB harnesses
 
-federation/
+packages/federation/
   src/replication/    CDC, outbox, dedup, anti-entropy, conflict resolution
   src/transport/      TcpSecureTransport (mTLS) + in-process transport
   src/core/           FederationManager, split-brain detection, schema evolution
@@ -154,13 +156,13 @@ the packages needs.
 
 ## Benchmarks and authoritative measures
 
-| Measure                                 | Tool                                                                                                                                                                      | Where                                                           |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| Throughput / latency percentiles        | **YCSB** core workloads A, B, C, D, F against a real 3-node cluster (E is scan-as-read, a degraded measure — the engine-agnostic node protocol has no range-scan command) | `e2e/bench/real-ycsb.ts`, nightly workflow                      |
-| Linearizability of concurrent histories | Wing & Gong / Knossos-style checker (`LinearizabilityChecker`)                                                                                                            | `cluster/src/testing`, chaos suites                             |
-| Consensus safety                        | **TLA+** specs for joint consensus and log replication                                                                                                                    | `cluster/tla/`                                                  |
-| Crash/partition behaviour               | Jepsen-style chaos harness (partitions, drops, leader kills)                                                                                                              | `cluster/src/__tests__/chaos`, `federation/src/__tests__/chaos` |
-| Package consumability                   | import every published entry point from `dist` in plain Node                                                                                                              | `scripts/check-package.mjs`                                     |
+| Measure                                 | Tool                                                                                                                                                                      | Where                                                                             |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Throughput / latency percentiles        | **YCSB** core workloads A, B, C, D, F against a real 3-node cluster (E is scan-as-read, a degraded measure — the engine-agnostic node protocol has no range-scan command) | `e2e/bench/real-ycsb.ts`, nightly workflow                                        |
+| Linearizability of concurrent histories | Wing & Gong / Knossos-style checker (`LinearizabilityChecker`)                                                                                                            | `packages/cluster/src/testing`, chaos suites                                      |
+| Consensus safety                        | **TLA+** specs for joint consensus and log replication                                                                                                                    | `packages/cluster/tla/`                                                           |
+| Crash/partition behaviour               | Jepsen-style chaos harness (partitions, drops, leader kills)                                                                                                              | `packages/cluster/src/__tests__/chaos`, `packages/federation/src/__tests__/chaos` |
+| Package consumability                   | import every published entry point from `dist` in plain Node                                                                                                              | `scripts/check-package.mjs`                                                       |
 
 ## CI
 

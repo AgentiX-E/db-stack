@@ -32,9 +32,11 @@ const PAGE = "docs/migration-2.0.md";
 const SCOPE = "db-operations";
 /** Directories that hold code. `docs/` and `*.md` are prose and are allowed to name the old names. */
 const CODE_ROOTS = [
-  "node/src",
-  "cluster/src",
-  "federation/src",
+  "packages/node/src",
+  "packages/cluster/src",
+  "packages/federation/src",
+  "packages/specs/src",
+  "packages/extension/src",
   "e2e/tests",
   "e2e/harness",
   "scripts",
@@ -170,7 +172,7 @@ function walk(dir, out = []) {
  */
 export function checkTree(base) {
   const manifest = JSON.parse(
-    readFileSync(join(base, "node/package.json"), "utf8"),
+    readFileSync(join(base, "packages/node/package.json"), "utf8"),
   );
   const subpaths = Object.keys(manifest.exports ?? {});
   const legacy = legacyNames(subpaths);

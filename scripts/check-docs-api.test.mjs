@@ -193,13 +193,19 @@ test("accepts a value mentioned on any page of the package", () => {
 
 test("finds the packages that ship docs", () => {
   const dirs = workspacePackages(ROOT).map((pkg) => pkg.dir);
-  assert.ok(dirs.includes("cluster"), `expected cluster in ${dirs.join(", ")}`);
-  assert.ok(dirs.includes("federation"));
-  assert.ok(dirs.includes("node"), `expected node in ${dirs.join(", ")}`);
+  assert.ok(
+    dirs.includes("packages/cluster"),
+    `expected cluster in ${dirs.join(", ")}`,
+  );
+  assert.ok(dirs.includes("packages/federation"));
+  assert.ok(
+    dirs.includes("packages/node"),
+    `expected node in ${dirs.join(", ")}`,
+  );
 });
 
 test("finds the documents, and finds more than one", () => {
-  const docs = markdownFiles(resolve(ROOT, "cluster", "docs"));
+  const docs = markdownFiles(resolve(ROOT, "packages", "cluster", "docs"));
   assert.ok(
     docs.length >= 1,
     "a gate over zero documents reports perfect compliance",
@@ -208,14 +214,16 @@ test("finds the documents, and finds more than one", () => {
 });
 
 test("resolves the export surface through the compiler", () => {
-  const cluster = exportSurface(resolve(ROOT, "cluster", "src", "index.ts"));
+  const cluster = exportSurface(
+    resolve(ROOT, "packages", "cluster", "src", "index.ts"),
+  );
   assert.ok(cluster.exported.has("RaftGroup"));
   assert.ok(cluster.exported.has("RaftAdapter"));
   assert.ok(cluster.members.has("proposeAndWait"));
   assert.ok(cluster.values.has("RaftGroup"));
 
   const federation = exportSurface(
-    resolve(ROOT, "federation", "src", "index.ts"),
+    resolve(ROOT, "packages", "federation", "src", "index.ts"),
   );
   assert.ok(federation.exported.has("FederationManager"));
   assert.equal(
@@ -226,7 +234,9 @@ test("resolves the export surface through the compiler", () => {
 });
 
 test("resolves re-exported namespaces, not just local declarations", () => {
-  const node = exportSurface(resolve(ROOT, "node", "src", "index.ts"));
+  const node = exportSurface(
+    resolve(ROOT, "packages", "node", "src", "index.ts"),
+  );
   assert.ok(node.exported.size > 0);
   assert.ok(
     node.exported.has("core"),
@@ -238,7 +248,7 @@ test("resolves every published entry point, not just the package root", () => {
   // The gate used to read `src/index.ts` and stop there, so everything a
   // subpath published went unchecked — thirteen symbols of harness that a
   // downstream package is expected to import.
-  const cluster = exportEntries(resolve(ROOT, "cluster"));
+  const cluster = exportEntries(resolve(ROOT, "packages", "cluster"));
   const keys = cluster.map((entry) => entry.key);
   assert.ok(keys.includes("."), "the root is an entry point");
   assert.ok(
@@ -252,7 +262,7 @@ test("resolves every published entry point, not just the package root", () => {
     );
   }
 
-  const federation = exportEntries(resolve(ROOT, "federation"));
+  const federation = exportEntries(resolve(ROOT, "packages", "federation"));
   assert.ok(federation.some((entry) => entry.key === "./testing"));
 });
 
@@ -260,7 +270,7 @@ test("a subpath publishes what it means to, not a whole module", () => {
   // `./transport` used to point at the module file, which publishes every
   // module-level export of it — including `retryDelayMs`, marked `@internal`.
   // A tag that the package's own subpath contradicts is not a decision.
-  const entry = exportEntries(resolve(ROOT, "federation")).find(
+  const entry = exportEntries(resolve(ROOT, "packages", "federation")).find(
     (candidate) => candidate.key === "./transport",
   );
   assert.ok(entry, "./transport is published");

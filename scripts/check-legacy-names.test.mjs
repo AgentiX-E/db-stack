@@ -168,9 +168,9 @@ test("an import of a retired name is reported with its position", () => {
     "import { a } from '@agentix-e/db-operations-audit';",
     "const b = require('@agentix-e/db-operations-backup');",
   ].join("\n");
-  assert.deepEqual(importsInText(source, "node/src/x.ts", LEGACY), [
-    "node/src/x.ts:1: imports @agentix-e/db-operations-audit",
-    "node/src/x.ts:2: imports @agentix-e/db-operations-backup",
+  assert.deepEqual(importsInText(source, "packages/node/src/x.ts", LEGACY), [
+    "packages/node/src/x.ts:1: imports @agentix-e/db-operations-audit",
+    "packages/node/src/x.ts:2: imports @agentix-e/db-operations-backup",
   ]);
 });
 
@@ -183,12 +183,15 @@ test("a comment, a subpath import, a current name and a retired-looking name are
   ].join("\n");
   // The comment is prose about the past; the two imports are the present; the last name is not one
   // of the retired ones, so importing it is a typo for a different gate to find.
-  assert.deepEqual(importsInText(source, "node/src/x.ts", LEGACY), []);
+  assert.deepEqual(importsInText(source, "packages/node/src/x.ts", LEGACY), []);
 });
 
 test("the retired set of the real package is at least twenty modules and an umbrella", () => {
   const manifest = JSON.parse(
-    readFileSync(join(import.meta.dirname, "..", "node/package.json"), "utf8"),
+    readFileSync(
+      join(import.meta.dirname, "..", "packages/node/package.json"),
+      "utf8",
+    ),
   );
   const legacy = legacyNames(Object.keys(manifest.exports ?? {}));
   assert.ok(
@@ -203,7 +206,7 @@ function fixture(t, { rows, sources = {}, extra = {} }) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
 
   const files = {
-    "node/package.json": JSON.stringify({
+    "packages/node/package.json": JSON.stringify({
       exports: { ".": "./dist/index.js", "./core": "./dist/core.js" },
     }),
     [PAGE]: page(rows ?? [row(UMBRELLA), row("@agentix-e/db-operations-core")]),
@@ -221,8 +224,10 @@ function fixture(t, { rows, sources = {}, extra = {} }) {
 test("a tree whose code imports a retired name is reported by file and line", (t) => {
   const root = fixture(t, {
     sources: {
-      "node/src/x.ts": "import { a } from '@agentix-e/db-operations-core';\n",
-      "cluster/src/y.ts": "export { b } from '@agentix-e/db-operations';\n",
+      "packages/node/src/x.ts":
+        "import { a } from '@agentix-e/db-operations-core';\n",
+      "packages/cluster/src/y.ts":
+        "export { b } from '@agentix-e/db-operations';\n",
     },
   });
 
@@ -235,8 +240,8 @@ test("a tree whose code imports a retired name is reported by file and line", (t
   // Node's tree is walked first, so its finding comes first: the order is the gate's, not the
   // filesystem's.
   assert.deepEqual(problems, [
-    "node/src/x.ts:1: imports @agentix-e/db-operations-core",
-    "cluster/src/y.ts:1: imports @agentix-e/db-operations",
+    "packages/node/src/x.ts:1: imports @agentix-e/db-operations-core",
+    "packages/cluster/src/y.ts:1: imports @agentix-e/db-operations",
   ]);
 });
 
@@ -251,9 +256,9 @@ test("build output and installed dependencies are not the tree's own code", (t) 
   const named = "import { a } from '@agentix-e/db-operations-core';\n";
   const root = fixture(t, {
     sources: {
-      "node/src/dist/z.ts": named,
-      "node/src/node_modules/pkg/index.js": named,
-      "node/src/readme.txt": named,
+      "packages/node/src/dist/z.ts": named,
+      "packages/node/src/node_modules/pkg/index.js": named,
+      "packages/node/src/readme.txt": named,
     },
   });
   assert.deepEqual(checkTree(root).problems, []);
@@ -301,7 +306,8 @@ test("a pass answers 0 and says what it read; --quiet answers 0 in silence", (t)
 test("a refusal answers 1, prints every problem and calls no success line", (t) => {
   const root = fixture(t, {
     sources: {
-      "node/src/x.ts": "import a from '@agentix-e/db-operations-core';\n",
+      "packages/node/src/x.ts":
+        "import a from '@agentix-e/db-operations-core';\n",
     },
   });
   const lines = [];
@@ -314,7 +320,7 @@ test("a refusal answers 1, prints every problem and calls no success line", (t) 
 
   assert.equal(code, 1);
   assert.deepEqual(lines, [
-    "✗ node/src/x.ts:1: imports @agentix-e/db-operations-core",
+    "✗ packages/node/src/x.ts:1: imports @agentix-e/db-operations-core",
   ]);
   assert.deepEqual(log, [], "a gate that failed has nothing to congratulate");
 });
@@ -350,7 +356,7 @@ test("the command line exits 1 and names every problem when the repository disag
   const root = mkdtempSync(join(tmpdir(), "legacy-names-cli-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const name of [
-    "node/package.json",
+    "packages/node/package.json",
     PAGE,
     "scripts/check-legacy-names.mjs",
   ]) {
@@ -378,7 +384,7 @@ test("the command line exits 1 and names every problem when the repository disag
 
 test("the real page and the real tree pass", () => {
   const manifest = JSON.parse(
-    readFileSync(join(ROOT, "node/package.json"), "utf8"),
+    readFileSync(join(ROOT, "packages/node/package.json"), "utf8"),
   );
   const exports = Object.keys(manifest.exports ?? {});
   const text = readFileSync(join(ROOT, "docs/migration-2.0.md"), "utf8");

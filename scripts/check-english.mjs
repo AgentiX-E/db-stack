@@ -38,9 +38,11 @@ const ROOT = resolve(import.meta.dirname, "..");
 
 /** Where the rule applies: product and test sources, plus the workflow files. */
 const TREES = [
-  "node/src",
-  "cluster/src",
-  "federation/src",
+  "packages/node/src",
+  "packages/cluster/src",
+  "packages/federation/src",
+  "packages/specs/src",
+  "packages/extension/src",
   "e2e/src",
   ".github/workflows",
   "docs",
@@ -49,9 +51,11 @@ const TREES = [
 /** Documents that are read on their own, outside any tree. */
 const LOOSE_DOCUMENTS = [
   "README.md",
-  "cluster/README.md",
-  "federation/README.md",
-  "node/README.md",
+  "packages/cluster/README.md",
+  "packages/federation/README.md",
+  "packages/node/README.md",
+  "packages/specs/README.md",
+  "packages/extension/README.md",
   "e2e/README.md",
 ];
 

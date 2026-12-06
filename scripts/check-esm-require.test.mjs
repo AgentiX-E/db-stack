@@ -163,15 +163,15 @@ test("run scans only the packages that declare themselves ESM", () => {
       mkdirSync(join(root, path, ".."), { recursive: true });
       writeFileSync(join(root, path), text);
     };
-    write("cluster/package.json", JSON.stringify({ type: "module" }));
-    write("cluster/src/a.ts", "const x = require('fs');\n");
+    write("packages/cluster/package.json", JSON.stringify({ type: "module" }));
+    write("packages/cluster/src/a.ts", "const x = require('fs');\n");
     // Not ESM, so it is out of scope for a gate about ESM scopes.
-    write("federation/package.json", JSON.stringify({ name: "cjs" }));
-    write("federation/src/b.ts", "const x = require('fs');\n");
+    write("packages/federation/package.json", JSON.stringify({ name: "cjs" }));
+    write("packages/federation/src/b.ts", "const x = require('fs');\n");
 
     const { findings, scanned } = run(root);
 
-    assert.deepEqual(scanned, ["cluster/src/a.ts"]);
+    assert.deepEqual(scanned, ["packages/cluster/src/a.ts"]);
     assert.equal(findings.length, 1);
     assert.equal(findings[0].line, 1);
   } finally {
@@ -197,7 +197,11 @@ test("report writes every finding and the consumer-facing reason, and returns 1"
   const code = report(
     {
       findings: [
-        { file: "cluster/src/a.ts", line: 4, text: "const x = require('fs');" },
+        {
+          file: "packages/cluster/src/a.ts",
+          line: 4,
+          text: "const x = require('fs');",
+        },
       ],
       scanned: ["a"],
     },
@@ -207,7 +211,7 @@ test("report writes every finding and the consumer-facing reason, and returns 1"
   assert.equal(code, 1);
   assert.equal(
     err[0],
-    "cluster/src/a.ts:4: bare require() in an ESM package\n    const x = require('fs');\n",
+    "packages/cluster/src/a.ts:4: bare require() in an ESM package\n    const x = require('fs');\n",
   );
   assert.match(err[1], /require is not defined in ES module scope/);
 });

@@ -52,7 +52,7 @@ const ROOT = resolve(import.meta.dirname, "..");
  */
 export const TARGETS = [
   {
-    dir: "cluster",
+    dir: "packages/cluster",
     entry: ".",
     expect: [
       "RaftAdapter",
@@ -70,15 +70,19 @@ export const TARGETS = [
     ],
   },
   {
-    dir: "cluster",
+    dir: "packages/cluster",
     entry: "./testing",
     expect: ["TestCluster", "generateClusterCerts", "LinearizabilityChecker"],
   },
-  { dir: "cluster", entry: "./raft", expect: ["RaftAdapter"] },
-  { dir: "cluster", entry: "./transport", expect: ["RaftTcpTransport"] },
-  { dir: "cluster", entry: "./storage", expect: ["SqliteStorage"] },
+  { dir: "packages/cluster", entry: "./raft", expect: ["RaftAdapter"] },
   {
-    dir: "federation",
+    dir: "packages/cluster",
+    entry: "./transport",
+    expect: ["RaftTcpTransport"],
+  },
+  { dir: "packages/cluster", entry: "./storage", expect: ["SqliteStorage"] },
+  {
+    dir: "packages/federation",
     entry: ".",
     expect: [
       "FederationManager",
@@ -98,14 +102,18 @@ export const TARGETS = [
       "projectChangeEvent",
     ],
   },
-  { dir: "federation", entry: "./transport", expect: ["TcpSecureTransport"] },
   {
-    dir: "federation",
+    dir: "packages/federation",
+    entry: "./transport",
+    expect: ["TcpSecureTransport"],
+  },
+  {
+    dir: "packages/federation",
     entry: "./testing",
     expect: ["CDCFailureInjector"],
   },
   {
-    dir: "node",
+    dir: "packages/node",
     entry: ".",
     expect: [
       "core",
@@ -119,12 +127,16 @@ export const TARGETS = [
       "slacollector",
     ],
   },
-  { dir: "node", entry: "./security", expect: ["KeyManager", "RBACEngine"] },
+  {
+    dir: "packages/node",
+    entry: "./security",
+    expect: ["KeyManager", "RBACEngine"],
+  },
   {
     // `verifyTrail`/`sealEntry` are here because tamper-evidence is only a claim
     // a deployment can check for itself if the link rule is published; a store
     // that could verify but never explain the rule would be asking to be trusted.
-    dir: "node",
+    dir: "packages/node",
     entry: "./audit",
     expect: [
       "FileAuditStore",
@@ -146,7 +158,7 @@ export const TARGETS = [
     // `FileSystemStorageBackend` and the record format are here for the same
     // reason the audit chain's helpers are: a backup an operator cannot read out of
     // the bucket by hand is a backup whose recovery depends on this package working.
-    dir: "node",
+    dir: "packages/node",
     entry: "./backup",
     expect: [
       "BackupManager",
@@ -168,17 +180,17 @@ export const TARGETS = [
     ],
   },
   {
-    dir: "cluster",
+    dir: "packages/cluster",
     entry: "./assemblers",
     expect: ["ClusterScalingExecutor", "ClusterRolloutPlanner"],
   },
   {
-    dir: "federation",
+    dir: "packages/federation",
     entry: "./query",
     expect: ["FederatedQueryRouter"],
   },
   {
-    dir: "federation",
+    dir: "packages/federation",
     entry: "./schema",
     expect: ["SchemaFederator"],
   },

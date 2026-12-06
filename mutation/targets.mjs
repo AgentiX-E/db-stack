@@ -51,37 +51,37 @@ export const TARGETS = {
     // and when a maintenance window runs. These are the answers a green suite is
     // most expensive to be wrong about.
     mutate: [
-      "node/src/maintenance/impl/MaintenanceWindowScheduler.ts",
-      "node/src/backup/impl/RetentionPolicyEvaluator.ts",
+      "packages/node/src/maintenance/impl/MaintenanceWindowScheduler.ts",
+      "packages/node/src/backup/impl/RetentionPolicyEvaluator.ts",
       // The clamp behind every node duration decision. A mutant that widens the
       // comparison to >=, drops the watermark update, or caches the source once
       // would let a backwards step through every consumer at once.
-      "node/src/core/MonotonicClock.ts",
+      "packages/node/src/core/MonotonicClock.ts",
       // The manager that decides whether a backup exists at all, and the chain that
       // decides whether the audit trail proves itself. Both replaced a simulator this
       // iteration; the mutants are the reason the replacements are believed.
-      "node/src/backup/impl/BackupManager.ts",
+      "packages/node/src/backup/impl/BackupManager.ts",
       // The record that makes a snapshot outlive its process, and the bucket that can
       // hold one across processes. Both decide whether a backup exists tomorrow; the
       // mutants are what keeps that from being a claim about a class name.
-      "node/src/backup/impl/inventory.ts",
-      "node/src/backup/impl/FileSystemStorageBackend.ts",
-      "node/src/audit/impl/auditChain.ts",
+      "packages/node/src/backup/impl/inventory.ts",
+      "packages/node/src/backup/impl/FileSystemStorageBackend.ts",
+      "packages/node/src/audit/impl/auditChain.ts",
       // The anchor: the one file that decides whether a deleted prefix is a finding or
       // a pruned trail. Its mutants are why "the head is anchored" is a measurement.
-      "node/src/audit/impl/auditAnchor.ts",
-      "node/src/backup/impl/backupChain.ts",
-      "node/src/maintenance/impl/cron.ts",
-      "node/src/security/impl/KeyRotationManager.ts",
-      "node/src/audit/impl/FileAuditStore.ts",
-      "node/src/audit/impl/DurableFileSystem.ts",
-      "node/src/security/impl/RotationAuditor.ts",
-      "node/src/security/impl/AuditLogManager.ts",
-      "node/src/security/impl/KeyManager.ts",
-      "node/src/security/impl/EnvelopeEncryptionProvider.ts",
-      "node/src/security/impl/AES256GCMEncryptionProvider.ts",
+      "packages/node/src/audit/impl/auditAnchor.ts",
+      "packages/node/src/backup/impl/backupChain.ts",
+      "packages/node/src/maintenance/impl/cron.ts",
+      "packages/node/src/security/impl/KeyRotationManager.ts",
+      "packages/node/src/audit/impl/FileAuditStore.ts",
+      "packages/node/src/audit/impl/DurableFileSystem.ts",
+      "packages/node/src/security/impl/RotationAuditor.ts",
+      "packages/node/src/security/impl/AuditLogManager.ts",
+      "packages/node/src/security/impl/KeyManager.ts",
+      "packages/node/src/security/impl/EnvelopeEncryptionProvider.ts",
+      "packages/node/src/security/impl/AES256GCMEncryptionProvider.ts",
     ],
-    testConfig: "node/vitest.mutation.config.ts",
+    testConfig: "packages/node/vitest.mutation.config.ts",
     concurrency: 4,
     thresholds: { high: 92, low: 88, break: 86 },
   },
@@ -93,7 +93,7 @@ export const TARGETS = {
     // graph: it is a group that loses quorum or a partition that only exists on
     // one side.
     mutate: [
-      "cluster/src/consensus/storage/SqliteStorage.ts",
+      "packages/cluster/src/consensus/storage/SqliteStorage.ts",
       // The wire. `RaftTcpTransport.ts` is the component every ordering claim in
       // this repository stands on: the log's order, the CDC consumer's write order,
       // and the acknowledgement protocol all assume that the frames of one peer
@@ -101,32 +101,32 @@ export const TARGETS = {
       // not — a compression callback on the way out, a re-entrant decoder on the
       // way in — and the suite that catches them is not the suite that was judging
       // any other file here.
-      "cluster/src/consensus/transport/RaftTcpTransport.ts",
+      "packages/cluster/src/consensus/transport/RaftTcpTransport.ts",
       // One clamp under every clamped cluster duration — leases, failover,
       // retention and the Raft liveness chain. A survivor here invalidates all
       // of them, so the primitive is judged directly rather than by inference.
-      "cluster/src/consensus/helpers/MonotonicClock.ts",
-      "cluster/src/assemblers/membership/quorum.ts",
-      "cluster/src/assemblers/scaling/ClusterScalingExecutor.ts",
-      "cluster/src/assemblers/rollout/ClusterRolloutPlanner.ts",
-      "cluster/src/assemblers/chaos/RaftFaultTranslator.ts",
+      "packages/cluster/src/consensus/helpers/MonotonicClock.ts",
+      "packages/cluster/src/assemblers/membership/quorum.ts",
+      "packages/cluster/src/assemblers/scaling/ClusterScalingExecutor.ts",
+      "packages/cluster/src/assemblers/rollout/ClusterRolloutPlanner.ts",
+      "packages/cluster/src/assemblers/chaos/RaftFaultTranslator.ts",
       // The fencing decision. Three comparisons decide whether a partitioned
       // primary's write lands: `<` reversed admits every stale token, `>` widened to
       // `>=` refuses the current primary's retry, and `initial` dropped re-admits the
       // old primary after a restart. Coverage sees all three executed; only a
       // mutant shows whether a test would have objected.
-      "cluster/src/consensus/fencing/FencingToken.ts",
+      "packages/cluster/src/consensus/fencing/FencingToken.ts",
       // IT-102: the three decision files of P3-86. A reversed epoch comparison,
       // a replay that executes again, or a decision that reports the wrong
       // replica must be caught by a mutant, not only by a coverage line.
-      "cluster/src/consensus/routing/LogicalPrimaryResolver.ts",
-      "cluster/src/consensus/idempotency/Idempotency.ts",
+      "packages/cluster/src/consensus/routing/LogicalPrimaryResolver.ts",
+      "packages/cluster/src/consensus/idempotency/Idempotency.ts",
       // IT-104: the composition root that turns a swallowed listener failure into
       // a health verdict. A mutant that drops the timestamp, ignores the source,
       // or never records the failure must be caught by a mutant, not only coverage.
-      "cluster/src/observability/ClusterHealth.ts",
+      "packages/cluster/src/observability/ClusterHealth.ts",
     ],
-    testConfig: "cluster/vitest.mutation.config.ts",
+    testConfig: "packages/cluster/vitest.mutation.config.ts",
     // Raised with the assemblers rather than lowered around them. Every file in
     // this target measured above 94 % on its last run — `SqliteStorage.ts` 94.26 %,
     // `ClusterRolloutPlanner.ts` 94.03 %, the other three at 100 % — so 86 is the
@@ -140,17 +140,17 @@ export const TARGETS = {
     // The transport is where a refusal and a failure look alike from the outside,
     // and the confirmation frame is the only thing that can tell them apart.
     mutate: [
-      "federation/src/transport/TcpSecureTransport.ts",
-      "federation/src/replication/cdcAck.ts",
+      "packages/federation/src/transport/TcpSecureTransport.ts",
+      "packages/federation/src/replication/cdcAck.ts",
       // The clamp behind the silence and dedup windows. A survivor here would
       // leave both detectors looking correct while a backwards step disables
       // them, so the shared primitive is judged alongside its consumers.
-      "federation/src/core/MonotonicClock.ts",
+      "packages/federation/src/core/MonotonicClock.ts",
       // The epoch ledger is four comparisons and a watermark, and every one of them
       // is a decision an operator would notice: `>` reversed refuses a rebuilt
       // datacenter for ever, `===` widened to `>=` lets the stale frame through,
       // and a watermark lowered on refusal makes every later frame stale too.
-      "federation/src/replication/epoch.ts",
+      "packages/federation/src/replication/epoch.ts",
       // The control plane: anti-entropy, heartbeats and bootstrap. Every file here
       // is a state machine whose wrong answers are silent — a sequence compared
       // with `>=` reports an interval as a duplicate so the detector never sees a
@@ -158,20 +158,20 @@ export const TARGETS = {
       // named from the entries rather than from the key hashes to a tree that
       // agrees with itself. Coverage sees none of that; a surviving mutant is the
       // only evidence the tests do.
-      "federation/src/replication/AntiEntropy.ts",
-      "federation/src/replication/antientropyFrames.ts",
-      "federation/src/replication/bootstrapFrames.ts",
-      "federation/src/core/AntiEntropyProtocol.ts",
-      "federation/src/core/HeartbeatProtocol.ts",
-      "federation/src/core/heartbeatFrame.ts",
-      "federation/src/core/SnapshotBootstrap.ts",
-      "federation/src/core/DCSplitBrainDetector.ts",
+      "packages/federation/src/replication/AntiEntropy.ts",
+      "packages/federation/src/replication/antientropyFrames.ts",
+      "packages/federation/src/replication/bootstrapFrames.ts",
+      "packages/federation/src/core/AntiEntropyProtocol.ts",
+      "packages/federation/src/core/HeartbeatProtocol.ts",
+      "packages/federation/src/core/heartbeatFrame.ts",
+      "packages/federation/src/core/SnapshotBootstrap.ts",
+      "packages/federation/src/core/DCSplitBrainDetector.ts",
       // IT-103: the composition-root guard. A capability check widened to let a
       // simulator through, or a refusal that names the wrong engine, is a silent
       // deployment that replicates nothing — exactly the bug P3-84 closes.
-      "federation/src/composition/createCDCPipeline.ts",
+      "packages/federation/src/composition/createCDCPipeline.ts",
     ],
-    testConfig: "federation/vitest.mutation.config.ts",
+    testConfig: "packages/federation/vitest.mutation.config.ts",
     concurrency: 2,
     thresholds: { high: 85, low: 75, break: 70 },
   },

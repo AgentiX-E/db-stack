@@ -50,32 +50,32 @@ const reportOf = (...files) => ({
   })),
 });
 
-// The fixtures follow the layout: a module is a directory inside a package, so the
-// package a file counts towards is the first segment under `packages/`, not the
-// module name. `registry.test.ts` and `probe.test.ts` belong to `node`; the e2e
-// suite under `core` belongs to `node` as well.
-const CORE =
-  "/repo/operations/packages/node/src/core/__tests__/registry.test.ts";
+// A module is the directory directly under `src/`; that is the segment the
+// README tables list and the one `packageOf` must return. IT-184 moved the
+// packages under `packages/`, so the fixtures carry that prefix as well: the
+// package (`node`) precedes the module (`core`/`health`), and the module wins.
+const CORE = "/repo/db-stack/packages/node/src/core/__tests__/registry.test.ts";
 const HEALTH =
-  "/repo/operations/packages/node/src/health/__tests__/probe.test.ts";
+  "/repo/db-stack/packages/node/src/health/__tests__/probe.test.ts";
 const E2E =
-  "/repo/operations/packages/node/src/core/__tests__/e2e/cluster.test.ts";
+  "/repo/db-stack/packages/node/src/core/__tests__/e2e/cluster.test.ts";
 const FEDERATION =
-  "/repo/operations/packages/federation/src/__tests__/router.test.ts";
-const LOOSE = "/repo/operations/src/loose.test.ts";
+  "/repo/db-stack/packages/federation/src/router/__tests__/router.test.ts";
+const LOOSE = "/repo/db-stack/src/loose.test.ts";
 
 /** A page that states all five numbers the gate reads, and states them right. */
 const PAGE = `# Operations
 
-**A production-grade layer — 2 packages, 2 test cases in 3 files, every
+**A production-grade layer — 3 modules, 2 test cases in 3 files, every
 coverage dimension at or above 95 %.**
 
-## Packages
+## Modules
 
-| Package | Status | Tests | Description |
-|---------|--------|-------|-------------|
-| [\`node\`](./packages/node/) | ✅ | 2 | Node-local modules |
-| [\`federation\`](./packages/federation/) | ✅ | 0 | Cross-datacenter binding |
+| Module | Status | Tests | Description |
+|--------|--------|-------|-------------|
+| [\`core\`](./src/core/) | ✅ | 2 | Shared primitives |
+| [\`health\`](./src/health/) | ✅ | 0 | Liveness and readiness |
+| [\`router\`](./src/router/) | ✅ | 0 | Cross-datacenter binding |
 
 **Total: \`pnpm coverage\` reports 3 files and 2 tests, 0 failures** (\`test:unit\`: 3 files /
 2; \`test:integration\`: 0 files / 0).
@@ -90,14 +90,31 @@ npm test              # 3 files, 2 tests
 const measuredOf = () =>
   measure(reportOf([CORE, 2], [HEALTH, null], [FEDERATION, null]));
 
+test("a nested packages/<pkg>/src/<module>/ path counts towards the module", () => {
+  // IT-184 moved every package under packages/. The README table still lists
+  // one row per module, so the interesting segment is the one after `src/`
+  // (e.g. `core`), not the package directory (`node`) that now precedes it.
+  const measured = measure(
+    reportOf([
+      "/repo/db-stack/packages/node/src/core/__tests__/registry.test.ts",
+      3,
+    ]),
+  );
+
+  assert.deepEqual(measured.packages.get("core"), { cases: 3, files: 1 });
+  assert.equal(measured.packages.has("node"), false);
+});
+
 test("counts cases and files per package", () => {
   const measured = measure(
     reportOf([CORE, 3], [HEALTH, 2], [E2E, 1], [FEDERATION, 4]),
   );
 
-  // Two modules of one package, one integration file, one other package.
-  assert.deepEqual(measured.packages.get("node"), { cases: 6, files: 3 });
-  assert.deepEqual(measured.packages.get("federation"), { cases: 4, files: 1 });
+  // Two test files in `core`, one in `health`, one in `router`, and the
+  // integration file shares `core` with its unit test.
+  assert.deepEqual(measured.packages.get("core"), { cases: 4, files: 2 });
+  assert.deepEqual(measured.packages.get("health"), { cases: 2, files: 1 });
+  assert.deepEqual(measured.packages.get("router"), { cases: 4, files: 1 });
   assert.deepEqual(measured.total, { cases: 10, files: 4 });
 });
 
@@ -121,7 +138,7 @@ test("a test file outside every package is reported, not dropped", () => {
 test("a file that failed to collect still counts as a file, with no cases", () => {
   const measured = measure(reportOf([HEALTH, null]));
 
-  assert.deepEqual(measured.packages.get("node"), { cases: 0, files: 1 });
+  assert.deepEqual(measured.packages.get("health"), { cases: 0, files: 1 });
   assert.deepEqual(measured.total, { cases: 0, files: 1 });
 });
 
@@ -150,7 +167,7 @@ test("skipped and todo tests are not execution and do not count as cases", () =>
 
   // passed + failed + the unlabelled legacy shape count; skipped/todo/pending
   // never executed and must not.
-  assert.equal(measured.packages.get("node").cases, 3);
+  assert.equal(measured.packages.get("core").cases, 3);
   assert.equal(measured.total.cases, 3);
 });
 
@@ -180,8 +197,8 @@ test("a page whose five statements agree produces no finding", () => {
 
 test("a total the run disagrees with is a finding at the sentence that states it", () => {
   const text = PAGE.replace(
-    "2 packages, 2 test cases in 3 files",
-    "2 packages, 3 149 test cases in 3 files",
+    "3 modules, 2 test cases in 3 files",
+    "3 modules, 3 149 test cases in 3 files",
   );
   const { findings } = auditPage(text, measuredOf());
 
@@ -204,23 +221,23 @@ test("the unit and integration split is checked too", () => {
 
 test("a row that understates a package is a finding on that row", () => {
   const text = PAGE.replace(
-    "| [`node`](./packages/node/) | ✅ | 2 |",
-    "| [`node`](./packages/node/) | ✅ | 549 |",
+    "| [`core`](./src/core/) | ✅ | 2 |",
+    "| [`core`](./src/core/) | ✅ | 549 |",
   );
   const { findings } = auditPage(text, measuredOf());
 
   assert.equal(findings.length, 1);
   assert.match(
     findings[0].message,
-    /`node` has 549 test case\(s\); the run reports 2/,
+    /`core` has 549 test case\(s\); the run reports 2/,
   );
   assert.equal(findings[0].line, 10);
 });
 
 test("a row for a package with no test file is a finding", () => {
   const text = PAGE.replace(
-    "| [`federation`](./packages/federation/) | ✅ | 0 | Cross-datacenter binding |",
-    "| [`federation`](./packages/federation/) | ✅ | 0 | Cross-datacenter binding |\n| [`logger`](./packages/logger/) | ✅ | 55 | Logs |",
+    "| [`router`](./src/router/) | ✅ | 0 | Cross-datacenter binding |",
+    "| [`router`](./src/router/) | ✅ | 0 | Cross-datacenter binding |\n| [`logger`](./src/logger/) | ✅ | 55 | Logs |",
   );
   const { findings } = auditPage(text, measuredOf());
 
@@ -233,7 +250,7 @@ test("a row for a package with no test file is a finding", () => {
 
 test("a package the run measured and the table omits is a finding", () => {
   const text = PAGE.replace(
-    "| [`federation`](./packages/federation/) | ✅ | 0 | Cross-datacenter binding |\n",
+    "| [`router`](./src/router/) | ✅ | 0 | Cross-datacenter binding |\n",
     "",
   );
   const { findings } = auditPage(text, measuredOf());
@@ -241,19 +258,19 @@ test("a package the run measured and the table omits is a finding", () => {
   assert.equal(findings.length, 1);
   assert.match(
     findings[0].message,
-    /has a package `federation` with 0 test case\(s\) and no row/,
+    /has a package `router` with 0 test case\(s\) and no row/,
   );
 });
 
 test("a table that lists the same package twice is a finding", () => {
   const text = PAGE.replace(
-    "| [`federation`](./packages/federation/) | ✅ | 0 | Cross-datacenter binding |",
-    "| [`federation`](./packages/federation/) | ✅ | 0 | Cross-datacenter binding |\n| [`federation`](./packages/federation/) | ✅ | 0 | Again |",
+    "| [`router`](./src/router/) | ✅ | 0 | Cross-datacenter binding |",
+    "| [`router`](./src/router/) | ✅ | 0 | Cross-datacenter binding |\n| [`router`](./src/router/) | ✅ | 0 | Again |",
   );
   const { findings } = auditPage(text, measuredOf());
 
   assert.equal(findings.length, 1);
-  assert.match(findings[0].message, /lists `federation` twice/);
+  assert.match(findings[0].message, /lists `router` twice/);
 });
 
 test("a page that dropped a sentence fails instead of passing vacuously", () => {
@@ -290,7 +307,7 @@ test("an unowned test file is a finding, because no row can describe it", () => 
 
   assert.equal(findings.length, 1);
   assert.match(findings[0].message, /belongs to no package/);
-  assert.match(findings[0].message, /operations\/src\/loose\.test\.ts/);
+  assert.match(findings[0].message, /db-stack\/src\/loose\.test\.ts/);
 });
 
 test("--write is what the fixture needs: it rewrites and reports how many numbers moved", () => {
@@ -299,11 +316,11 @@ test("--write is what the fixture needs: it rewrites and reports how many number
     const page = join(dir, "README.md");
     const report = join(dir, "report.json");
     const wrong = PAGE.replace(
-      "2 packages, 2 test cases in 3 files",
-      "2 packages, 3 149 test cases in 146 files",
+      "3 modules, 2 test cases in 3 files",
+      "3 modules, 3 149 test cases in 146 files",
     ).replace(
-      "| [`node`](./packages/node/) | ✅ | 2 |",
-      "| [`node`](./packages/node/) | ✅ | 22 |",
+      "| [`core`](./src/core/) | ✅ | 2 |",
+      "| [`core`](./src/core/) | ✅ | 22 |",
     );
     writeFileSync(page, wrong);
     writeFileSync(
@@ -363,7 +380,7 @@ test("a page the run disagrees with exits non-zero and names the page", () => {
 
     assert.equal(code, 1);
     assert.match(errors[0], /1 finding\(s\)/);
-    assert.match(errors[1], /README\.md:19 says `9` where the run reports `2`/);
+    assert.match(errors[1], /README\.md:20 says `9` where the run reports `2`/);
     assert.match(errors.at(-1), /making a claim about a run/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -371,7 +388,7 @@ test("a page the run disagrees with exits non-zero and names the page", () => {
 });
 
 test("the repository's page still contains every sentence the gate reads", () => {
-  const text = readFileSync(resolve(ROOT, "node/README.md"), "utf8");
+  const text = readFileSync(resolve(ROOT, "packages/node/README.md"), "utf8");
   const measured = measuredOf();
 
   // Vacuity guard: a statement whose pattern matches nothing produces a finding
@@ -387,7 +404,7 @@ test("the repository's page still contains every sentence the gate reads", () =>
 });
 
 test("the repository's table adds up to the totals the page states, by its own arithmetic", () => {
-  const text = readFileSync(resolve(ROOT, "node/README.md"), "utf8");
+  const text = readFileSync(resolve(ROOT, "packages/node/README.md"), "utf8");
   const rows = [
     ...text.matchAll(
       /^\|\s*\[`([a-z0-9-]+)`\]\(\.\/(?:packages|src)\/\1\/\)\s*\|[^|]*\|\s*([\d\s,]+?)\s*\|/gm,
@@ -401,7 +418,7 @@ test("the repository's table adds up to the totals the page states, by its own a
     );
   assert.ok(stated, "the total sentence is gone from node/README.md");
 
-  const moduleDirs = readdirSync(resolve(ROOT, "node/src"), {
+  const moduleDirs = readdirSync(resolve(ROOT, "packages/node/src"), {
     withFileTypes: true,
   }).filter(
     (entry) =>
@@ -503,7 +520,10 @@ test("the default report path is this tree's report, and its absence names it", 
     });
 
     assert.equal(code, 1);
-    assert.match(errors[0], /no report at node\/coverage\/test-report\.json/);
+    assert.match(
+      errors[0],
+      /no report at packages\/node\/coverage\/test-report\.json/,
+    );
     assert.match(errors[0], /writes one\.$/m);
   } finally {
     rmSync(dir, { recursive: true, force: true });

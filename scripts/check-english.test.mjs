@@ -111,22 +111,22 @@ test("the rule applies to sources, workflows and documents, and skips build outp
       mkdirSync(join(root, path, ".."), { recursive: true });
       writeFileSync(join(root, path), text);
     };
-    write("cluster/src/a.ts", "// 源码注释\n");
-    write("cluster/src/a.test.ts", "// fine\n");
+    write("packages/cluster/src/a.ts", "// 源码注释\n");
+    write("packages/cluster/src/a.test.ts", "// fine\n");
     write(".github/workflows/ci.yml", "# 工作流注释\n");
     write("docs/guide.md", "正文一行。\n");
     write("README.md", "标题\n");
-    write("cluster/dist/ignored.ts", "// 构建产物\n");
-    write("cluster/node_modules/pkg/index.ts", "// 依赖\n");
-    write("cluster/coverage/report.ts", "// 覆盖率产物\n");
+    write("packages/cluster/dist/ignored.ts", "// 构建产物\n");
+    write("packages/cluster/node_modules/pkg/index.ts", "// 依赖\n");
+    write("packages/cluster/coverage/report.ts", "// 覆盖率产物\n");
 
     const files = targetFiles(root).sort();
     assert.deepEqual(files, [
       ".github/workflows/ci.yml",
       "README.md",
-      "cluster/src/a.test.ts",
-      "cluster/src/a.ts",
       "docs/guide.md",
+      "packages/cluster/src/a.test.ts",
+      "packages/cluster/src/a.ts",
     ]);
 
     // And the files it selected are the files it reports on: a short list here
@@ -135,8 +135,8 @@ test("the rule applies to sources, workflows and documents, and skips build outp
     assert.deepEqual(findings.map((finding) => finding.file).sort(), [
       ".github/workflows/ci.yml",
       "README.md",
-      "cluster/src/a.ts",
       "docs/guide.md",
+      "packages/cluster/src/a.ts",
     ]);
   } finally {
     rmSync(root, { recursive: true, force: true });

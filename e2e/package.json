@@ -1,5 +1,5 @@
 {
-  "name": "@agentix-e/db-stack-e2e",
+  "name": "@agentix-e/db-e2e",
   "version": "1.1.0",
   "private": true,
   "description": "End-to-end acceptance tests: real multi-process Raft clusters over mTLS and cross-cluster federation over mTLS",
@@ -37,6 +37,7 @@
     "@vitest/coverage-v8": "3.2.6",
     "typescript": "^5.7.3",
     "vitest": "3.2.6",
-    "tsx": "^4.23.0"
+    "tsx": "^4.23.0",
+    "@agentix-e/db-specs": "workspace:*"
   }
 }
