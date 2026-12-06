@@ -428,4 +428,322 @@ describe('the command port over a real Raft group', () => {
     expect((error as EdgeError).code).toBe('E_COMMAND_FAILED');
     expect((error as EdgeError).message).toContain('disk full');
   });
+
+  it('lets a named error from the proposal through rather than re-labelling it', async () => {
+    // The proposal is allowed to know things this port does not. Wrapping its
+    // `E_PIPELINE_FULL` in `E_COMMAND_FAILED` would erase the only part of the
+    // answer the caller can act on.
+    const named = new RaftGroupCommandPort({
+      group: {
+        ...groupLike(group),
+        isLeader: async () => true,
+        proposeAt: async () => {
+          throw new EdgeError('E_PIPELINE_FULL', 'sixteen commands are already in flight');
+        },
+      },
+      replica: replica as FrameReplicaSurface,
+      codec: makeKvCodec(engine),
+    });
+    await expect(named.apply({ cmd: 'apply', key: 'a', value: 'b' })).rejects.toMatchObject({
+      code: 'E_PIPELINE_FULL',
+    });
+  });
+
+  it('describes a rejection that is not an Error instead of printing a type', async () => {
+    // A port is a boundary: the layer below may reject with anything, and
+    // `[object Object]` in a client's log is a defect with a 10-minute cost.
+    const odd = new RaftGroupCommandPort({
+      group: {
+        ...groupLike(group),
+        isLeader: async () => true,
+        proposeAt: async () => {
+          // eslint-disable-next-line no-throw-literal -- the case is a non-Error rejection
+          throw { reason: 'the transport went away' };
+        },
+      },
+      replica: replica as FrameReplicaSurface,
+      codec: makeKvCodec(engine),
+    });
+    const error = await odd.apply({ cmd: 'apply', key: 'a', value: 'b' }).catch((e: unknown) => e);
+    expect((error as EdgeError).code).toBe('E_COMMAND_FAILED');
+    expect((error as EdgeError).message).toBe('[object Object]');
+  });
+
+  it('refuses a batch sub-entry with no idempotency key, and names which one', async () => {
+    // A sub-entry without an id cannot be deduplicated on replay. The failure it
+    // causes is the worst kind: the replica rejects the batch, raft stops
+    // advancing lastApplied, and every later write on this shard reports itself
+    // committed while applying nothing. The refusal has to name the entry.
+    const anonymousAt = (bad: Record<string, unknown>): FrameReplicaCodec => ({
+      write: (request) => ({ command: 'kv', msgId: randomUUID(), data: JSON.stringify(request) }),
+      batch: () => [
+        { command: 'kv', msgId: randomUUID(), data: '{"op":"put","key":"ok","value":"1"}' },
+        { command: 'kv', data: '{"op":"put","key":"bad","value":"1"}', ...bad },
+      ],
+      read: async () => null,
+    });
+
+    for (const bad of [{}, { msgId: '' }]) {
+      const portWith = new RaftGroupCommandPort({
+        group: groupLike(group),
+        replica: replica as FrameReplicaSurface,
+        codec: anonymousAt(bad),
+        applyWaitMs: 0,
+      });
+      await expect(portWith.applyBatch({ cmd: 'applyBatch' })).rejects.toMatchObject({
+        code: 'E_PROTOCOL',
+        message: expect.stringContaining('entry 1 has no msgId') as unknown as string,
+      });
+    }
+  });
+});
+
+describe('what the port refuses before it reaches the barrier', () => {
+  /**
+   * A real barrier: the argument checks run before it is consulted.
+   *
+   * Built per case rather than once at collection time, because the group is
+   * started in `beforeAll` and a describe body runs long before that.
+   */
+  const judging = (): RaftGroupCommandPort =>
+    new RaftGroupCommandPort({
+      group: groupLike(group),
+      replica: replica as FrameReplicaSurface,
+      codec: makeKvCodec(engine),
+      barrier: new FollowerReadBarrier({
+        readIndex: () => ({ index: 1, quorumConfirmed: true }),
+        appliedIndex: () => 5,
+        closedTimestamp: () => 100,
+      }),
+    });
+
+  const base = { cmd: 'verdict', queryId: 'q', groupId: 'g1', nodeId: '1', mode: 'strong' };
+
+  it('refuses an identifier that is not a non-empty string', async () => {
+    await expect(judging().verdict({ ...base, queryId: 42 })).rejects.toMatchObject({ code: 'E_PROTOCOL' });
+    await expect(judging().verdict({ ...base, queryId: '' })).rejects.toMatchObject({
+      code: 'E_PROTOCOL',
+      message: expect.stringContaining('"queryId" must be a non-empty string') as unknown as string,
+    });
+  });
+
+  it('refuses a bound that is present but not a finite number', async () => {
+    await expect(judging().verdict({ ...base, minTs: 'ten' })).rejects.toMatchObject({ code: 'E_PROTOCOL' });
+    await expect(judging().verdict({ ...base, minTs: Number.NaN })).rejects.toMatchObject({
+      code: 'E_PROTOCOL',
+      message: expect.stringContaining('"minTs" must be a finite number') as unknown as string,
+    });
+  });
+
+  it('refuses a mode the barrier cannot judge, by name and by value', async () => {
+    await expect(judging().verdict({ ...base, mode: undefined })).rejects.toMatchObject({ code: 'E_PROTOCOL' });
+    await expect(judging().verdict({ ...base, mode: 'eventual' })).rejects.toMatchObject({
+      code: 'E_PROTOCOL',
+      message: expect.stringContaining('got eventual') as unknown as string,
+    });
+  });
+
+  it('passes every bound through when the caller supplies all three', async () => {
+    // `minTs`, `nowMs` and `maxStaleMs` reach the barrier independently; a port
+    // that dropped one would still answer, with a different staleness budget.
+    const verdict = (await judging().verdict({
+      ...base,
+      mode: 'bounded_stale',
+      minTs: 90,
+      nowMs: 110,
+      maxStaleMs: 5_000,
+    })) as { allowed: boolean; witness?: Record<string, unknown> };
+    expect(verdict.allowed).toBe(true);
+  });
+
+  it('formats and parses a coordinate, and names every malformed variant', async () => {
+    // No group id is the legacy single-group form, and the value object owns that
+    // rule: it yields the bare lsn so keys written before groups existed stay
+    // byte-identical. Restating the rule here would be a second definition.
+    const legacy = (await judging().position({ cmd: 'position', op: 'format', lsn: 1 })) as { value: string };
+    expect(legacy.value).toBe('1');
+
+    await expect(judging().position({ cmd: 'position', op: 'format', groupId: 5, lsn: 1 })).rejects.toMatchObject({
+      code: 'E_PROTOCOL',
+      message: expect.stringContaining('"groupId" must be a string') as unknown as string,
+    });
+    await expect(judging().position({ cmd: 'position', op: 'format', groupId: 'g1' })).rejects.toMatchObject({
+      code: 'E_PROTOCOL',
+      message: expect.stringContaining('"lsn" is required') as unknown as string,
+    });
+    await expect(
+      judging().position({ cmd: 'position', op: 'format', groupId: 'g1', lsn: Number.POSITIVE_INFINITY }),
+    ).rejects.toMatchObject({ code: 'E_PROTOCOL' });
+  });
+});
+
+describe('replica surfaces the port has to tolerate', () => {
+  it('reports a capability gap when the engine produces no bytes to corrupt', async () => {
+    const empty = new RaftGroupCommandPort({
+      group: groupLike(group),
+      replica: {
+        lastAppliedIndex: () => 0,
+        snapshot: async () => Buffer.alloc(0),
+        restore: async () => undefined,
+        dataSize: async () => 0,
+        verifySnapshot: () => undefined,
+      },
+      codec: makeKvCodec(engine),
+    });
+    await expect(empty.snapshotIntegrity()).rejects.toMatchObject({
+      code: 'E_CAPABILITY_GAP',
+      message: expect.stringContaining('empty snapshot') as unknown as string,
+    });
+  });
+
+  it('says so when the envelope accepts a flipped byte', async () => {
+    // The honest answer for an engine whose verification covers structure but not
+    // payload. Reporting `rejected: true` here would be the probe lying about a
+    // guarantee the engine does not provide.
+    const structural = new RaftGroupCommandPort({
+      group: groupLike(group),
+      replica: {
+        lastAppliedIndex: () => 3,
+        snapshot: async () => Buffer.from('structural-envelope-only'),
+        restore: async () => undefined,
+        dataSize: async () => 0,
+        verifySnapshot: () => undefined,
+      },
+      codec: makeKvCodec(engine),
+    });
+    const result = await structural.snapshotIntegrity();
+    expect(result.rejected).toBe(false);
+    expect(result.detail).toContain('does not cover the payload');
+  });
+
+  it('describes a verification failure that is not an Error', async () => {
+    const odd = new RaftGroupCommandPort({
+      group: groupLike(group),
+      replica: {
+        lastAppliedIndex: () => 3,
+        snapshot: async () => Buffer.from('envelope'),
+        restore: async () => undefined,
+        dataSize: async () => 0,
+        verifySnapshot: () => {
+          // eslint-disable-next-line no-throw-literal -- the case is a non-Error refusal
+          throw 'checksum missing';
+        },
+      },
+      codec: makeKvCodec(engine),
+    });
+    await expect(odd.snapshotIntegrity()).resolves.toEqual({
+      rejected: true,
+      detail: 'checksum missing',
+    });
+  });
+});
+
+describe('waiting for the apply, and groups that publish less than the full picture', () => {
+  it('answers at commit time when the wait is disabled', async () => {
+    const commitOnly = new RaftGroupCommandPort({
+      group: groupLike(group),
+      replica: replica as FrameReplicaSurface,
+      codec: makeKvCodec(engine),
+      applyWaitMs: 0,
+    });
+    const position = await commitOnly.apply({ cmd: 'apply', key: `commit-only-${randomUUID()}`, value: '1' });
+    expect(position.index).toBeGreaterThan(0);
+  });
+
+  it('times out with the index it waited for, the index it saw and the budget', async () => {
+    // The replica here is a real one at index 0 that the group never touches: the
+    // commit happens (the group has its own replica), the apply does not, and the
+    // reply has to say which of the two failed.
+    const lagging = new EngineBackedReplica({ shardId: 0, engine: new MemoryStorageEngine() });
+    const impatient = new RaftGroupCommandPort({
+      group: groupLike(group),
+      replica: lagging as FrameReplicaSurface,
+      codec: makeKvCodec(engine),
+      applyWaitMs: 25,
+    });
+    const error = await impatient
+      .apply({ cmd: 'apply', key: `lag-${randomUUID()}`, value: '1' })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(EdgeError);
+    expect((error as EdgeError).code).toBe('E_TIMEOUT');
+    expect((error as EdgeError).message).toContain('committed but this node applied only 0');
+    expect((error as EdgeError).message).toContain('within 25ms');
+  });
+
+  it('reports zero for the counters a group omits, and no leader when it names none', async () => {
+    // `Record<string, number>` does not promise three keys. A second consensus
+    // implementation that publishes only `commit` must still produce a readable
+    // health report, and a group with no leader must not invent one.
+    const unled: FrameRaftGroup = {
+      shardId: 0,
+      proposeAt: async () => ({ index: 0, term: 0 }),
+      proposeBatchAt: async () => ({ index: 0, term: 0 }),
+      isLeader: async () => false,
+      getTerm: async () => 3,
+      getLeader: async () => null,
+      getProgress: async () => ({ commit: 7 }),
+    };
+    const portOver = new RaftGroupCommandPort({
+      group: unled,
+      replica: replica as FrameReplicaSurface,
+      codec: makeKvCodec(engine),
+      applyWaitMs: 0,
+    });
+
+    const health = await portOver.health();
+    expect(health).toMatchObject({
+      isLeader: false,
+      term: 3,
+      leaderId: null,
+      commitIndex: 7,
+      appliedIndex: 0,
+      lastLog: 0,
+      quorum: null,
+    });
+
+    const role = await portOver.role();
+    expect(role).toMatchObject({ leaderId: null, commitIndex: 7, appliedIndex: 0, lastLog: 0 });
+
+    // A refusal with no leader id carries no hint at all, rather than a hint
+    // naming `null` — a router that read that would dial a node called "null".
+    const refusal = await portOver.apply({ cmd: 'apply', key: 'a', value: 'b' }).catch((e: unknown) => e);
+    expect((refusal as EdgeError).code).toBe('E_NOT_LEADER');
+    expect((refusal as EdgeError).hints?.['leaderId']).toBeUndefined();
+  });
+
+  it('reports zero for every counter when the group publishes none of them', async () => {
+    // The weakest implementation the interface admits: no position at all yet.
+    // A health report is still expected, with zeros rather than `undefined`
+    // reaching a face that renders the fields verbatim.
+    const mute: FrameRaftGroup = {
+      shardId: 0,
+      proposeAt: async () => ({ index: 0, term: 0 }),
+      proposeBatchAt: async () => ({ index: 0, term: 0 }),
+      isLeader: async () => true,
+      getTerm: async () => 1,
+      getLeader: async () => 1,
+      getProgress: async () => ({}),
+    };
+    const portOver = new RaftGroupCommandPort({
+      group: mute,
+      replica: replica as FrameReplicaSurface,
+      codec: makeKvCodec(engine),
+      applyWaitMs: 0,
+    });
+    expect(await portOver.health()).toMatchObject({ commitIndex: 0, appliedIndex: 0, lastLog: 0, leaderId: '1' });
+    expect(await portOver.role()).toMatchObject({ commitIndex: 0, appliedIndex: 0, lastLog: 0 });
+  });
+
+  it('omits the port hint when no mapping was supplied for the leader it names', async () => {
+    // Without `leaderPort` the refusal still names the leader, which is the half
+    // of the hint a topology-aware router can act on.
+    const noMapping = new RaftGroupCommandPort({
+      group: { ...groupLike(group), isLeader: async () => false, getLeader: async () => 2 },
+      replica: replica as FrameReplicaSurface,
+      codec: makeKvCodec(engine),
+    });
+    const refusal = await noMapping.apply({ cmd: 'apply', key: 'x', value: 'y' }).catch((e: unknown) => e);
+    expect((refusal as EdgeError).code).toBe('E_NOT_LEADER');
+    expect((refusal as EdgeError).hints).toEqual({ leaderId: '2', leaderPort: undefined });
+  });
 });
