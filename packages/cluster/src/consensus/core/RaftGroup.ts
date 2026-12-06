@@ -13,6 +13,7 @@
  */
 
 import { RaftAdapter, RaftConfig, ShardSnapshotMeta } from './RaftAdapter';
+import type { RaftTcpTransportConfig } from '../transport/RaftTcpTransport';
 import { IShardReplica, ApplyEntry } from '../../interfaces/IShardReplica';
 import type { EngineReadHandler } from '../../interfaces/EngineIO';
 import { IOutboxWriter, OutboxRecord } from '../../interfaces/IOutboxWriter';
@@ -52,10 +53,37 @@ export interface RaftGroupQuorumResult {
   type: 'write' | 'read' | 'commit';
 }
 
+/**
+ * An entry as a caller writes it: Raft assigns the index and the term.
+ *
+ * The writable shape is separate from {@link ApplyEntry} because the two are
+ * different facts. A writer knows *what* it wants committed; only Raft knows
+ * *where* it committed. A caller that had to supply an index would be guessing,
+ * and an apply handler that trusted the guess would either reject the entry (a
+ * plausible index is usually wrong) or, worse, accept it and leave the state
+ * machine's watermark ahead of the log.
+ */
+export type ProposedEntry = Omit<ApplyEntry, 'index' | 'term'> & { index?: number; term?: number };
+
+/** Where a committed entry landed. */
+export interface ProposedPosition {
+  index: number;
+  term: number;
+}
+
 // ──────────────────────────────────────────
 //  RaftGroup
 
 export class RaftGroup {
+  /**
+   * How long a synchronous write waits for its own entry to be applied.
+   *
+   * One tick in any healthy configuration; the margin is for a node whose apply
+   * loop is behind under load, and the deadline exists so a wedged state machine
+   * surfaces as a failed write instead of a hung caller.
+   */
+  private static readonly APPLY_WAIT_MS = 5_000;
+
   readonly shardId: number;
   readonly flexQuorum: FlexibleQuorumConfig;
 
@@ -207,11 +235,20 @@ export class RaftGroup {
 
   /**
    * Initialize the Raft group.
+   *
    * @param sharedTransport - Optional shared NodeTransport for node-level transport sharing.
    *                          When provided, all RaftGroups on this node share one TCP transport,
    *                          and inbound messages are routed by shardId.
+   * @param tcpConfig - Optional address, peers and TLS material for a group that
+   *                    owns its own transport. A group is a complete node, not
+   *                    only a shard of one: without this parameter the only way to
+   *                    run a group over a real socket was to construct a
+   *                    `RaftGroupManager` around it, which made "one group, one
+   *                    process" — the shape an access face fronts — impossible to
+   *                    build without a manager that also owns sharding, PITR and a
+   *                    PostgreSQL pool.
    */
-  async init(sharedTransport?: SharedTransport): Promise<void> {
+  async init(sharedTransport?: SharedTransport, tcpConfig?: RaftTcpTransportConfig): Promise<void> {
     // Ensure snapshot directory exists
     if (!fs.existsSync(this.snapshotDir)) {
       fs.mkdirSync(this.snapshotDir, { recursive: true });
@@ -281,7 +318,7 @@ export class RaftGroup {
         shardId: this.shardId,
       });
     } else {
-      await this.raft.init(applyHandler);
+      await this.raft.init(applyHandler, tcpConfig);
     }
 
     // init() doubles as the resume path: RaftGroupManager.resumeShard() calls it
@@ -976,13 +1013,27 @@ export class RaftGroup {
   }
 
   async propose(entry: ApplyEntry): Promise<void> {
-    if (this._stopped) throw new Error('RaftGroup: group already stopped');
-    const stamped = await this.stampFencingToken(entry);
-    const committed = await this.raft.propose(JSON.stringify(stamped));
+    await this.proposeAt(entry);
+  }
 
-    this.outboxManager.append(
-      this.buildOutboxRecord(stamped, JSON.stringify(stamped), Number(committed.index), Number(committed.term)),
-    );
+  /**
+   * Propose an entry and report where it committed.
+   *
+   * `propose()` had the position in hand and dropped it: the adapter returns
+   * `{index, term}` and the group used it only to stamp the outbox record. Any
+   * caller that has to answer "which write was this?" — an access face returning
+   * a commit position to its client, a dedup key, a CDC checkpoint — was left to
+   * re-read the commit index afterwards, which under concurrency is somebody
+   * else's entry. Returning it from the call that committed it is the only answer
+   * that is true by construction.
+   */
+  async proposeAt(entry: ProposedEntry): Promise<ProposedPosition> {
+    if (this._stopped) throw new Error('RaftGroup: group already stopped');
+    const stamped = await this.stampFencingToken(entry as ApplyEntry);
+    const committed = await this.raft.propose(JSON.stringify(stamped));
+    const position: ProposedPosition = { index: Number(committed.index), term: Number(committed.term) };
+    this.outboxManager.append(this.buildOutboxRecord(stamped, JSON.stringify(stamped), position.index, position.term));
+    return position;
   }
 
   /**
@@ -996,9 +1047,14 @@ export class RaftGroup {
    * but the batch itself is also dedup'd as a whole.
    */
   async proposeBatch(entries: ApplyEntry[]): Promise<void> {
+    await this.proposeBatchAt(entries);
+  }
+
+  /** {@link proposeBatch}, reporting the position the batch entry committed at. */
+  async proposeBatchAt(entries: ProposedEntry[]): Promise<ProposedPosition> {
     if (this._stopped) throw new Error('RaftGroup: group already stopped');
     const batchMsgId = crypto.randomUUID();
-    const batchEntry: ApplyEntry = await this.stampFencingToken({
+    const batchEntry = await this.stampFencingToken({
       msgId: batchMsgId,
       type: 'exec',
       data: JSON.stringify({
@@ -1007,14 +1063,16 @@ export class RaftGroup {
       }),
     } as ApplyEntry);
     const committed = await this.raft.propose(JSON.stringify(batchEntry));
+    const position: ProposedPosition = { index: Number(committed.index), term: Number(committed.term) };
     this.outboxManager.append(
       this.buildOutboxRecord(
         { msgId: batchMsgId, type: 'exec' },
         JSON.stringify(batchEntry),
-        Number(committed.index),
-        Number(committed.term),
+        position.index,
+        position.term,
       ),
     );
+    return position;
   }
 
   /**
@@ -1035,6 +1093,33 @@ export class RaftGroup {
     this.outboxManager.append(
       this.buildOutboxRecord(stamped, JSON.stringify(stamped), Number(committed.index), Number(committed.term)),
     );
+  }
+
+  /**
+   * Wait until the local state machine has applied `index`.
+   *
+   * Commit and apply are two events. `submitCommand` resolves at commit — a
+   * statement about the log — while raft-core applies one tick later. Measured on
+   * a one-voter group: a proposal at index 2 returned in 0 ms with `lastApplied`
+   * still 0 and the key absent, and the apply landed 200 ms after. A caller that
+   * answers "written" at commit time makes the very next read a race it cannot see,
+   * so the frame protocol waits here before it replies to a write.
+   *
+   * The poll is 2 ms because the wait is normally one tick; the deadline is
+   * generous because a replica that never applies is a fault to report, not a
+   * reason to hang.
+   */
+  async waitForApplied(index: number, timeoutMs = RaftGroup.APPLY_WAIT_MS): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (this.replica.lastAppliedIndex() < index) {
+      if (Date.now() >= deadline) {
+        throw new Error(
+          `RaftGroup: entry ${index} committed on shard ${this.shardId} but the state machine ` +
+            `stopped at ${this.replica.lastAppliedIndex()} for ${timeoutMs}ms`,
+        );
+      }
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    }
   }
 
   proposeAsync(entry: ApplyEntry): void {

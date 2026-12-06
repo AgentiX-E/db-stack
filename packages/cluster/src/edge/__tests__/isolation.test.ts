@@ -7,9 +7,15 @@
  * process. A convention in a README does not hold that line — a single
  * convenience import does. So the closure is asserted here, from the source.
  *
- * The allowed set is exactly: Node built-ins, files inside this directory, and
- * `src/limits.ts` — a module with no imports whose entire content is a number
- * both layers must agree on.
+ * The allowed set for the face is exactly: Node built-ins, files inside this
+ * directory, and `src/limits.ts` — a module with no imports whose entire content
+ * is a number both layers must agree on.
+ *
+ * The command port that *does* front a Raft group is held to a different, equally
+ * executable rule: its non-type imports may reach only `./errors` and the two
+ * `multiraft` value objects, and those two files are asserted to import nothing
+ * themselves. That is what makes "a host depends on consensus, a face does not"
+ * a property of the build rather than a claim in a design note.
  */
 
 import { readFileSync, readdirSync } from 'node:fs';
@@ -24,9 +30,39 @@ const SRC_DIR = resolve(EDGE_DIR, '..');
 /** Modules that make up the face's runtime closure. */
 const FACE_MODULES = ['framing.ts', 'errors.ts', 'config.ts', 'client.ts', 'face.ts'];
 
+/** Modules an edge barrel may ship: the face, plus the two host-side adapters. */
+const EDGE_MODULES = [...FACE_MODULES, 'host.ts', 'raftGroupPort.ts', 'index.ts'];
+
+/** Files the port is allowed to import at runtime, beyond its own directory. */
+const PORT_RUNTIME_ALLOWLIST = ['../limits', '../multiraft/GroupPosition'];
+
+/** Pure value objects the allowlist rests on; each must import nothing. */
+const PURE_MODULES = ['limits.ts', 'multiraft/GroupPosition.ts'];
+
 function importsOf(file: string): string[] {
   const source = readFileSync(file, 'utf8');
   return ts.preProcessFile(source, true, true).importedFiles.map((entry) => entry.fileName);
+}
+
+/**
+ * Imports that survive compilation.
+ *
+ * `ts.preProcessFile` reports every specifier, including `import type`, which is
+ * erased. A closure check built on it would reject the exact pattern that keeps
+ * the closure small, so the AST is read instead and type-only declarations are
+ * dropped: they cost nothing at runtime and are the mechanism this file is
+ * protecting.
+ */
+function runtimeImportsOf(file: string): string[] {
+  const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const specifiers: string[] = [];
+  for (const statement of source.statements) {
+    if (!ts.isImportDeclaration(statement)) continue;
+    if (statement.importClause?.isTypeOnly === true) continue;
+    const { moduleSpecifier } = statement;
+    if (ts.isStringLiteral(moduleSpecifier)) specifiers.push(moduleSpecifier.text);
+  }
+  return specifiers;
 }
 
 describe('access-layer isolation', () => {
@@ -54,19 +90,32 @@ describe('access-layer isolation', () => {
     expect(offenders).toEqual([]);
   });
 
-  it('keeps the shared limits module free of imports', () => {
-    expect(importsOf(join(SRC_DIR, 'limits.ts'))).toEqual([]);
+  it('keeps the command port off the consensus implementation at runtime', () => {
+    // The port talks to a group through a structural interface and to the engine
+    // through a codec, so the only runtime module it needs is the error type it
+    // throws. Everything else it names is erased by the compiler.
+    const offenders = runtimeImportsOf(join(EDGE_DIR, 'raftGroupPort.ts')).filter(
+      (specifier) =>
+        !specifier.startsWith('node:') && !specifier.startsWith('./') && !PORT_RUNTIME_ALLOWLIST.includes(specifier),
+    );
+    expect(offenders).toEqual([]);
+  });
+
+  it('keeps the shared pure modules free of imports', () => {
+    for (const name of PURE_MODULES) {
+      expect({ name, imports: importsOf(join(SRC_DIR, name)) }).toEqual({ name, imports: [] });
+    }
   });
 
   it('ships every module of the closure through the edge barrel', () => {
     const barrel = readFileSync(join(EDGE_DIR, 'index.ts'), 'utf8');
-    for (const name of ['framing', 'errors', 'config', 'client', 'face', 'host']) {
+    for (const name of ['framing', 'errors', 'config', 'client', 'face', 'host', 'raftGroupPort']) {
       expect(barrel).toContain(`'./${name}'`);
     }
   });
 
   it('has no stray source files outside the declared closure', () => {
     const files = readdirSync(EDGE_DIR).filter((name) => name.endsWith('.ts'));
-    expect(files.sort()).toEqual([...FACE_MODULES, 'host.ts', 'index.ts'].sort());
+    expect(files.sort()).toEqual([...EDGE_MODULES].sort());
   });
 });

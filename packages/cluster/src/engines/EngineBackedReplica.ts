@@ -406,6 +406,27 @@ export class EngineBackedReplica implements IShardReplica {
     });
   }
 
+  /**
+   * Answer whether these bytes *would* install, without installing them.
+   *
+   * `restore` is the raft-driven path, and its failure is sticky on purpose: raft
+   * has already discarded the log the snapshot was supposed to carry, so a replica
+   * that keeps applying afterwards would hold a current index and a hole in its
+   * state. That reasoning does not apply to a caller asking a question — an
+   * integrity probe, an operator checking a backup, a peer validating a transfer.
+   * Handing those a `restore` meant one probe permanently wedged a healthy node,
+   * which is exactly what happened the first time the access face's
+   * `snapshotIntegrity` command was driven over a socket: the probe corrupted one
+   * byte, `restore` refused it, the refusal became sticky, and every later write on
+   * that node was rejected with "the last snapshot install failed".
+   *
+   * The envelope's CRC is the whole question a byte-flip asks, and it is checked
+   * here without touching the engine, the watermark or the failure latch.
+   */
+  verifySnapshot(snapshot: Buffer): void {
+    decodeSnapshotEnvelope(snapshot, this._shardId);
+  }
+
   async restore(snapshot: Buffer): Promise<void> {
     let envelope: SnapshotEnvelope;
     try {

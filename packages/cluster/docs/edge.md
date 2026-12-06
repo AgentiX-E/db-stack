@@ -129,6 +129,68 @@ and serialising per connection would cap the pipeline at one and make the face's
 admission window decorative. Ordering of writes is decided by consensus, not by
 arrival on a socket.
 
+## `RaftGroupCommandPort`
+
+The port above is written by hand in that example. `RaftGroupCommandPort` is the
+same port, implemented once, for a real `RaftGroup` — so "a face in front of a
+group" is a supported configuration rather than a paragraph of prose.
+
+```ts
+import { FollowerReadBarrier, RaftGroup } from '@agentix-e/db-cluster';
+import { FrameHost, RaftGroupCommandPort, type FrameReplicaCodec } from '@agentix-e/db-cluster/edge';
+
+// The engine's own encoding. The port never learns what a command means —
+// `command` names the operation this replica dispatches on, and it is the
+// replica's word, not the port's.
+const codec: FrameReplicaCodec = {
+  write: (request) => ({ command: 'kv', msgId: crypto.randomUUID(), type: 'exec', data: encode(request) }),
+  batch: (request) =>
+    (request['entries'] as Array<Record<string, unknown>>).map((entry) => ({
+      command: 'kv',
+      msgId: crypto.randomUUID(),
+      type: 'exec',
+      data: encode(entry),
+    })),
+  read: (request) => engine.query(decode(request)).then(JSON.parse),
+};
+
+const group = new RaftGroup(0, raftConfig, replica, outbox);
+await group.init(undefined, {
+  node: { id: 1, host: '127.0.0.1', port: 9101 },
+  peers: [],
+  tls: { cert, key, ca },
+  connectTimeoutMs: 5_000,
+  initialRetryMs: 100,
+  maxRetryMs: 5_000,
+});
+
+const frameHost = new FrameHost(
+  new RaftGroupCommandPort({
+    group,
+    replica,
+    codec,
+    barrier: new FollowerReadBarrier(signals),
+    leaderPort: (nodeId) => topology[Number(nodeId)]?.edgePort,
+  }),
+  { listen: { host: '127.0.0.1', port: 45011 } },
+);
+await frameHost.listen();
+```
+
+Four properties are worth stating because each one is a decision, not an
+implementation detail:
+
+| Decision | Because |
+|---|---|
+| The codec is injected | A write is SQL, a `put` or a protobuf; the port must not choose. An engine reaches this seam with its own bytes and no change here. |
+| `proposeAndWaitAt` is used, not `propose` | The reply to a write is its position, and the next frame on the same connection may read the value back. Returning at commit time made that read a race the caller could not see. |
+| A failed commit is translated by *accounting*, not by message text | The quorum answer comes from the adapter's own watchdog, so "retry elsewhere" and "open the log" are distinguishable without parsing an error string. |
+| `snapshotIntegrity` validates and does not install | `restore` is the raft path, where a failure is deliberately sticky. A probe that installed a corrupted byte wedged a healthy node — observed the first time the command was driven over a socket. |
+
+`RaftGroup.init(sharedTransport?, tcpConfig?)` takes the second parameter for
+the same reason: a group that owns its TLS listener is a complete node, and
+before this it could only be run inside a `RaftGroupManager`.
+
 ## `resolveEdgeConfig`
 
 `DEFAULT_QUEUE_SETTINGS` is the window a face uses when nobody says otherwise:

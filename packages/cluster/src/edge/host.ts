@@ -217,11 +217,16 @@ export class FrameHost {
       case 'snapshot':
         return await this.commandPort.snapshot(request);
       case 'snapshotIntegrity': {
+        // `call` rather than invoking the extracted reference: a handler is a
+        // method on the port, and a class-based port reads its own fields through
+        // `this`. Detaching it ran the body with `this === undefined`, so every
+        // class-based port failed this command with a TypeError that looked like a
+        // bug in the caller's handler.
         const handler = this.commandPort.snapshotIntegrity;
         if (!handler) {
           throw new EdgeError('E_UNKNOWN_COMMAND', 'this host does not implement snapshotIntegrity');
         }
-        return await handler(request);
+        return await handler.call(this.commandPort, request);
       }
       default:
         throw new EdgeError('E_UNKNOWN_COMMAND', `unknown command: ${cmd}`);

@@ -592,6 +592,66 @@ export function spawnRaftNode(spec: ClusterNodeSpec): ChildNode {
   return new ChildNode(`node-${spec.id}@${spec.port}`, child);
 }
 
+/**
+ * One process running a Raft group *and* the access face in front of it.
+ *
+ * The extra fields are the face's: the port it listens on, and the map a refusal
+ * uses to tell a client where the leader's face is. Both are known before the
+ * process starts, so a redirect can be acted on without asking anyone.
+ */
+export interface EdgeNodeSpec extends ClusterNodeSpec {
+  /** Port the frame protocol listens on. Fixed up front: peers advertise it. */
+  edgePort: number;
+  /** Node id → that node's face port, for `E_NOT_LEADER` hints. */
+  edgePeers: Record<string, number>;
+  shardId?: number;
+  /** Raft tick, exposed so a suite can shorten elections without shortening timeouts. */
+  tickIntervalMs?: number;
+}
+
+/** Spawn one process that runs a Raft group behind an access face. */
+export function spawnEdgeNode(spec: EdgeNodeSpec): ChildNode {
+  const child = spawn(process.execPath, [join(HARNESS_DIR, 'edge-node.mjs')], {
+    env: { ...process.env, EDGE_NODE_CONFIG: JSON.stringify(spec) },
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+  });
+  return new ChildNode(`edge-${spec.id}@${spec.port}`, child);
+}
+
+/**
+ * Spawn a peer that drops SYNs once its accept queue is full.
+ *
+ * See `blackhole.mjs` for why this is the only honest way to reach the client's
+ * connect timeout without privileges. The caller fills the queue, then dials.
+ */
+export function spawnBlackhole(port: number, backlog = 1): ChildNode {
+  const child = spawn(process.execPath, [join(HARNESS_DIR, 'blackhole.mjs'), String(port), String(backlog)], {
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+  });
+  return new ChildNode(`blackhole@${port}`, child);
+}
+
+/** Configuration for a stand-alone access face process. */
+export interface EdgeFaceSpec {
+  /** Port the face listens on for clients. */
+  listenPort: number;
+  /** Port of the state owner's frame host. */
+  upstreamPort: number;
+  maxQueueDepth?: number;
+  overflowPolicy?: 'reject' | 'shed-oldest';
+  requestTimeoutMs?: number;
+  graceMs?: number;
+}
+
+/** Spawn one stand-alone access face process. */
+export function spawnEdgeFace(spec: EdgeFaceSpec): ChildNode {
+  const child = spawn(process.execPath, [join(HARNESS_DIR, 'edge-face.mjs')], {
+    env: { ...process.env, FACE_CONFIG: JSON.stringify(spec) },
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+  });
+  return new ChildNode(`face@${spec.listenPort}`, child);
+}
+
 /** Spawn the process that writes the change log. */
 export function spawnChangeWriter(config: Record<string, unknown>, label: string): ChildNode {
   const child = spawn(process.execPath, [join(HARNESS_DIR, 'change-writer.mjs')], {

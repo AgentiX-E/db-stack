@@ -108,7 +108,11 @@ describe('RaftGroup — constructor/fallback/membership-timeout branches', () =>
   describe('init shared transport + existing snapshot dir', () => {
     it('passes an applyHandler and no transport by default', async () => {
       await group.init();
-      expect(mockRaftAdapter.init).toHaveBeenCalledWith(expect.any(Function));
+      // The second argument is the group's own TCP config, and `undefined` is the
+      // statement that this group was not given one: no listener, no peers, no TLS.
+      // A default that silently built one would be a node with an address nobody
+      // asked for.
+      expect(mockRaftAdapter.init).toHaveBeenCalledWith(expect.any(Function), undefined);
     });
 
     it('passes a shared transport when provided', async () => {

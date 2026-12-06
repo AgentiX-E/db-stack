@@ -152,7 +152,58 @@ Two rules keep the deployment honest:
   shipped face; apply the same rule to yours, and a consensus bug can never
   become a protocol-tier outage.
 
-## 7. Failure behaviour, in one table
+## 7. Wiring a face to a real Raft group
+
+`FrameHost` takes a port; `RaftGroupCommandPort` is the port for a `RaftGroup`.
+Using it is the difference between "the layer exists" and "the layer is in
+front of the database":
+
+```ts
+import { FollowerReadBarrier } from "@agentix-e/db-cluster";
+import {
+  FrameHost,
+  RaftGroupCommandPort,
+  type FrameReplicaCodec,
+} from "@agentix-e/db-cluster/edge";
+
+const host = new FrameHost(
+  new RaftGroupCommandPort({
+    group,
+    replica,
+    codec,
+    barrier: new FollowerReadBarrier(signals),
+    leaderPort: (nodeId) => topology[Number(nodeId)]?.edgePort,
+  }),
+  { listen: { host: "127.0.0.1", port: 45011 } },
+);
+await host.listen();
+```
+
+Three things are yours to supply, and each one is a decision the port refuses
+to make for you:
+
+| You supply                | Because                                                                                                                  |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `codec`                   | A write is a `put`, a SQL statement or an opcode. The port forwards bytes and never interprets them.                      |
+| `barrier` (+ its signals) | Whether a read is safe is a property of *your* consensus signals. With no barrier the verdict is `E_CAPABILITY_GAP`.      |
+| `leaderPort`              | A refusal can name the leader's id; only you know which port that id listens on. Without it, the hint stops at the id.     |
+
+Two behaviours are worth knowing before you rely on them:
+
+- **A write answers with its log position, after this node applied it.** The
+  next frame on the same connection can read the value back. That is what makes
+  a read-your-writes client possible without a session token.
+- **A failed commit is reported by cause, not by text.** If the node cannot hear
+  a majority the answer is `E_QUORUM_UNAVAILABLE`; anything else is
+  `E_COMMAND_FAILED` with the original message. The decision comes from the
+  adapter's quorum accounting, not from parsing an error string.
+
+Deploy the group and the host in one process and the face in another. The
+separation is what keeps a protocol bug out of the consensus process, and the
+isolation gate in `src/edge/__tests__/isolation.test.ts` holds the line for the
+face's own import closure.
+
+## 8. Failure behaviour, in one table
 
 | Event                        | Client sees                     | Face                    | Cluster                   |
 | ---------------------------- | ------------------------------- | ----------------------- | ------------------------- |

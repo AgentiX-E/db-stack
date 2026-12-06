@@ -40,3 +40,18 @@ export {
   type FrameHostOptions,
   type FrameHostStats,
 } from './host';
+export {
+  RaftGroupCommandPort,
+  type FrameHealthReport,
+  type FrameQuorumHealth,
+  type FrameRaftGroup,
+  type FrameReplicaCodec,
+  type FrameReplicaSurface,
+  type FrameRoleReport,
+  type FrameSnapshotIntegrityReport,
+  type FramePosition,
+  type FrameSnapshotReport,
+  type FrameWrite,
+  type RaftGroupCommandPortOptions,
+  type ReadSafetyBarrier,
+} from './raftGroupPort';

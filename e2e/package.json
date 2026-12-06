@@ -26,7 +26,9 @@
     "typecheck:tests": "tsc -p tsconfig.json --noEmit",
     "test:recovery": "vitest run tests/federation-recovery.test.ts",
     "test:fencing": "vitest run tests/cluster-fencing.test.ts tests/cluster-idempotency.test.ts",
-    "test:host-infra": "vitest run tests/host-infrastructure.test.ts"
+    "test:host-infra": "vitest run tests/host-infrastructure.test.ts",
+    "test:edge-face": "vitest run tests/cluster-edge-face.test.ts",
+    "test:edge-timeout": "vitest run tests/edge-connect-timeout.test.ts"
   },
   "dependencies": {
     "@agentix-e/db-cluster": "workspace:*",

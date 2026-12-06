@@ -120,6 +120,47 @@ describe('FrameHost', () => {
     await expect(client.request('snapshotIntegrity', { groupId: 'dc-a' })).resolves.toEqual({ corruptRejected: true });
   });
 
+  it('binds an optional command to its port when the port is a class instance', async () => {
+    // A class-based port reads its own fields through `this`; extracting the method
+    // and calling it bare ran the body with `this === undefined`, so every class
+    // implementation of this optional command failed with a TypeError that looked
+    // like the caller's bug. The object-literal case above cannot see it, because
+    // its methods close over the fixture instead of reading `this`.
+    class ClassyPort {
+      constructor(private readonly label: string) {}
+      health(): unknown {
+        return { ok: true };
+      }
+      role(): unknown {
+        return { isLeader: true };
+      }
+      apply(): unknown {
+        return { index: 1 };
+      }
+      applyBatch(): unknown {
+        return { index: 1 };
+      }
+      query(): unknown {
+        return null;
+      }
+      verdict(): unknown {
+        return { allowed: true };
+      }
+      position(): unknown {
+        return { value: '1' };
+      }
+      snapshot(): unknown {
+        return { bytes: '' };
+      }
+      async snapshotIntegrity(): Promise<unknown> {
+        return { label: this.label };
+      }
+    }
+
+    const client = clientOf(await hostOf(new ClassyPort('dc-a')));
+    await expect(client.request('snapshotIntegrity', {})).resolves.toEqual({ label: 'dc-a' });
+  });
+
   it('relays a named error and its routing hints unchanged', async () => {
     // The hint points at the host itself, so the client has nowhere to redirect
     // to and the relayed frame is what the caller sees. The redirect path has its

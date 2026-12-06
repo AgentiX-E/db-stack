@@ -353,6 +353,20 @@ jobs:
       # the one operation no single-node test can judge.
       - name: Membership change in a five-voter cluster (AC-C10..C14)
         run: pnpm --filter @agentix-e/db-e2e run test:membership
+      # The access layer in the shape it ships in: a frame client, a stand-alone
+      # face, and a Raft group in a third process. Covers the one-voter case, a
+      # real leader election, a one-hop redirect, a leader's death, a lost quorum,
+      # a kill-and-restart, and two independent clusters. Own invocation because it
+      # kills a cluster's leader and then a second node, and the election timings
+      # only mean something if nothing else is competing for the machine.
+      - name: Access face in front of a real Raft group (AC-E1..E12)
+        run: pnpm --filter @agentix-e/db-e2e run test:edge-face
+      # The client's connect timeout, reached by a peer that really drops the SYN:
+      # a listener with a one-deep accept queue whose event loop is frozen, so the
+      # kernel parks a couple of handshakes and drops the rest. No privileges, no
+      # stub, and the assertion is the elapsed time.
+      - name: Connect timeout against a dropping peer (AC-T1..T4)
+        run: pnpm --filter @agentix-e/db-e2e run test:edge-timeout
       - name: Upload E2E logs
         if: failure()
         uses: actions/upload-artifact@v4

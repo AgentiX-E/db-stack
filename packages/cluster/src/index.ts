@@ -26,7 +26,7 @@ export type {
   ShardSnapshotMeta,
 } from './consensus/core/RaftAdapter';
 export { RaftGroup } from './consensus/core/RaftGroup';
-export type { RaftGroupQuorumResult } from './consensus/core/RaftGroup';
+export type { ProposedEntry, ProposedPosition, RaftGroupQuorumResult } from './consensus/core/RaftGroup';
 export { RaftGroupManager } from './consensus/core/RaftGroupManager';
 export type {
   RaftGroupDescriptor,
@@ -278,3 +278,15 @@ export type {
   SharedTransport,
   TransitionalConfig,
 } from './interfaces/types';
+
+// ── Multi-group read safety and log coordinates ───────────
+export { FollowerReadBarrier } from './multiraft/FollowerReadBarrier';
+export type {
+  FollowerReadRejectReason,
+  FollowerReadRequest,
+  FollowerReadVerdict,
+  FollowerReadWitness,
+  IFollowerReadSignals,
+  ReadIndexObservation,
+  ReadMode,
+} from './multiraft/FollowerReadBarrier';
