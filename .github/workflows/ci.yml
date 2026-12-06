@@ -219,13 +219,22 @@ jobs:
 
   # ── Coverage: one job per package, gated on every dimension ──────
   coverage:
-    name: Coverage (${{ matrix.package }})
+    name: Coverage (${{ matrix.dir }})
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
+      # `artifact` encodes the directory path with `__` in place of `/`: an
+      # upload-artifact name may not contain a slash, and the gate below decodes
+      # it back to `packages/<name>` before reading the restored report.
       matrix:
-        package: [packages/node, packages/cluster, packages/federation]
+        include:
+          - dir: packages/node
+            artifact: packages__node
+          - dir: packages/cluster
+            artifact: packages__cluster
+          - dir: packages/federation
+            artifact: packages__federation
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -234,11 +243,11 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter "./${{ matrix.package }}" run coverage
+      - run: pnpm --filter "./${{ matrix.dir }}" run coverage
       - name: Enforce per-dimension threshold (95%)
         run: |
           node -e "
-            const summary = require('./${{ matrix.package }}/coverage/coverage-summary.json');
+            const summary = require('./${{ matrix.dir }}/coverage/coverage-summary.json');
             const dims = ['lines','statements','functions','branches'];
             const bad = dims.filter(d => summary.total[d].pct < 95);
             for (const d of dims) console.log('TOTAL'.padEnd(11), d.padEnd(11), summary.total[d].pct + '%');
@@ -256,8 +265,8 @@ jobs:
           "
       - uses: actions/upload-artifact@v4
         with:
-          name: coverage-${{ matrix.package }}
-          path: ${{ matrix.package }}/coverage/
+          name: coverage-${{ matrix.artifact }}
+          path: ${{ matrix.dir }}/coverage/
           retention-days: 14
 
   coverage-gate:
@@ -277,10 +286,13 @@ jobs:
       - name: Restore per-package report layout
         run: |
           # `coverage-<dir>` artifacts are restored verbatim into `<dir>/coverage`,
-          # so the gate reads exactly the same paths locally and in CI.
+          # so the gate reads exactly the same paths locally and in CI. The
+          # package artifacts encode `/` as `__` (upload-artifact forbids a
+          # slash in a name); the e2e artifact has no prefix and stays at root.
           for artifact in coverage-*; do
             [ -d "$artifact" ] || continue
             pkg="${artifact#coverage-}"
+            pkg="${pkg//__//}"
             mkdir -p "$pkg/coverage"
             cp -r "$artifact/." "$pkg/coverage/"
           done
