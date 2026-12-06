@@ -1457,9 +1457,13 @@ Streams committed log entries to subscribers with per-subscriber position,
 filtering, replay from an index, acknowledgement and lag reporting — the
 primitive a CDC feed or a read-replica tail sits on.
 
+Bound to a `WatermarkSource`, it emits only entries the group has committed and
+labels every event with the applied position it reached. Unbound, it tails
+storage exactly as before.
+
 ```typescript
 class WalStreamer {
-  init(storage: IWalStorage, config?: Partial<WalStreamConfig>): Promise<void>;
+  init(storage: IWalStorage, config?: Partial<WalStreamConfig>, watermark?: WatermarkSource): Promise<void>;
   start(): Promise<void>;
   stop(): Promise<void>;
   subscribe(subscriberId: string, handler: StreamHandler, filter?: StreamFilter): Promise<StreamSubscription>;
@@ -1470,8 +1474,47 @@ class WalStreamer {
   getLag(subscriberId: string): Promise<number>;
   catchUp(subscriberId: string): Promise<number>;
   getSubscriptions(): Promise<StreamSubscription[]>;
+  getWatermarks(options?: { requireGlobal?: boolean }): Promise<GroupWatermark[]>;
 }
 ```
+
+`StreamFilter.requireWatermark` turns a read below a required position into
+`E_WATERMARK_NOT_REACHED` with both numbers attached, instead of a short result
+that a caller cannot distinguish from "nothing matched".
+
+### `WatermarkSource`
+
+The read-only view of consensus progress a host supplies: `committed()` gates
+emission, `applied()` answers `requireWatermark`, `groups()` answers
+`getWatermarks()`. Every method is optional; a source that supplies none leaves
+the stream tailing storage and certifying nothing.
+
+### `GroupWatermarkSource`
+
+Reads one group's position from a `GroupProgressView` (its `getProgress()` and,
+optionally, `getTerm()`) plus the host's applied index. A group that cannot report
+progress yields `ok: false` and a zero position, so nothing is emitted rather than
+something unverifiable.
+
+### `MultiGroupWatermarks`
+
+Composes several sources into one cross-group view. It deliberately answers no
+single-group question: `requireGlobal` on `getWatermarks()` refuses with
+`NON_GLOBAL_SNAPSHOT` naming the groups that could not vouch.
+
+### `WalStreamError`
+
+The named refusals of the stream: `E_WATERMARK_NOT_REACHED`,
+`E_WATERMARK_SOURCE_MISSING` and `NON_GLOBAL_SNAPSHOT`, each carrying the numbers
+that produced it (`requested`/`published`, or the group list).
+
+### `GroupPosition`
+
+A `(groupId, lsn)` coordinate: the pair that makes a log position unique once more
+than one group exists. A bare index repeats across groups, so a dedup key, a CDC
+checkpoint or a watermark must carry both dimensions. Constructed as
+`new GroupPosition(groupId, lsn)`; `equals()` compares both, and the empty group id
+denotes a single-group deployment whose persisted form is the bare lsn.
 
 ### `PITRManager`
 

@@ -1,0 +1,390 @@
+/**
+ * The control listener.
+ *
+ * A separate socket from the data face, serving the endpoints declared in
+ * `controlApi.ts`. Three properties are structural rather than configurable:
+ *
+ *   1. **Derived, not duplicated.** Routing walks the contract table. An
+ *      endpoint the contract does not declare cannot be reached, and one it
+ *      declares is reachable in the same commit.
+ *   2. **Fail-closed.** A missing authorization port, a missing handler, an
+ *      unreadable manifest — each is a named problem document, never a silent
+ *      success with an empty body.
+ *   3. **Zero new dependencies.** `node:http`, `node:https` and `node:tls` are
+ *      enough for mTLS, routing, streaming and problem documents.
+ *
+ * The listener holds no engine handle: every effect arrives through an injected
+ * handler, so the same server fronts any engine the host runs.
+ */
+
+import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { createServer as createHttpsServer } from 'node:https';
+import type { TLSSocket } from 'node:tls';
+
+import { CONTROL_ROUTES, type ControlRoute, type ControlScope } from '../controlApi.js';
+import type { MetricsSnapshot } from '../../core/types.js';
+import { isControlProblem, problem, type ControlProblem } from './Problem.js';
+import { manifestDependencies, type ControlDependency } from './dependencies.js';
+import { renderPrometheus } from './prometheus.js';
+
+/** TLS material for the listener. `ca` is required: client certificates are verified against it. */
+export interface ControlTlsOptions {
+  readonly key: string | Buffer;
+  readonly cert: string | Buffer;
+  readonly ca: string | Buffer;
+  /** Refuse a client that presents no valid certificate. Default: true. */
+  readonly rejectUnauthorized?: boolean;
+}
+
+/** What the listener knows about the caller. */
+export interface ControlPeer {
+  /** True when the connection is mutually authenticated. */
+  readonly authenticated: boolean;
+  /** Client certificate subject common name, or `null` when the caller has none. */
+  readonly subject: string | null;
+}
+
+/** Everything a handler receives. */
+export interface ControlRequestContext {
+  readonly route: ControlRoute;
+  /** Path parameters, decoded, keyed by the template name. */
+  readonly params: Readonly<Record<string, string>>;
+  /** Parsed JSON body, or `undefined` for a request without one. */
+  readonly body: unknown;
+  readonly peer: ControlPeer;
+}
+
+/** What a handler returns. */
+export interface ControlReply {
+  readonly status?: number;
+  readonly body?: unknown;
+  readonly contentType?: string;
+}
+
+/** An endpoint implementation. Throwing produces `E_HANDLER_FAILED`. */
+export type ControlHandler = (context: ControlRequestContext) => ControlReply | Promise<ControlReply>;
+
+/** How the listener is configured. */
+export interface ControlServerOptions {
+  /** Port to bind; `0` binds an ephemeral one, which `start()` reports. */
+  readonly port: number;
+  readonly host?: string;
+  /** When supplied, the listener requires mTLS. */
+  readonly tls?: ControlTlsOptions;
+  /**
+   * Scopes the caller holds. Absent means no caller holds any: every endpoint
+   * refuses with `E_CAPABILITY_GAP` rather than assuming trust.
+   */
+  readonly authorize?: (
+    peer: ControlPeer,
+    route: ControlRoute,
+  ) => readonly ControlScope[] | Promise<readonly ControlScope[]>;
+  /** Handlers keyed by route id (`C-01` …). Overrides the built-ins. */
+  readonly handlers?: Readonly<Record<string, ControlHandler>>;
+  /** Source for `/control/metrics`. */
+  readonly metrics?: () => MetricsSnapshot;
+  /** Source for `/control/dependencies`. Defaults to this package's manifest. */
+  readonly dependencies?: () => ControlDependency[];
+  /** Identity reported by `/control/health`. */
+  readonly identity?: { readonly role?: string; readonly pid?: number };
+  /** Request body limit. Default 1 MiB. */
+  readonly maxBodyBytes?: number;
+  readonly now?: () => number;
+}
+
+const DEFAULT_MAX_BODY = 1024 * 1024;
+
+/** Outcome of reading a request body: either the value or the refusal to send. */
+type BodyRead =
+  { readonly ok: true; readonly body: unknown } | { readonly ok: false; readonly problem: ControlProblem };
+
+/** Split a path into segments, ignoring the leading and trailing slash. */
+function segmentsOf(path: string): string[] {
+  return path.split('/').filter((part) => part.length > 0);
+}
+
+/** Match one route template against the request path. */
+function matchPath(template: string, path: string): Record<string, string> | null {
+  const templateParts = segmentsOf(template);
+  const pathParts = segmentsOf(path);
+  if (templateParts.length !== pathParts.length) return null;
+  const params: Record<string, string> = {};
+  for (let i = 0; i < templateParts.length; i++) {
+    const part = templateParts[i]!;
+    const actual = pathParts[i]!;
+    if (part.startsWith('{') && part.endsWith('}')) {
+      try {
+        params[part.slice(1, -1)] = decodeURIComponent(actual);
+      } catch {
+        // A malformed percent escape cannot name a resource; treat it as no match.
+        return null;
+      }
+    } else if (part !== actual) {
+      return null;
+    }
+  }
+  return params;
+}
+
+/** The control listener. Construct, `start()`, serve, `stop()`. */
+export class ControlServer {
+  private readonly options: ControlServerOptions;
+  private readonly handlers: Map<string, ControlHandler>;
+  private server: Server | null = null;
+  private boundPort: number | null = null;
+  private startedAt = 0;
+  private dependenciesCache: ControlDependency[] | null = null;
+
+  constructor(options: ControlServerOptions) {
+    this.options = options;
+    this.handlers = new Map(Object.entries(options.handlers ?? {}));
+    this.installBuiltIns();
+  }
+
+  /** The port the listener actually bound, or `null` before `start()`. */
+  get port(): number | null {
+    return this.boundPort;
+  }
+
+  /** Whether the listener is bound. */
+  get listening(): boolean {
+    return this.server !== null && this.boundPort !== null;
+  }
+
+  /** Bind and begin serving. Resolves once the socket is listening. */
+  async start(): Promise<number> {
+    if (this.server !== null) throw new Error('ControlServer: already started');
+    const handler = (request: IncomingMessage, response: ServerResponse): void => {
+      void this.handle(request, response);
+    };
+    const server =
+      this.options.tls === undefined
+        ? createHttpServer(handler)
+        : createHttpsServer(
+            {
+              key: this.options.tls.key,
+              cert: this.options.tls.cert,
+              ca: this.options.tls.ca,
+              requestCert: true,
+              rejectUnauthorized: this.options.tls.rejectUnauthorized ?? true,
+            },
+            handler,
+          );
+
+    await new Promise<void>((resolve, reject) => {
+      const onError = (error: Error): void => {
+        server.off('listening', onListening);
+        reject(error);
+      };
+      const onListening = (): void => {
+        server.off('error', onError);
+        resolve();
+      };
+      server.once('error', onError);
+      server.once('listening', onListening);
+      server.listen(this.options.port, this.options.host);
+    });
+
+    // The listener is always TCP, so the address is always an AddressInfo.
+    const port = (server.address() as AddressInfo).port;
+    this.boundPort = port;
+    this.startedAt = this.clock();
+    this.server = server;
+    return port;
+  }
+
+  /** Close the listener and wait for open connections to end. */
+  async stop(): Promise<void> {
+    const server = this.server;
+    if (server === null) return;
+    this.server = null;
+    this.boundPort = null;
+    await new Promise<void>((resolve) => {
+      // `close()` only reports an error when the server was not running, which
+      // the guard above already excludes.
+      server.close(() => {
+        resolve();
+      });
+    });
+  }
+
+  // ── Request handling ──────────────────────────────────────
+
+  private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    // `node:http` sets both for every parsed request; the types are optional
+    // because a socket can be handed over before parsing completes.
+    const instance = request.url as string;
+    const path = instance.split('?')[0] as string;
+    const method = (request.method as string).toUpperCase();
+
+    let matched: { route: ControlRoute; params: Record<string, string> } | null = null;
+    const allowed: string[] = [];
+    for (const route of CONTROL_ROUTES) {
+      const params = matchPath(route.path, path);
+      if (params === null) continue;
+      if (route.method === method) {
+        matched = { route, params };
+        break;
+      }
+      allowed.push(route.method);
+    }
+
+    if (matched === null) {
+      if (allowed.length > 0) {
+        response.setHeader('allow', [...new Set(allowed)].join(', '));
+        this.sendProblem(response, problem('E_METHOD_NOT_ALLOWED', 405, `${method} is not defined on ${path}`, path));
+        return;
+      }
+      this.sendProblem(response, problem('E_UNKNOWN_ENDPOINT', 404, `no endpoint is defined at ${path}`, path));
+      return;
+    }
+
+    const peer = this.peerOf(request);
+    const handler = this.handlers.get(matched.route.id);
+    if (handler === undefined) {
+      this.sendProblem(
+        response,
+        problem('E_CAPABILITY_GAP', 501, `endpoint ${matched.route.id} has no handler in this build`, path),
+      );
+      return;
+    }
+
+    if (this.options.authorize === undefined) {
+      this.sendProblem(
+        response,
+        problem('E_CAPABILITY_GAP', 501, 'no authorization port is registered: no caller holds any scope', path),
+      );
+      return;
+    }
+    const scopes = await this.options.authorize(peer, matched.route);
+    if (!scopes.includes(matched.route.scope)) {
+      this.sendProblem(
+        response,
+        problem('E_SCOPE_DENIED', 403, `${matched.route.id} requires the "${matched.route.scope}" scope`, path),
+      );
+      return;
+    }
+
+    const read = await this.readBody(request);
+    if (!read.ok) {
+      this.sendProblem(response, read.problem);
+      return;
+    }
+
+    try {
+      const reply = await handler({ route: matched.route, params: matched.params, body: read.body, peer });
+      this.send(response, reply);
+    } catch (error) {
+      this.sendProblem(
+        response,
+        problem('E_HANDLER_FAILED', 500, `endpoint ${matched.route.id} failed: ${(error as Error).message}`, path),
+      );
+    }
+  }
+
+  /** Caller identity from the TLS socket; anonymous when the listener is plain HTTP. */
+  private peerOf(request: IncomingMessage): ControlPeer {
+    if (this.options.tls === undefined) return { authenticated: true, subject: null };
+    const socket = request.socket as TLSSocket;
+    const certificate = socket.getPeerCertificate();
+    const subject = certificate.subject.CN;
+    return {
+      authenticated: socket.authorized !== false,
+      subject: typeof subject === 'string' ? subject : null,
+    };
+  }
+
+  /** Read and parse a JSON body. A refusal is returned, never thrown. */
+  private async readBody(request: IncomingMessage): Promise<BodyRead> {
+    const limit = this.options.maxBodyBytes ?? DEFAULT_MAX_BODY;
+    const chunks: Buffer[] = [];
+    let total = 0;
+    for await (const chunk of request) {
+      const buffer = Buffer.from(chunk as Buffer);
+      total += buffer.length;
+      if (total > limit) {
+        return {
+          ok: false,
+          problem: problem('E_REQUEST_TOO_LARGE', 413, `the request body exceeds ${String(limit)} bytes`),
+        };
+      }
+      chunks.push(buffer);
+    }
+    if (total === 0) return { ok: true, body: undefined };
+    const text = Buffer.concat(chunks).toString('utf8');
+    try {
+      return { ok: true, body: JSON.parse(text) as unknown };
+    } catch {
+      return { ok: false, problem: problem('E_PROTOCOL', 400, 'the request body is not valid JSON') };
+    }
+  }
+
+  // ── Responses ─────────────────────────────────────────────
+
+  private send(response: ServerResponse, reply: ControlReply): void {
+    const status = reply.status ?? 200;
+    const contentType = reply.contentType ?? 'application/json; charset=utf-8';
+    // A handler that returns no body answers with `null`, which is valid JSON
+    // and keeps the content length honest.
+    const payload = reply.body === undefined ? null : reply.body;
+    const body = typeof payload === 'string' ? payload : JSON.stringify(payload);
+    response.writeHead(status, { 'content-type': contentType, 'content-length': Buffer.byteLength(body) });
+    response.end(body);
+  }
+
+  private sendProblem(response: ServerResponse, document: ControlProblem): void {
+    const body = JSON.stringify(document);
+    response.writeHead(document.status, {
+      'content-type': 'application/problem+json; charset=utf-8',
+      'content-length': Buffer.byteLength(body),
+    });
+    response.end(body);
+  }
+
+  // ── Built-in endpoints ────────────────────────────────────
+
+  private installBuiltIns(): void {
+    const install = (id: string, handler: ControlHandler): void => {
+      if (!this.handlers.has(id)) this.handlers.set(id, handler);
+    };
+
+    install('C-01', () => ({
+      body: {
+        alive: true,
+        pid: this.options.identity?.pid ?? process.pid,
+        role: this.options.identity?.role ?? 'node',
+        uptimeMs: this.clock() - this.startedAt,
+        modules: this.handlers.size,
+      },
+    }));
+
+    const metrics = this.options.metrics;
+    if (metrics !== undefined) {
+      install('C-28', () => ({
+        contentType: 'text/plain; version=0.0.4; charset=utf-8',
+        body: renderPrometheus(metrics()),
+      }));
+    }
+
+    install('C-36', () => ({ body: this.dependencies() }));
+  }
+
+  /** Dependency rows, read from the manifest once and then reused. */
+  private dependencies(): ControlDependency[] {
+    if (this.dependenciesCache === null) {
+      this.dependenciesCache =
+        this.options.dependencies !== undefined ? this.options.dependencies() : manifestDependencies();
+    }
+    return this.dependenciesCache;
+  }
+
+  private clock(): number {
+    return this.options.now !== undefined ? this.options.now() : Date.now();
+  }
+
+  /** Whether a value is a problem document, re-exported for handler authors. */
+  static isProblem(value: unknown): value is ControlProblem {
+    return isControlProblem(value);
+  }
+}

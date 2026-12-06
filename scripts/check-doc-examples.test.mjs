@@ -311,7 +311,7 @@ test("every published package maps its entry points to sources", () => {
     aliases["@agentix-e/db-node/security"][0],
     "packages/node/src/security/index.ts",
   );
-  // Twenty-two: the twenty node modules plus the two subpath entries that are not
+  // The whole workspace: every node module plus the subpath entries that are not
   // modules (`core/types` and the bare package name).
   assert.ok(
     Object.keys(aliases).length >= 20,

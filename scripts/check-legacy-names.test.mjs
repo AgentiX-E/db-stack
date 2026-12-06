@@ -333,7 +333,7 @@ test("the command line exits 0 on a clean repository and says what it read", () 
   );
 
   assert.equal(child.status, 0);
-  assert.match(child.stdout, /^✓ legacy-names: 21 retired names/m);
+  assert.match(child.stdout, /^✓ legacy-names: 22 retired names/m);
 });
 
 test("the command line goes quiet when asked to", () => {

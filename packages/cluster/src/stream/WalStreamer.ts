@@ -21,9 +21,12 @@ import type {
   StreamSubscription,
   StreamHandler,
   WalStreamConfig,
+  WatermarkSource,
+  GroupWatermark,
 } from './IWalStreamer';
 import type { IWalStorage } from '../interfaces/wal/IWalStorage';
 import type { LogEntry } from '../interfaces/types';
+import { WalStreamError } from './StreamErrors';
 
 // ── Default Config ─────────────────────────────────────────
 
@@ -53,6 +56,7 @@ interface InternalSubscription {
 export class WalStreamer implements IWalStreamer {
   private storage: IWalStorage | null = null;
   private config: WalStreamConfig = { ...DEFAULT_CONFIG };
+  private watermark: WatermarkSource | null = null;
   private subscriptions = new Map<string, InternalSubscription>();
   private _active = false;
   private _globalSequence = 0;
@@ -66,8 +70,9 @@ export class WalStreamer implements IWalStreamer {
     return this._active;
   }
 
-  async init(storage: IWalStorage, config?: Partial<WalStreamConfig>): Promise<void> {
+  async init(storage: IWalStorage, config?: Partial<WalStreamConfig>, watermark?: WatermarkSource): Promise<void> {
     this.storage = storage;
+    this.watermark = watermark ?? null;
     if (config) {
       this.config = { ...DEFAULT_CONFIG, ...config };
     }
@@ -132,6 +137,10 @@ export class WalStreamer implements IWalStreamer {
 
   async replay(fromIndex: number, toIndex: number, handler: StreamHandler, filter?: StreamFilter): Promise<number> {
     if (!this.storage) throw new Error('WalStreamer: not initialized');
+    // A read below a required watermark is refused before a single entry is
+    // touched: a short answer here would be indistinguishable from "nothing
+    // matched the filter".
+    await this.requireWatermark(filter);
 
     let emitted = 0;
     let current = Math.max(1, fromIndex); // Clamp to minimum index 1
@@ -142,8 +151,9 @@ export class WalStreamer implements IWalStreamer {
 
       if (!res.success || !res.data) break;
 
+      const label = await this.appliedLabel();
       for (const entry of res.data) {
-        const event = this.entryToEvent(entry);
+        const event = this.entryToEvent(entry, label);
         if (!this.matchesFilter(event, filter)) continue;
 
         await handler(event);
@@ -187,6 +197,23 @@ export class WalStreamer implements IWalStreamer {
     return [...this.subscriptions.values()].map((s) => this.toPublic(s));
   }
 
+  /**
+   * Report the committed position of every group this stream can see.
+   *
+   * Fail-closed: without a source, or with a source that cannot enumerate
+   * groups, the answer is a named refusal instead of an empty array that a
+   * caller could mistake for "nothing to report".
+   */
+  async getWatermarks(options?: { requireGlobal?: boolean }): Promise<GroupWatermark[]> {
+    const reported = await this.collectWatermarks();
+    if (reported.length === 0) throw WalStreamError.sourceMissing();
+    if (options?.requireGlobal === true) {
+      const notOk = reported.filter((mark) => !mark.ok).map((mark) => mark.group);
+      if (notOk.length > 0) throw WalStreamError.nonGlobal(notOk);
+    }
+    return reported;
+  }
+
   // ── Catch-up ──────────────────────────────────────────────
 
   async catchUp(subscriberId: string): Promise<number> {
@@ -200,7 +227,7 @@ export class WalStreamer implements IWalStreamer {
     const currentLastRes = await this.storage.lastEntry();
     if (!currentLastRes.success || !currentLastRes.data) return 0;
 
-    const currentLastIndex = currentLastRes.data.index;
+    const currentLastIndex = await this.boundIndex(currentLastRes.data.index);
 
     for (const sub of subs) {
       // Start from lastAckedIndex+1 (acked means processed up to that index),
@@ -251,7 +278,7 @@ export class WalStreamer implements IWalStreamer {
         return;
       }
 
-      const latestIndex = lastRes.data.index;
+      const latestIndex = await this.boundIndex(lastRes.data.index);
       if (latestIndex <= this._lastEmittedIndex) {
         this._polling = false;
         return;
@@ -267,8 +294,9 @@ export class WalStreamer implements IWalStreamer {
         return;
       }
 
+      const label = await this.appliedLabel();
       for (const entry of rangeRes.data) {
-        const event = this.entryToEvent(entry);
+        const event = this.entryToEvent(entry, label);
         this._lastEmittedIndex = entry.index;
         await this._dispatchToSubscribers(event);
       }
@@ -308,14 +336,64 @@ export class WalStreamer implements IWalStreamer {
 
   // ── Internal: Helpers ─────────────────────────────────────
 
-  private entryToEvent(entry: LogEntry): StreamEvent {
+  /**
+   * Highest index this stream is allowed to emit.
+   *
+   * With a watermark source, a storage head above the commit index is not yet
+   * part of the log a correct read may observe, so it is excluded. A source
+   * that throws is treated as "committed nothing" rather than "no gating":
+   * failing open here would emit entries no quorum has accepted.
+   */
+  private async boundIndex(storageHead: number): Promise<number> {
+    if (this.watermark?.committed === undefined) return storageHead;
+    try {
+      const position = await this.watermark.committed();
+      return Math.min(storageHead, position.lsn);
+    } catch {
+      return 0;
+    }
+  }
+
+  /** The label every event in the current batch carries, when a source exists. */
+  private async appliedLabel(): Promise<{ group: string; lsn: number } | undefined> {
+    if (this.watermark?.applied === undefined) return undefined;
+    try {
+      const position = await this.watermark.applied();
+      return { group: position.groupId, lsn: position.lsn };
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Refuse a read whose filter demands a watermark the group has not reached. */
+  private async requireWatermark(filter?: StreamFilter): Promise<void> {
+    const required = filter?.requireWatermark;
+    if (required === undefined) return;
+    if (this.watermark?.applied === undefined) throw WalStreamError.sourceMissing();
+    const applied = await this.watermark.applied();
+    if (applied.lsn < required) throw WalStreamError.notReached(required, applied.lsn);
+  }
+
+  /** Every group this stream can enumerate, or an empty list when it cannot. */
+  private async collectWatermarks(): Promise<GroupWatermark[]> {
+    if (this.watermark === null) return [];
+    if (this.watermark.groups !== undefined) return this.watermark.groups();
+    if (this.watermark.committed === undefined) return [];
+    const position = await this.watermark.committed();
+    return [{ group: position.groupId, lsn: position.lsn, ok: true }];
+  }
+
+  private entryToEvent(entry: LogEntry, label?: { group: string; lsn: number }): StreamEvent {
     this._globalSequence++;
-    return {
+    const event: StreamEvent = {
       sequence: this._globalSequence,
       entry: this.config.emitData ? entry : { ...entry, data: undefined },
       emittedAt: Date.now(),
       groupId: (entry as LogEntry & { groupId?: string }).groupId ?? 'default',
+      term: entry.term,
     };
+    if (label !== undefined) event.watermark = { group: label.group, lsn: label.lsn };
+    return event;
   }
 
   private matchesFilter(event: StreamEvent, filter?: StreamFilter): boolean {

@@ -65,6 +65,11 @@
       "import": "./dist/configwatcher/index.js",
       "default": "./dist/configwatcher/index.js"
     },
+    "./control": {
+      "types": "./dist/control/index.d.ts",
+      "import": "./dist/control/index.js",
+      "default": "./dist/control/index.js"
+    },
     "./health": {
       "types": "./dist/health/index.d.ts",
       "import": "./dist/health/index.js",
@@ -141,6 +146,7 @@
     "clean": "rm -rf dist coverage",
     "bench": "tsx bench/run-all.ts",
     "bench:ycsb": "tsx bench/ops-ycsb.ts",
+    "control:openapi": "tsx scripts/control-openapi.ts",
     "test:mutation": "pnpm -w run test:mutation:node"
   },
   "devDependencies": {

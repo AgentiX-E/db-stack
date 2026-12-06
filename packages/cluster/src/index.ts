@@ -190,7 +190,21 @@ export type { RangeShardBoundary } from './shard/ShardStrategy';
 export { SnapshotManager } from './snapshot/SnapshotManager';
 export type { SnapshotDescriptor, VerificationResult } from './snapshot/ISnapshotManager';
 export { WalStreamer } from './stream/WalStreamer';
-export type { StreamAck, StreamFilter, StreamSubscription } from './stream/IWalStreamer';
+export { GroupWatermarkSource, MultiGroupWatermarks } from './stream/GroupWatermarkSource';
+export { GroupPosition } from './multiraft/GroupPosition';
+export type { GroupProgressView } from './stream/GroupWatermarkSource';
+export { WalStreamError } from './stream/StreamErrors';
+export type { WalStreamErrorCode, WatermarkNotReachedDetail, NonGlobalSnapshotDetail } from './stream/StreamErrors';
+export type {
+  StreamAck,
+  StreamEvent,
+  StreamFilter,
+  StreamHandler,
+  StreamSubscription,
+  WalStreamConfig,
+  WatermarkSource,
+  GroupWatermark,
+} from './stream/IWalStreamer';
 export { PITRManager } from './pitr/PITRManager';
 export type { PITRCheckpoint, PITRRestoreResult, WALEntry } from './pitr/PITRManager';
 

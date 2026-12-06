@@ -138,6 +138,58 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter "./${{ matrix.package }}" run test:unit
 
+  # ── Control plane: the declared surface, its document, and its listener ──
+  #
+  # The thirty-six endpoints are data (`CONTROL_ROUTES`); routing, the OpenAPI
+  # document and the operator reference are generated from it. This job runs the
+  # contract and mTLS cases, then emits the document and fails when its operation
+  # count no longer matches the contract — a document that silently loses an
+  # endpoint is the failure this job exists to catch.
+  control-plane:
+    name: Control plane (36 endpoints, mTLS)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Contract, listener, problem documents and mutual TLS
+        run: pnpm --filter @agentix-e/db-node exec vitest run src/control --reporter=verbose
+      - name: Emit the OpenAPI document and check it covers the contract
+        run: pnpm --filter @agentix-e/db-node run control:openapi -- "$RUNNER_TEMP/control-openapi.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: control-openapi
+          path: ${{ runner.temp }}/control-openapi.json
+          retention-days: 7
+
+  # ── Projection contract: what a read-only consumer may observe ────────────
+  #
+  # A downstream projection reads the log and nothing else. P1-P8 state the four
+  # guarantees it depends on — only committed entries, no uncommitted tail, a
+  # resume that loses nothing, and a named refusal instead of a short read — as
+  # binary assertions with timings measured, not asserted from a design note.
+  projection-contract:
+    name: Projection contract (P1-P8)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Watermark, resume and cross-group refusal
+        run: >
+          pnpm --filter @agentix-e/db-cluster exec vitest run
+          src/__tests__/stream/IT188-watermark-contract.test.ts --reporter=verbose
+
   # ── Audit acceptance, one runner job per named criterion ──────────
   #
   # `design/OPERATIONS-DESIGN.md` names A1-A11 and the audit suite extends the
