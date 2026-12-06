@@ -7,6 +7,8 @@
  * deployment.
  */
 
+import { readFileSync } from 'node:fs';
+
 import { describe, expect, it } from 'vitest';
 import {
   CONTROL_ROUTES,
@@ -154,5 +156,28 @@ describe('the generated reference table', () => {
   it('names every identifier, and marks the four non-idempotent ones', () => {
     for (const route of CONTROL_ROUTES) expect(markdown).toContain(`| ${route.id} |`);
     expect(markdown).toContain('| C-09 | POST | `/control/faces/{faceId}/restart` | **no** |');
+  });
+
+  it('is the table the operator reference actually carries', () => {
+    // The page said it was "checked against the function's output" before this
+    // case existed, which made the sentence a promise no gate kept. Cell padding
+    // is formatting; the cell contents are the claim.
+    const page = readFileSync(new URL('../../../docs/control/README.md', import.meta.url), 'utf8');
+    const cells = (line: string): string =>
+      line
+        .split('|')
+        .slice(1, -1)
+        .map((cell) => cell.trim())
+        .join('|');
+    const onPage = page
+      .split('\n')
+      .filter((line) => /^\|\s*C-\d{2}\s*\|/.test(line))
+      .map(cells);
+    const generated = markdown
+      .split('\n')
+      .filter((line) => /^\|\s*C-\d{2}\s*\|/.test(line))
+      .map(cells);
+
+    expect(onPage).toEqual(generated);
   });
 });

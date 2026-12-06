@@ -23,6 +23,8 @@ import { createServer as createHttpsServer } from 'node:https';
 import type { TLSSocket } from 'node:tls';
 
 import { CONTROL_ROUTES, type ControlRoute, type ControlScope } from '../controlApi.js';
+import { buildControlHandlers } from '../surface.js';
+import type { ControlHostPorts } from '../ports.js';
 import type { MetricsSnapshot } from '../../core/types.js';
 import { isControlProblem, problem, type ControlProblem } from './Problem.js';
 import { manifestDependencies, type ControlDependency } from './dependencies.js';
@@ -50,6 +52,8 @@ export interface ControlRequestContext {
   readonly route: ControlRoute;
   /** Path parameters, decoded, keyed by the template name. */
   readonly params: Readonly<Record<string, string>>;
+  /** Query-string parameters, decoded. A repeated name keeps its last value. */
+  readonly query: Readonly<Record<string, string>>;
   /** Parsed JSON body, or `undefined` for a request without one. */
   readonly body: unknown;
   readonly peer: ControlPeer;
@@ -82,6 +86,14 @@ export interface ControlServerOptions {
   ) => readonly ControlScope[] | Promise<readonly ControlScope[]>;
   /** Handlers keyed by route id (`C-01` …). Overrides the built-ins. */
   readonly handlers?: Readonly<Record<string, ControlHandler>>;
+  /**
+   * The capabilities this host can answer.
+   *
+   * Supplying ports installs a handler for every non-built-in endpoint; each
+   * one refuses by name where its callback is absent. Absent ports leave the
+   * surface unimplemented, which is also a named refusal (`E_CAPABILITY_GAP`).
+   */
+  readonly capabilities?: ControlHostPorts;
   /** Source for `/control/metrics`. */
   readonly metrics?: () => MetricsSnapshot;
   /** Source for `/control/dependencies`. Defaults to this package's manifest. */
@@ -102,6 +114,30 @@ type BodyRead =
 /** Split a path into segments, ignoring the leading and trailing slash. */
 function segmentsOf(path: string): string[] {
   return path.split('/').filter((part) => part.length > 0);
+}
+
+/**
+ * Decode a query string, or `null` when an escape is malformed.
+ *
+ * A malformed escape cannot name a filter, and silently dropping it would turn
+ * "the last twenty events" into "the first twenty" — so it is refused.
+ */
+function queryOf(instance: string): Record<string, string> | null {
+  const index = instance.indexOf('?');
+  if (index < 0) return {};
+  const query: Record<string, string> = {};
+  for (const pair of instance.slice(index + 1).split('&')) {
+    if (pair.length === 0) continue;
+    const equals = pair.indexOf('=');
+    const name = equals < 0 ? pair : pair.slice(0, equals);
+    const value = equals < 0 ? '' : pair.slice(equals + 1);
+    try {
+      query[decodeURIComponent(name)] = decodeURIComponent(value.replace(/\+/g, ' '));
+    } catch {
+      return null;
+    }
+  }
+  return query;
 }
 
 /** Match one route template against the request path. */
@@ -138,8 +174,18 @@ export class ControlServer {
 
   constructor(options: ControlServerOptions) {
     this.options = options;
-    this.handlers = new Map(Object.entries(options.handlers ?? {}));
+    this.handlers = new Map();
+    if (options.capabilities !== undefined) {
+      for (const [id, handler] of Object.entries(buildControlHandlers(options.capabilities))) {
+        this.handlers.set(id, handler);
+      }
+    }
     this.installBuiltIns();
+    // Explicit handlers win over both the surface and the built-ins: a
+    // deployment replacing one endpoint should not have to replace the rest.
+    for (const [id, handler] of Object.entries(options.handlers ?? {})) {
+      this.handlers.set(id, handler);
+    }
   }
 
   /** The port the listener actually bound, or `null` before `start()`. */
@@ -241,6 +287,14 @@ export class ControlServer {
     }
 
     const peer = this.peerOf(request);
+    const query = queryOf(instance);
+    if (query === null) {
+      this.sendProblem(
+        response,
+        problem('E_PROTOCOL', 400, 'the query string contains a malformed percent escape', path),
+      );
+      return;
+    }
     const handler = this.handlers.get(matched.route.id);
     if (handler === undefined) {
       this.sendProblem(
@@ -273,7 +327,13 @@ export class ControlServer {
     }
 
     try {
-      const reply = await handler({ route: matched.route, params: matched.params, body: read.body, peer });
+      const reply = await handler({
+        route: matched.route,
+        params: matched.params,
+        query,
+        body: read.body,
+        peer,
+      });
       this.send(response, reply);
     } catch (error) {
       this.sendProblem(

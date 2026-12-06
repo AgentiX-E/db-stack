@@ -25,7 +25,7 @@ const sharedRelaxations = {
   // `tsc --noEmit` already flags genuinely unused locals, and the TS variant of
   // this rule produces false positives on declaration-merging and catch shapes.
   "@typescript-eslint/no-unused-vars": "off",
-  // Third-party CJS interop (better-sqlite3, lmdb, zeromq) is required.
+  // Third-party CJS interop (better-sqlite3, lmdb) is required.
   "@typescript-eslint/no-require-imports": "off",
   // Empty handlers exist where an interface demands a method we intentionally
   // ignore (Noop sinks, optional lifecycle hooks).

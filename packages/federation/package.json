@@ -78,8 +78,7 @@
   "dependencies": {
     "@agentix-e/db-cluster": "workspace:*",
     "@agentix-e/db-node": "workspace:*",
-    "lmdb": "^3.2.6",
-    "zeromq": "^6.2.1"
+    "lmdb": "^3.2.6"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

@@ -1,0 +1,179 @@
+/**
+ * Reference adapters from this package's own subsystems to the host ports.
+ *
+ * The control surface is engine-agnostic: it asks a host what it knows and
+ * expects an answer in a small, documented shape. This module supplies that
+ * answer for the two subsystems in this package that already exist — the audit
+ * store and the configuration watcher — so a node can be wired without writing
+ * a translation layer, and so the translation itself is testable against the
+ * real subsystems rather than against a description of them.
+ *
+ * Nothing here reaches for a socket or an engine: an adapter takes an
+ * already-constructed component and returns callbacks over it.
+ */
+
+import type { IAuditStore } from '../audit/interfaces/index.js';
+import type { IConfigWatcherV2, ReloadResult } from '../configwatcher/index.js';
+import type { AuditEventView, AuditPage, AuditPort, AuditQuery, ConfigApply, ConfigPort, JsonRecord } from './ports.js';
+
+/** Rows the audit endpoint returns when the caller does not say. */
+const DEFAULT_AUDIT_LIMIT = 100;
+
+/** The hard ceiling, so one request cannot ask for an unbounded scan. */
+const MAX_AUDIT_LIMIT = 1_000;
+
+/** The tenant recorded on an entry, when the writer recorded one. */
+function tenantOf(details: Record<string, unknown> | undefined): string | null {
+  const tenant = details?.['tenant'];
+  return typeof tenant === 'string' && tenant.length > 0 ? tenant : null;
+}
+
+/** Project a stored entry onto the wire shape the endpoint promises. */
+function viewOf(entry: {
+  id: string;
+  timestamp: string;
+  actor: string;
+  operation: string;
+  resource: string;
+  result: string;
+  severity: string;
+  details?: Record<string, unknown>;
+}): AuditEventView {
+  return {
+    id: entry.id,
+    at: entry.timestamp,
+    actor: entry.actor,
+    operation: entry.operation,
+    resource: entry.resource,
+    result: entry.result,
+    severity: entry.severity,
+    tenant: tenantOf(entry.details),
+  };
+}
+
+/**
+ * Adapt an audit store to the control surface's audit port.
+ *
+ * Two filtering strategies, chosen by what the store can do:
+ *
+ *   - Without a tenant filter the store answers `limit`/`offset` itself, so the
+ *     scan is bounded by the page size.
+ *   - With a tenant filter the store has no tenant column, so the page is
+ *     selected from a filtered scan. That is O(entries) in the worst case and
+ *     is stated here rather than hidden: a store that indexes tenants natively
+ *     should provide its own port instead of using this adapter.
+ *
+ * The cursor is the offset of the next entry, as a decimal string. It is opaque
+ * to callers and stable under appends, which is what a cursor over an
+ * append-only trail can promise.
+ */
+export function auditStorePort(store: IAuditStore): AuditPort {
+  return {
+    events: async (query: AuditQuery): Promise<AuditPage> => {
+      const limit = Math.min(query.limit ?? DEFAULT_AUDIT_LIMIT, MAX_AUDIT_LIMIT);
+      const offset = query.cursor === undefined ? 0 : Number(query.cursor);
+      if (!Number.isSafeInteger(offset) || offset < 0) {
+        throw new Error(`auditStorePort: the cursor "${query.cursor}" is not an offset`);
+      }
+
+      if (query.tenant === undefined) {
+        const entries = await store.query({ limit, offset });
+        const nextCursor = entries.length === limit ? String(offset + limit) : null;
+        return { events: entries.map(viewOf), nextCursor };
+      }
+
+      const entries = await store.query({});
+      const matching = entries.filter((entry) => tenantOf(entry.details) === query.tenant);
+      const page = matching.slice(offset, offset + limit);
+      const nextCursor = offset + limit < matching.length ? String(offset + limit) : null;
+      return { events: page.map(viewOf), nextCursor };
+    },
+  };
+}
+
+/** How a configuration watcher is adapted. */
+export interface ConfigWatcherAdapterOptions {
+  /** The JSON Schema document the node publishes for its configuration. */
+  readonly schema?: () => JsonRecord;
+  /** Keys whose change cannot take effect without a process restart. */
+  readonly restartRequired?: (keys: readonly string[]) => readonly string[];
+}
+
+/** Turn one failed key's validation report into a sentence an operator can act on. */
+function rejectionOf(result: ReloadResult): ConfigApply['rejected'] {
+  return result.failedKeys.map((key) => {
+    const messages = result.validationResults[key]?.errors.map((error) => error.message) ?? [];
+    return { key, reason: messages.length === 0 ? 'rejected by the configuration schema' : messages.join('; ') };
+  });
+}
+
+/**
+ * Adapt a configuration watcher to the control surface's configuration port.
+ *
+ * `reload(values, dryRun)` is already the contract C-04 promises — validate the
+ * whole patch, apply nothing on any failure, and report the keys that failed —
+ * so the adapter maps rather than reimplements. A watcher whose `reload` throws
+ * is not translated into a success: the exception reaches the listener, which
+ * reports `E_HANDLER_FAILED` with the message, because a configuration patch
+ * that did not happen must never look like one that did.
+ */
+export function configWatcherPort(watcher: IConfigWatcherV2, options?: ConfigWatcherAdapterOptions): ConfigPort {
+  return {
+    read: () => watcher.snapshot(),
+    apply: async (patch: JsonRecord, settings): Promise<ConfigApply> => {
+      const result = watcher.reload({ ...patch }, settings.dryRun);
+      return {
+        applied: result.success,
+        rejected: rejectionOf(result),
+        restartRequired: options?.restartRequired === undefined ? [] : [...options.restartRequired(result.changedKeys)],
+      };
+    },
+    ...(options?.schema === undefined ? {} : { schema: options.schema }),
+  };
+}
+
+/**
+ * The error documents this listener can emit, and nothing else.
+ *
+ * A host that has no engine-specific dictionary can still answer C-27 honestly:
+ * the answer is short, and every code in it is one a client can actually
+ * receive. A host with more codes appends them.
+ */
+export const CONTROL_ERROR_DOCUMENTS = Object.freeze([
+  { code: 'E_UNKNOWN_ENDPOINT', meaning: 'No endpoint is defined at this path.', retryable: false },
+  { code: 'E_METHOD_NOT_ALLOWED', meaning: 'The path exists; the method does not apply to it.', retryable: false },
+  {
+    code: 'E_SCOPE_DENIED',
+    meaning: 'The caller authenticated but does not hold the required scope.',
+    retryable: false,
+  },
+  { code: 'E_NOT_FOUND', meaning: 'The resource named in the path does not exist on this node.', retryable: false },
+  { code: 'E_CAPABILITY_GAP', meaning: 'The host did not supply the callback the endpoint needs.', retryable: false },
+  { code: 'E_PROTOCOL', meaning: 'The request is not the shape the endpoint accepts.', retryable: false },
+  { code: 'E_REQUEST_TOO_LARGE', meaning: 'The request body exceeded the configured limit.', retryable: false },
+  {
+    code: 'E_HANDLER_FAILED',
+    meaning: 'The endpoint failed while executing; the cause is in the detail.',
+    retryable: true,
+  },
+] as const);
+
+/**
+ * An error catalogue for hosts without an engine-specific one.
+ *
+ * Duplicate codes are a defect, not an override: two entries with the same code
+ * would make the dictionary ambiguous, so the constructor refuses.
+ */
+export function errorCataloguePort(additional: readonly { code: string; meaning: string; retryable: boolean }[] = []): {
+  catalogue: () => readonly { code: string; meaning: string; retryable: boolean }[];
+} {
+  const all = [...CONTROL_ERROR_DOCUMENTS, ...additional];
+  const seen = new Set<string>();
+  for (const document of all) {
+    if (seen.has(document.code)) {
+      throw new Error(`errorCataloguePort: the code "${document.code}" is declared twice`);
+    }
+    seen.add(document.code);
+  }
+  return { catalogue: () => all };
+}

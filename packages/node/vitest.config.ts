@@ -94,6 +94,10 @@ export default defineConfig({
         'src/**/interfaces/**',
         'src/types.ts',
         'src/**/types.ts',
+        // Ten interfaces and no executable line. The shapes are exercised by
+        // the surface's refusal cases; counting the declaration file itself
+        // would measure nothing and fail the floor for it.
+        'src/control/ports.ts',
       ],
       reporter: ['text', 'json-summary', 'lcov'],
       thresholds: {

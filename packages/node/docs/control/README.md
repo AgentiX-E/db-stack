@@ -17,6 +17,9 @@ through a handler the host injects.
   and the OpenAPI document are generated from it, so they cannot drift.
 - **Fail-closed by construction** — a missing authorization port, a missing handler,
   a request that is not JSON: each is a named problem document, never a silent 200.
+- **Thirty-three handlers, one per port** — `buildControlHandlers` turns the host's
+  callbacks into endpoint implementations. An endpoint whose callback is absent
+  refuses by naming it (`faces.drain`), so a half-wired node cannot look complete.
 - **mTLS, verified against a CA** — a client without a certificate does not complete
   the handshake; the subject common name reaches the authorizer.
 - **Problem documents** — every refusal is RFC 9457 `application/problem+json` with a
@@ -57,6 +60,26 @@ await server.stop();
 
 `port: 0` binds an ephemeral port; `start()` returns the one actually bound.
 
+A host that has the capabilities supplies them instead of handlers:
+
+```typescript
+import { ControlServer, auditStorePort, configWatcherPort } from '@agentix-e/db-node/control';
+
+const server = new ControlServer({
+  port: 9_441,
+  authorize: () => ['read', 'admin'],
+  capabilities: {
+    config: configWatcherPort(watcher),
+    audit: auditStorePort(auditStore),
+    cluster: {
+      groups: () => manager.listGroups(),
+      leader: (groupId) => manager.leaderOf(groupId),
+      // every other member left out: those endpoints refuse by name
+    },
+  },
+});
+```
+
 ---
 
 ## The contract
@@ -67,50 +90,50 @@ The whole surface as data. Each row carries a stable identifier (`C-01` … `C-3
 a method, a path, whether replaying it can produce a second effect, the scope it
 requires, a one-line summary and the fields its response guarantees.
 
-| # | Method | Path | Idempotent | Scope | Response |
-|---|---|---|:--:|:--:|---|
-| C-01 | GET | `/control/health` | yes | read | alive, pid, role, uptimeMs, modules |
-| C-02 | GET | `/control/status` | yes | read | faces[], groups[], federation, queue, positions |
-| C-03 | GET | `/control/config` | yes | read | config tree |
-| C-04 | PUT | `/control/config` | yes | admin | applied, rejected[], restartRequired[] |
-| C-05 | GET | `/control/config/schema` | yes | read | JSON Schema document |
-| C-06 | GET | `/control/faces` | yes | read | faceId, codec, port, pid, stateKeys, currentPort, redirects |
-| C-07 | GET | `/control/faces/{faceId}` | yes | read | maxObservedInFlight, queueDepth, upstreamErrors |
-| C-08 | POST | `/control/faces/{faceId}/drain` | yes | admin | drained, inFlight, queueDepth |
-| C-09 | POST | `/control/faces/{faceId}/restart` | **no** | admin | oldPid, newPid, port |
-| C-10 | POST | `/control/faces/{faceId}/reload` | yes | admin | applied |
-| C-11 | GET | `/control/cluster/groups` | yes | read | groupId, replicas, leaderId, term, commitIndex |
-| C-12 | GET | `/control/cluster/groups/{groupId}` | yes | read | group detail, replica progress[] |
-| C-13 | GET | `/control/cluster/groups/{groupId}/leader` | yes | read | leaderId, leaderPort, term, partitioned |
-| C-14 | GET | `/control/cluster/replicas` | yes | read | nodeId, pid, role, term, appliedIndex, restore |
-| C-15 | POST | `/control/cluster/checkpoint` | yes | admin | bytes, version, appliedIndex |
-| C-16 | GET | `/control/cluster/positions` | yes | read | groupId -> lsn map |
-| C-17 | POST | `/control/cluster/partitions` | yes | admin | partitionId, applied |
-| C-18 | DELETE | `/control/cluster/partitions/{partitionId}` | yes | admin | removed |
-| C-19 | POST | `/control/cluster/verify/linearizability` | yes | admin | linearizable, fuzzyValid, negativeCase |
-| C-20 | POST | `/control/cluster/verify/snapshot` | yes | admin | version, corruptRejected, detail |
-| C-21 | POST | `/control/cluster/verify/burst` | **no** | admin | failed, maxObservedInFlight, distinctIndices |
-| C-22 | POST | `/control/cluster/verify/persistence` | **no** | admin | perCommitCompleted, checkpointCompleted, elapsedMs |
-| C-23 | GET | `/control/federation/status` | yes | read | positions, seen, forwarded, pollRounds, leaders |
-| C-24 | GET | `/control/federation/positions` | yes | read | groupId -> lsn map |
-| C-25 | POST | `/control/federation/checkpoint` | yes | admin | positions, seen |
-| C-26 | POST | `/control/federation/verify/convergence` | yes | admin | keyCount, divergedKeys |
-| C-27 | GET | `/control/errors` | yes | read | code, meaning, retryable |
-| C-28 | GET | `/control/metrics` | yes | read | text/plain; version=0.0.4 |
-| C-29 | GET | `/control/audit/events` | yes | audit | events[], nextCursor |
-| C-30 | GET | `/control/policies/views` | yes | read | viewId, columns, policy |
-| C-31 | PUT | `/control/policies/views/{viewId}` | yes | admin | applied |
-| C-32 | GET | `/control/quotas` | yes | read | scope -> limits |
-| C-33 | PUT | `/control/quotas/{scope}` | yes | admin | applied |
-| C-34 | POST | `/control/verify/experiments` | **no** | admin | runId |
-| C-35 | GET | `/control/verify/experiments/{runId}` | yes | read | assertions, passed, failed, allGreen, metrics |
-| C-36 | GET | `/control/dependencies` | yes | read | name, kind, required, purpose |
+| #    | Method | Path                                        | Idempotent | Scope | Response                                                    |
+| ---- | ------ | ------------------------------------------- | :--------: | :---: | ----------------------------------------------------------- |
+| C-01 | GET    | `/control/health`                           |    yes     | read  | alive, pid, role, uptimeMs, modules                         |
+| C-02 | GET    | `/control/status`                           |    yes     | read  | faces[], groups[], federation, queue, positions             |
+| C-03 | GET    | `/control/config`                           |    yes     | read  | config tree                                                 |
+| C-04 | PUT    | `/control/config`                           |    yes     | admin | applied, rejected[], restartRequired[]                      |
+| C-05 | GET    | `/control/config/schema`                    |    yes     | read  | JSON Schema document                                        |
+| C-06 | GET    | `/control/faces`                            |    yes     | read  | faceId, codec, port, pid, stateKeys, currentPort, redirects |
+| C-07 | GET    | `/control/faces/{faceId}`                   |    yes     | read  | maxObservedInFlight, queueDepth, upstreamErrors             |
+| C-08 | POST   | `/control/faces/{faceId}/drain`             |    yes     | admin | drained, inFlight, queueDepth                               |
+| C-09 | POST   | `/control/faces/{faceId}/restart`           |   **no**   | admin | oldPid, newPid, port                                        |
+| C-10 | POST   | `/control/faces/{faceId}/reload`            |    yes     | admin | applied                                                     |
+| C-11 | GET    | `/control/cluster/groups`                   |    yes     | read  | groupId, replicas, leaderId, term, commitIndex              |
+| C-12 | GET    | `/control/cluster/groups/{groupId}`         |    yes     | read  | group detail, replica progress[]                            |
+| C-13 | GET    | `/control/cluster/groups/{groupId}/leader`  |    yes     | read  | leaderId, leaderPort, term, partitioned                     |
+| C-14 | GET    | `/control/cluster/replicas`                 |    yes     | read  | nodeId, pid, role, term, appliedIndex, restore              |
+| C-15 | POST   | `/control/cluster/checkpoint`               |    yes     | admin | bytes, version, appliedIndex                                |
+| C-16 | GET    | `/control/cluster/positions`                |    yes     | read  | groupId -> lsn map                                          |
+| C-17 | POST   | `/control/cluster/partitions`               |    yes     | admin | partitionId, applied                                        |
+| C-18 | DELETE | `/control/cluster/partitions/{partitionId}` |    yes     | admin | removed                                                     |
+| C-19 | POST   | `/control/cluster/verify/linearizability`   |    yes     | admin | linearizable, fuzzyValid, negativeCase                      |
+| C-20 | POST   | `/control/cluster/verify/snapshot`          |    yes     | admin | version, corruptRejected, detail                            |
+| C-21 | POST   | `/control/cluster/verify/burst`             |   **no**   | admin | failed, maxObservedInFlight, distinctIndices                |
+| C-22 | POST   | `/control/cluster/verify/persistence`       |   **no**   | admin | perCommitCompleted, checkpointCompleted, elapsedMs          |
+| C-23 | GET    | `/control/federation/status`                |    yes     | read  | positions, seen, forwarded, pollRounds, leaders             |
+| C-24 | GET    | `/control/federation/positions`             |    yes     | read  | groupId -> lsn map                                          |
+| C-25 | POST   | `/control/federation/checkpoint`            |    yes     | admin | positions, seen                                             |
+| C-26 | POST   | `/control/federation/verify/convergence`    |    yes     | admin | keyCount, divergedKeys                                      |
+| C-27 | GET    | `/control/errors`                           |    yes     | read  | code, meaning, retryable                                    |
+| C-28 | GET    | `/control/metrics`                          |    yes     | read  | text/plain; version=0.0.4                                   |
+| C-29 | GET    | `/control/audit/events`                     |    yes     | audit | events[], nextCursor                                        |
+| C-30 | GET    | `/control/policies/views`                   |    yes     | read  | viewId, columns, policy                                     |
+| C-31 | PUT    | `/control/policies/views/{viewId}`          |    yes     | admin | applied                                                     |
+| C-32 | GET    | `/control/quotas`                           |    yes     | read  | scope -> limits                                             |
+| C-33 | PUT    | `/control/quotas/{scope}`                   |    yes     | admin | applied                                                     |
+| C-34 | POST   | `/control/verify/experiments`               |   **no**   | admin | runId                                                       |
+| C-35 | GET    | `/control/verify/experiments/{runId}`       |    yes     | read  | assertions, passed, failed, allGreen, metrics               |
+| C-36 | GET    | `/control/dependencies`                     |    yes     | read  | name, kind, required, purpose                               |
 
 **Totals:** 36 endpoints — 32 idempotent, 4 not (`C-09`, `C-21`, `C-22`, `C-34`);
 19 `read`, 16 `admin`, 1 `audit`. Every mutating method requires `admin`, so the
 scope column cannot be decoration.
 
-> Idempotency is a promise about *effects*, not about HTTP verbs. `POST` is
+> Idempotency is a promise about _effects_, not about HTTP verbs. `POST` is
 > idempotent where replaying it cannot produce a second effect (drain, checkpoint,
 > partition injection). The four that are not are marked so a caller keys them itself.
 
@@ -172,6 +195,11 @@ route with no handler, or a listener with no `authorize` port, answers
 Built-in handlers cover three endpoints without any host code: `C-01` health,
 `C-28` metrics (when a `metrics` source is supplied) and `C-36` dependencies.
 
+`capabilities` installs `buildControlHandlers(ports)` — one handler for each of the
+other thirty-three endpoints. A handler's explicit entry in `handlers` replaces the
+generated one, which is how a deployment overrides a single endpoint without
+re-implementing the rest.
+
 ### `ControlHandler` / `ControlRequestContext`
 
 A handler receives the resolved route, its decoded path parameters, the parsed JSON
@@ -192,8 +220,12 @@ const refusal = problem('E_SCOPE_DENIED', 403, 'C-04 requires the "admin" scope'
 console.log(refusal.code); // 'E_SCOPE_DENIED'
 ```
 
-Codes: `E_UNKNOWN_ENDPOINT`, `E_METHOD_NOT_ALLOWED`, `E_SCOPE_DENIED`,
+Codes: `E_UNKNOWN_ENDPOINT`, `E_METHOD_NOT_ALLOWED`, `E_SCOPE_DENIED`, `E_NOT_FOUND`,
 `E_CAPABILITY_GAP`, `E_PROTOCOL`, `E_REQUEST_TOO_LARGE`, `E_HANDLER_FAILED`.
+
+`E_NOT_FOUND` (404) is distinct from an empty answer on purpose: a describe call for
+a face, group, partition or experiment run that the node does not know is a 404
+naming the identifier, never a 200 with `{}`.
 
 ### `isControlProblem`
 
@@ -256,7 +288,87 @@ through an injected port, then asks the host to execute the side effect. Reusing
   a client without a certificate, or with one signed by another CA, fails the
   handshake and never reaches routing.
 - `authorize` receives the verified peer and the resolved route, and returns the
-  scopes held. Scope checks happen *before* the body is read, so an unauthorized
+  scopes held. Scope checks happen _before_ the body is read, so an unauthorized
   caller cannot consume the body budget.
 - Request bodies are limited to 1 MiB by default (`maxBodyBytes`); a larger body is
   refused with `413 E_REQUEST_TOO_LARGE` rather than truncated.
+
+---
+
+## Wiring a host
+
+### `ControlHostPorts`
+
+Ten ports, every member optional, every member a callback:
+
+| Port          | Endpoints                | Callbacks                                                                                                                                                                    |
+| ------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `status`      | C-02                     | `read`                                                                                                                                                                       |
+| `config`      | C-03 C-04 C-05           | `read` `apply` `schema`                                                                                                                                                      |
+| `faces`       | C-06 C-07 C-08 C-09 C-10 | `list` `describe` `drain` `restart` `reload`                                                                                                                                 |
+| `cluster`     | C-11 … C-22              | `groups` `group` `leader` `replicas` `checkpoint` `positions` `injectPartition` `removePartition` `verifyLinearizability` `verifySnapshot` `verifyBurst` `verifyPersistence` |
+| `federation`  | C-23 C-24 C-25 C-26      | `status` `positions` `checkpoint` `verifyConvergence`                                                                                                                        |
+| `errors`      | C-27                     | `catalogue`                                                                                                                                                                  |
+| `audit`       | C-29                     | `events`                                                                                                                                                                     |
+| `policies`    | C-30 C-31                | `list` `put`                                                                                                                                                                 |
+| `quotas`      | C-32 C-33                | `list` `put`                                                                                                                                                                 |
+| `experiments` | C-34 C-35                | `start` `get`                                                                                                                                                                |
+
+A port returns the _wire_ shape the endpoint promises — not a status code, not a
+problem document — so a host can be exercised without a socket. Absence is checked
+per member: `{ faces: { list } }` answers C-06 and refuses C-07 … C-10 with
+`E_CAPABILITY_GAP` naming `faces.describe`, `faces.drain`, and so on.
+
+### `buildControlHandlers` / `CONTROL_CAPABILITIES`
+
+`buildControlHandlers(ports)` returns the handler map keyed by route id.
+`CONTROL_CAPABILITIES` is the same relationship as data — `{ 'C-08': 'faces.drain' }` —
+and the surface's own tests assert that an empty host refuses every entry by that
+exact name. The table in this section is generated from it, so an endpoint whose port
+is renamed cannot leave the documentation saying `faces.drain`.
+
+```typescript
+import { buildControlHandlers, CONTROL_CAPABILITIES } from '@agentix-e/db-node/control';
+
+const handlers = buildControlHandlers({ faces: { list: () => [] } });
+console.log(CONTROL_CAPABILITIES['C-08']); // 'faces.drain'
+```
+
+### `auditStorePort`
+
+Adapts an `IAuditStore` to the audit port. A cursor is the offset of the next entry
+as a decimal string; the page size defaults to 100 and is capped at 1 000. Without a
+tenant filter the store pages natively; with one, the adapter filters the scan,
+because the store has no tenant column — a store that indexes tenants should supply
+its own port. A cursor that is not an offset throws, and the listener reports
+`E_HANDLER_FAILED` rather than silently paging from zero.
+
+### `configWatcherPort`
+
+Adapts an `IConfigWatcherV2`: `snapshot()` answers C-03, `reload(patch, dryRun)`
+answers C-04 with the same atomicity the endpoint promises — nothing is applied when
+any key fails — and `options.schema` answers C-05 when the deployment supplies the
+document. `options.restartRequired` names the changed keys that need a restart; the
+default is `[]`, because a watcher does not know which of its keys are structural.
+
+### `errorCataloguePort` / `CONTROL_ERROR_DOCUMENTS`
+
+`CONTROL_ERROR_DOCUMENTS` is the eight codes this listener can emit.
+`errorCataloguePort(additional)` appends a host's engine codes and refuses a
+duplicate code instead of resolving it silently: a dictionary with two meanings for
+one code is not a dictionary.
+
+### Validation, before any port sees the request
+
+Path parameters, bodies and query strings are validated in the surface, so an adapter
+can assume the shape it declared:
+
+- a body that must be an object, and is not, is `400 E_PROTOCOL`;
+- a required field that is missing or the wrong type is `400 E_PROTOCOL`, naming it;
+- a `string[]` field must be non-empty and contain no empty strings — a partition
+  with no targets and a view with no columns name nothing;
+- counts must be positive integers, limits non-negative integers;
+- a query escape that does not decode is `400 E_PROTOCOL` at the listener.
+
+`ControlRequestContext.query` carries the decoded query string, which is how C-29
+receives `?cursor=`, `?tenant=` and `?limit=` while every other endpoint ignores it.

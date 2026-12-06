@@ -15,6 +15,8 @@ export type ControlProblemCode =
   | 'E_METHOD_NOT_ALLOWED'
   /** The caller authenticated but lacks the scope the endpoint requires. */
   | 'E_SCOPE_DENIED'
+  /** The resource named in the path does not exist on this node. */
+  | 'E_NOT_FOUND'
   /** The host did not supply the port this endpoint needs. */
   | 'E_CAPABILITY_GAP'
   /** The request body is not the JSON the endpoint accepts. */
@@ -38,6 +40,7 @@ const TITLES: Record<ControlProblemCode, string> = {
   E_UNKNOWN_ENDPOINT: 'Unknown endpoint',
   E_METHOD_NOT_ALLOWED: 'Method not allowed',
   E_SCOPE_DENIED: 'Insufficient scope',
+  E_NOT_FOUND: 'Resource not found',
   E_CAPABILITY_GAP: 'Capability not registered',
   E_PROTOCOL: 'Malformed request',
   E_REQUEST_TOO_LARGE: 'Request body too large',
