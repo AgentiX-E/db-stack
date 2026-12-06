@@ -12,8 +12,12 @@
  *   B  95% read /  5% update        (photo tagging)
  *   C 100% read                     (profile cache)
  *   D  95% read /  5% insert        (latest news)
- *   E  95% scan /  5% insert        (threaded discussions)
+ *   E  95% scan /  5% insert        (threaded discussions) — scan-as-read, degraded
  *   F  50% read / 50% read-modify-write (user database)
+ *
+ * Workload E is executed as scan-as-read (each scan maps to a single-key read)
+ * and is emitted with a `degraded` marker plus a Markdown footnote; it is not
+ * comparable to a native range-scan engine.
  *
  * Usage:
  *   tsx bench/real-ycsb.ts --workload A --records 1000 --ops 2000 --threads 8
@@ -30,8 +34,13 @@ import {
   spawnRaftNode,
   waitUntil,
 } from '../harness/support';
-
-type Workload = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
+import {
+  annotateDegradation,
+  degradedReasonOf,
+  renderYcsbTable,
+  type Workload,
+  type YcsbResultRow,
+} from './ycsb-report.js';
 
 const MIX: Record<Workload, Array<{ op: 'read' | 'update' | 'insert' | 'rmw' | 'scan'; weight: number }>> = {
   A: [
@@ -62,7 +71,7 @@ const DESCRIPTION: Record<Workload, string> = {
   B: 'Read mostly (95/5 read/update)',
   C: 'Read only (100% read)',
   D: 'Read latest (95/5 read/insert)',
-  E: 'Short ranges (95/5 scan/insert)',
+  E: 'Short ranges (95/5 scan/insert) — scan-as-read, degraded',
   F: 'Read-modify-write (50/50 read/RMW)',
 };
 
@@ -171,7 +180,16 @@ async function read(leader: ChildNode, key: string): Promise<string | null> {
   return (msg.data as { value: string | null }).value;
 }
 
-async function runWorkload(options: Options): Promise<Record<string, unknown>> {
+async function runWorkload(options: Options): Promise<
+  YcsbResultRow & {
+    nodes: number;
+    records: number;
+    threads: number;
+    loadSeconds: number;
+    runSeconds: number;
+    commitIndex: number;
+  }
+> {
   const cluster = await startCluster(options.nodes);
   try {
     const leader = cluster.leader();
@@ -218,24 +236,27 @@ async function runWorkload(options: Options): Promise<Record<string, unknown>> {
     const sorted = [...latencies].sort((a, b) => a - b);
     const totalOps = latencies.length;
 
-    return {
-      workload: options.workload,
-      description: DESCRIPTION[options.workload],
-      nodes: options.nodes,
-      records: options.records,
-      operations: totalOps,
-      threads: options.threads,
-      loadSeconds: Number((loadMs / 1000).toFixed(2)),
-      runSeconds: Number((runMs / 1000).toFixed(2)),
-      throughputOpsPerSec: Number(((totalOps / runMs) * 1000).toFixed(1)),
-      latencyMs: {
-        p50: Number(percentile(sorted, 50).toFixed(2)),
-        p95: Number(percentile(sorted, 95).toFixed(2)),
-        p99: Number(percentile(sorted, 99).toFixed(2)),
-        max: Number((sorted[sorted.length - 1] ?? 0).toFixed(2)),
+    return annotateDegradation(
+      {
+        workload: options.workload,
+        description: DESCRIPTION[options.workload],
+        nodes: options.nodes,
+        records: options.records,
+        operations: totalOps,
+        threads: options.threads,
+        loadSeconds: Number((loadMs / 1000).toFixed(2)),
+        runSeconds: Number((runMs / 1000).toFixed(2)),
+        throughputOpsPerSec: Number(((totalOps / runMs) * 1000).toFixed(1)),
+        latencyMs: {
+          p50: Number(percentile(sorted, 50).toFixed(2)),
+          p95: Number(percentile(sorted, 95).toFixed(2)),
+          p99: Number(percentile(sorted, 99).toFixed(2)),
+          max: Number((sorted[sorted.length - 1] ?? 0).toFixed(2)),
+        },
+        commitIndex: (await leader.status<{ commitIndex: number }>()).commitIndex,
       },
-      commitIndex: (await leader.status<{ commitIndex: number }>()).commitIndex,
-    };
+      options.workload,
+    );
   } finally {
     await cluster.cleanup();
   }
@@ -250,9 +271,12 @@ async function main(): Promise<void> {
     nodes: Number(arg('nodes', '3')),
   };
 
-  const results: Array<Record<string, unknown>> = [];
+  const results: YcsbResultRow[] = [];
   for (const workload of workloads) {
-    process.stderr.write(`\n▶ YCSB workload ${workload} — ${DESCRIPTION[workload]}\n`);
+    const caveat = degradedReasonOf(workload);
+    process.stderr.write(
+      `\n▶ YCSB workload ${workload} — ${DESCRIPTION[workload]}${caveat ? `\n  ⚠ ${caveat}` : ''}\n`,
+    );
     results.push(await runWorkload({ ...options, workload }));
   }
 
@@ -262,17 +286,8 @@ async function main(): Promise<void> {
   const file = join(outDir, `real-ycsb-${stamp}.json`);
   writeFileSync(file, JSON.stringify({ generatedAt: new Date().toISOString(), options, results }, null, 2));
 
-  const header = '| Workload | Mix | Ops | Throughput (ops/s) | p50 | p95 | p99 |';
-  const divider = '|----------|-----|----:|-------------------:|----:|----:|----:|';
-  const rows = results.map(
-    (r) =>
-      `| ${r.workload} | ${r.description} | ${r.operations} | ${r.throughputOpsPerSec} | ` +
-      `${(r.latencyMs as Record<string, number>).p50} ms | ${(r.latencyMs as Record<string, number>).p95} ms | ` +
-      `${(r.latencyMs as Record<string, number>).p99} ms |`,
-  );
-
   console.log('\n## Real YCSB against a 3-node Raft cluster (mTLS)\n');
-  console.log([header, divider, ...rows].join('\n'));
+  console.log(renderYcsbTable(results));
   console.log(`\nRaw results: ${file}`);
 }
 

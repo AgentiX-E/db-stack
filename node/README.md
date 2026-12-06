@@ -1,6 +1,6 @@
 # @agentix-e/db-node
 
-**Everything a single database node needs — 22 modules, 3 512 test cases in 218 files, every
+**Everything a single database node needs — 22 modules, 3 518 test cases in 219 files, every
 coverage dimension at or above 95 %.**
 
 Twenty modules that operate on **one node**, in one package. A probe probes its own
@@ -30,7 +30,7 @@ node.health.HealthOrchestrator;
 | [`autoscaler`](./src/autoscaler/)         | Scaling decisions from multi-dimensional metrics.                                                           | 180   |
 | [`autotuner`](./src/autotuner/)           | Tuning recommendations for engine parameters.                                                               | 36    |
 | [`backup`](./src/backup/)                 | Real capture, digests, bucket confirmation, a durable inventory, chains, PITR.                              | 352   |
-| [`chaosengine`](./src/chaosengine/)       | Fault definitions and the scenario runner.                                                                  | 136   |
+| [`chaosengine`](./src/chaosengine/)       | Fault definitions and the scenario runner.                                                                  | 142   |
 | [`circuitbreaker`](./src/circuitbreaker/) | Breaker state per call site.                                                                                | 23    |
 | [`configwatcher`](./src/configwatcher/)   | Configuration watching and change notification.                                                             | 132   |
 | [`control`](./src/control/)               | Opaque control commands: four fixed gates, an eleven-state lifecycle, idempotent commit.                    | 37    |
@@ -47,8 +47,8 @@ node.health.HealthOrchestrator;
 | [`security`](./src/security/)             | TLS, RBAC and encryption at rest — the implementation of `auth`.                                            | 655   |
 | [`slacollector`](./src/slacollector/)     | SLA event collection.                                                                                       | 13    |
 
-**Total: `pnpm coverage` reports 218 files and 3 512 tests, 0 failures** (`test:unit`: 199 files /
-3 180; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
+**Total: `pnpm coverage` reports 219 files and 3 518 tests, 0 failures** (`test:unit`: 200 files /
+3 186; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
 column adds up to the total. `pnpm check:test-counts` reads the runner's JSON report and fails when
 any of these numbers disagrees with it — a number in prose has no compiler, so this gate is that
 compiler.
@@ -100,7 +100,7 @@ the one to read first: it states what the module decides and what it deliberatel
 does not.
 
 ```bash
-npm test              # 218 files, 3 512 tests
+npm test              # 219 files, 3 518 tests
 npm run coverage      # writes coverage/test-report.json, the file check:test-counts reads
 ```
 

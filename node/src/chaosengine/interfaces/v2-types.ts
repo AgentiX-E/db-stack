@@ -55,6 +55,13 @@ export interface ChaosScenarioStep {
   waitMs: number;
   /** Invariants to verify during this step's duration */
   invariants?: ChaoticInvariant[];
+  /**
+   * Optional observation cadence (ms) for the step's invariants. When a positive
+   * value is set, invariants are checked repeatedly throughout `waitMs`, so a
+   * divergence that heals before the step ends is still observed. When omitted
+   * the historical single end-of-window check is used, byte for byte.
+   */
+  sampleIntervalMs?: number;
 }
 
 export interface ChaosScenario {

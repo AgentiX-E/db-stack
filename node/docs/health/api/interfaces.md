@@ -26,11 +26,11 @@
 
 | Method | Return |
 |---|---|
-| `liveness()` | `{ ok, errors }` |
-| `readiness()` | `{ ok, errors }` |
-| `startup()` | `{ ok, errors }` |
-| `getHealthStatus()` | `HealthStatus` |
-| `getSummary()` | `string` |
+| `liveness()` | `Promise<{ ok, errors }>` |
+| `readiness()` | `Promise<{ ok, errors }>` |
+| `startup()` | `Promise<{ ok, errors }>` |
+| `getHealthStatus()` | `Promise<HealthStatus>` |
+| `getSummary()` | `Promise<string>` |
 
 ## Implementations
 

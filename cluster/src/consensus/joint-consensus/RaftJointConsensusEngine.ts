@@ -358,7 +358,7 @@ export class RaftJointConsensusEngine implements IClusterMembershipTransition {
     // Propose the joint change to every Raft shard
     for (const [shardIdStr, group] of this._getAllGroups()) {
       const shardId = Number(shardIdStr);
-      const membershipResult = await group.proposeMembershipChange(change);
+      const membershipResult = await this._proposeWithRetry(group, change);
 
       if (!membershipResult.success && membershipResult.phase !== RaftConsensusPhase.C_JOINT) {
         // c8 ignore next 6 — inconsistent state (success=false while phase=C_JOINT) is not handled separately
@@ -394,7 +394,7 @@ export class RaftJointConsensusEngine implements IClusterMembershipTransition {
 
     for (const [shardIdStr, group] of this._getAllGroups()) {
       const shardId = Number(shardIdStr);
-      const membershipResult = await group.proposeMembershipChange(change);
+      const membershipResult = await this._proposeWithRetry(group, change);
 
       if (!membershipResult.success) {
         return { success: false, error: `C_NEW for shard ${shardId}: ${membershipResult.error}` };
@@ -403,6 +403,44 @@ export class RaftJointConsensusEngine implements IClusterMembershipTransition {
 
     logger.info(`[JointConsensus] C_NEW committed successfully. ChangeId=${this._state.changeId}`);
     return { success: true };
+  }
+
+  /**
+   * Propose a membership change with the configured retry budget and exponential
+   * backoff. Only the transient "not the leader" rejection is retried — a real
+   * safety rejection (invalid config, already in progress) is returned at once.
+   * The loop also stops on abort or when the transition's timeout is exhausted,
+   * so a caller that never becomes leader cannot hang behind a long backoff.
+   */
+  private async _proposeWithRetry(
+    group: RaftGroup,
+    change: MembershipChange_Compat,
+  ): Promise<{ success: boolean; phase: RaftConsensusPhase; error?: string }> {
+    // Both callers guard on `this._state` and are reached only after
+    // transitionTo installed an AbortController, so both are non-null here.
+    const state = this._state!;
+    const controller = this._abortController!;
+    const maxRetries = state.maxRetries;
+    const baseMs = state.retryBaseMs;
+    let result = await group.proposeMembershipChange(change as never);
+    let attempt = 0;
+    while (
+      !result.success &&
+      result.error?.includes('Only the leader can propose membership changes') &&
+      attempt < maxRetries &&
+      !controller.signal.aborted &&
+      Date.now() - state.startedAt < state.timeoutMs
+    ) {
+      attempt++;
+      await this._sleep(baseMs * 2 ** (attempt - 1));
+      if (controller.signal.aborted) break;
+      result = await group.proposeMembershipChange(change as never);
+    }
+    return result;
+  }
+
+  private _sleep(ms: number): Promise<void> {
+    return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
   }
 
   /**

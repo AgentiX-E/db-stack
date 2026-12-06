@@ -42,9 +42,9 @@ health.registerFunctional('disk-monitor', 'Disk Monitor', {
   },
 });
 
-// 3. Check health
-console.log(health.liveness());   // { ok: true, errors: [] }
-console.log(health.getSummary()); // "Status: healthy | Uptime: 42s | Components: 1/1 healthy"
+// 3. Check health — every orchestrator answer is awaited
+console.log(await health.liveness());   // { ok: true, errors: [] }
+console.log(await health.getSummary()); // "Status: healthy | Uptime: 42s | Components: 1/1 healthy"
 ```
 
 ---
@@ -85,11 +85,14 @@ Top-level health orchestration (extends `IComponentRegistrar`).
 
 | Method | Return | Description |
 |---|---|---|
-| `liveness()` | `{ ok, errors }` | K8s-style liveness check |
-| `readiness()` | `{ ok, errors }` | K8s-style readiness check |
-| `startup()` | `{ ok, errors }` | K8s-style startup check |
-| `getHealthStatus()` | `HealthStatus` | Structured health for dashboards |
-| `getSummary()` | `string` | One-line summary for logging/CLI |
+| `liveness()` | `Promise<{ ok, errors }>` | K8s-style liveness check |
+| `readiness()` | `Promise<{ ok, errors }>` | K8s-style readiness check |
+| `startup()` | `Promise<{ ok, errors }>` | K8s-style startup check |
+| `getHealthStatus()` | `Promise<HealthStatus>` | Structured health for dashboards |
+| `getSummary()` | `Promise<string>` | One-line summary for logging/CLI |
+
+Every method above is awaited: a probe may reach a dependency over I/O, and the
+verdict is only as old as the answers it aggregated.
 
 ### Types
 
@@ -152,9 +155,9 @@ health.registerFunctional('storage-engine', 'Storage Engine', {
       details: { pagesFree },
     };
   },
-  // Synchronous, like `liveness` and `readiness`: the orchestrator reads the
-  // result, it does not await it. `initialised` is set by whatever finishes the
-  // work.
+  // A probe callback may be synchronous or return a promise. The orchestrator
+  // awaits every verdict under a deadline, so this plain object is fine here;
+  // `initialised` is set by whatever finishes the work.
   startup: () => ({ ok: initialised }),
 }, { critical: true });
 ```

@@ -75,7 +75,7 @@ const result = await chaos.runScenario(
     maxDurationMs: 30_000,
     steps: [
       { name: "warm", fault: { type: "latency-injection", targets: ["a"], durationMs: 1_000, config: { ms: 5 } }, waitMs: 100 },
-      { name: "flap", fault: { type: "leadership-flap", targets: ["a"], durationMs: 3_000, config: {} }, waitMs: 5_000, invariants: ["no-data-loss"] },
+      { name: "flap", fault: { type: "leadership-flap", targets: ["a"], durationMs: 3_000, config: {} }, waitMs: 5_000, invariants: ["no-data-loss"], sampleIntervalMs: 250 },
     ],
   },
   myInvariantChecker,
@@ -86,6 +86,14 @@ const result = await chaos.runScenario(
 `invariantResults`, `faultHistory` and `errors`. A step's invariants are checked
 **during** its duration, not after — an invariant that only holds at the end is not
 the invariant a user cares about.
+
+By default a step observes its invariants once at the end of `waitMs`, which
+keeps existing scenarios byte-identical. To actually watch a window, set a
+positive `sampleIntervalMs` on the step: the engine then calls the checker at
+that cadence across the whole wait, so a divergence that appears mid-window and
+heals before the step ends still fails the scenario. An omitted or non-positive
+interval keeps the single end check; a checker that throws during sampling is
+recorded in `errors` rather than escaping `runScenario`.
 
 `seed` is the reproducibility contract: the same seed produces the same fault
 sequence, which is what makes a scenario that failed last night re-runnable this

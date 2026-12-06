@@ -63,7 +63,12 @@ export class HAFailoverCoordinator {
 
   // ── Leader Transfer Safety ──
 
-  /** Max allowed lag (in log index gap) for transfer target (default: 10). */
+  /**
+   * Max allowed lag for a transfer target, measured in LOG INDEX ENTRIES, not
+   * milliseconds (default: 5000). The `Ms` suffix is a legacy name kept for
+   * backward compatibility with `setTransferConfig`; the value is compared
+   * against `lastLogIndex - matchIndex`, an integer entry gap.
+   */
   private maxTransferLagMs: number = 5000;
   /** Max time to wait for transfer to complete (ms). */
   private transferTimeoutMs: number = 10000;

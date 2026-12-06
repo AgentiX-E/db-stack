@@ -73,7 +73,7 @@ await chaos.healAll();
 | Field | Meaning |
 |---|---|
 | `name` / `description` | What the scenario claims to test |
-| `steps` | Ordered `ChaosScenarioStep[]` — `{ name, fault, waitMs, invariants? }` |
+| `steps` | Ordered `ChaosScenarioStep[]` — `{ name, fault, waitMs, invariants?, sampleIntervalMs? }` |
 | `seed` | The reproducibility contract |
 | `maxDurationMs` | Upper bound for the whole run |
 

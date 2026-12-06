@@ -253,18 +253,43 @@ export class ChaosEngineV2 implements IChaosEngineV2 {
           // Continue to next step (best-effort)
         }
 
-        // Wait
-        if (step.waitMs > 0) {
-          await this.sleep(step.waitMs);
-        }
+        // Check invariants DURING the step's window. When a positive sampling
+        // cadence is declared, observe at that interval across the whole wait
+        // so a divergence that heals before the step ends is still caught; the
+        // historical single end-of-window check is kept as the default so an
+        // omitted port stays byte-identical.
+        const sampleIntervalMs = step.sampleIntervalMs;
+        if (
+          sampleIntervalMs !== undefined &&
+          sampleIntervalMs > 0 &&
+          step.waitMs > 0 &&
+          step.invariants &&
+          step.invariants.length > 0
+        ) {
+          let waited = 0;
+          while (waited < step.waitMs) {
+            const slice = Math.min(sampleIntervalMs, step.waitMs - waited);
+            await this.sleep(slice);
+            waited += slice;
+            try {
+              const results = await checker.checkAll(step.invariants);
+              invariantResults.push(...results);
+            } catch (err) {
+              errorLog.push(`Invariant check failed at step ${i + 1} during window: ${String(err)}`);
+            }
+          }
+        } else {
+          if (step.waitMs > 0) {
+            await this.sleep(step.waitMs);
+          }
 
-        // Check invariants
-        if (step.invariants && step.invariants.length > 0) {
-          try {
-            const results = await checker.checkAll(step.invariants);
-            invariantResults.push(...results);
-          } catch (err) {
-            errorLog.push(`Invariant check failed at step ${i + 1}: ${String(err)}`);
+          if (step.invariants && step.invariants.length > 0) {
+            try {
+              const results = await checker.checkAll(step.invariants);
+              invariantResults.push(...results);
+            } catch (err) {
+              errorLog.push(`Invariant check failed at step ${i + 1}: ${String(err)}`);
+            }
           }
         }
 
