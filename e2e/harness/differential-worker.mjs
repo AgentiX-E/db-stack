@@ -1,0 +1,99 @@
+/**
+ * Differential worker — an independent process that replays a corpus over a
+ * real TLS 1.3 connection and reports its own state digest.
+ *
+ * Two of these are started with the same corpus but different process ids and
+ * disjoint ports; neither shares memory with the other or with the parent. The
+ * parent compares the digests. A third worker can be started with an injected
+ * defect (mutate one value) to prove the comparison actually detects divergence
+ * — a differential that always agrees is worth nothing.
+ *
+ * Wire format: newline-delimited JSON over TLS with mutual certificate check.
+ *   parent  -> worker : { id, corpus: Operation[] }
+ *   worker  -> parent : { id, digest, applied }
+ *
+ * IPC contract
+ * ------------
+ *   parent -> worker : { cmd: 'run', id, corpus, mutate? } | { cmd: 'stop' }
+ *   worker -> parent : { type: 'ready', data: { port, protocol } }
+ *                      { type: 'result', data: { id, digest, applied } }
+ *                      { type: 'error', data: { message } }
+ */
+
+import tls from 'node:tls';
+import { createHash } from 'node:crypto';
+
+const RAW = process.env.DIFFERENTIAL_WORKER_CONFIG;
+if (!RAW) {
+  process.stderr.write('[differential-worker] DIFFERENTIAL_WORKER_CONFIG missing\n');
+  process.exit(2);
+}
+const cfg = JSON.parse(RAW);
+
+function send(message) {
+  process.send?.(message);
+}
+
+/** Replay the corpus exactly as the pure harness does, independently. */
+function replay(corpus, mutate) {
+  const state = Object.create(null);
+  for (const op of corpus) {
+    if (op.kind === 'put') state[op.key] = op.value;
+    else if (op.kind === 'delete') delete state[op.key];
+  }
+  if (mutate) {
+    const keys = Object.keys(state);
+    if (keys.length > 0) state[keys[0]] = `${state[keys[0]]}-mutant`;
+  }
+  const hash = createHash('sha256');
+  for (const key of Object.keys(state).sort()) {
+    const value = state[key];
+    hash.update(`${key.length}:${key}${value.length}:${value}`);
+  }
+  return { digest: hash.digest('hex'), applied: corpus.length };
+}
+
+const server = tls.createServer(
+  {
+    cert: cfg.cert.cert,
+    key: cfg.cert.key,
+    ca: cfg.cert.ca,
+    requestCert: true,
+    rejectUnauthorized: true,
+    minVersion: 'TLSv1.3',
+  },
+  (socket) => {
+    let buffer = '';
+    socket.setEncoding('utf8');
+    socket.on('data', (chunk) => {
+      buffer += chunk;
+      let newline = buffer.indexOf('\n');
+      while (newline >= 0) {
+        const line = buffer.slice(0, newline);
+        buffer = buffer.slice(newline + 1);
+        if (line.trim().length === 0) {
+          newline = buffer.indexOf('\n');
+          continue;
+        }
+        try {
+          const request = JSON.parse(line);
+          const { digest, applied } = replay(request.corpus, request.mutate === true);
+          socket.write(`${JSON.stringify({ id: request.id, digest, applied })}\n`);
+        } catch (err) {
+          socket.write(`${JSON.stringify({ id: 'error', error: err.message })}\n`);
+        }
+        newline = buffer.indexOf('\n');
+      }
+    });
+  },
+);
+
+server.listen(cfg.port, cfg.host ?? '127.0.0.1', () => {
+  send({ type: 'ready', data: { port: cfg.port, protocol: 'TLSv1.3' } });
+});
+
+server.on('error', (err) => send({ type: 'error', data: { message: err.message } }));
+
+process.on('message', (msg) => {
+  if (msg && msg.cmd === 'stop') server.close();
+});

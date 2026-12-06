@@ -25,7 +25,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "typecheck:tests": "tsc -p tsconfig.json --noEmit",
     "test:recovery": "vitest run tests/federation-recovery.test.ts",
-    "test:fencing": "vitest run tests/cluster-fencing.test.ts tests/cluster-idempotency.test.ts"
+    "test:fencing": "vitest run tests/cluster-fencing.test.ts tests/cluster-idempotency.test.ts",
+    "test:host-infra": "vitest run tests/host-infrastructure.test.ts"
   },
   "dependencies": {
     "@agentix-e/db-cluster": "workspace:*",
@@ -38,6 +39,8 @@
     "typescript": "^5.7.3",
     "vitest": "3.2.6",
     "tsx": "^4.23.0",
+    "pg": "^8.23.0",
+    "@types/pg": "^8.11.0",
     "@agentix-e/db-specs": "workspace:*"
   }
 }

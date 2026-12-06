@@ -65,6 +65,7 @@ export interface NodeMessage {
     // the client it dropped because the CA did not vouch for it.
     | 'reply'
     | 'state'
+    | 'result'
     | 'rejected-client';
   nodeId: number | string;
   data?: unknown;
