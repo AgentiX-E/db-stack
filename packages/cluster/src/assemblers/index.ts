@@ -13,6 +13,9 @@
  *   - `RaftFaultTranslator` — turns an abstract fault into the transport calls
  *     that realise it, symmetrically, and refuses the ones a transport cannot
  *     express.
+ *   - `clusterControlPort` — answers the control plane's cluster endpoints from
+ *     a live `RaftGroupManager`, with `null` wherever this node cannot prove a
+ *     value.
  *
  * All three are pure decisions over a snapshot; the only I/O is what the caller's
  * ports do. That is deliberate: a decision that has to be replayed after an
@@ -40,3 +43,6 @@ export type { RolloutPlanningInput, RolloutBatch, ClusterRolloutPlan } from './r
 
 export { RaftFaultTranslator, inverseOf, applyInstructions } from './chaos/RaftFaultTranslator.js';
 export type { TransportOperation, TransportInstruction, FaultTranslation } from './chaos/RaftFaultTranslator.js';
+
+export { clusterControlPort } from './control/ClusterControlPort.js';
+export type { ClusterControlManager, ClusterControlOptions } from './control/ClusterControlPort.js';

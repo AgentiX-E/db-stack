@@ -90,13 +90,26 @@ export interface GroupSummary {
   readonly commitIndex: number;
 }
 
-/** One replica's progress inside a group. */
+/**
+ * One replica's progress inside a group.
+ *
+ * `matchIndex`, `nextIndex` and `appliedIndex` are `number | null` because a
+ * node can only *prove* positions it holds or receives: a follower knows its
+ * own applied index and nothing about its peers'. The absent case is `null`,
+ * never `0` — index 0 is a real position (the empty log), so a zero here would
+ * be indistinguishable from a replica that is caught up to nothing.
+ */
 export interface ReplicaProgress {
   readonly replicaId: string;
-  readonly matchIndex: number;
-  readonly nextIndex: number;
-  readonly appliedIndex: number;
-  /** Host-defined state name, e.g. `replica`, `learner`, `paused`. */
+  /** The highest index this replica is known to hold, or `null` if unobservable. */
+  readonly matchIndex: number | null;
+  /** The index the leader will send next, or `null` if unobservable. */
+  readonly nextIndex: number | null;
+  readonly appliedIndex: number | null;
+  /**
+   * Host-defined state name. The control plane imposes no vocabulary; the
+   * convention the shipped adapters use is `leader`, `follower` and `unknown`.
+   */
   readonly state: string;
 }
 
@@ -110,31 +123,62 @@ export interface GroupDetail {
   readonly replicas: readonly ReplicaProgress[];
 }
 
-/** The leader a client should follow. */
+/**
+ * The leader a client should follow.
+ *
+ * `partitioned` is `null` unless this node can prove it: only a leader holds an
+ * acknowledgment ledger, so only a leader can say "I can no longer commit". A
+ * follower that reported `false` would be claiming to see a quorum it has no
+ * evidence about, and one that reported `true` would be claiming a partition on
+ * evidence it does not have. `leaderId === null` already carries the other half
+ * of the answer.
+ */
 export interface LeaderInfo {
   readonly leaderId: string | null;
   readonly leaderPort: number | null;
   readonly term: number;
-  readonly partitioned: boolean;
+  readonly partitioned: boolean | null;
 }
 
 /** One replica on this node. */
 export interface ReplicaInfo {
+  /**
+   * The group this replica belongs to.
+   *
+   * A node that hosts three shards runs three replicas, so a replica without a
+   * group would report the same node three times with three different terms and
+   * no way to tell which answer belongs to which group.
+   */
+  readonly groupId: string;
   readonly nodeId: string;
   readonly pid: number | null;
   /** Host-defined role name, e.g. `leader`, `follower`, `learner`. */
   readonly role: string;
   readonly term: number;
   readonly appliedIndex: number;
-  /** Host-defined restore state, e.g. `none`, `in-progress`, `complete`, `failed`. */
+  /**
+   * Host-defined restore state, e.g. `none`, `in-progress`, `complete`,
+   * `unknown`. A host with no snapshot-installation source reports `unknown`
+   * rather than claiming `none`: "no restore in progress" is a claim about a
+   * subsystem the host may not own.
+   */
   readonly restore: string;
 }
 
-/** The outcome of a forced checkpoint. */
+/**
+ * The outcome of a forced checkpoint.
+ *
+ * `taken` is the part that matters: a checkpoint request on a group with
+ * nothing new applied writes nothing and truncates nothing, and a report that
+ * only carried a position would make that no-op look like a durable boundary
+ * that had just been created. `bytes` is `null` when the host cannot measure
+ * the envelope it wrote — a size it guessed would be worse than no size.
+ */
 export interface CheckpointReport {
-  readonly bytes: number;
-  readonly version: number;
+  readonly taken: boolean;
   readonly appliedIndex: number;
+  readonly term: number;
+  readonly bytes: number | null;
 }
 
 /** A partition injection request. */
@@ -358,7 +402,15 @@ export interface ClusterPort {
   readonly group?: (groupId: string) => Awaitable<GroupDetail | null>;
   readonly leader?: (groupId: string) => Awaitable<LeaderInfo | null>;
   readonly replicas?: () => Awaitable<readonly ReplicaInfo[]>;
-  readonly checkpoint?: (groupId?: string) => Awaitable<CheckpointReport>;
+  /**
+   * Take a checkpoint now, for one group or for every group this node owns.
+   *
+   * `null` means the named group is not known to this node, which the endpoint
+   * answers as `404` rather than as a checkpoint of zero bytes: a forced
+   * checkpoint that silently did nothing on a group that does not exist is the
+   * failure mode an operator would only discover during a recovery.
+   */
+  readonly checkpoint?: (groupId?: string) => Awaitable<CheckpointReport | null>;
   readonly positions?: () => Awaitable<Readonly<Record<string, number>>>;
   readonly injectPartition?: (request: PartitionRequest) => Awaitable<PartitionReceipt>;
   readonly removePartition?: (partitionId: string) => Awaitable<boolean>;

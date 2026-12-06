@@ -152,7 +152,7 @@ export const CONTROL_ROUTES: readonly ControlRoute[] = [
     idempotent: true,
     scope: 'read',
     summary: 'One group with per-replica progress and applied positions.',
-    response: 'group detail, replica progress[]',
+    response: 'group detail, replica progress[] (null where unobservable)',
   },
   {
     id: 'C-13',
@@ -161,7 +161,7 @@ export const CONTROL_ROUTES: readonly ControlRoute[] = [
     idempotent: true,
     scope: 'read',
     summary: 'The leader a client should follow, and whether it is partitioned.',
-    response: 'leaderId, leaderPort, term, partitioned',
+    response: 'leaderId, leaderPort, term, partitioned (null when unobservable)',
   },
   {
     id: 'C-14',
@@ -170,7 +170,7 @@ export const CONTROL_ROUTES: readonly ControlRoute[] = [
     idempotent: true,
     scope: 'read',
     summary: 'Every replica on this node: role, term, applied index, restore state.',
-    response: 'nodeId, pid, role, term, appliedIndex, restore',
+    response: 'groupId, nodeId, pid, role, term, appliedIndex, restore',
   },
   {
     id: 'C-15',
@@ -179,7 +179,7 @@ export const CONTROL_ROUTES: readonly ControlRoute[] = [
     idempotent: true,
     scope: 'admin',
     summary: 'Take an envelope snapshot now instead of waiting for the threshold.',
-    response: 'bytes, version, appliedIndex',
+    response: 'taken, appliedIndex, term, bytes',
   },
   {
     id: 'C-16',

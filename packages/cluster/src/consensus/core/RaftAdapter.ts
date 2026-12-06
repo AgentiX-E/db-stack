@@ -1647,6 +1647,22 @@ export class RaftAdapter {
   }
 
   /**
+   * This node's own identity in the cluster it was configured for.
+   *
+   * The same number raft-core uses as a voter id: it appears in the committed
+   * configuration, in a leader's `getPeerProgress()` and in every member list
+   * this adapter returns, so a caller that has to match one against the other
+   * needs it from here instead of from a config it would have to keep in sync.
+   * `null` before `init()` — a node that has not started has no identity yet.
+   */
+  getNodeId(): number | null {
+    const raw = this.node?.getNodeId();
+    if (raw === undefined || raw === null) return null;
+    const id = Number(raw);
+    return Number.isFinite(id) ? id : null;
+  }
+
+  /**
    * Peers this node currently holds a live connection to.
    *
    * The counterpart of `getConnectedPeers()` on the transport, exposed at the

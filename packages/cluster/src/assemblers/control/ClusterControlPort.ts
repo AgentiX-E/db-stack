@@ -1,0 +1,368 @@
+/**
+ * The cluster control port: C-11 … C-16 answered from a live Raft cluster.
+ *
+ * `@agentix-e/db-node/control` declares what each endpoint promises; this module
+ * is the only place those promises meet a real `RaftGroupManager`. It holds no
+ * state of its own — every answer is read from the group at the moment of the
+ * request, because a cached commit index is a historical claim dressed as a
+ * current one.
+ *
+ * Four decisions are worth stating, because each of them is a place where an
+ * adapter could have been more agreeable and less true:
+ *
+ *   1. **Unobservable positions are `null`, not `0`.** A follower has no per-peer
+ *      view, and index 0 is a real position (the empty log). Reporting zero would
+ *      make "cannot see" and "sees nothing" the same number.
+ *   2. **`partitioned` is answered only where it can be proved.** A leader holds
+ *      the acknowledgment ledger and can say "I can no longer commit"; a
+ *      follower cannot, and reports `null`. `RaftGroup.isInMajority()` is not
+ *      used: it counts protocol messages the group layer sees, which is zero
+ *      whenever raft-core owns the transport, so on a real three-node cluster it
+ *      answers `false` on all three nodes — including a healthy leader.
+ *   3. **A checkpoint that wrote nothing says so.** `trySnapshot()` is a no-op
+ *      when nothing has been applied since the last snapshot, and `taken: false`
+ *      is the difference between "a boundary exists" and "a boundary was made".
+ *   4. **An aggregate checkpoint reports the minimum boundary.** With no group
+ *      named, every group is checkpointed and the answer is the lowest boundary
+ *      any of them reached — the only value that is true of all of them, and the
+ *      same rule the projection watermark uses.
+ *
+ * Names are the caller's: raft ids are numbers and the control plane speaks
+ * strings. `members` translates one to the other; without it the adapter uses
+ * `node-<raftIndex>`, which is the naming `RaftGroupManager` already uses
+ * internally when no topology is installed.
+ *
+ * @module @agentix-e/db-cluster
+ */
+
+import type {
+  CheckpointReport,
+  ClusterPort,
+  GroupDetail,
+  GroupSummary,
+  LeaderInfo,
+  ReplicaInfo,
+  ReplicaProgress,
+} from '@agentix-e/db-node/control';
+
+import type { RaftGroup } from '../../consensus/core/RaftGroup.js';
+import type { RaftGroupManager } from '../../consensus/core/RaftGroupManager.js';
+
+/** The slice of the manager this adapter reads. Structural, so a host can narrow it. */
+export type ClusterControlManager = Pick<
+  RaftGroupManager,
+  'getLocalShardIds' | 'getGroup' | 'getPeerPgPorts' | 'getLocalPgPort'
+>;
+
+/** What a host may supply on top of the manager. */
+export interface ClusterControlOptions {
+  /** The manager whose groups are reported. */
+  readonly manager: ClusterControlManager;
+  /**
+   * Translate a group's raft ids into the names the caller uses.
+   *
+   * `raftIndices` is the group's member set in the order the names must come
+   * back in, so a host can look each index up in its own directory. A returned
+   * array that is shorter than the input falls back to `node-<index>` for the
+   * missing entries rather than dropping the replica from the answer.
+   */
+  readonly members?: (groupId: string, raftIndices: readonly number[]) => readonly string[];
+  /** The pid a client should see for this node; defaults to this process. */
+  readonly pid?: number | null;
+  /**
+   * The size of the envelope a checkpoint wrote, when the host can measure it.
+   * Absent means the endpoint reports `null` bytes rather than a guessed number.
+   */
+  readonly snapshotBytes?: (groupId: string) => number | null;
+  /**
+   * A host-defined restore state for one group, e.g. `in-progress` while a
+   * snapshot is being assembled. Absent means `unknown`.
+   */
+  readonly restoreState?: (groupId: string) => string;
+}
+
+/** A group's membership, as the adapter needs it. */
+interface GroupMembers {
+  readonly self: number | null;
+  readonly voters: readonly number[];
+  readonly learners: readonly number[];
+}
+
+/** The control port, every member implemented. */
+export function clusterControlPort(options: ClusterControlOptions): ClusterPort {
+  const { manager } = options;
+
+  const nameOf = (groupId: string, index: number, members: readonly number[]): string => {
+    const at = members.indexOf(index);
+    if (at >= 0) {
+      const named = options.members?.(groupId, members)[at];
+      if (typeof named === 'string' && named.length > 0) return named;
+    }
+    return `node-${index}`;
+  };
+
+  const membersOf = async (group: RaftGroup): Promise<GroupMembers> => {
+    const membership = await group.getRaftAdapter().getMembership();
+    return {
+      self: group.getRaftAdapter().getNodeId(),
+      voters: membership.voters,
+      learners: membership.learners,
+    };
+  };
+
+  /**
+   * Every id the group knows about, voters first and learners after.
+   *
+   * The two sets are disjoint by construction — Raft promotes a learner by
+   * removing it from one list and adding it to the other — so no de-duplication
+   * is attempted. A duplicate would be a defect worth seeing, not hiding.
+   */
+  const allMembers = (members: GroupMembers): readonly number[] => [...members.voters, ...members.learners];
+
+  /**
+   * The local groups, as `[shardId, group]` pairs.
+   *
+   * `getLocalShardIds()` and `getGroup()` read the same map and nothing can run
+   * between them, so the pair is always complete. Re-checking that on every call
+   * site would add branches that cannot be taken; the assertion states the
+   * invariant once instead.
+   */
+  const localGroups = (): ReadonlyArray<readonly [number, RaftGroup]> =>
+    manager.getLocalShardIds().map((shardId) => [shardId, manager.getGroup(shardId)!] as const);
+
+  const groups = async (): Promise<readonly GroupSummary[]> => {
+    const summaries: GroupSummary[] = [];
+    for (const [shardId, live] of localGroups()) {
+      const groupId = String(shardId);
+      const members = await membersOf(live);
+      const ids = allMembers(members);
+      const progress = await progressOf(live);
+      const leader = await live.getLeader();
+      summaries.push({
+        groupId,
+        replicas: ids.map((id) => nameOf(groupId, id, ids)),
+        leaderId: leader === null ? null : nameOf(groupId, leader, ids),
+        term: await live.getTerm(),
+        commitIndex: progress.commit,
+      });
+    }
+    return summaries;
+  };
+
+  const group = async (groupId: string): Promise<GroupDetail | null> => {
+    const shardId = shardIdOf(groupId);
+    if (shardId === null) return null;
+    const live = manager.getGroup(shardId);
+    if (!live) return null;
+
+    const members = await membersOf(live);
+    const ids = allMembers(members);
+    const progress = await progressOf(live);
+    const leader = await live.getLeader();
+    const leaderId = leader === null ? null : nameOf(groupId, leader, ids);
+    const self = members.self;
+    const isLeader = await live.isLeader();
+
+    const replicas: ReplicaProgress[] = [];
+    if (self !== null) {
+      replicas.push({
+        replicaId: nameOf(groupId, self, ids),
+        // A node holds every entry in its own log, so its own match index is
+        // its last log index. `nextIndex` is a leader-side bookkeeping value
+        // for a *peer*; for itself there is nothing to send.
+        matchIndex: progress.lastLog,
+        nextIndex: null,
+        appliedIndex: progress.applied,
+        state: isLeader ? 'leader' : 'follower',
+      });
+    }
+    // A follower has no per-peer view at all; a leader does, and only a leader's
+    // numbers are worth reporting.
+    const peerProgress = await live.getRaftAdapter().getPeerProgress();
+    for (const id of ids) {
+      if (id === self) continue;
+      const observed = peerProgress[id];
+      replicas.push({
+        replicaId: nameOf(groupId, id, ids),
+        matchIndex: observed ? observed.match : null,
+        nextIndex: observed ? observed.next : null,
+        // No node observes another node's applied index: replication is a
+        // statement about the log, and applying is local.
+        appliedIndex: null,
+        state: 'peer',
+      });
+    }
+
+    return {
+      groupId,
+      leaderId,
+      term: await live.getTerm(),
+      commitIndex: progress.commit,
+      appliedIndex: progress.applied,
+      replicas,
+    };
+  };
+
+  const leader = async (groupId: string): Promise<LeaderInfo | null> => {
+    const shardId = shardIdOf(groupId);
+    if (shardId === null) return null;
+    const live = manager.getGroup(shardId);
+    if (!live) return null;
+
+    const members = await membersOf(live);
+    const ids = allMembers(members);
+    const leaderId = await live.getLeader();
+    const term = await live.getTerm();
+    // Only a leader holds the acknowledgment ledger, so only a leader can prove
+    // it can no longer commit. A follower's ledger is empty by construction —
+    // it receives entries rather than requesting them — and reporting that as a
+    // partition would turn every healthy follower into an alarm.
+    const partitioned = await quorumVerdict(live, members.voters, leaderId);
+    if (leaderId === null) {
+      // No leader is a fact, not an error: an election is in progress or the
+      // node is in a minority. Reporting a stale leader would send clients to a
+      // node that will refuse their writes.
+      return { leaderId: null, leaderPort: null, term, partitioned };
+    }
+    const port =
+      leaderId === members.self ? manager.getLocalPgPort() : (manager.getPeerPgPorts().get(leaderId)?.port ?? 0);
+    return {
+      leaderId: nameOf(groupId, leaderId, ids),
+      // Port 0 is what a manager reports when no data port was configured; a
+      // client cannot connect to it, so it is reported as absent.
+      leaderPort: port > 0 ? port : null,
+      term,
+      partitioned,
+    };
+  };
+
+  const replicas = async (): Promise<readonly ReplicaInfo[]> => {
+    const list: ReplicaInfo[] = [];
+    for (const [shardId, live] of localGroups()) {
+      const groupId = String(shardId);
+      const members = await membersOf(live);
+      const ids = allMembers(members);
+      const progress = await progressOf(live);
+      const term = await live.getTerm();
+      const isLeader = await live.isLeader();
+      const self = members.self;
+      list.push({
+        groupId,
+        nodeId: self === null ? 'node-unknown' : nameOf(groupId, self, ids),
+        pid: options.pid === undefined ? process.pid : options.pid,
+        role: isLeader ? 'leader' : 'follower',
+        term,
+        appliedIndex: progress.applied,
+        restore: options.restoreState?.(groupId) ?? 'unknown',
+      });
+    }
+    return list;
+  };
+
+  const checkpoint = async (groupId?: string): Promise<CheckpointReport | null> => {
+    const named = groupId === undefined ? null : shardIdOf(groupId);
+    const shards = groupId === undefined ? localGroups() : localGroups().filter(([id]) => id === named);
+
+    let taken = false;
+    let boundary = Number.POSITIVE_INFINITY;
+    let term = 0;
+    let bytes: number | null = null;
+    let reported: string | null = null;
+
+    for (const [shardId, live] of shards) {
+      const id = String(shardId);
+      const before = live.readSnapshotMeta();
+      await live.trySnapshot();
+      const after = live.readSnapshotMeta();
+      // A snapshot "fired" only when the boundary moved. A group whose last
+      // applied entry is already inside the snapshot writes nothing, and
+      // `trySnapshot()` swallowing that case is exactly why the comparison is
+      // here rather than in a try/catch.
+      const fired = after !== null && (before === null || after.lastIncludedIndex > before.lastIncludedIndex);
+      taken = taken || fired;
+
+      const held = after?.lastIncludedIndex ?? (await progressOf(live)).applied;
+      if (held < boundary) {
+        boundary = held;
+        // The term at the boundary, not the group's current one: a checkpoint's
+        // index and term are a pair, and mixing them would report a position the
+        // snapshot never covered.
+        term = after?.lastIncludedTerm ?? (await live.getTerm());
+        bytes = options.snapshotBytes?.(id) ?? null;
+        reported = id;
+      }
+    }
+
+    // A named group that this node does not own is absent, not an empty report:
+    // the endpoint answers 404 from this `null`.
+    if (groupId !== undefined && reported === null) return null;
+
+    return {
+      taken,
+      appliedIndex: Number.isFinite(boundary) ? boundary : 0,
+      term,
+      bytes,
+    };
+  };
+
+  const positions = async (): Promise<Readonly<Record<string, number>>> => {
+    const map: Record<string, number> = {};
+    for (const [shardId, live] of localGroups()) {
+      const progress = await progressOf(live);
+      map[String(shardId)] = progress.commit;
+    }
+    return map;
+  };
+
+  return { groups, group, leader, replicas, checkpoint, positions };
+}
+
+/**
+ * The manager's numeric group id for a control-plane string, or `null`.
+ *
+ * Only the canonical decimal form maps. `"01"`, `"1e0"`, `"+1"` and `" 1"` all
+ * parse to the same number under `Number()`, and accepting them would let two
+ * different URLs name one group while a third name of the same group 404s —
+ * a cache key that is not a key.
+ */
+function shardIdOf(groupId: string): number | null {
+  if (!/^(0|[1-9][0-9]*)$/.test(groupId)) return null;
+  const id = Number(groupId);
+  return Number.isSafeInteger(id) ? id : null;
+}
+
+/**
+ * Whether this node can prove it can no longer commit, or `null` if it cannot tell.
+ *
+ *   - **No leader**: nothing to ask. `leaderId === null` already says so.
+ *   - **A single-voter group**: the majority is this node, so a leader always has
+ *     it. No ledger is needed to prove that.
+ *   - **A leader of a larger group**: its acknowledgment watchdog is the ledger,
+ *     and it is the only node that has one — a follower answers the leader rather
+ *     than asking its peers, so its watchdog is empty by construction and its
+ *     silence is not evidence of a partition.
+ */
+async function quorumVerdict(
+  group: RaftGroup,
+  voters: readonly number[],
+  leaderId: number | null,
+): Promise<boolean | null> {
+  if (leaderId === null) return null;
+  if (!(await group.isLeader())) return null;
+  if (voters.length <= 1) return false;
+  const health = group.getRaftAdapter().getQuorumHealth();
+  return health === null ? null : !health.hasQuorum;
+}
+
+/**
+ * A group's positions, with the empty answer filled in once.
+ *
+ * `getProgress()` returns `{}` for a group whose node has not started, and the
+ * three positions are read on almost every endpoint. Normalising in one place
+ * keeps the default visible exactly once: a group that has not started reports
+ * the empty log, not `undefined`.
+ */
+async function progressOf(group: RaftGroup): Promise<{ commit: number; applied: number; lastLog: number }> {
+  const raw = await group.getProgress();
+  return { commit: raw.commit ?? 0, applied: raw.applied ?? 0, lastLog: raw.lastLog ?? 0 };
+}

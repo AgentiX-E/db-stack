@@ -353,6 +353,7 @@ const ENDPOINTS: readonly EndpointHandler[] = [
         return malformed('"groupId" must be a non-empty string', instanceOf(context));
       }
       const report = typeof groupId === 'string' ? await checkpoint.value(groupId) : await checkpoint.value(undefined);
+      if (report === null) return absent('group', String(groupId), instanceOf(context));
       return { body: report };
     },
   },

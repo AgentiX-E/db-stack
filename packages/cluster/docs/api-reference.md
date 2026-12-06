@@ -1695,6 +1695,51 @@ class RaftMetricsCollector {
 }
 ```
 
+### `clusterControlPort` (from `@agentix-e/db-cluster/assemblers`)
+
+Answers C-11 … C-16 of `@agentix-e/db-node/control` from a live
+`RaftGroupManager`. Nothing is cached: every answer is read from the group at the
+moment of the request, because a cached commit index is a historical claim dressed
+as a current one.
+
+```typescript
+import { clusterControlPort } from '@agentix-e/db-cluster/assemblers';
+import { ControlServer } from '@agentix-e/db-node/control';
+
+const control = new ControlServer({
+  port: 9_441,
+  authorize: () => ['read', 'admin'],
+  capabilities: {
+    cluster: clusterControlPort({
+      manager,                                             // the live manager
+      members: (groupId, ids) => ids.map((id) => names[id]), // raft id → your names
+      snapshotBytes: (groupId) => sizes.get(groupId) ?? null,
+    }),
+  },
+});
+```
+
+| Endpoint | Answered from |
+| --- | --- |
+| C-11 groups | `getMembership()` per group, `getLeader()`, `getTerm()`, `getProgress()` |
+| C-12 group | the local replica's own log position, plus the leader's `getPeerProgress()` |
+| C-13 leader | `getLeader()`, the host's port mapping, and the leader's quorum ledger |
+| C-14 replicas | one entry per local shard: role, term, applied index, restore state |
+| C-15 checkpoint | `readSnapshotMeta()` before and after `trySnapshot()` — a no-op says so |
+| C-16 positions | `getProgress().commit` per local group |
+
+Three values are `null` because this node cannot prove them, and `0` would be a
+real position: a peer's `matchIndex`/`nextIndex` on a follower, a peer's
+`appliedIndex` everywhere, and `partitioned` on anything that is not the leader. A
+single-voter group is the exception that needs no ledger: its majority is itself.
+
+`RaftGroup.isInMajority()` is deliberately not used here. It counts protocol
+messages the *group layer* sees, which is zero whenever raft-core owns the
+transport, so on a healthy three-node cluster it answers `false` on all three
+nodes — including the leader. The leader's acknowledgment watchdog
+(`getQuorumHealth()`) is the ledger that can answer the question, and it is the
+one the port reads.
+
 ## Errors and enums
 
 ### `SqlVecError`

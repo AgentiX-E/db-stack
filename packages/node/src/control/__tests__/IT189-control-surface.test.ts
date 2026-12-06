@@ -190,8 +190,13 @@ function fullHost(observed: Observed): ControlHostPorts {
           : null,
       leader: (groupId) =>
         groupId === 'g1' ? { leaderId: 'n1', leaderPort: 7_101, term: 4, partitioned: false } : null,
-      replicas: () => [{ nodeId: 'n1', pid: 4_242, role: 'leader', term: 4, appliedIndex: 19, restore: 'complete' }],
-      checkpoint: (groupId) => ({ bytes: 4_096, version: 3, appliedIndex: groupId === undefined ? 19 : 18 }),
+      replicas: () => [
+        { groupId: 'g1', nodeId: 'n1', pid: 4_242, role: 'leader', term: 4, appliedIndex: 19, restore: 'complete' },
+      ],
+      checkpoint: (groupId) =>
+        groupId === undefined || groupId === 'g1'
+          ? { taken: true, bytes: 4_096, term: 3, appliedIndex: groupId === undefined ? 19 : 18 }
+          : null,
       positions: () => ({ g1: 19, g2: 7 }),
       injectPartition: (request) => {
         observed.partition = request;
@@ -316,7 +321,7 @@ const EXPECTED: Readonly<Record<string, unknown>> = {
   'C-12': expect.objectContaining({ groupId: 'g1', replicas: [expect.objectContaining({ replicaId: 'n1' })] }),
   'C-13': { leaderId: 'n1', leaderPort: 7_101, term: 4, partitioned: false },
   'C-14': [expect.objectContaining({ nodeId: 'n1', role: 'leader' })],
-  'C-15': { bytes: 4_096, version: 3, appliedIndex: 18 },
+  'C-15': { taken: true, bytes: 4_096, term: 3, appliedIndex: 18 },
   'C-16': { g1: 19, g2: 7 },
   'C-17': { partitionId: 'p1', applied: true },
   'C-18': { removed: true },
@@ -418,7 +423,7 @@ describe('every endpoint, answered through the listener', () => {
     expect(observed.drainTimeout).toBeUndefined();
 
     const checkpoint = await call(server.port!, { method: 'POST', path: '/control/cluster/checkpoint' });
-    expect(checkpoint.json).toEqual({ bytes: 4_096, version: 3, appliedIndex: 19 });
+    expect(checkpoint.json).toEqual({ taken: true, bytes: 4_096, term: 3, appliedIndex: 19 });
 
     const partition = await call(server.port!, {
       method: 'POST',
@@ -557,6 +562,17 @@ describe('what the surface does when a capability is absent', () => {
 
     const partition = await call(server.port!, { method: 'DELETE', path: '/control/cluster/partitions/nope' });
     expect(partition.status).toBe(404);
+
+    // A forced checkpoint of a group this node does not own is absence, not a
+    // report of zero bytes — an operator reading "checkpointed 0" would only
+    // learn otherwise during a recovery.
+    const checkpoint = await call(server.port!, {
+      method: 'POST',
+      path: '/control/cluster/checkpoint',
+      body: '{"groupId":"g9"}',
+    });
+    expect(checkpoint.status).toBe(404);
+    expect(checkpoint.json).toMatchObject({ detail: expect.stringContaining('g9') });
 
     const run = await call(server.port!, { path: '/control/verify/experiments/nope' });
     expect(run.status).toBe(404);
