@@ -150,6 +150,42 @@ describe('FramedClient', () => {
     await expect(client.request('health')).resolves.toBe('real');
   });
 
+  it('ignores a response that is not an object and one whose id is not a number', async () => {
+    const server = track(
+      await startWireServer((message, socket) => {
+        send(socket, null);
+        send(socket, { id: 'not-a-number', ok: true, data: 'wrong' });
+        send(socket, { id: message['id'], ok: true, data: 'right' });
+      }),
+    );
+    // No explicit deadline: the default is the one an operator gets when they do
+    // not think about it, so it is the one that has to work.
+    const client = track(new FramedClient({ port: server.port }));
+    await expect(client.request('health')).resolves.toBe('right');
+  });
+
+  it('keeps the code as the message when a refusal carries no detail, and coerces a non-string code', async () => {
+    let call = 0;
+    const server = track(
+      await startWireServer((message, socket) => {
+        call += 1;
+        send(
+          socket,
+          call === 1
+            ? { id: message['id'], ok: false, error: 'E_NOT_LEADER' }
+            : { id: message['id'], ok: false, error: 42 },
+        );
+      }),
+    );
+    const client = track(new FramedClient({ port: server.port, requestTimeoutMs: 2_000 }));
+    await expect(client.request('apply')).rejects.toMatchObject({
+      code: 'E_NOT_LEADER',
+      message: 'E_NOT_LEADER',
+      hints: {},
+    });
+    await expect(client.request('apply')).rejects.toMatchObject({ code: 'E_PROTOCOL' });
+  });
+
   it('discards a late answer to a request that already timed out', async () => {
     let first = true;
     const server = track(
@@ -228,6 +264,28 @@ describe('FramedClient', () => {
     client.close();
     expect(await codeOf(client.request('health'))).toBe('E_UPSTREAM_UNAVAILABLE');
     expect(client.stats().connected).toBe(false);
+  });
+
+  it('refuses a request whose dial finished after close, and leaves no live socket', async () => {
+    const server = track(
+      await startWireServer((_message, socket) => send(socket, { id: 1, ok: true, data: 'served' })),
+    );
+    const client = new FramedClient({ port: server.port, requestTimeoutMs: 2_000 });
+
+    // The dial starts synchronously and cannot complete before this call returns;
+    // closing here is therefore the exact race the client has to survive.
+    const pending = client.request('health');
+    client.close();
+
+    await expect(pending).rejects.toMatchObject({
+      code: 'E_UPSTREAM_UNAVAILABLE',
+      message: expect.stringContaining('closed while connecting'),
+    });
+    expect(client.stats().connected).toBe(false);
+    // The socket the dial produced was destroyed rather than left to outlive the
+    // client that owns it; the peer saw a connection it never got a frame on.
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(server.connections()).toBe(1);
   });
 
   it('reports its initial state before any request', async () => {

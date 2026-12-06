@@ -257,6 +257,35 @@ describe('FrameFace', () => {
     await expect(clientOf(port).request('health')).resolves.toEqual({ alive: true });
   });
 
+  it('refuses to listen again once closed, rather than accepting work it cannot forward', async () => {
+    const host = await hostOf(countingPort(0).port);
+    const face = new FrameFace({
+      listen: { host: '127.0.0.1', port: 0 },
+      upstream: { host: '127.0.0.1', port: host.port },
+    });
+    await face.listen();
+    const port = face.port;
+    await face.close();
+
+    // The upstream this face owned is closed with it, so a second bind would
+    // accept connections and then refuse every request on them. The refusal
+    // belongs at bind time, where an operator can see the cause.
+    await expect(face.listen()).rejects.toMatchObject({
+      code: 'E_CONFIG_INCONSISTENT',
+      message: expect.stringContaining('closed'),
+    });
+    expect(face.port).toBe(0);
+
+    // The port is genuinely free: a new face takes it and serves.
+    const replacement = new FrameFace({
+      listen: { host: '127.0.0.1', port },
+      upstream: { host: '127.0.0.1', port: host.port },
+    });
+    await replacement.listen();
+    cleanup.push(() => replacement.close());
+    await expect(clientOf(port).request('health')).resolves.toEqual({ alive: true });
+  });
+
   it('holds no application state: a write through one face is read through another', async () => {
     const host = await hostOf(statefulPort());
     const first = await faceOf(host);

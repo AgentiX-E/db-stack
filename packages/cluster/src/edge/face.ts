@@ -112,6 +112,7 @@ export class FrameFace {
   private rejected = 0;
   private upstreamErrors = 0;
   private draining = false;
+  private closed = false;
   private boundPort = 0;
 
   constructor(options: FrameFaceOptions) {
@@ -160,6 +161,12 @@ export class FrameFace {
 
   /** Bind and start accepting. Resolves once the listener is up. */
   async listen(): Promise<{ port: number }> {
+    // `close` releases the upstream this face owns, so a closed face has nothing
+    // to forward to. Refusing here is the difference between an operator seeing
+    // "construct a new face" and seeing every request fail with `E_FACE_DRAINING`
+    // on a socket the face was happy to accept.
+    if (this.closed)
+      throw new EdgeError('E_CONFIG_INCONSISTENT', 'face is closed; construct a new face to listen again');
     if (this.server) throw new EdgeError('E_CONFIG_INCONSISTENT', 'face is already listening');
     const server = net.createServer((socket) => this.accept(socket));
     this.server = server;
@@ -213,6 +220,7 @@ export class FrameFace {
 
   /** Drain, close the listener and the upstream. Resolves when the port is released. */
   async close(graceMs: number = this.graceMs): Promise<void> {
+    this.closed = true;
     await this.drain(graceMs);
     const server = this.server;
     this.server = null;

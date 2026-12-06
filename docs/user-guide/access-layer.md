@@ -66,6 +66,11 @@ While draining, the face answers new requests with `E_FACE_DRAINING` and keeps
 serving the ones already admitted. The listener closes only after the last one
 finishes, so the port is free the moment `close()` resolves.
 
+`close()` is terminal: it closes the upstream client the face owns, so the
+instance cannot be listened on again — `listen()` refuses with
+`E_CONFIG_INCONSISTENT` instead of accepting connections it could not forward.
+A restart is a new process or a new `FrameFace` on the same port.
+
 Run two faces behind your load balancer and restart them one at a time: the
 other face serves the whole drain window.
 

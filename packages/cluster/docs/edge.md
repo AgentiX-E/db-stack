@@ -77,6 +77,10 @@ window that is smaller starves it. Override both together, or neither.
 `maxObservedInFlight`, `inFlight`, `queueDepth`, `draining` and
 `cachedStateEntries` (structurally zero — the face caches nothing).
 
+`close()` is terminal. It closes the upstream client the face owns, so a later
+`listen()` refuses with `E_CONFIG_INCONSISTENT` rather than accepting work it
+cannot forward; restart by constructing a new face on the same port.
+
 ## `FramedClient`
 
 The client half: one connection, many in-flight requests, one reconnect attempt

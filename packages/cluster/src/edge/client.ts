@@ -106,7 +106,7 @@ export class FramedClient {
 
   private socket: net.Socket | null = null;
   private decoder = new FrameDecoder();
-  private connectPromise: Promise<void> | null = null;
+  private connectPromise: Promise<net.Socket> | null = null;
   private readonly pending = new Map<number, PendingRequest>();
   private nextId = 0;
   private targetPort: number;
@@ -255,26 +255,34 @@ export class FramedClient {
     if (socket) socket.destroy();
   }
 
+  /**
+   * The socket a request may write on, connecting first if there is none.
+   *
+   * The socket is *returned* rather than read back from the field afterwards: a
+   * close or a redirect can land while a connect is being awaited, and a caller
+   * that re-read `this.socket` would then write on a connection it never
+   * admitted the request on. Sharing one attempt is what keeps two callers from
+   * building two sockets.
+   */
   private async ensureConnected(deadline: number): Promise<net.Socket> {
-    if (this.socket && !this.socket.destroyed) return this.socket;
-    if (this.closed) throw new EdgeError('E_UPSTREAM_UNAVAILABLE', 'client is closed');
-    if (!this.connectPromise) {
-      const attempt = this.connect(deadline);
-      this.connectPromise = attempt;
-      // Both settle paths clear the shared promise: every later caller must see
-      // either a connected socket or a fresh attempt, never a stale rejection.
-      const clear = (): void => {
-        if (this.connectPromise === attempt) this.connectPromise = null;
-      };
-      void attempt.then(clear, clear);
-    }
-    await this.connectPromise;
-    const socket = this.socket;
-    if (!socket) throw new EdgeError('E_UPSTREAM_UNAVAILABLE', 'connection was closed during the request');
-    return socket;
+    const live = this.socket;
+    if (live && !live.destroyed) return live;
+    return await (this.connectPromise ?? this.beginConnect(deadline));
   }
 
-  private async connect(deadline: number): Promise<void> {
+  private beginConnect(deadline: number): Promise<net.Socket> {
+    const attempt = this.connect(deadline);
+    this.connectPromise = attempt;
+    // Both settle paths clear the shared promise: every later caller must see
+    // either a connected socket or a fresh attempt, never a stale rejection.
+    const clear = (): void => {
+      if (this.connectPromise === attempt) this.connectPromise = null;
+    };
+    void attempt.then(clear, clear);
+    return attempt;
+  }
+
+  private async connect(deadline: number): Promise<net.Socket> {
     let attempts = 0;
     for (;;) {
       attempts += 1;
@@ -285,10 +293,13 @@ export class FramedClient {
       }
       try {
         const socket = await this.openSocket(Math.min(this.connectTimeoutMs, remaining));
-        this.attach(socket);
-        return;
+        return this.attach(socket);
       } catch (error) {
-        const detail = error instanceof Error ? error.message : String(error);
+        // A client closed while it dialled has nothing left to retry: the socket
+        // `attach` just refused was the last one it will ever be allowed to
+        // open, so another attempt would only produce the same refusal later.
+        if (this.closed) throw asEdgeError(error, 'E_UPSTREAM_UNAVAILABLE');
+        const detail = asEdgeError(error, 'E_UPSTREAM_UNAVAILABLE').message;
         const exhausted = this.reconnect.maxAttempts > 0 && attempts >= this.reconnect.maxAttempts;
         if (!this.reconnect.enabled || exhausted) {
           throw new EdgeError(
@@ -322,7 +333,19 @@ export class FramedClient {
     });
   }
 
-  private attach(socket: net.Socket): void {
+  /**
+   * Adopt a freshly connected socket, unless the client closed while it dialled.
+   *
+   * A close that lands mid-connect must win. Without this check the socket built
+   * after the close would outlive the client that owns it — nothing left to
+   * destroy it — and the request that triggered the dial would be served by a
+   * client that has already promised to refuse it.
+   */
+  private attach(socket: net.Socket): net.Socket {
+    if (this.closed) {
+      socket.destroy();
+      throw new EdgeError('E_UPSTREAM_UNAVAILABLE', 'client was closed while connecting');
+    }
     this.socket = socket;
     this.decoder = new FrameDecoder();
     socket.on('data', (chunk: Buffer) => {
@@ -330,7 +353,7 @@ export class FramedClient {
       try {
         messages = this.decoder.push(chunk);
       } catch (error) {
-        this.failAll(error instanceof Error ? error : new EdgeError('E_PROTOCOL', String(error)));
+        this.failAll(asEdgeError(error, 'E_PROTOCOL'));
         socket.destroy();
         return;
       }
@@ -344,6 +367,7 @@ export class FramedClient {
       if (this.socket === socket) this.socket = null;
       this.failAll(new EdgeError('E_UPSTREAM_UNAVAILABLE', 'connection closed'));
     });
+    return socket;
   }
 
   private settle(message: unknown): void {
