@@ -28,7 +28,6 @@ import {
   LeaderTransferResult,
   FlexibleQuorumConfig,
   resolveFlexibleQuorumConfig,
-  type majorityQuorum,
   SharedTransport,
 } from '../../interfaces/types';
 import * as fs from 'fs';

@@ -170,7 +170,10 @@ export function resolveFlexibleQuorumConfig(
   total?: number,
 ): FlexibleQuorumConfig {
   const n = total ?? 3;
-  const majority = Math.floor(n / 2) + 1;
+  // One definition of a majority in this file, not two: the same expression was
+  // written here and again in `majorityQuorum`, and the copy that drifted would be
+  // the one deciding quorum.
+  const majority = majorityQuorum(n);
   return {
     writeQuorum: config?.writeQuorum ?? majority,
     readQuorum: config?.readQuorum ?? 1,
@@ -181,6 +184,14 @@ export function resolveFlexibleQuorumConfig(
   };
 }
 
+/**
+ * The smallest number of voters that is more than half.
+ *
+ * Two voters have a majority of two, not one: `Math.ceil(n / 2)` would let a single
+ * voter commit while its peer is unreachable, which is the one thing a quorum exists
+ * to forbid. The floor-and-add form is written once, here, and used by
+ * `resolveFlexibleQuorumConfig` rather than copied into it.
+ */
 export function majorityQuorum(total: number): number {
   return Math.floor(total / 2) + 1;
 }

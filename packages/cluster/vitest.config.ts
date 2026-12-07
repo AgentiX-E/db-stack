@@ -47,6 +47,12 @@ export default defineConfig({
         'src/**/index.ts',
         // Type-only modules: erased by the compiler, zero runtime statements.
         'src/interfaces/**',
+        // …except the one file in that tree that does run: three enums and the
+        // error class every refusal in this package is thrown as. The directory
+        // rule is about files the compiler erases, and a class is not one of them.
+        // Naming the exception here is the only way the rest of the exclusion can
+        // stay a statement about types rather than a place code can hide.
+        '!src/interfaces/types.ts',
         'src/consensus/interfaces/**',
         'src/types/**',
         'src/consensus/joint-consensus/IClusterMembershipTransition.ts',
@@ -68,10 +74,7 @@ export default defineConfig({
     alias: {
       '@agentix-e/db-cluster/testing': path.resolve(root, 'src/testing/index.ts'),
       '@agentix-e/db-cluster': path.resolve(root, 'src/index.ts'),
-      '@agentix-e/db-node/chaosengine': path.resolve(
-        root,
-        '../node/src/chaosengine/index.ts',
-      ),
+      '@agentix-e/db-node/chaosengine': path.resolve(root, '../node/src/chaosengine/index.ts'),
       '@agentix-e/db-node/core': path.resolve(root, '../node/src/core/index.ts'),
     },
   },
