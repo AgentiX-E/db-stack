@@ -247,6 +247,29 @@ describe('the cluster control port across three nodes', () => {
     }
   }, 60_000);
 
+  it('AC-N7: the two drills answer on a live node, and the snapshot one reads the real codec', async () => {
+    const leader = await findLeader();
+
+    // A history the cluster could have produced: one write that returned, then a
+    // read that saw it.
+    const linearizable = await leader.port.verifyLinearizability!({
+      history: [
+        { type: 'call', clientId: 'c1', operation: 'write', key: 'k', time: 0, value: 'v1' },
+        { type: 'return', clientId: 'c1', operation: 'write', key: 'k', time: 1, value: 'v1' },
+        { type: 'call', clientId: 'c1', operation: 'read', key: 'k', time: 2 },
+        { type: 'return', clientId: 'c1', operation: 'read', key: 'k', time: 3, value: 'v1' },
+      ],
+    });
+    expect(linearizable.linearizable).toBe(true);
+    expect(linearizable.detail).toBeNull();
+
+    // No host callback was wired for this cluster, so the drill says it used a
+    // synthesized envelope rather than pretending it read this node's snapshot.
+    const snapshot = await leader.port.verifySnapshot!();
+    expect(snapshot.corruptRejected).toBe(true);
+    expect(snapshot.detail).toContain('a synthesized envelope');
+  }, 60_000);
+
   it('AC-N5: a node that loses its quorum never claims it can still commit', async () => {
     const leader = await findLeader();
     const followers = nodes.filter((node) => node !== leader);

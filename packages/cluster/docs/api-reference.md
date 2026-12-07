@@ -1731,9 +1731,10 @@ class RaftMetricsCollector {
 ### `clusterControlPort` (from `@agentix-e/db-cluster/assemblers`)
 
 Answers C-11 … C-16 of `@agentix-e/db-node/control` from a live
-`RaftGroupManager`. Nothing is cached: every answer is read from the group at the
-moment of the request, because a cached commit index is a historical claim dressed
-as a current one.
+`RaftGroupManager`, and the two drills that need no group handle (C-19, C-20).
+Nothing is cached: every answer is read from the group at the moment of the
+request, because a cached commit index is a historical claim dressed as a current
+one.
 
 ```typescript
 import { clusterControlPort } from '@agentix-e/db-cluster/assemblers';
@@ -1747,6 +1748,7 @@ const control = new ControlServer({
       manager,                                             // the live manager
       members: (groupId, ids) => ids.map((id) => names[id]), // raft id → your names
       snapshotBytes: (groupId) => sizes.get(groupId) ?? null,
+      readSnapshot: () => readFileSync(join(dataDir, 'snapshot.bin')), // optional
     }),
   },
 });
@@ -1760,6 +1762,8 @@ const control = new ControlServer({
 | C-14 replicas | one entry per local shard: role, term, applied index, restore state |
 | C-15 checkpoint | `readSnapshotMeta()` before and after `trySnapshot()` — a no-op says so |
 | C-16 positions | `getProgress().commit` per local group |
+| C-19 linearizability | `runLinearizabilityDrill()` over the caller's history, plus the vacuity check |
+| C-20 snapshot | `runSnapshotEnvelopeDrill()` over `readSnapshot()` when the host supplies it |
 
 Three values are `null` because this node cannot prove them, and `0` would be a
 real position: a peer's `matchIndex`/`nextIndex` on a follower, a peer's
@@ -1777,6 +1781,67 @@ majority, and counting it as empty is what made all three nodes of a healthy
 cluster report a minority partition. `fencingRequest()` reads that evidence and
 refuses to mint with `fencingState: 'unknown'` rather than entering read-only for
 a partition nobody measured.
+
+## Consistency drills
+
+Two drills answer the control plane's verification endpoints. Both are pure with
+respect to the host: one reads a caller's history, the other reads (never writes)
+an envelope.
+
+### `runLinearizabilityDrill`
+
+```typescript
+function runLinearizabilityDrill(input: {
+  history: readonly unknown[];
+  negative?: readonly unknown[];
+  maxStates?: number;
+}): LinearizabilityDrillReport;
+
+interface LinearizabilityDrillReport {
+  linearizable: boolean | null;
+  fuzzyValid: boolean;
+  negativeCase: { detected: boolean; detail: string };
+  detail: string | null;
+}
+```
+
+`linearizable` is `null` in two situations that are not a violation: the bounded
+search reached its state cap, and the history could not be read as a register
+history at all. The second is reported in `detail`, naming the first entry that is
+not an event — the checker throws on an unpaired return, and a thrown error at the
+control surface becomes a 500, which is the wrong answer to a malformed request.
+
+`negativeCase` is the vacuity check: a checker that accepts everything also
+accepts a correct history, so only a history that *must* be rejected separates the
+two. A negative history that is itself linearizable, unreadable or undecidable is
+reported as `detected: false` with the reason, never as a pass.
+
+### `runSnapshotEnvelopeDrill`
+
+```typescript
+function runSnapshotEnvelopeDrill(
+  input?: { read?: () => Buffer | null },
+  deps?: { encode?: (envelope: SnapshotEnvelope) => Buffer; decode?: (bytes: Buffer) => unknown },
+): SnapshotDrillReport;
+
+interface SnapshotDrillReport {
+  version: number;
+  corruptRejected: boolean;
+  detail: string;
+}
+```
+
+The drill decodes the envelope (the host's bytes when it can supply them, a
+synthesized one of the current version otherwise), flips one bit, and decodes
+again. It never writes: a drill that corrupts the file on disk leaves a node
+unstartable if it crashes halfway, and the question worth asking is about the code
+path every restore runs.
+
+Three outcomes are distinguished because they call for different actions: bytes
+the node holds that do not decode are a finding about *this node*; a flipped
+envelope that decodes is a finding about *this build's decoder*; a refusal is the
+pass. `deps` exists so the second can be observed without waiting for the decoder
+to develop the bug.
 
 ## Errors and enums
 

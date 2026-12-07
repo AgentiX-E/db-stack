@@ -215,7 +215,7 @@ export const CONTROL_ROUTES: readonly ControlRoute[] = [
     idempotent: true,
     scope: 'admin',
     summary: 'Check a submitted history for linearizability, including a known-bad case.',
-    response: 'linearizable, fuzzyValid, negativeCase',
+    response: 'linearizable (null when undecided), fuzzyValid, negativeCase, detail',
   },
   {
     id: 'C-20',

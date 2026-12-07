@@ -232,6 +232,7 @@ function fullHost(observed: Observed): ControlHostPorts {
       },
       removePartition: (partitionId) => partitionId === 'p1',
       verifyLinearizability: (input) => ({
+        detail: null,
         linearizable: input.negative === undefined,
         fuzzyValid: true,
         negativeCase: { detected: input.negative !== undefined, detail: 'known-bad history rejected' },
@@ -423,6 +424,7 @@ const EXPECTED: Readonly<Record<string, unknown>> = {
   'C-17': { partitionId: 'p1', applied: true },
   'C-18': { removed: true },
   'C-19': {
+    detail: null,
     linearizable: false,
     fuzzyValid: true,
     negativeCase: { detected: true, detail: 'known-bad history rejected' },

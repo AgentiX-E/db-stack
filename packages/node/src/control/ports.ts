@@ -203,13 +203,28 @@ export interface LinearizabilityInput {
   readonly negative?: readonly unknown[];
 }
 
-/** The outcome of a linearizability check. */
+/**
+ * The outcome of a linearizability check.
+ *
+ * `linearizable` is three-valued for the same reason `partitioned` is:
+ * `false` is a violation the search found, and `null` is a search that reached
+ * its state cap without finding one. A bound is not a verdict, and a drill that
+ * reported `false` there would accuse a cluster of a bug it never observed.
+ *
+ * `detail` carries the fourth outcome the three fields cannot express: a history
+ * that cannot be read as a register history at all (an unpaired return, a
+ * mismatched operation, an entry that is not an event). Nothing was evaluated in
+ * that case, so it is a refusal about the request rather than a finding about the
+ * cluster.
+ */
 export interface LinearizabilityReport {
-  readonly linearizable: boolean;
+  readonly linearizable: boolean | null;
   /** Whether the fuzzy checker agrees with the exhaustive one. */
   readonly fuzzyValid: boolean;
   /** The known-bad history the check must reject, when one was supplied. */
   readonly negativeCase: { readonly detected: boolean; readonly detail: string };
+  /** Why `linearizable` is `null`, or `null` when the drill decided. */
+  readonly detail: string | null;
 }
 
 /** The outcome of a snapshot corruption drill. */

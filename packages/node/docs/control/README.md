@@ -110,7 +110,7 @@ requires, a one-line summary and the fields its response guarantees.
 | C-16 | GET    | `/control/cluster/positions`                |    yes     | read  | groupId -> lsn map                                                       |
 | C-17 | POST   | `/control/cluster/partitions`               |    yes     | admin | partitionId, applied                                                     |
 | C-18 | DELETE | `/control/cluster/partitions/{partitionId}` |    yes     | admin | removed                                                                  |
-| C-19 | POST   | `/control/cluster/verify/linearizability`   |    yes     | admin | linearizable, fuzzyValid, negativeCase                                   |
+| C-19 | POST   | `/control/cluster/verify/linearizability`   |    yes     | admin | linearizable (null when undecided), fuzzyValid, negativeCase, detail      |
 | C-20 | POST   | `/control/cluster/verify/snapshot`          |    yes     | admin | version, corruptRejected, detail                                         |
 | C-21 | POST   | `/control/cluster/verify/burst`             |   **no**   | admin | failed, maxObservedInFlight, distinctIndices                             |
 | C-22 | POST   | `/control/cluster/verify/persistence`       |   **no**   | admin | perCommitCompleted, checkpointCompleted, elapsedMs                       |
@@ -323,7 +323,11 @@ Two adapters ship with the middleware:
 
 - `clusterControlPort` in `@agentix-e/db-cluster/assemblers` answers C-11 … C-16
   from a live `RaftGroupManager`, with `null` wherever a follower cannot prove a
-  value.
+  value, plus the two drills that need no group handle: C-19 runs the
+  linearizability checker on the caller's history and C-20 corrupts a snapshot
+  envelope to prove the decoder refuses it. The remaining four (C-17, C-18, C-21,
+  C-22) need a transport seam and a write path, and the port names them as
+  `E_CAPABILITY_GAP` until they land.
 - `federationControlPort` in `@agentix-e/db-federation/assemblers` answers C-23 …
   C-26 from a live federation manager: per-peer roots and outbox debt for status,
   a real anti-entropy round for `sweep`, and a key-level audit over the wire for
@@ -342,6 +346,7 @@ absent answer, never a zero that reads like a real value.
 | `GroupDetail.replicas[].matchIndex`, `nextIndex`, `appliedIndex`           | this node cannot see that replica's position | index 0 is a real position — the empty log                                                  |
 | `LeaderInfo.partitioned`                                                   | this node is not the leader                  | only a leader holds the acknowledgment ledger; a follower's empty ledger is not a partition |
 | `CheckpointReport.bytes`                                                   | the host supplied no measurement             | a guessed size is worse than none                                                           |
+| `LinearizabilityReport.linearizable`                                       | the search reached its state cap             | a cap is not a verdict; `false` would accuse the cluster of a bug the drill never observed   |
 | `FederationPeerPosition.root`, `entries`, `heardAt`                        | that peer has never claimed a digest         | an empty dataset has a root of its own, and `0` is a real entry count                       |
 | `FederationPeerPosition.oldestBacklogAgeMs`, `FederationOutbox` as a whole | nothing is owed / this host runs no outbox   | a queue of zero is a measurement; "no queue" is not                                         |
 | `FederationPeerView.agrees`                                                | either side has not spoken yet               | two claims from different instants are not agreement — C-26 is the authority                |

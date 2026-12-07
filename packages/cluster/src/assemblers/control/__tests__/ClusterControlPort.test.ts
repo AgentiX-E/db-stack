@@ -31,7 +31,11 @@ import { join } from 'node:path';
 import { clusterControlPort } from '../ClusterControlPort.js';
 import { RaftGroupManager } from '../../../consensus/core/RaftGroupManager.js';
 import { NodeTransport } from '../../../consensus/transport/NodeTransport.js';
-import { EngineBackedReplica } from '../../../engines/EngineBackedReplica.js';
+import {
+  EngineBackedReplica,
+  encodeSnapshotEnvelope,
+  SNAPSHOT_ENVELOPE_VERSION,
+} from '../../../engines/EngineBackedReplica.js';
 import { MemoryStorageEngine } from '../../../engines/MemoryStorageEngine.js';
 import { generateClusterCerts } from '../../../testing/test-certs.js';
 import { createTempDir, cleanupTempDir, getFreePorts } from '../../../testing/test-utils.js';
@@ -322,5 +326,39 @@ describe('the cluster control port over a live node', () => {
     const port = clusterControlPort({ manager });
     expect(await port.checkpoint!('9')).toBeNull();
     expect(await port.checkpoint!('nope')).toBeNull();
+  });
+
+  it('AC-C11: runs the linearizability drill on a caller-supplied history', async () => {
+    const port = clusterControlPort({ manager });
+
+    const report = await port.verifyLinearizability!({
+      history: [
+        { type: 'call', clientId: 'c1', operation: 'write', key: 'k', time: 0, value: 'v1' },
+        { type: 'return', clientId: 'c1', operation: 'write', key: 'k', time: 1, value: 'v1' },
+        { type: 'call', clientId: 'c1', operation: 'read', key: 'k', time: 2 },
+        { type: 'return', clientId: 'c1', operation: 'read', key: 'k', time: 3, value: 'v1' },
+      ],
+    });
+
+    expect(report.linearizable).toBe(true);
+    expect(report.fuzzyValid).toBe(true);
+    expect(report.detail).toBeNull();
+  });
+
+  it('AC-C12: drills the envelope the host hands over, and says which one it used', async () => {
+    const held = encodeSnapshotEnvelope({ shardId: 1, index: 4, term: 2, payload: Buffer.from('state', 'utf8') });
+    const withBytes = clusterControlPort({ manager, readSnapshot: () => held });
+    const without = clusterControlPort({ manager });
+
+    const drilled = await withBytes.verifySnapshot!();
+    expect(drilled.version).toBe(SNAPSHOT_ENVELOPE_VERSION);
+    expect(drilled.corruptRejected).toBe(true);
+    expect(drilled.detail).toContain('the envelope this node holds');
+
+    // A host that cannot hand over bytes still gets the decoder checked, and the
+    // report says the envelope was synthesized rather than pretending otherwise.
+    const synthesized = await without.verifySnapshot!();
+    expect(synthesized.corruptRejected).toBe(true);
+    expect(synthesized.detail).toContain('a synthesized envelope');
   });
 });

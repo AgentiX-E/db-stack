@@ -195,6 +195,12 @@ export type { RangeShardBoundary } from './shard/ShardStrategy';
 // ── Snapshots / streaming / PITR ──────────────────────────
 export { SnapshotManager } from './snapshot/SnapshotManager';
 export type { SnapshotDescriptor, VerificationResult } from './snapshot/ISnapshotManager';
+export { runSnapshotEnvelopeDrill } from './snapshot/SnapshotDrill';
+export type { SnapshotDrillDeps, SnapshotDrillInput, SnapshotDrillReport } from './snapshot/SnapshotDrill';
+
+// ── Consistency drills ────────────────────────────────────
+export { runLinearizabilityDrill } from './consistency/LinearizabilityDrill';
+export type { LinearizabilityDrillInput, LinearizabilityDrillReport } from './consistency/LinearizabilityDrill';
 export { WalStreamer } from './stream/WalStreamer';
 export { GroupWatermarkSource, MultiGroupWatermarks } from './stream/GroupWatermarkSource';
 export { GroupPosition } from './multiraft/GroupPosition';

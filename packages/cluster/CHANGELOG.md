@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`runLinearizabilityDrill()` and `runSnapshotEnvelopeDrill()` — the two verification
+  endpoints that need no group handle.** C-19 takes a caller's history and answers three
+  things: whether it is linearizable, whether the fuzzy register model accepts every read it
+  contains, and whether the checker rejects a known-bad history. `linearizable` is
+  `boolean | null` because the exhaustive search is bounded — a cap is not a verdict, and
+  `false` there would accuse a cluster of a bug the drill never observed. A history that
+  cannot be read as register events at all is reported in `detail`, naming the first entry
+  that is not an event, instead of being thrown (a thrown error at the control surface is a
+  500, the wrong answer to a malformed request). C-20 decodes a snapshot envelope — the
+  host's bytes when it can supply them, a synthesized one otherwise — flips one bit, and
+  proves the decoder refuses it; it never writes, because a drill that corrupts the file on
+  disk leaves a node unstartable if it crashes halfway. Both are wired into
+  `clusterControlPort` (C-19, C-20), which now answers 12 of the 16 cluster endpoints.
+- **`LinearizabilityChecker` moved to `src/consistency`** and is exported from the package
+  root; `@agentix-e/db-cluster/testing` re-exports it, so the published path is unchanged and
+  there is one implementation behind both. The control plane must not depend on a testing
+  module to run a production drill.
+- **`Live linearizability drill` — `LinearizabilityReport.linearizable` is now
+  `boolean | null` and the report gained `detail`.** A bounded search that reaches its cap
+  has not found a violation; it has found nothing.
+
 - **`RaftGroup.majorityEvidence()` — an answer that names its evidence, or says it has
   none.** `isInMajority()` counted the protocol messages the *group layer* saw, which is zero
   whenever raft-core owns the transport: on a healthy three-node cluster it answered `false` on

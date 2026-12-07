@@ -15,10 +15,11 @@
  *      make "cannot see" and "sees nothing" the same number.
  *   2. **`partitioned` is answered only where it can be proved.** A leader holds
  *      the acknowledgment ledger and can say "I can no longer commit"; a
- *      follower cannot, and reports `null`. `RaftGroup.isInMajority()` is not
- *      used: it counts protocol messages the group layer sees, which is zero
- *      whenever raft-core owns the transport, so on a real three-node cluster it
- *      answers `false` on all three nodes — including a healthy leader.
+ *      follower cannot, and reports `null`. The ledger is the same evidence
+ *      `RaftGroup.isInMajority()` now reads, but this port asks it directly:
+ *      `isInMajority()` answers a boolean, and the endpoint needs the third
+ *      answer — "this node is not a leader, so it has no ledger" — to know when
+ *      to report `null` instead.
  *   3. **A checkpoint that wrote nothing says so.** `trySnapshot()` is a no-op
  *      when nothing has been applied since the last snapshot, and `taken: false`
  *      is the difference between "a boundary exists" and "a boundary was made".
@@ -47,6 +48,8 @@ import type {
 
 import type { RaftGroup } from '../../consensus/core/RaftGroup.js';
 import type { RaftGroupManager } from '../../consensus/core/RaftGroupManager.js';
+import { runLinearizabilityDrill } from '../../consistency/LinearizabilityDrill.js';
+import { runSnapshotEnvelopeDrill } from '../../snapshot/SnapshotDrill.js';
 
 /** The slice of the manager this adapter reads. Structural, so a host can narrow it. */
 export type ClusterControlManager = Pick<
@@ -79,6 +82,12 @@ export interface ClusterControlOptions {
    * snapshot is being assembled. Absent means `unknown`.
    */
   readonly restoreState?: (groupId: string) => string;
+  /**
+   * The snapshot envelope this node would restore from, when the host can hand it
+   * over. Absent means the snapshot drill synthesizes an envelope of the current
+   * version and says so in its detail; it never writes to the host's file.
+   */
+  readonly readSnapshot?: () => Buffer | null;
 }
 
 /** A group's membership, as the adapter needs it. */
@@ -314,7 +323,16 @@ export function clusterControlPort(options: ClusterControlOptions): ClusterPort 
     return map;
   };
 
-  return { groups, group, leader, replicas, checkpoint, positions };
+  return {
+    groups,
+    group,
+    leader,
+    replicas,
+    checkpoint,
+    positions,
+    verifyLinearizability: (input) => runLinearizabilityDrill(input),
+    verifySnapshot: () => runSnapshotEnvelopeDrill({ read: options.readSnapshot }),
+  };
 }
 
 /**
