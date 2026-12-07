@@ -228,7 +228,7 @@ function fullHost(observed: Observed): ControlHostPorts {
       positions: () => ({ g1: 19, g2: 7 }),
       injectPartition: (request) => {
         observed.partition = request;
-        return { partitionId: 'p1', applied: true };
+        return { partitionId: 'p1', applied: true, detail: 'cut 1 link on group g1' };
       },
       removePartition: (partitionId) => partitionId === 'p1',
       verifyLinearizability: (input) => ({
@@ -421,7 +421,7 @@ const EXPECTED: Readonly<Record<string, unknown>> = {
   'C-14': [expect.objectContaining({ nodeId: 'n1', role: 'leader' })],
   'C-15': { taken: true, bytes: 4_096, term: 3, appliedIndex: 18 },
   'C-16': { g1: 19, g2: 7 },
-  'C-17': { partitionId: 'p1', applied: true },
+  'C-17': { partitionId: 'p1', applied: true, detail: 'cut 1 link on group g1' },
   'C-18': { removed: true },
   'C-19': {
     detail: null,

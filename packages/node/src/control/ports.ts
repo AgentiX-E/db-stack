@@ -190,10 +190,21 @@ export interface PartitionRequest {
   readonly durationMs?: number;
 }
 
-/** The receipt for an injected partition. */
+/**
+ * The receipt for an injected partition.
+ *
+ * `applied: false` is not an error: it is the answer for a request this node can
+ * refuse — an unknown group, an unknown target, a target that is this node, or a
+ * transport with no sockets to cut. The refusal is a fact about the request, and
+ * `detail` is where it is stated; a request that turned it into a 500 would make
+ * an operator read a server fault where the message was "that name is not a member".
+ */
 export interface PartitionReceipt {
   readonly partitionId: string;
+  /** Whether a cut link exists because of this request. */
   readonly applied: boolean;
+  /** What was cut, or why nothing was. */
+  readonly detail: string;
 }
 
 /** A linearizability check request: the history, plus a history it must reject. */

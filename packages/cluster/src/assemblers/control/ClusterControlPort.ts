@@ -50,6 +50,7 @@ import type { RaftGroup } from '../../consensus/core/RaftGroup.js';
 import type { RaftGroupManager } from '../../consensus/core/RaftGroupManager.js';
 import { runLinearizabilityDrill } from '../../consistency/LinearizabilityDrill.js';
 import { runSnapshotEnvelopeDrill } from '../../snapshot/SnapshotDrill.js';
+import { PartitionController, type PartitionSeam } from './PartitionController.js';
 
 /** The slice of the manager this adapter reads. Structural, so a host can narrow it. */
 export type ClusterControlManager = Pick<
@@ -88,6 +89,15 @@ export interface ClusterControlOptions {
    * version and says so in its detail; it never writes to the host's file.
    */
   readonly readSnapshot?: () => Buffer | null;
+  /**
+   * The partition seam for a group, when its transport can cut a link (C-17/C-18).
+   *
+   * Absent means C-17/C-18 are not offered at all, which is the honest answer for a
+   * host whose transport has no sockets to cut (an in-process shared transport):
+   * the endpoint is then a capability gap the control plane reports as one, rather
+   * than a partition that is installed somewhere and cuts nothing.
+   */
+  readonly partitions?: (groupId: string) => PartitionSeam | null;
 }
 
 /** A group's membership, as the adapter needs it. */
@@ -101,23 +111,10 @@ interface GroupMembers {
 export function clusterControlPort(options: ClusterControlOptions): ClusterPort {
   const { manager } = options;
 
-  const nameOf = (groupId: string, index: number, members: readonly number[]): string => {
-    const at = members.indexOf(index);
-    if (at >= 0) {
-      const named = options.members?.(groupId, members)[at];
-      if (typeof named === 'string' && named.length > 0) return named;
-    }
-    return `node-${index}`;
-  };
+  const nameOf = (groupId: string, index: number, members: readonly number[]): string =>
+    nameOfMember(options, groupId, index, members);
 
-  const membersOf = async (group: RaftGroup): Promise<GroupMembers> => {
-    const membership = await group.getRaftAdapter().getMembership();
-    return {
-      self: group.getRaftAdapter().getNodeId(),
-      voters: membership.voters,
-      learners: membership.learners,
-    };
-  };
+  const membersOf = (group: RaftGroup): Promise<GroupMembers> => membersOfGroup(group);
 
   /**
    * Every id the group knows about, voters first and learners after.
@@ -332,7 +329,85 @@ export function clusterControlPort(options: ClusterControlOptions): ClusterPort 
     positions,
     verifyLinearizability: (input) => runLinearizabilityDrill(input),
     verifySnapshot: () => runSnapshotEnvelopeDrill({ read: options.readSnapshot }),
+    ...(options.partitions === undefined ? {} : partitionMembers(options)),
   };
+}
+
+/**
+ * C-17/C-18, bound to a `PartitionController` over this node's own groups.
+ *
+ * The topology is read per request, not captured: a partition injected before a
+ * member joined must not resolve a name against a stale member list, and a name
+ * that has since left must be refused rather than translated to an id this node no
+ * longer has a link to.
+ */
+function partitionMembers(options: ClusterControlOptions): Pick<ClusterPort, 'injectPartition' | 'removePartition'> {
+  const { manager } = options;
+  const seamOf = options.partitions!;
+
+  const controller = new PartitionController({
+    topologyOf: async (groupId) => {
+      const shardId = shardIdOf(groupId);
+      const live = shardId === null ? undefined : manager.getGroup(shardId);
+      if (!live) return null;
+      const members = await membersOfGroup(live);
+      const ids = [...members.voters, ...members.learners];
+      const names = ids.map((index) => nameOfMember(options, groupId, index, ids));
+      const self = members.self ?? -1;
+      return {
+        self: { id: self, name: nameOfMember(options, groupId, self, ids) },
+        members: ids.map((id, at) => ({ id, name: names[at]! })),
+      };
+    },
+    seamOf: (groupId) => {
+      const shardId = shardIdOf(groupId);
+      return shardId === null || !manager.getGroup(shardId) ? null : seamOf(groupId);
+    },
+  });
+
+  return {
+    injectPartition: async (request) => {
+      const injection =
+        request.durationMs === undefined
+          ? await controller.inject(request.groupId, request.targets)
+          : await controller.inject(request.groupId, request.targets, request.durationMs);
+      return injection;
+    },
+    removePartition: (partitionId) => controller.remove(partitionId),
+  };
+}
+
+/**
+ * A group's membership, read from the adapter at the moment of the request.
+ *
+ * Module-level rather than a closure because the partition controller needs the
+ * same answer and a second implementation would drift: the control plane's idea of
+ * who a group's members are is one fact, and two readings of it would let C-13 and
+ * C-17 disagree about the same cluster.
+ */
+async function membersOfGroup(group: RaftGroup): Promise<GroupMembers> {
+  const adapter = group.getRaftAdapter();
+  const membership = await adapter.getMembership();
+  return {
+    self: adapter.getNodeId(),
+    voters: membership.voters,
+    learners: membership.learners,
+  };
+}
+
+/** The caller's name for one raft id, or `node-<id>` when the host cannot name it. */
+function nameOfMember(
+  options: ClusterControlOptions,
+  groupId: string,
+  index: number,
+  members: readonly number[],
+): string {
+  const at = members.indexOf(index);
+  if (at >= 0) {
+    const named = options.members?.(groupId, members)[at];
+    if (typeof named === 'string' && named.length > 0) return named;
+  }
+  return `node-${index}`;
 }
 
 /**

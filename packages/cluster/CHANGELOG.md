@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`PeerFilter`, `RaftTcpTransport.applyFilter()` and `PartitionController` — a partition
+  that is symmetric, and a drill that can prove it (C-17/C-18).** The obvious
+  implementation, wrapping a running transport, was rejected on evidence: `swap()` calls
+  `onMessage()` again and `RaftTcpTransport` *appends* listeners, so every inbound frame
+  would be delivered twice, and — even fixed — inbound frames would still arrive through the
+  original listener. That is outbound-only isolation: the "isolated" leader's entries keep
+  being appended by the peer and only the acknowledgements are lost. The filter is now read
+  at the three points a link can be opened or used — before a write, before a dial or retry,
+  and on an inbound socket after the handshake — so one decision stops both directions.
+  `applyFilter()` closes sockets that already exist and re-arms the dial on a lift, because a
+  predicate cannot close a socket and "not blocked" is not "connected". `filteredFrames` is
+  reported separately from `droppedFrames`: a deliberate cut must not read as transport
+  instability. `ConnectionPool` gained `setPeerBlocked()` and `dropPeer()` (close the socket,
+  keep the member). `RaftAdapter.partitionSeam()` returns `null` for a transport with no
+  sockets, which is the control port's signal to report a capability gap rather than a
+  partition that cut nothing.
+
 - **`runLinearizabilityDrill()` and `runSnapshotEnvelopeDrill()` — the two verification
   endpoints that need no group handle.** C-19 takes a caller's history and answers three
   things: whether it is linearizable, whether the fuzzy register model accepts every read it

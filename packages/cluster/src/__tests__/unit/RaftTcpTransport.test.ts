@@ -92,6 +92,8 @@ describe('AC 32.3: getStatus()', () => {
       started: false,
       bufferedFrames: {},
       droppedFrames: 0,
+      filteredFrames: 0,
+      blockedPeers: [],
     });
   });
 });

@@ -117,6 +117,8 @@ export { NodeTransport } from './consensus/transport/NodeTransport';
 export { MessageCodec } from './consensus/transport/MessageCodec';
 export type { RaftMessage, RaftEntry } from './consensus/transport/MessageCodec';
 export { ConnectionPool, PeerConnection } from './consensus/transport/ConnectionPool';
+export { PeerFilter } from './consensus/transport/PeerFilter';
+export type { BlockedPeer, PartitionSeam } from './consensus/transport/PeerFilter';
 export type { PeerInfo, PeerTlsVerifyOptions, ConnectionPoolConfig } from './consensus/transport/ConnectionPool';
 export { MessageCompressor } from './consensus/helpers/MessageCompressor';
 export { crc32 } from './consensus/helpers/crc32';

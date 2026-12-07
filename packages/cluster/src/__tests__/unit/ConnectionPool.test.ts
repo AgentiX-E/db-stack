@@ -1334,3 +1334,86 @@ describe('ConnectionPool stop', () => {
     expect((pool as any)._circuitBreakers.size).toBe(0);
   });
 });
+
+/**
+ * The partition seam: a cut link has to stop at every point one can be opened.
+ *
+ * These cases assert the *absence* of work as much as its presence — a refused
+ * dial must not have attempted a handshake, and a refused inbound socket must never
+ * be adopted — because a partition that still opens sockets is a partition whose
+ * measurement is about the send path only.
+ */
+describe('ConnectionPool partition seam', () => {
+  it('refuses getConnection for a blocked peer without dialling', async () => {
+    const pool = new ConnectionPool(makeConfig());
+    const blocked = new Set([2]);
+    pool.setPeerBlocked((peerId) => blocked.has(peerId));
+    tlsConnectMock.mockClear();
+
+    await expect(pool.getConnection(2)).rejects.toThrow('peer 2 is partitioned away from this node');
+    expect(tlsConnectMock).not.toHaveBeenCalled();
+    // And the predicate is a decision, not a snapshot: lifting it re-enables dials.
+    blocked.clear();
+    await expect(pool.getConnection(2)).resolves.toBeDefined();
+  });
+
+  it('destroys an inbound socket from a blocked peer after the handshake, before adopting it', async () => {
+    const pool = new ConnectionPool(makeConfig());
+    pool.setPeerBlocked((peerId) => peerId === 2);
+    const socket = createMockSocket();
+
+    const conn = await pool.onIncoming(2, socket);
+
+    expect(conn).toBeNull();
+    expect(socket.destroy).toHaveBeenCalled();
+    expect(pool.connectedPeers).not.toContain(2);
+  });
+
+  it('does not arm a retry for a blocked peer', async () => {
+    vi.useFakeTimers();
+    try {
+      const pool = new ConnectionPool(makeConfig());
+      pool.setPeerBlocked((peerId) => peerId === 2);
+      tlsConnectMock.mockClear();
+
+      (pool as any)._scheduleRetry(2, 5);
+      expect((pool as any)._retryTimers.has(2)).toBe(false);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(tlsConnectMock).not.toHaveBeenCalled();
+      await pool.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('dropPeer closes the socket and stops retries while keeping the member', async () => {
+    const pool = new ConnectionPool(makeConfig());
+    const conn = new PeerConnection(2, createMockSocket());
+    (pool as any)._connections.set(2, conn);
+    (pool as any)._retryTimers.set(
+      2,
+      setTimeout(() => {}, 1_000),
+    );
+
+    pool.dropPeer(2);
+
+    expect((pool as any)._connections.has(2)).toBe(false);
+    expect((pool as any)._retryTimers.has(2)).toBe(false);
+    // The member is still a member: re-arming is `addNode`'s job, and a peer that
+    // is merely cut must not need a re-registration to come back.
+    expect((pool as any)._peerInfo.has(2)).toBe(true);
+    await pool.stop();
+  });
+
+  it('dropPeer is idempotent and survives a socket whose close throws', () => {
+    const pool = new ConnectionPool(makeConfig());
+    const conn = new PeerConnection(2, createMockSocket());
+    vi.spyOn(conn, 'close').mockImplementation(() => {
+      throw new Error('already dying');
+    });
+    (pool as any)._connections.set(2, conn);
+
+    expect(() => pool.dropPeer(2)).not.toThrow();
+    expect(() => pool.dropPeer(2)).not.toThrow();
+  });
+});

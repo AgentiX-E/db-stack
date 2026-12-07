@@ -24,6 +24,7 @@ import { ObservedTransport } from '../transport/ObservedTransport';
 import { SwappableTransport } from '../transport/SwappableTransport';
 import { BatchedRaftTransport } from '../transport/BatchedRaftTransport';
 import { RaftTcpTransport as OriginalRaftTcpTransport } from '../transport/RaftTcpTransport';
+import type { PartitionSeam } from '../transport/PeerFilter';
 import type { RaftTcpTransportConfig } from '../transport/RaftTcpTransport';
 import { SqlVecError, SqlVecErrorCode } from '../../interfaces/types';
 import type { SharedTransport } from '../../interfaces/types';
@@ -371,6 +372,26 @@ export class RaftAdapter {
   /** How long an answer counts as contact, kept so a watchdog can be built later. */
   private quorumWindowMs = 0;
   private originalTcpTransport: OriginalRaftTcpTransport | null = null;
+
+  /**
+   * The partition seam for this node's socket transport, or `null` when it has none.
+   *
+   * `null` is the answer for a shared in-process transport and for a not-yet-
+   * initialised adapter, and it is the right answer: a partition drill must not
+   * report `applied: true` for a link that has no socket to cut. The seam is
+   * derived, not stored, so it always refers to the transport the node is currently
+   * using — `setTransport()` and `stop()` both replace that object.
+   */
+  partitionSeam(): PartitionSeam | null {
+    const transport = this.originalTcpTransport;
+    if (!transport) return null;
+    return {
+      filter: transport.filter,
+      apply: () => {
+        transport.applyFilter();
+      },
+    };
+  }
 
   /**
    * The snapshot raft-core currently holds, as last observed.

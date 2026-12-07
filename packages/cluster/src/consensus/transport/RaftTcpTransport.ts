@@ -23,6 +23,7 @@ import { EventEmitter } from 'node:events';
 
 import { MessageCodec, type RaftMessage } from './MessageCodec';
 import { ConnectionPool, type PeerConnection } from './ConnectionPool';
+import { PeerFilter } from './PeerFilter';
 import type { CircuitBreakerMetric } from '../opt/CircuitBreaker';
 import { MessageCompressor } from '../helpers/MessageCompressor';
 import { getErrorMessage } from '../helpers/errorUtils';
@@ -153,6 +154,22 @@ export class RaftTcpTransport extends EventEmitter {
   private _processChains: Map<number, Promise<void>> = new Map();
   /** Frames discarded because they could not be delivered. Monotonic. */
   private _droppedFrames = 0;
+  /**
+   * Frames discarded because the peer's link is cut by a partition. Monotonic.
+   *
+   * Separate from `_droppedFrames` because the two numbers answer different
+   * questions: a dropped frame is a delivery this node failed at, and a filtered
+   * frame is a delivery an operator asked it not to attempt. Adding them together
+   * would make a deliberate partition look like transport instability.
+   */
+  private _filteredFrames = 0;
+  /**
+   * The live partition decision, read before every write and by the pool before
+   * every dial and every inbound socket. See {@link PeerFilter}.
+   */
+  readonly filter = new PeerFilter();
+  /** Peers blocked as of the last {@link applyFilter}, so a lift can re-arm them. */
+  private _blockedPeers: Set<number> = new Set();
   private _outstandingReconnects: Set<number> = new Set();
   private _healthCheckTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -223,6 +240,50 @@ export class RaftTcpTransport extends EventEmitter {
     this._buffers.delete(`peer:${nodeId}`);
     this.pool?.removeNode(nodeId);
     if (known) logger.info(`[RaftTcpTransport] Unregistered peer ${nodeId}`);
+  }
+
+  /**
+   * Reconcile the pool with the filter after a partition decision changed.
+   *
+   * Mutating the filter alone is not enough even though the send path and the pool
+   * read it live: an established socket is not re-created by a predicate, so a peer
+   * already connected would keep its link until the next reconnect. This closes it
+   * (and discards its undelivered frames, which are owed to a link that no longer
+   * exists), and on a lift it re-arms the dial, because "not blocked" is not the
+   * same as "connected" — nothing else would dial a peer that is merely no longer
+   * refused.
+   *
+   * Returns what actually moved, so a caller can tell a no-op call from a cut.
+   */
+  applyFilter(): { dropped: number[]; rearmed: number[] } {
+    const blocked = new Set(this.filter.snapshot().map((entry) => entry.peerId));
+    const dropped: number[] = [];
+    const rearmed: number[] = [];
+
+    for (const peerId of blocked) {
+      if (this._blockedPeers.has(peerId)) continue;
+      this._pendingMessages.delete(peerId);
+      this._flushAttempts.delete(peerId);
+      this._buffers.delete(`peer:${peerId}`);
+      this.pool?.dropPeer(peerId);
+      dropped.push(peerId);
+    }
+
+    for (const peerId of this._blockedPeers) {
+      if (blocked.has(peerId)) continue;
+      const node = this._registeredNodes.get(peerId);
+      if (!node) continue;
+      this.register(node);
+      rearmed.push(peerId);
+    }
+
+    this._blockedPeers = blocked;
+    if (dropped.length > 0 || rearmed.length > 0) {
+      logger.info(
+        `[RaftTcpTransport] Partition filter applied: dropped [${dropped.join(',')}], rearmed [${rearmed.join(',')}]`,
+      );
+    }
+    return { dropped, rearmed };
   }
 
   /**
@@ -344,6 +405,12 @@ export class RaftTcpTransport extends EventEmitter {
       initialRetryMs: this.config.initialRetryMs ?? 100,
       maxRetryMs: this.config.maxRetryMs ?? 30000,
     });
+
+    // The pool owns the sockets, so the two moments a link is created — a dial and
+    // an inbound handshake — are its to refuse. It reads the filter rather than a
+    // copy of it, so a partition injected between two ticks takes effect on the
+    // next one instead of on the next reconfiguration.
+    this.pool.setPeerBlocked((peerId: number) => this.filter.isBlocked(peerId));
 
     // 4. Register connection callback for bidirectional data handling.
     //    Without this, outgoing connections (created by _connect) do not have
@@ -574,6 +641,8 @@ export class RaftTcpTransport extends EventEmitter {
     started: boolean;
     bufferedFrames: Record<number, number>;
     droppedFrames: number;
+    filteredFrames: number;
+    blockedPeers: number[];
   } {
     const bufferedFrames: Record<number, number> = {};
     for (const [peerId, frames] of this._pendingMessages) {
@@ -585,6 +654,12 @@ export class RaftTcpTransport extends EventEmitter {
       started: this._started,
       bufferedFrames,
       droppedFrames: this._droppedFrames,
+      // The two numbers a partition has to be read with: a cut link produces no
+      // connected socket and a growing filter count, which is what an operator
+      // asked for — not the growing drop count that means the same link keeps
+      // being written to and keeps failing.
+      filteredFrames: this._filteredFrames,
+      blockedPeers: this.filter.snapshot().map((entry) => entry.peerId),
     };
   }
 
@@ -905,6 +980,15 @@ export class RaftTcpTransport extends EventEmitter {
    */
   private _sendFrame(peerId: number, frame: Buffer, isHeartbeat: boolean): void {
     if (!this.pool) throw new Error('Transport not started');
+
+    // The first of the two directions a partition has to stop. It is checked before
+    // the frame is compressed, queued or written, because a frame that is merely
+    // delayed by a full queue would still be delivered on the next flush — and a
+    // partition whose traffic arrives late is not a partition.
+    if (this.filter.isBlocked(peerId)) {
+      this._filteredFrames += 1;
+      return;
+    }
 
     const payload = frame.subarray(4); // Strip 4-byte length header for compression
     const needsCompression = this._compressionEnabled && payload.length >= this._compressor.getThreshold();

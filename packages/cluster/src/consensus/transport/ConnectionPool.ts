@@ -438,6 +438,33 @@ export class ConnectionPool {
   // D3: Circuit breaker per peer
   private _circuitBreakers: Map<number, PeerCircuitBreakerWrapper> = new Map();
 
+  /**
+   * The partition decision, read at every point a link can be opened or used.
+   *
+   * A cut link has to stop in three places or it is not cut: the dial (or the retry
+   * timer re-opens it a backoff later), the inbound socket (or the peer keeps
+   * writing into us and only our sends are refused), and the write path (which
+   * lives one layer up, in the transport). The pool owns two of the three because
+   * it owns the sockets; the third is a predicate the transport consults itself.
+   */
+  private _peerBlocked: ((peerId: number) => boolean) | null = null;
+
+  /**
+   * Install the partition predicate, or `null` to clear it.
+   *
+   * It is a predicate rather than a copy of the blocked set on purpose: a
+   * partition can be injected and lifted between two ticks, and a copy would make
+   * the pool act on a set that is already history.
+   */
+  setPeerBlocked(predicate: ((peerId: number) => boolean) | null): void {
+    this._peerBlocked = predicate;
+  }
+
+  /** Whether the current decision cuts this peer's link. */
+  private _isBlocked(peerId: number): boolean {
+    return this._peerBlocked?.(peerId) ?? false;
+  }
+
   // P7: DNS TTL cache — caches resolved addresses to avoid DNS lookup on every reconnect.
   // Maps hostname → { address: string, expiry: number }
   // TTL is 300 seconds (5 minutes) to balance freshness vs. lookup cost.
@@ -541,26 +568,38 @@ export class ConnectionPool {
    */
   removeNode(peerId: number): void {
     const known = this._peerInfo.delete(peerId);
+    this.dropPeer(peerId);
+    this._circuitBreakers.delete(peerId);
+
+    if (known) logger.info(`[ConnectionPool] Removed peer ${peerId}`);
+  }
+
+  /**
+   * Close a peer's sockets and stop its retry loop, keeping it a member.
+   *
+   * This is what a partition needs and what `removeNode` cannot be used for: the
+   * peer stays in `_peerInfo`, so lifting the partition lets the next send dial it
+   * again without a re-registration, and its circuit breaker keeps whatever state
+   * it had. Idempotent, and it does not raise `_onDisconnect` for the socket it
+   * closes — the connection is already out of both maps when it closes.
+   */
+  dropPeer(peerId: number): void {
     const timer = this._retryTimers.get(peerId);
     if (timer) {
       clearTimeout(timer);
       this._retryTimers.delete(peerId);
     }
     this._retryAttempts.delete(peerId);
-    this._circuitBreakers.delete(peerId);
 
     const connection = this._connections.get(peerId) ?? this._incoming.get(peerId);
     this._connections.delete(peerId);
     this._incoming.delete(peerId);
+    this._supersededBy.delete(peerId);
     try {
       connection?.close();
     } catch {
-      // A socket that is already gone is the state we are asking for. This runs on
-      // the membership path, where a throw would turn a successful removal into a
-      // failed one.
+      // A socket that is already gone is the state we are asking for.
     }
-
-    if (known) logger.info(`[ConnectionPool] Removed peer ${peerId}`);
   }
 
   /**
@@ -571,6 +610,12 @@ export class ConnectionPool {
   async getConnection(peerId: number): Promise<PeerConnection> {
     if (this._stopped) {
       throw new Error('ConnectionPool is stopped');
+    }
+
+    // A partitioned peer is not "not yet connected": it is a link an operator cut,
+    // and dialing it would repair the partition one backoff step later.
+    if (this._isBlocked(peerId)) {
+      throw new Error(`ConnectionPool: peer ${peerId} is partitioned away from this node`);
     }
 
     // D3: Circuit breaker — fast fail if circuit is OPEN
@@ -638,6 +683,16 @@ export class ConnectionPool {
 
     // Validate peer certificate
     if (!validatePeerCert(socket, peerId, this.config.tls.verify)) {
+      socket.destroy();
+      return null;
+    }
+
+    // Refuse after the handshake, never before: the certificate is what makes the
+    // peer's identity a fact rather than a claim, and destroying the socket here is
+    // the only place both directions of the link are stopped by one decision. A
+    // refused inbound socket is the reason the isolated node's own applied index
+    // stops moving, which is the measurement a partition has to be judged by.
+    if (this._isBlocked(peerId)) {
       socket.destroy();
       return null;
     }
@@ -793,6 +848,11 @@ export class ConnectionPool {
     if (!peer) {
       throw new Error(`Unknown peer id: ${peerId}`);
     }
+    // Every dial funnels through here, including the retry timer's, so this is the
+    // one place that can promise "no socket is opened to a cut peer".
+    if (this._isBlocked(peerId)) {
+      throw new Error(`ConnectionPool: peer ${peerId} is partitioned away from this node`);
+    }
 
     this._connecting.add(peerId);
 
@@ -814,6 +874,15 @@ export class ConnectionPool {
         socket.destroy();
         this._connecting.delete(peerId);
         throw new Error('ConnectionPool is stopped');
+      }
+
+      // The dial was already in flight when the partition was injected. The
+      // handshake completing is not a reason to keep a link the operator cut, so
+      // the socket dies here rather than being adopted and closed a tick later.
+      if (this._isBlocked(peerId)) {
+        socket.destroy();
+        this._connecting.delete(peerId);
+        throw new Error(`ConnectionPool: peer ${peerId} is partitioned away from this node`);
       }
 
       // Validate peer certificate
@@ -1061,6 +1130,9 @@ export class ConnectionPool {
     // would dial an address the configuration has already removed, once per backoff
     // step, for the life of the process.
     if (!this._peerInfo.has(peerId)) return;
+    // A cut link is not a failed one: the retry timer's whole purpose is to repair
+    // the socket, and repairing it is exactly what a partition forbids.
+    if (this._isBlocked(peerId)) return;
 
     // Cancel existing retry timer
     const existing = this._retryTimers.get(peerId);

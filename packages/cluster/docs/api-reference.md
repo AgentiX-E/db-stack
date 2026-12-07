@@ -73,6 +73,7 @@ class RaftAdapter {
   removeServer(nodeId: number): Promise<MembershipChangeResult>;
   getPeerProgress(): Promise<Record<number, { next: number; match: number }>>;
   getQuorumHealth(): QuorumHealth;
+  partitionSeam(): PartitionSeam | null;
   readBarrier(): Promise<void>;
   stop(): Promise<void>;
   releaseResources(): Promise<void>;
@@ -837,11 +838,84 @@ class RaftTcpTransport {
     started: boolean;
     bufferedFrames: Record<number, number>;
     droppedFrames: number;
+    filteredFrames: number;
+    blockedPeers: number[];
   };
   canReach(peerId: number): boolean;
   getCircuitBreakerMetrics(): CircuitBreakerMetric[];
+  readonly filter: PeerFilter;
+  applyFilter(): { dropped: number[]; rearmed: number[] };
 }
 ```
+
+`filteredFrames` is not `droppedFrames`. A dropped frame is a delivery this node
+failed at; a filtered frame is one an operator asked it not to attempt. Adding them
+takes a deliberate partition for transport instability, which is the one reading a
+drill must never produce.
+
+### `PeerFilter`
+
+The live partition decision, read at the three points a link can be opened or used:
+`_sendFrame` (before compression, before the queue, before the socket), the pool's
+`getConnection`/`_connect` (before a dial, before a retry) and the pool's
+`onIncoming` (after the TLS handshake, before the socket is adopted). One decision
+in three places is what makes a cut *symmetric*; a filter that only guards the send
+path leaves the peer's `AppendEntries` arriving, so the "isolated" node keeps
+appending a leader's entries and loses only its acknowledgements.
+
+```typescript
+class PeerFilter {
+  block(peerId: number, reason: string): void;   // idempotent for an identical reason
+  unblock(peerId: number): boolean;
+  isBlocked(peerId: number): boolean;
+  reasonOf(peerId: number): string | null;
+  snapshot(): Array<{ peerId: number; reason: string }>;  // ordered by peer id
+  get version(): number;  // moves only when the decision moves
+}
+```
+
+Cutting a peer that is already connected needs more than the predicate: an
+established socket is not re-created by a filter, so `applyFilter()` closes it (and
+discards frames buffered for a link that no longer exists), and on a lift it
+re-arms the dial through the same `register()` a membership change uses — "not
+blocked" is not "connected", and nothing else would dial a peer that is merely no
+longer refused.
+
+### `PartitionController`
+
+The operator-facing half of C-17/C-18: names, expiry, and the union of live
+requests. It lives in `@agentix-e/db-cluster/assemblers` next to
+`clusterControlPort`, which builds one per port.
+
+```typescript
+new PartitionController({
+  topologyOf: (groupId) => Promise<{ self: PartitionMember; members: PartitionMember[] } | null>,
+  seamOf: (groupId) => PartitionSeam | null,   // { filter, apply }
+  nextId?: () => string,
+});
+inject(groupId, targets, durationMs?): Promise<PartitionInjection>;
+remove(partitionId): boolean;
+list(): PartitionView[];
+dispose(): void;
+```
+
+Four rules it enforces, each replacing a simpler shape that would have been wrong:
+
+1. **Requests are a union, not a mapping.** Cutting peer 2 in request A and peer 3
+   in request B, then deleting A, leaves peer 3 cut — the filter is recomputed from
+   the live requests, and the previous union is kept so a delete knows which peers
+   were only cut by it.
+2. **A refusal creates nothing.** One unknown name fails the whole request; a
+   partition reported as applied while one named link still carries traffic is the
+   failure this endpoint exists to avoid.
+3. **Expiry is a timer.** `durationMs` is enforced when it elapses, so a caller that
+   never sends DELETE still gets its links back.
+4. **Self is refused.** Raft never sends to itself, so a request naming this node
+   would succeed and cut nothing.
+
+`RaftAdapter.partitionSeam()` returns `{ filter, apply }` for a socket transport and
+`null` for an in-process shared one — the answer the control port needs to report a
+capability gap instead of a partition that cut nothing.
 
 ### `FramesDroppedEvent`
 
@@ -923,11 +997,20 @@ so a Raft tick never waits on a TLS handshake.
 It owns sockets and nothing else. Framing, buffering and the policy for an
 unreachable peer live in `RaftTcpTransport`, which is the only writer.
 
+`dropPeer()` closes a peer's sockets and stops its retry loop while keeping it a
+member — what a partition needs, and what `removeNode()` cannot be used for: a cut
+peer must come back without a re-registration. `setPeerBlocked()` installs the
+predicate the pool consults before a dial, before a retry and on an inbound
+socket; it is a predicate rather than a copy of the set, because a partition can be
+injected and lifted between two ticks.
+
 ```typescript
 class ConnectionPool {
   constructor(config: ConnectionPoolConfig);
   addNode(peer: PeerInfo): void;
   removeNode(peerId: number): void;
+  dropPeer(peerId: number): void;
+  setPeerBlocked(predicate: ((peerId: number) => boolean) | null): void;
   getConnection(peerId: number): Promise<PeerConnection>;
   tryGetConnection(peerId: number): PeerConnection | null;
   onIncoming(peerId: number, socket: TLSSocket): Promise<PeerConnection>;
@@ -1730,8 +1813,10 @@ class RaftMetricsCollector {
 
 ### `clusterControlPort` (from `@agentix-e/db-cluster/assemblers`)
 
-Answers C-11 … C-16 of `@agentix-e/db-node/control` from a live
-`RaftGroupManager`, and the two drills that need no group handle (C-19, C-20).
+Answers C-11 … C-20 of `@agentix-e/db-node/control` from a live
+`RaftGroupManager`: the six read endpoints, the two drills that need no group
+handle (C-19, C-20), and the partition drill (C-17, C-18) when the host supplies a
+`partitions` seam.
 Nothing is cached: every answer is read from the group at the moment of the
 request, because a cached commit index is a historical claim dressed as a current
 one.
@@ -1749,6 +1834,7 @@ const control = new ControlServer({
       members: (groupId, ids) => ids.map((id) => names[id]), // raft id → your names
       snapshotBytes: (groupId) => sizes.get(groupId) ?? null,
       readSnapshot: () => readFileSync(join(dataDir, 'snapshot.bin')), // optional
+      partitions: (groupId) => adapter.partitionSeam(),    // optional; C-17/C-18
     }),
   },
 });
@@ -1764,6 +1850,12 @@ const control = new ControlServer({
 | C-16 positions | `getProgress().commit` per local group |
 | C-19 linearizability | `runLinearizabilityDrill()` over the caller's history, plus the vacuity check |
 | C-20 snapshot | `runSnapshotEnvelopeDrill()` over `readSnapshot()` when the host supplies it |
+| C-17 / C-18 partition | a `PartitionController` over the host's seam, with names resolved through `members` |
+
+C-17/C-18 are omitted entirely when `partitions` is absent, so the control plane
+reports them as `E_CAPABILITY_GAP` rather than as endpoints that always answer
+`applied: false`. A seam is also refused per request when it returns `null` for a
+group — a node whose transport has no sockets to cut says so in `detail`.
 
 Three values are `null` because this node cannot prove them, and `0` would be a
 real position: a peer's `matchIndex`/`nextIndex` on a follower, a peer's

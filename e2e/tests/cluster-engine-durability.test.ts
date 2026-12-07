@@ -74,6 +74,10 @@ interface NodeStatus {
   engineName: string;
   /** Indexes the engine was actually handed a command at, in order. */
   engineIndexes: number[];
+  /** One record per engine-bound apply: which index carried which key. */
+  appliedRecords: Array<{ index: number; term: number; key: string | null }>;
+  /** Keys this node applied more than once, with the indexes that applied them. */
+  duplicateKeys: Array<{ key: string; indexes: number[] }>;
   /** Applies the replica suppressed because it had already applied that index. */
   skippedReplays: number;
   /** Applies accepted over a gap raft left for its own CONFIG/NOOP entries. */
@@ -111,6 +115,7 @@ async function describeDivergence(): Promise<string> {
           `engineApplies=${s.engineIndexes.length}/${s.appliedCount} skipped=${s.skippedReplays} ` +
           `jumps=${s.forwardJumps} gap=${s.appliedGap ?? 'unpublished'}` +
           `${s.restoreFailure === null ? '' : ` restoreFailure=${s.restoreFailure}`}` +
+          `${s.duplicateKeys.length === 0 ? '' : ` dupes=[${s.duplicateKeys.map((d) => `${d.key}@${d.indexes.join(',')}`).join(';')}]`}` +
           `${missing.length === 0 ? '' : ` missing=[${missing.join(',')}]`}`
         );
       } catch (err) {
@@ -382,4 +387,70 @@ describe('engine SPI on a real cluster (mTLS, separate processes)', () => {
     }
     expect(await readKey(probe, 'post-restart')).toBe('accepted');
   }, 300_000);
+
+  /**
+   * AC-C11 — the promise a client is given, tested where it can be broken.
+   *
+   * `propose` resolves only after `waitForCommit()`, so an acknowledgement is a
+   * statement that a majority holds the entry. The statement is only worth
+   * something if it survives the process that made it: the leader is SIGKILLed
+   * while writes are in flight, and every key the client was *told* committed must
+   * be readable from the node that wins the next election.
+   *
+   * The second assertion is the sharper one and costs nothing: two acknowledged
+   * writes must never report the same log index. Two keys at one index means the
+   * log was rewritten under an entry that was already called committed, which is
+   * how an acknowledged write becomes a missing one — the earlier index keeps the
+   * application's state, and raft never re-delivers the replacement because its
+   * own `lastApplied` already passed it.
+   */
+  it('AC-C11: every acknowledged write survives the leader being killed', async () => {
+    const leader = await findLeader(nodes);
+    const acked: Array<{ key: string; index: string }> = [];
+    let stopped = false;
+
+    const writer = (async () => {
+      let i = 0;
+      while (!stopped) {
+        const key = `acked-${i}`;
+        const seen = leader.messages.filter((m) => m.type === 'proposed').length;
+        try {
+          leader.send({ cmd: 'propose', data: JSON.stringify({ key, value: key }) });
+          const message = await leader.waitFor(
+            (m) => m.type === 'proposed' && leader.messages.filter((x) => x.type === 'proposed').indexOf(m) >= seen,
+            4000,
+            `proposal ${key}`,
+          );
+          acked.push({ key, index: String((message.data as { index: string }).index) });
+        } catch {
+          // The leader is gone; the writes it did not acknowledge are not
+          // asserted on, and the ones it did are.
+          return;
+        }
+        i += 1;
+      }
+    })();
+
+    // Enough in flight to make the kill land between an append and its commit.
+    await waitUntil(async () => (acked.length >= 8 ? true : undefined), 30_000, 'eight acknowledged writes', 50);
+
+    leader.kill('SIGKILL');
+    stopped = true;
+    await writer;
+    await leader.waitForExit(20_000);
+    nodes = nodes.filter((n) => n !== leader);
+
+    const survivor = await findLeader(nodes, 60_000);
+    // A probe write proves the new leader can commit, not merely that it won.
+    await write(survivor, 'post-kill', 'accepted');
+
+    const indexes = acked.map((entry) => entry.index);
+    expect(new Set(indexes).size, `two acknowledged writes shared an index: ${indexes.join(',')}`).toBe(indexes.length);
+
+    for (const entry of acked) {
+      expect(await readKey(survivor, entry.key), `acknowledged ${entry.key} at index ${entry.index} was lost`).toBe(
+        entry.key,
+      );
+    }
+  }, 180_000);
 });

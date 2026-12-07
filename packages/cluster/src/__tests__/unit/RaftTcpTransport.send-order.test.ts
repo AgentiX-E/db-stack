@@ -39,6 +39,8 @@ const mocks = vi.hoisted(() => {
       onIncoming: vi.fn(async () => null),
       addNode: vi.fn(),
       removeNode: vi.fn(),
+      dropPeer: vi.fn(),
+      setPeerBlocked: vi.fn(),
       stop: vi.fn(async () => {}),
       getCircuitBreakerMetrics: vi.fn(() => []),
       get connectedPeers() {

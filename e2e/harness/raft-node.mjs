@@ -40,6 +40,14 @@ if (!RAW) {
 
 const cfg = JSON.parse(RAW);
 const applied = [];
+/**
+ * One record per engine-bound apply: `{ index, term, key }`.
+ *
+ * The acceptance suite already compares key *counts* across nodes. A count cannot
+ * say whether a node applied a duplicate payload at one index and never saw the
+ * real one, which is the shape of a log divergence — the records can.
+ */
+const appliedRecords = [];
 // Entries proposed through the gated path carry the quorum position the product
 // stamped on them. Kept separately so an acceptance case can prove the token
 // survived Raft replication and reached the application, not just the leader's
@@ -73,6 +81,16 @@ function encodeCommand(data) {
   return Buffer.from(JSON.stringify({ op: 'nop' }), 'utf8');
 }
 
+/** The key an entry is about, or null when it carries none (an opaque entry). */
+function keyOf(data) {
+  try {
+    const parsed = JSON.parse(data);
+    return parsed && typeof parsed.key === 'string' ? parsed.key : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Encode a key/value read for the reference engine. */
 function readRequest(key) {
   return Buffer.from(JSON.stringify({ op: 'get', key }), 'utf8');
@@ -87,6 +105,18 @@ async function readValue(key) {
 async function listKeys() {
   const response = await replica.query(Buffer.from(JSON.stringify({ op: 'keys' }), 'utf8'));
   return JSON.parse(response.toString('utf8')).keys;
+}
+
+/** Every key applied more than once, with the indexes that applied it. */
+function duplicated(records) {
+  const byKey = new Map();
+  for (const record of records) {
+    if (record.key === null) continue;
+    const seen = byKey.get(record.key) ?? [];
+    seen.push(record.index);
+    byKey.set(record.key, seen);
+  }
+  return [...byKey.entries()].filter(([, indexes]) => indexes.length > 1).map(([key, indexes]) => ({ key, indexes }));
 }
 
 let adapter;
@@ -131,6 +161,10 @@ async function main() {
   await adapter.init(
     async (data, index, term) => {
       applied.push(data);
+      // The position and the key together, so a failure can name the index where
+      // two nodes stopped agreeing instead of reporting a key count. A count says
+      // "one write is missing"; this says *which entry* carried the wrong payload.
+      appliedRecords.push({ index, term, key: keyOf(data) });
       // Read the stamped position back off the wire, the way an engine would
       // before admitting the write to its own resource. Parsing is done with the
       // published reader, not a hand-written split, so a malformed token cannot
@@ -207,6 +241,23 @@ async function main() {
           nodeId: cfg.id,
           data: { key: msg.key, value: await readValue(msg.key) },
         });
+      } else if (msg.cmd === 'partition') {
+        // The drill's own seam, driven the way the control plane drives it: the
+        // filter is mutated, then reconciled with the transport so sockets that
+        // already exist are closed and refused ones are re-armed. A real partition
+        // is symmetric, so a caller normally sends this to every node — blocking
+        // one side would only stop that side's sends, which the drill must not be
+        // able to call a partition by accident.
+        const seam = adapter.partitionSeam();
+        if (!seam) {
+          send({ type: 'error', nodeId: cfg.id, data: 'this transport has no peer filter' });
+          return;
+        }
+        const reason = msg.reason ?? 'drill';
+        for (const peerId of msg.block ?? []) seam.filter.block(Number(peerId), reason);
+        for (const peerId of msg.unblock ?? []) seam.filter.unblock(Number(peerId));
+        seam.apply();
+        send({ type: 'partition', nodeId: cfg.id, data: { blocked: seam.filter.snapshot().map((b) => b.peerId) } });
       } else if (msg.cmd === 'status') {
         // `getStatus` refreshes the snapshot view along the way; `getSnapshotMeta`
         // alone is a cache.
@@ -250,11 +301,23 @@ async function main() {
             // dropped it", which a key count alone cannot do — and an apply that
             // the replica suppresses as a replay leaves no trace in the log.
             engineIndexes: engine.appliedContexts.map((context) => context.index),
+            // The same list with the key each entry carried. Two nodes that applied
+            // the same number of commands and hold different key sets differ here,
+            // and the record names the index at which their logs disagreed.
+            appliedRecords: appliedRecords.slice(),
+            /** Keys this node applied more than once — a duplicated log entry. */
+            duplicateKeys: duplicated(appliedRecords),
             // Suppressed replays and accepted forward jumps are normal in small
             // numbers; they become the explanation when the key count disagrees
             // with the applied list, because a suppressed apply is silent.
             skippedReplays: replica.skippedReplays,
             forwardJumps: replica.forwardJumps,
+            /** Peers this node's transport refuses in both directions, when it can. */
+            blockedPeers:
+              adapter
+                .partitionSeam()
+                ?.filter.snapshot()
+                .map((entry) => entry.peerId) ?? null,
             restoreFailure: replica.restoreFailure === null ? null : String(replica.restoreFailure),
             // The two answers a membership change is judged by: what this node
             // believes the committed configuration is, and whether it can still

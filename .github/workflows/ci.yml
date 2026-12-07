@@ -386,6 +386,12 @@ jobs:
       # sibling processes were live rather than on the code.
       - name: Engine durability across restart (AC-C7..C9)
         run: pnpm --filter @agentix-e/db-e2e run test:engine
+      # The partition drill (C-17/C-18) owns its own invocation for the same reason
+      # the durability suite does, and one more: it asserts that a follower's log
+      # does *not* move while the link is cut, which is only a statement about the
+      # filter if nothing else on the runner is competing for the same two seconds.
+      - name: Partition injection over mTLS (C-17/C-18)
+        run: pnpm --filter @agentix-e/db-e2e run test:partition
       # The same three processes again, driven through a *scaling* plan rather than
       # a write: the member set an executor reads is the committed configuration,
       # and a suite that no job invoked would have been green in the coverage run

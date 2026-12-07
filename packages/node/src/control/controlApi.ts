@@ -197,7 +197,7 @@ export const CONTROL_ROUTES: readonly ControlRoute[] = [
     idempotent: true,
     scope: 'admin',
     summary: 'Inject a network partition for one group, for drill purposes.',
-    response: 'partitionId, applied',
+    response: 'partitionId, applied, detail',
   },
   {
     id: 'C-18',

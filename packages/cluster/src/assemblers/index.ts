@@ -45,4 +45,13 @@ export { RaftFaultTranslator, inverseOf, applyInstructions } from './chaos/RaftF
 export type { TransportOperation, TransportInstruction, FaultTranslation } from './chaos/RaftFaultTranslator.js';
 
 export { clusterControlPort } from './control/ClusterControlPort.js';
+export { PartitionController } from './control/PartitionController.js';
+export type {
+  PartitionControllerOptions,
+  PartitionInjection,
+  PartitionMember,
+  PartitionSeam,
+  PartitionTopology,
+  PartitionView,
+} from './control/PartitionController.js';
 export type { ClusterControlManager, ClusterControlOptions } from './control/ClusterControlPort.js';

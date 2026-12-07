@@ -61,6 +61,9 @@ export interface NodeMessage {
     // The edge CDC source's acknowledgement of a `push`: how many frames it
     // put on the real TLS socket, and whether each send was accepted.
     | 'pushed'
+    // A cluster node's answer to `partition`: the peers it is now not talking to,
+    // in both directions, after the request was applied to a live transport.
+    | 'partition'
     // The fenced store's answer to a write and its report of what it holds, plus
     // the client it dropped because the CA did not vouch for it.
     | 'reply'

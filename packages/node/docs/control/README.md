@@ -108,7 +108,7 @@ requires, a one-line summary and the fields its response guarantees.
 | C-14 | GET    | `/control/cluster/replicas`                 |    yes     | read  | groupId, nodeId, pid, role, term, appliedIndex, restore                  |
 | C-15 | POST   | `/control/cluster/checkpoint`               |    yes     | admin | taken, appliedIndex, term, bytes                                         |
 | C-16 | GET    | `/control/cluster/positions`                |    yes     | read  | groupId -> lsn map                                                       |
-| C-17 | POST   | `/control/cluster/partitions`               |    yes     | admin | partitionId, applied                                                     |
+| C-17 | POST   | `/control/cluster/partitions`               |    yes     | admin | partitionId, applied, detail                                             |
 | C-18 | DELETE | `/control/cluster/partitions/{partitionId}` |    yes     | admin | removed                                                                  |
 | C-19 | POST   | `/control/cluster/verify/linearizability`   |    yes     | admin | linearizable (null when undecided), fuzzyValid, negativeCase, detail      |
 | C-20 | POST   | `/control/cluster/verify/snapshot`          |    yes     | admin | version, corruptRejected, detail                                         |
@@ -321,12 +321,14 @@ per member: `{ faces: { list } }` answers C-06 and refuses C-07 … C-10 with
 
 Two adapters ship with the middleware:
 
-- `clusterControlPort` in `@agentix-e/db-cluster/assemblers` answers C-11 … C-16
+- `clusterControlPort` in `@agentix-e/db-cluster/assemblers` answers C-11 … C-20
   from a live `RaftGroupManager`, with `null` wherever a follower cannot prove a
-  value, plus the two drills that need no group handle: C-19 runs the
-  linearizability checker on the caller's history and C-20 corrupts a snapshot
-  envelope to prove the decoder refuses it. The remaining four (C-17, C-18, C-21,
-  C-22) need a transport seam and a write path, and the port names them as
+  value. C-19 runs the linearizability checker on the caller's history, C-20
+  corrupts a snapshot envelope to prove the decoder refuses it, and C-17/C-18 cut
+  and restore a peer's link through the transport's `PeerFilter` — offered only
+  when the host passes a `partitions` seam, because a transport with no sockets
+  (an in-process shared one) cannot be partitioned and must not pretend it was.
+  The remaining two (C-21, C-22) need a write path and are named as
   `E_CAPABILITY_GAP` until they land.
 - `federationControlPort` in `@agentix-e/db-federation/assemblers` answers C-23 …
   C-26 from a live federation manager: per-peer roots and outbox debt for status,
@@ -348,6 +350,15 @@ absent answer, never a zero that reads like a real value.
 | `CheckpointReport.bytes`                                                   | the host supplied no measurement             | a guessed size is worse than none                                                           |
 | `LinearizabilityReport.linearizable`                                       | the search reached its state cap             | a cap is not a verdict; `false` would accuse the cluster of a bug the drill never observed   |
 | `FederationPeerPosition.root`, `entries`, `heardAt`                        | that peer has never claimed a digest         | an empty dataset has a root of its own, and `0` is a real entry count                       |
+
+#### Why an unapplied partition is a `200`, not an error
+
+C-17 answers `applied: false` with a sentence in `detail` for every way a request
+can be refused: a group this node does not serve, a transport with no filter, a
+target that is not a member, a target that is this node, an empty target list.
+None of those is a server fault, and none is a partition either — returning a
+`partitionId` for one of them would hand the caller an id to delete that never cut
+anything. `detail` is where the refusal is stated, in the caller's own names.
 | `FederationPeerPosition.oldestBacklogAgeMs`, `FederationOutbox` as a whole | nothing is owed / this host runs no outbox   | a queue of zero is a measurement; "no queue" is not                                         |
 | `FederationPeerView.agrees`                                                | either side has not spoken yet               | two claims from different instants are not agreement — C-26 is the authority                |
 | `FederationSweepReport.selfRoot`                                           | no digest has been built yet                 | a sweep that has not run cannot report a root                                               |
