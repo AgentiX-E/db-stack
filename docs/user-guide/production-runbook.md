@@ -170,6 +170,9 @@ read-only query set. A drill that has never been executed is a plan, not a capab
 
 | Symptom | First check | Command / signal |
 |---|---|---|
+| Control call answered `400 E_PROTOCOL` | the request, not the node | `detail` names the value that was refused — a cursor this node never issued, a body field of the wrong type. Do not page on it |
+| Control call answered `404` / `405` | the path or the method, not the node | `405` carries an `allow` header listing the methods the path serves |
+| Control call answered `501 E_CAPABILITY_GAP` | what this deployment loaded | `detail` names the callback the host did not supply |
 | Writes rejected | `isLeader()`, `getLeader()` | Client should retry on the leader |
 | Writes slow | fsync latency, peer RTT | `RaftMetricsCollector` |
 | Reads stale | read mode used | Use `readBarrier()` or `ReadIndexManager` |
