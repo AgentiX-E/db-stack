@@ -22,7 +22,7 @@ import type {
   FacesPort,
 } from '@agentix-e/db-node/control';
 
-import type { FrameFace } from '../../edge/face.js';
+import type { FaceStats, FrameFace } from '../../edge/face.js';
 
 /** What a host must be able to answer for the read half, and may for the rest. */
 export interface FaceControlOptions {
@@ -84,6 +84,30 @@ export interface FrameFaceRegistration {
 }
 
 /**
+ * One face, summarised the way C-06 lists it.
+ *
+ * The stats are passed in rather than read here, so a caller that needs more than
+ * the summary — C-02 also reports the queue — describes one instant with one read of
+ * the face. Two calls to `stats()` around a request that lands between them produce a
+ * list and a queue that disagree, and the disagreement is a report about the observer
+ * rather than about the face.
+ */
+export function frameFaceSummary(faceId: string, stats: FaceStats): FaceSummary {
+  return {
+    faceId,
+    codec: 'frame',
+    port: stats.port === 0 ? null : stats.port,
+    pid: stats.pid,
+    stateKeys: [],
+    // The upstream this face forwards to. A client is never redirected to a port
+    // the face does not know, so this is the whole answer to "where does my
+    // request go".
+    currentPort: stats.upstreamPort,
+    redirects: stats.redirects,
+  };
+}
+
+/**
  * Report one in-process {@link FrameFace} as C-06/C-07/C-08/C-10.
  *
  * The counters come from the face itself: `maxObservedInFlight`, `queueDepth` and
@@ -97,21 +121,7 @@ export interface FrameFaceRegistration {
  */
 export function frameFacePort(registration: FrameFaceRegistration): FacesPort {
   const { faceId, face, next } = registration;
-  const summary = (): FaceSummary => {
-    const stats = face.stats();
-    return {
-      faceId,
-      codec: 'frame',
-      port: stats.port === 0 ? null : stats.port,
-      pid: stats.pid,
-      stateKeys: [],
-      // The upstream this face forwards to. A client is never redirected to a port
-      // the face does not know, so this is the whole answer to "where does my
-      // request go".
-      currentPort: stats.upstreamPort,
-      redirects: stats.redirects,
-    };
-  };
+  const summary = (): FaceSummary => frameFaceSummary(faceId, face.stats());
 
   return facesControlPort({
     faces: () => [summary()],

@@ -20,6 +20,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`statusControlPort` and `frameFaceSummary` — C-02 assembled, not hand-written.**
+  The status page is read beside C-06 and C-07, so its only real value is agreeing
+  with them; every host that assembled it by hand kept a second derivation that could
+  drift. `statusControlPort` builds the face rows with the same `frameFaceSummary`
+  C-06 lists with, and sums the queue from the same `stats()` read, so the agreement
+  is structural. A group's committed position is projected from the `GroupSummary`
+  C-11 serves rather than queried again, index `0` included — it is the empty log,
+  not an absent value. `AC-C35` now asserts deep equality between the two endpoints'
+  face rows and between the queue row and the counters C-07 reports.
 - **`RaftLogWalStorage` and `adapterLogSource` — the log a node already has, as an
   `IWalStorage`.** `WalStreamer` speaks `IWalStorage`, and until now the only
   implementations were its own test doubles: a host that wanted to stream its log had

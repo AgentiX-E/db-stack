@@ -122,6 +122,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`C-04` accepted a configuration key nothing declares.** The watcher deliberately
+  accepts an undeclared key with a warning — a schema is assembled from the modules a
+  deployment loaded, and a key can legitimately arrive before the module that reads it —
+  but a remote patch is a different caller: `{"edge.upstreamnPort": 7001}` answered
+  `200 { applied: true }`, and the value sat in the store waiting for a reader that will
+  never exist. `configWatcherPort` now refuses a key the published document does not
+  declare, before the watcher is asked, and names the keys that do exist so the operator
+  gets the spelling back rather than an adjective. `rejectUnknownKeys: false` is the
+  documented opt-out for a host that stages keys ahead of its schema. A document without
+  a `properties` object declares no key set and therefore enforces none: "cannot answer"
+  is not "nothing is allowed". `AC-C34` flips with it — `additionalProperties: false` is
+  now true of the endpoint as well as of the page.
 - **`C-01` reported the number of endpoints as its module count.** `modules` answered
   `handlers.size`, so every node serving the full surface said thirty-five regardless of what it had
   loaded — a node with one face and one group and a node with neither were indistinguishable, and the

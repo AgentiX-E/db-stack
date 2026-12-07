@@ -58,5 +58,7 @@ export type { ClusterControlManager, ClusterControlOptions } from './control/Clu
 
 export { runBurstDrill, runPersistenceDrill, DEFAULT_DRILL_COMMIT_TIMEOUT_MS } from './control/WriteDrills.js';
 export type { BurstDrillOptions, DrillPayload, DrillWrite, PersistenceDrillOptions } from './control/WriteDrills.js';
-export { facesControlPort, frameFacePort } from './control/FacesControlPort.js';
+export { facesControlPort, frameFacePort, frameFaceSummary } from './control/FacesControlPort.js';
 export type { FaceControlOptions, FrameFaceRegistration } from './control/FacesControlPort.js';
+export { statusControlPort } from './control/StatusControlPort.js';
+export type { StatusControlOptions, StatusFaceSource } from './control/StatusControlPort.js';

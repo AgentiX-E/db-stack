@@ -22,7 +22,7 @@
  */
 
 import { FrameFace, FrameHost } from '@agentix-e/db-cluster/edge';
-import { frameFacePort } from '@agentix-e/db-cluster/assemblers';
+import { frameFacePort, statusControlPort } from '@agentix-e/db-cluster/assemblers';
 import { ControlServer, configWatcherPort } from '@agentix-e/db-node/control';
 import { ConfigWatcher } from '@agentix-e/db-node/configwatcher';
 
@@ -65,17 +65,18 @@ const SCHEMA = {
  * discrepancy between "what the schema says" and "what C-04 accepts" is a defect in
  * this file rather than in a copy of it.
  *
- * `additionalProperties: true` is the honest setting, not the strict one: the watcher
- * validates the keys it has a field for and warns about the rest, so C-04 today
- * accepts an unknown key. A document claiming `false` would describe an endpoint this
- * deployment does not have — and the test asserts the two agree rather than that either
- * is strict.
+ * `additionalProperties: false` is now true of the endpoint as well as of the page:
+ * `configWatcherPort` refuses a key this document does not declare, naming the keys
+ * it does. The watcher itself still accepts an undeclared key with a warning — that
+ * is the right rule for a schema assembled from the modules a deployment loaded —
+ * but a remote patch is not a module announcing a key, and a typo that returns
+ * `200 { applied: true }` is a setting an operator believes they made.
  */
 const SCHEMA_DOCUMENT = {
   $schema: 'https://json-schema.org/draft/2020-12/schema',
   title: 'node configuration',
   type: 'object',
-  additionalProperties: true,
+  additionalProperties: false,
   properties: {
     'log.level': { type: 'string', enum: SCHEMA['log.level'].enum },
     'storage.path': { type: 'string', pattern: SCHEMA['storage.path'].pattern },
@@ -126,26 +127,14 @@ async function main() {
   const config = configWatcherPort(watcher, { schema: () => SCHEMA_DOCUMENT });
 
   /**
-   * C-02, assembled from the objects this process already owns.
+   * C-02, assembled by the package rather than by this file.
    *
-   * `faces` is the same function C-06 serves, not a second derivation of it: two
-   * endpoints describing one face must not be able to disagree, and the way to make
-   * that structural is to hand one function to both. The rest is empty on purpose —
-   * this deployment runs no groups and no federation, and a status page that invented
-   * one would be worse than one that says so.
+   * `statusControlPort` derives the face row with the same `frameFaceSummary` C-06
+   * lists with and the queue from the same `stats()` read, so the two endpoints
+   * cannot describe one face differently. This deployment runs no groups and no
+   * federation, and the assembler says so instead of inventing a report.
    */
-  const status = {
-    read: async () => {
-      const s = face.stats();
-      return {
-        faces: (await faces.list?.()) ?? [],
-        groups: [],
-        federation: null,
-        queue: { depth: s.queueDepth, inFlight: s.inFlight, rejected: s.rejected },
-        positions: {},
-      };
-    },
-  };
+  const status = statusControlPort({ faces: [{ faceId: cfg.faceId ?? 'edge-a', face }] });
 
   server = new ControlServer({
     port: 0,

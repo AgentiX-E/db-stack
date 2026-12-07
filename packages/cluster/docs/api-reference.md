@@ -2072,6 +2072,41 @@ while an unknown face is one that will never drain.
 request already in flight is answered by the state owner it started on. See
 [`edge.md`](edge.md#reload--a-new-upstream-behind-the-same-listener).
 
+### `statusControlPort` (from `@agentix-e/db-cluster/assemblers`)
+
+C-02 is the page an operator reads before deciding which other page to read, so its
+value is entirely in its agreement with them. `statusControlPort` derives the face
+rows with `frameFaceSummary` — the function C-06 lists with — and the queue row from
+the same `stats()` read, which makes the agreement structural rather than a promise.
+
+```typescript
+import { statusControlPort } from '@agentix-e/db-cluster/assemblers';
+
+capabilities: {
+  status: statusControlPort({
+    faces: [{ faceId: 'edge-a', face }],
+    groups: () => clusterControl.list(),   // the same summaries C-11 serves
+    federation: () => federation.report(), // omit when this node does not federate
+  }),
+}
+```
+
+Three rules, each of them a way two pages could have disagreed:
+
+- **One read per face per answer.** `stats()` is called once and the snapshot feeds
+  both the face row and the queue row, so a request landing between two reads cannot
+  produce an answer whose halves belong to different instants.
+- **The queue is the sum over this node's faces.** `depth` and `inFlight` are gauges
+  and `rejected` a counter; adding them answers "how much work is queued on this
+  node". A node with one face reports exactly what C-07 reports for it.
+- **A group's committed position is projected from the summary C-11 serves**, not
+  queried again, so the status page cannot show a commit index the cluster page
+  contradicts. Index `0` is reported: it is the empty log, not an absent value.
+
+Every member is optional. A node with no groups reports `groups: []` and
+`positions: {}`, and a node with no federation reports `federation: null` — the
+documented "this node does not federate", which is not a report of zeroes.
+
 ## Consistency drills
 
 Two drills answer the control plane's verification endpoints. Both are pure with

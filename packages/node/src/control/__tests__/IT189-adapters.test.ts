@@ -154,6 +154,66 @@ describe('the configuration adapter', () => {
     expect(configWatcherPort(watcher).schema).toBeUndefined();
     expect(configWatcherPort(watcher, { schema: () => ({ type: 'object' }) }).schema).toBeTypeOf('function');
   });
+
+  it('refuses a key the published document does not declare, and names the ones it does', async () => {
+    const watcher = new ConfigWatcher();
+    watcher.registerSchema({ 'listen.port': { type: 'number' } });
+    const port = configWatcherPort(watcher, {
+      schema: () => ({ type: 'object', properties: { 'listen.port': { type: 'number' } } }),
+    });
+
+    const answer = await port.apply!({ 'listen.port': 7_003, 'listen.prt': 1 }, { dryRun: false });
+
+    expect(answer.applied).toBe(false);
+    // The legal half did not land: the refusal happens before the watcher is asked,
+    // so there is no applied-then-rolled-back window for a reader to observe.
+    expect(watcher.get('listen.prt')).toBeUndefined();
+    expect(watcher.get('listen.port')).toBeUndefined();
+    expect(answer.rejected).toHaveLength(1);
+    expect(answer.rejected[0]!.key).toBe('listen.prt');
+    // The list is the answer: an operator who mistyped a key gets the spellings
+    // that exist, not an adjective about validity.
+    expect(answer.rejected[0]!.reason).toContain('listen.port');
+  });
+
+  it('refuses an undeclared key on a dry run too, because the run would be refused', async () => {
+    const watcher = new ConfigWatcher();
+    const port = configWatcherPort(watcher, {
+      schema: () => ({ type: 'object', properties: { 'listen.port': { type: 'number' } } }),
+    });
+
+    const answer = await port.apply!({ nope: 1 }, { dryRun: true });
+    expect(answer.applied).toBe(false);
+    expect(answer.rejected[0]!.reason).toMatch(/nope/);
+  });
+
+  it('does not enforce a key set the document does not publish', async () => {
+    // A document without `properties` cannot answer "which keys exist". Answering
+    // "none" would refuse every patch of a host that publishes a document for
+    // another purpose, and the watcher's own rules are the honest fallback.
+    const watcher = new ConfigWatcher();
+    const port = configWatcherPort(watcher, { schema: () => ({ type: 'object' }) });
+    expect((await port.apply!({ anything: 1 }, { dryRun: false })).applied).toBe(true);
+
+    const empty = configWatcherPort(watcher, { schema: () => ({ type: 'object', properties: {} }) });
+    const refused = await empty.apply!({ anything: 2 }, { dryRun: false });
+    expect(refused.applied).toBe(false);
+    expect(refused.rejected[0]!.reason).toMatch(/declares none/);
+  });
+
+  it('lets a host opt out, and then the watcher decides', async () => {
+    // Staging a key ahead of the module that will read it is a real deployment
+    // pattern; a host that means it says so, and the watcher's warning is the only
+    // signal — which is exactly what the opt-out is for.
+    const watcher = new ConfigWatcher();
+    const port = configWatcherPort(watcher, {
+      schema: () => ({ type: 'object', properties: { 'listen.port': { type: 'number' } } }),
+      rejectUnknownKeys: false,
+    });
+
+    expect((await port.apply!({ 'ahead.of.schema': true }, { dryRun: false })).applied).toBe(true);
+    expect(watcher.get('ahead.of.schema')).toBe(true);
+  });
 });
 
 describe('the error catalogue', () => {

@@ -389,6 +389,138 @@ describe('engine SPI on a real cluster (mTLS, separate processes)', () => {
   }, 300_000);
 
   /**
+   * AC-C36 — the promise, read at the position that carries it.
+   *
+   * AC-C11 asks the application whether the write is still there, and an
+   * application can answer yes for the wrong reason: the key is in the state
+   * because the entry was applied, and nothing in that answer says *which* log
+   * position holds it. The failure this case is written for is a log index reused
+   * — an acknowledged entry replaced by another at the same position — and after
+   * that replacement the state still contains the old key while the log no longer
+   * does. Every later reader that reconstructs from the log, which is every
+   * follower that joins and every CDC consumer, sees a history the state does not
+   * have.
+   *
+   * So the assertion is over positions, on three views of the same log:
+   *
+   *   - the survivors, which must hold the entry at exactly the index the writer
+   *     was acknowledged at, with the payload that writer sent;
+   *   - the indexes themselves, which must be strictly increasing and unique — a
+   *     log is a sequence, and two entries at one position is the shape of the
+   *     defect rather than a symptom of it;
+   *   - the process that was killed, restarted on the same data directory, which
+   *     must still answer at every index it promised before it died. Its memory is
+   *     gone; only what it wrote to disk can answer.
+   */
+  it('AC-C36: every acknowledged index still carries the entry that was promised', async () => {
+    const leader = await findLeader(nodes);
+    // `node-1@7001` → 1. The label carries the raft id and the port; the id is the
+    // one the spec list is keyed by.
+    const killedId = Number(/^node-(\d+)@/.exec(leader.label)![1]);
+
+    const promised: Array<{ key: string; index: number }> = [];
+    for (let i = 0; i < 10; i += 1) {
+      const key = `by-position-${i}`;
+      const answer = await leader.propose(JSON.stringify({ key, value: key }));
+      expect(answer.ok, `proposal ${key} was refused`).toBe(true);
+      if (answer.ok) promised.push({ key, index: answer.index });
+    }
+
+    /** The promised range, as one node's log holds it right now. */
+    const readPromised = async (
+      node: ChildNode,
+    ): Promise<{
+      snapshot: { lastIncludedIndex: number } | null;
+      entries: Array<{ index: number; data: string }>;
+    }> => {
+      const first = promised[0]!.index;
+      const last = promised.at(-1)!.index;
+      // One read for the whole range, so the entries and the snapshot boundary
+      // describe one instant: two reads could straddle a compaction and report a
+      // boundary that does not cover the entries the first read returned.
+      return node.request('wal', { from: first, to: last + 1 }, 'wal', 20_000);
+    };
+
+    /** One node's obligation: every promised index is backed, by the payload sent. */
+    const assertBackedBy = async (node: ChildNode, label: string): Promise<void> => {
+      const report = await readPromised(node);
+      const byIndex = new Map(report.entries.map((entry) => [entry.index, entry]));
+      const boundary = report.snapshot?.lastIncludedIndex ?? 0;
+
+      for (const entry of promised) {
+        const held = byIndex.get(entry.index);
+        if (held === undefined) {
+          // Compaction is the one legitimate way an acknowledged index stops being
+          // readable: the snapshot becomes the copy of record. An index *above* the
+          // boundary that is absent is a write the cluster promised and no longer
+          // has, which is the defect this case exists for.
+          expect(
+            entry.index,
+            `${label} holds nothing at acknowledged index ${entry.index} (${entry.key}) and its snapshot ends at ${boundary}`,
+          ).toBeLessThanOrEqual(boundary);
+          continue;
+        }
+        // The payload, not the key: an index reused by another write would carry a
+        // different command, and comparing keys would pass if the replacement
+        // happened to rewrite the same key.
+        expect(JSON.parse(held.data), `${label} at index ${entry.index}`).toEqual({
+          key: entry.key,
+          value: entry.key,
+        });
+      }
+
+      // The newest acknowledgement is always above the floor — a snapshot cannot
+      // cover the entry the writer was just told about — so at least one payload was
+      // compared. Without this, a log that had compacted everything would satisfy
+      // the loop by boundary alone and the case would prove nothing.
+      expect(byIndex.has(promised.at(-1)!.index), `${label} does not hold the newest acknowledged index`).toBe(true);
+    };
+
+    leader.kill('SIGKILL');
+    await leader.waitForExit(20_000);
+    nodes = nodes.filter((node) => node !== leader);
+
+    // The process that made the promises, restarted on its own directory, before
+    // anything is asserted: with one of three processes gone the survivors still
+    // hold quorum, and a case that left the cluster short would make every later
+    // case measure a group that cannot elect.
+    const spec = specs.find((candidate) => candidate.id === killedId);
+    expect(spec, `no spec for killed node ${killedId}`).toBeDefined();
+    const revived = spawnRaftNode(spec!);
+    nodes.push(revived);
+    await revived.waitForType('ready', 60_000);
+
+    const last = promised.at(-1)!.index;
+    const whole = await waitUntil(
+      async () => {
+        const statuses = await Promise.all(nodes.map(statusOf));
+        // Every node must hold the whole promised range; a log that ends short of the
+        // last acknowledgement is a write the cluster agreed to and then forgot, and
+        // waiting is what distinguishes "not replicated yet" from it.
+        return statuses.every((status) => status.lastLogIndex >= last) ? nodes : undefined;
+      },
+      60_000,
+      'every node to hold every acknowledged index',
+      250,
+      async () => `promised through index ${last}: ${await describeDivergence()}`,
+    );
+
+    for (const node of whole) await assertBackedBy(node, node.label);
+
+    const ordered = promised.map((entry) => entry.index);
+    expect(new Set(ordered).size, `two acknowledged writes shared an index: ${ordered.join(',')}`).toBe(ordered.length);
+    expect(
+      [...ordered].sort((a, b) => a - b),
+      'acknowledgements arrived out of log order',
+    ).toEqual(ordered);
+
+    // The revived process is the one that must answer from disk: its memory died
+    // with it, so an entry it still serves at the promised index can only have come
+    // from what it wrote before the kill.
+    await assertBackedBy(revived, `${revived.label} after restart`);
+  }, 240_000);
+
+  /**
    * AC-C11 — the promise a client is given, tested where it can be broken.
    *
    * `propose` resolves only after `waitForCommit()`, so an acknowledgement is a

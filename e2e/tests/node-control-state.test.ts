@@ -9,8 +9,8 @@
  *   AC-C33  a patch with one rejected key applies nothing — not the valid keys
  *           beside it — and C-03 is byte-identical afterwards
  *   AC-C34  C-05's document describes what C-04 enforces: a value outside the
- *           published enum is refused, and an unknown key is accepted exactly
- *           because the document says it may be
+ *           published enum is refused, and an undeclared key is refused exactly
+ *           because the document declares no such key
  *   AC-C35  C-02 and C-06 describe the same face with the same numbers, and the port
  *           C-02 reports is a socket that answers a real request
  *
@@ -190,15 +190,28 @@ describe('C-01 … C-05 against a running node', () => {
     expect((outside.body as ConfigApply).applied).toBe(false);
     expect((outside.body as ConfigApply).rejected[0]!.key).toBe('log.level');
 
-    // And the permissive half is stated rather than assumed: the document says an
-    // unknown key may be present, so the endpoint must accept one. A document
-    // claiming `additionalProperties: false` over a validator that warns and accepts
-    // would be the kind of page that is right in the reader's head and wrong at run
-    // time — which is what C-05 exists to prevent.
-    expect(document.additionalProperties).toBe(true);
+    // The strict half is stated rather than assumed: the document says no undeclared
+    // key may be present, so the endpoint must refuse one. A document claiming
+    // `additionalProperties: false` over a validator that warns and accepts would be
+    // the kind of page that is right in the reader's head and wrong at run time —
+    // which is what C-05 exists to prevent.
+    expect(document.additionalProperties).toBe(false);
+
+    const before = await configTree();
     const unknownKey = await call('PUT', '/control/config', { patch: { 'experimental.flag': true } });
-    expect((unknownKey.body as ConfigApply).applied).toBe(true);
-    expect(await configTree()).toMatchObject({ 'experimental.flag': true });
+    expect(unknownKey.status).toBe(200);
+    const refused = unknownKey.body as ConfigApply;
+    expect(refused.applied).toBe(false);
+    expect(refused.rejected).toHaveLength(1);
+    expect(refused.rejected[0]!.key).toBe('experimental.flag');
+    // The reason is the list of keys that do exist. An operator who mistyped one gets
+    // the spelling back; a reason that only said "invalid" would leave them guessing
+    // at the same key again.
+    expect(refused.rejected[0]!.reason).toContain('log.level');
+    expect(refused.rejected[0]!.reason).toContain('storage.path');
+    // Nothing landed, and the tree is byte-identical rather than merely free of the
+    // key this case happened to name.
+    expect(JSON.stringify(await configTree())).toBe(JSON.stringify(before));
   }, 60_000);
 
   it('AC-C35: status and faces agree, and the port they report answers a request', async () => {
@@ -208,18 +221,31 @@ describe('C-01 … C-05 against a running node', () => {
     expect(status.status).toBe(200);
 
     const fromFaces = listed.body as Array<{ faceId: string; port: number; pid: number }>;
-    const fromStatus = status.body as { faces: Array<{ faceId: string; port: number; pid: number }> };
+    const fromStatus = status.body as {
+      faces: Array<{ faceId: string; port: number; pid: number }>;
+      groups: unknown[];
+      queue: { depth: number; inFlight: number; rejected: number };
+      positions: Record<string, number>;
+    };
 
     expect(fromStatus.faces).toHaveLength(1);
     expect(fromStatus.faces[0]!.faceId).toBe(FACE_ID);
-    // Two endpoints, one face: a status page that assembled its own view would be
-    // free to disagree here, and an operator reading both would not know which lied.
-    expect(fromStatus.faces[0]!.port).toBe(fromFaces[0]!.port);
+    // Deep equality, not the two fields a weaker case would name: two endpoints
+    // describing one face must agree on `currentPort`, `codec` and `stateKeys` too,
+    // and `currentPort` is the field a reload moves.
+    expect(fromStatus.faces).toEqual(fromFaces);
     expect(fromStatus.faces[0]!.port).toBe(addresses.facePort);
     expect(fromStatus.faces[0]!.pid).toBe(addresses.pid);
 
     // This deployment runs no groups, and says so rather than inventing one.
-    expect((status.body as { groups: unknown[] }).groups).toEqual([]);
+    expect(fromStatus.groups).toEqual([]);
+    expect(fromStatus.positions).toEqual({});
+
+    // The queue row is the same counters C-07 reports for the one face this node
+    // owns: with one face, the sum is that face, and a status page that kept its own
+    // tally would drift here first.
+    const detail = (await call('GET', `/control/faces/${FACE_ID}`)).body as { queueDepth: number };
+    expect(fromStatus.queue.depth).toBe(detail.queueDepth);
 
     const client = new FramedClient({ port: addresses.facePort, requestTimeoutMs: 5_000 });
     try {

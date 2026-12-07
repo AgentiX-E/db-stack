@@ -97,6 +97,22 @@ export interface ConfigWatcherAdapterOptions {
   readonly schema?: () => JsonRecord;
   /** Keys whose change cannot take effect without a process restart. */
   readonly restartRequired?: (keys: readonly string[]) => readonly string[];
+  /**
+   * Refuse a patch key the published document does not declare.
+   *
+   * Defaults to `true` whenever a `schema` is supplied. The watcher deliberately
+   * accepts an undeclared key with a warning — a schema is assembled from whatever
+   * subsystems a deployment loaded, and a key can legitimately arrive before the
+   * module that reads it. A *remote patch* is a different caller: an operator typing
+   * `edge.upstreamnPort` gets `200 { applied: true }`, and the value waits in the
+   * store for a reader that will never exist. The typo is silent at the store and
+   * visible only as a setting that has no effect, which is the most expensive way
+   * for a control plane to be wrong.
+   *
+   * A host that stages keys ahead of its schema sets this to `false` and says so in
+   * its own documentation; the default is the strict reading.
+   */
+  readonly rejectUnknownKeys?: boolean;
 }
 
 /** Turn one failed key's validation report into a sentence an operator can act on. */
@@ -108,6 +124,27 @@ function rejectionOf(result: ReloadResult): ConfigApply['rejected'] {
 }
 
 /**
+ * The keys a published document declares, or `null` when it declares no key set.
+ *
+ * `null` is not "nothing is allowed" — it is "this document cannot answer the
+ * question", and a port that answered "nothing is allowed" for a document without a
+ * `properties` object would refuse every patch a host did not expect. The check
+ * belongs to the document, so a host that publishes no key set does not get one.
+ */
+function declaredKeys(document: JsonRecord): readonly string[] | null {
+  const properties = document['properties'];
+  if (properties === null || typeof properties !== 'object' || Array.isArray(properties)) return null;
+  return Object.keys(properties);
+}
+
+/** The sentence an operator reads when a key is not one this node declares. */
+function undeclaredReason(key: string, declared: readonly string[]): string {
+  return declared.length === 0
+    ? `"${key}" is not a configuration key of this node, and its published schema declares none`
+    : `"${key}" is not a configuration key of this node; the published schema declares ${declared.join(', ')}`;
+}
+
+/**
  * Adapt a configuration watcher to the control surface's configuration port.
  *
  * `reload(values, dryRun)` is already the contract C-04 promises — validate the
@@ -116,11 +153,34 @@ function rejectionOf(result: ReloadResult): ConfigApply['rejected'] {
  * is not translated into a success: the exception reaches the listener, which
  * reports `E_HANDLER_FAILED` with the message, because a configuration patch
  * that did not happen must never look like one that did.
+ *
+ * One check is added on top of `reload`, and it is the reason this is an adapter
+ * rather than one line of delegation: a key the published document does not declare
+ * is refused here, before the watcher sees the patch. The refusal names the declared
+ * keys, because `"edge.upstreamnPort" is not a configuration key` leaves an operator
+ * to guess the spelling while the list ends the guess.
  */
 export function configWatcherPort(watcher: IConfigWatcherV2, options?: ConfigWatcherAdapterOptions): ConfigPort {
+  const strict = options?.rejectUnknownKeys !== false && options?.schema !== undefined;
   return {
     read: () => watcher.snapshot(),
     apply: async (patch: JsonRecord, settings): Promise<ConfigApply> => {
+      if (strict) {
+        const declared = declaredKeys(options!.schema!());
+        if (declared !== null) {
+          const unknown = Object.keys(patch).filter((key) => !declared.includes(key));
+          if (unknown.length > 0) {
+            // Nothing reached the watcher, so nothing can have landed: the refusal is
+            // atomic for the same reason the validator's is, by construction rather
+            // than by a rollback that could fail.
+            return {
+              applied: false,
+              rejected: unknown.map((key) => ({ key, reason: undeclaredReason(key, declared) })),
+              restartRequired: [],
+            };
+          }
+        }
+      }
       const result = watcher.reload({ ...patch }, settings.dryRun);
       return {
         applied: result.success,
