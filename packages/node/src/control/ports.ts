@@ -277,27 +277,182 @@ export interface ConfigApply {
 
 // ── Federation ─────────────────────────────────────────────
 
+/**
+ * The counters the reconciliation protocol keeps.
+ *
+ * Every field is a count of frames or entries this node produced or consumed,
+ * never an inference about the peer. A node cannot count what its peer applied,
+ * so it does not report it: the disagreement that a peer lost is visible here as
+ * `conflicts` at the *receiver*, and a status page that added the two numbers
+ * would be adding a measurement to a guess.
+ */
+export interface FederationCounters {
+  readonly sweeps: number;
+  readonly requestsSent: number;
+  readonly repliesSent: number;
+  readonly repliesReceived: number;
+  readonly pushesSent: number;
+  readonly pushesReceived: number;
+  readonly fetchesSent: number;
+  readonly fetchesAnswered: number;
+  readonly fetchEntriesSent: number;
+  readonly fetchEntriesReceived: number;
+  readonly entriesApplied: number;
+  readonly entriesSkipped: number;
+  readonly conflicts: number;
+  /** Entries this node handed to peers, across every push frame of a bucket. */
+  readonly pushEntriesSent: number;
+  readonly timeouts: number;
+  readonly malformed: number;
+  readonly unsolicited: number;
+}
+
+/**
+ * One peer's replication position, as this node can observe it.
+ *
+ * A federation has no shared log, so there is no single `lsn` both sides agree
+ * on. What exists is a pair of claims — the Merkle root the peer last reported,
+ * and the entries this node still owes it — and a position that omitted either
+ * half would be a number that goes up while a peer falls behind.
+ *
+ * `root`, `entries` and `heardAt` are `null` before the first digest arrives;
+ * they are never `0`, because an empty dataset has a root of its own and a count
+ * of zero is a real count.
+ */
+export interface FederationPeerPosition {
+  readonly peerId: string;
+  /** The Merkle root this peer last claimed. */
+  readonly root: string | null;
+  /** How many entries that digest counted. */
+  readonly entries: number | null;
+  /** When the claim was heard, in wall-clock ms. */
+  readonly heardAt: number | null;
+  /** Outbox entries still owed to this peer. */
+  readonly backlog: number;
+  /** Age of the oldest owed entry, in ms; `null` when nothing is owed. */
+  readonly oldestBacklogAgeMs: number | null;
+}
+
+/** One peer in full, as `/control/federation/status` reports it. */
+export interface FederationPeerView extends FederationPeerPosition {
+  /**
+   * Whether the peer's last claim equals this node's last built root.
+   *
+   * A hint, not a verdict: the two claims were made at different instants, and a
+   * peer that is one write behind reports `false` for as long as the next sweep
+   * takes. `null` until both sides have spoken. The authority on convergence is
+   * `/control/federation/verify/convergence`, which reads both sides in one
+   * audit rather than comparing two memories.
+   */
+  readonly agrees: boolean | null;
+  /** The heartbeat sequence last heard from this peer; `null` when no heartbeat runs. */
+  readonly heartbeatSeq: number | null;
+  /** Entries the peer last reported applied in its heartbeat; `null` when none was heard. */
+  readonly heartbeatAppliedCount: number | null;
+  /**
+   * How old the last heartbeat is, in ms; `null` when none was heard.
+   *
+   * An age rather than an `expired` verdict: expiry is the beat interval times a
+   * missed-beat threshold, which is the detector's policy and not the control
+   * plane's. Duplicating the multiplication here would give an operator two
+   * answers that can disagree after one of them is tuned.
+   */
+  readonly heartbeatAgeMs: number | null;
+}
+
+/** What the outbox still owes, whole-node. */
+export interface FederationOutbox {
+  readonly pending: number;
+  readonly delivered: number;
+  readonly dead: number;
+  /** Age of the oldest pending entry, in ms; `null` when the queue is empty. */
+  readonly oldestPendingAgeMs: number | null;
+}
+
 /** Anti-entropy status across data centres. */
 export interface FederationReport {
-  /** Federation checkpoint positions keyed by group id. */
-  readonly positions: Readonly<Record<string, number>>;
-  readonly seen: number;
-  readonly forwarded: number;
-  readonly pollRounds: number;
-  /** Data centres that currently lead a group, keyed by group id. */
-  readonly leaders: Readonly<Record<string, string>>;
+  readonly nodeId: string;
+  readonly dc: string;
+  /** The position of this node's federation log. */
+  readonly lsn: number;
+  /** This node's root at its last built digest; `null` before the first. */
+  readonly selfRoot: string | null;
+  /** Entries in this node's federated store, when the host can count them. */
+  readonly selfEntries: number | null;
+  readonly counters: FederationCounters;
+  readonly peers: readonly FederationPeerView[];
+  /**
+   * What the outbox still owes, or `null` when this host runs none.
+   *
+   * A host that delivers another way is a real deployment; reporting zeros for it
+   * would claim a queue is empty when there is no queue.
+   */
+  readonly outbox: FederationOutbox | null;
+  readonly lastError: string | null;
 }
 
-/** The outcome of writing a federation checkpoint. */
-export interface FederationCheckpoint {
-  readonly positions: Readonly<Record<string, number>>;
-  readonly seen: number;
+/**
+ * The receipt of one reconciliation round.
+ *
+ * `swept` is false when a sweep was already running and this request was
+ * declined: the counters in this document would otherwise be attributed to a
+ * round that did not happen, which is how a no-op comes to look like progress.
+ *
+ * There is no `appliedEntries` field. A sweep pushes without acknowledgement —
+ * the peer's apply lands after this receipt is sent — so a count of what the
+ * peer applied would be a race dressed as a measurement. What this node sent is
+ * known here, and that is what the receipt reports.
+ */
+export interface FederationSweepReport {
+  readonly swept: boolean;
+  readonly peersAsked: number;
+  readonly answered: number;
+  /** Bucket frames this round sent. */
+  readonly bucketsPushed: number;
+  /** Entries carried by those frames. */
+  readonly entriesPushed: number;
+  readonly selfRoot: string | null;
+  readonly elapsedMs: number;
 }
 
-/** The outcome of comparing two data centres. */
+/** How one key differs between two data centres. */
+export interface FederationKeyDivergence {
+  readonly key: string;
+  /**
+   * `left-only`, `right-only` or `value`.
+   *
+   * There is no `version` kind: the digests an audit compares hash keys and
+   * values, not clocks, so a clock difference over an equal value never reaches
+   * the read half and changes no answer a client can observe.
+   */
+  readonly kind: string;
+  readonly left: string | null;
+  readonly right: string | null;
+}
+
+/**
+ * The outcome of comparing two data centres.
+ *
+ * `comparedKeys` counts the keys the audit actually read — the union of the keys
+ * in the buckets whose digests disagreed. It is not either dataset's size, and a
+ * dataset that agrees reports zero because nothing needed reading.
+ *
+ * `agreed` is true only when both roots were read, no bucket disagreed and no
+ * bucket was unreadable. A side that could not be reached has a `null` root and
+ * `diagnosis` naming it; an audit that answered "converged" there would be
+ * answering a question it never asked.
+ */
 export interface ConvergenceReport {
-  readonly keyCount: number;
-  readonly divergedKeys: readonly string[];
+  readonly left: string;
+  readonly right: string;
+  readonly leftRoot: string | null;
+  readonly rightRoot: string | null;
+  readonly comparedKeys: number;
+  readonly divergedBuckets: readonly string[];
+  readonly divergedKeys: readonly FederationKeyDivergence[];
+  readonly unreadableBuckets: readonly string[];
+  readonly agreed: boolean;
+  readonly diagnosis: string | null;
 }
 
 // ── Documents, audit, policy, quota, experiments ───────────
@@ -420,12 +575,21 @@ export interface ClusterPort {
   readonly verifyPersistence?: (options: PersistenceOptions) => Awaitable<PersistenceReport>;
 }
 
-/** Cross-data-centre replication. */
+/**
+ * Cross-data-centre replication.
+ *
+ * `null` from any member means this node is not running the subsystem the answer
+ * would come from — an endpoint whose host wired the callback but did not start
+ * it answers `503 E_NOT_READY`, which is a different refusal from "the host never
+ * supplied the callback" (`501 E_CAPABILITY_GAP`). The two are kept apart because
+ * the remedies are: one is a deployment, the other is a configuration.
+ */
 export interface FederationPort {
-  readonly status?: () => Awaitable<FederationReport>;
-  readonly positions?: () => Awaitable<Readonly<Record<string, number>>>;
-  readonly checkpoint?: () => Awaitable<FederationCheckpoint>;
-  readonly verifyConvergence?: (left: string, right: string) => Awaitable<ConvergenceReport>;
+  readonly status?: () => Awaitable<FederationReport | null>;
+  readonly positions?: () => Awaitable<readonly FederationPeerPosition[] | null>;
+  /** Run one reconciliation round now, and report what it asked and what it repaired. */
+  readonly sweep?: () => Awaitable<FederationSweepReport | null>;
+  readonly verifyConvergence?: (left: string, right: string) => Awaitable<ConvergenceReport | null>;
 }
 
 /** The error-code dictionary. */

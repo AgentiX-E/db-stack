@@ -174,10 +174,16 @@ describe('DCSplitBrainDetector — when two chains are actually diverged', () =>
 
 describe('DCSplitBrainDetector — the shape of a silence', () => {
   /**
-   * interval 100ms x threshold 2 = a 200ms timeout. A heartbeat 150ms old is
-   * still inside that window under multiplication, but outside it under
-   * addition (102) or division (50). The arithmetic is the decision.
+   * The clock these cases measure against.
+   *
+   * The first version used the host wall clock and a heartbeat stamped
+   * `Date.now() - 150`, which is 150ms old only if the two reads are less than
+   * 50ms apart. Under coverage instrumentation that gap grew past the margin and
+   * the case failed on a machine where nothing was wrong — a test about
+   * arithmetic that failed because of a stopwatch. The detector accepts a clock,
+   * so the case supplies one and the interval under test is the only clock in it.
    */
+  const NOW = 1_000_000;
   function timedDetector(): DCSplitBrainDetector {
     return new DCSplitBrainDetector({
       nodeId: 'dc-0/node-1',
@@ -186,6 +192,7 @@ describe('DCSplitBrainDetector — the shape of a silence', () => {
       heartbeatIntervalMs: 100,
       missedHeartbeatThreshold: 2,
       autoRecover: false,
+      clock: { now: () => NOW },
     });
   }
 
@@ -196,7 +203,7 @@ describe('DCSplitBrainDetector — the shape of a silence', () => {
     d.onHeartbeatExpired((e) => expired.push(e));
 
     // 150ms old: inside 100*2=200, outside 100+2 and 100/2.
-    d.receiveHeartbeat(heartbeat('dc-2', 1, 1, Date.now() - 150));
+    d.receiveHeartbeat(heartbeat('dc-2', 1, 1, NOW - 150));
     d['broadcastHeartbeat']();
     expect(expired).toHaveLength(0);
     d.stop();
@@ -208,7 +215,7 @@ describe('DCSplitBrainDetector — the shape of a silence', () => {
     const expired: string[] = [];
     d.onHeartbeatExpired((e) => expired.push(e.dcId));
 
-    d.receiveHeartbeat(heartbeat('dc-2', 1, 1, Date.now() - 5000));
+    d.receiveHeartbeat(heartbeat('dc-2', 1, 1, NOW - 5000));
     d['broadcastHeartbeat']();
     d['broadcastHeartbeat']();
     d['broadcastHeartbeat']();
@@ -222,12 +229,12 @@ describe('DCSplitBrainDetector — the shape of a silence', () => {
     const expired: string[] = [];
     d.onHeartbeatExpired((e) => expired.push(e.dcId));
 
-    d.receiveHeartbeat(heartbeat('dc-2', 1, 1, Date.now() - 5000));
+    d.receiveHeartbeat(heartbeat('dc-2', 1, 1, NOW - 5000));
     d['broadcastHeartbeat']();
     // The peer speaks again — a fresh heartbeat clears the first silence.
-    d.receiveHeartbeat(heartbeat('dc-2', 2, 1, Date.now()));
+    d.receiveHeartbeat(heartbeat('dc-2', 2, 1, NOW));
     // Then goes quiet a second time.
-    d.receiveHeartbeat(heartbeat('dc-2', 3, 1, Date.now() - 5000));
+    d.receiveHeartbeat(heartbeat('dc-2', 3, 1, NOW - 5000));
     d['broadcastHeartbeat']();
     expect(expired).toEqual(['dc-2', 'dc-2']);
     d.stop();

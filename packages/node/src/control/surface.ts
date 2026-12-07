@@ -66,6 +66,16 @@ function absent(kind: string, id: string, instance: string): ControlReply {
   return refuse('E_NOT_FOUND', 404, `no ${kind} named "${id}" is known to this node`, instance);
 }
 
+/** The host wired the port, but the subsystem behind it is not running. */
+function notReady(subsystem: string, instance: string): ControlReply {
+  return refuse(
+    'E_NOT_READY',
+    503,
+    `the ${subsystem} subsystem is not running on this node, so this endpoint has nothing to report`,
+    instance,
+  );
+}
+
 /** The request is not the shape the endpoint accepts. */
 function malformed(detail: string, instance: string): ControlReply {
   return refuse('E_PROTOCOL', 400, detail, instance);
@@ -474,7 +484,9 @@ const ENDPOINTS: readonly EndpointHandler[] = [
     handle: async (context, ports) => {
       const status = requireMember(ports.federation?.status, 'federation.status', instanceOf(context));
       if (!status.ok) return status.reply;
-      return { body: await status.value() };
+      const report = await status.value();
+      if (report === null) return notReady('federation', instanceOf(context));
+      return { body: report };
     },
   },
   {
@@ -483,16 +495,20 @@ const ENDPOINTS: readonly EndpointHandler[] = [
     handle: async (context, ports) => {
       const positions = requireMember(ports.federation?.positions, 'federation.positions', instanceOf(context));
       if (!positions.ok) return positions.reply;
-      return { body: await positions.value() };
+      const report = await positions.value();
+      if (report === null) return notReady('federation', instanceOf(context));
+      return { body: report };
     },
   },
   {
     id: 'C-25',
-    capability: 'federation.checkpoint',
+    capability: 'federation.sweep',
     handle: async (context, ports) => {
-      const checkpoint = requireMember(ports.federation?.checkpoint, 'federation.checkpoint', instanceOf(context));
-      if (!checkpoint.ok) return checkpoint.reply;
-      return { body: await checkpoint.value() };
+      const sweep = requireMember(ports.federation?.sweep, 'federation.sweep', instanceOf(context));
+      if (!sweep.ok) return sweep.reply;
+      const report = await sweep.value();
+      if (report === null) return notReady('federation', instanceOf(context));
+      return { body: report };
     },
   },
   {
@@ -512,7 +528,9 @@ const ENDPOINTS: readonly EndpointHandler[] = [
       if (!left.ok) return left.reply;
       const right = stringField(body.value, 'right', instance);
       if (!right.ok) return right.reply;
-      return { body: await verify.value(left.value, right.value) };
+      const report = await verify.value(left.value, right.value);
+      if (report === null) return notReady('federation', instance);
+      return { body: report };
     },
   },
   {

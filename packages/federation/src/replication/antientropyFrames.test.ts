@@ -12,11 +12,16 @@ import { makeHLC } from '../hlc/HLC';
 import type { DatasetDigest } from '../interfaces/replication/IAntiEntropy';
 import type { DataEntry } from './AntiEntropy';
 import {
+  AE_FETCH_TYPE,
   AE_PUSH_TYPE,
   AE_SUMMARY_TYPE,
+  buildFetchReply,
+  buildFetchRequest,
+  buildProbeRequest,
   buildPushFrame,
   buildSummaryReply,
   buildSummaryRequest,
+  decodeFetch,
   decodePush,
   decodeSummary,
   isAntiEntropyFrame,
@@ -228,5 +233,226 @@ describe('antientropyFrames — family', () => {
     expect(isAntiEntropyFrame(AE_PUSH_TYPE)).toBe(true);
     expect(isAntiEntropyFrame('cdc_ack')).toBe(false);
     expect(isAntiEntropyFrame(undefined)).toBe(false);
+  });
+});
+
+describe('antientropyFrames — the probe', () => {
+  it('carries no dataset, and a reply carries only a digest', () => {
+    const request = buildProbeRequest('p1', 'dc-a', 'dc-b', { kind: 'probe', shardId: 'default' }, ts);
+    const decodedRequest = decodeSummary(request.payload);
+    expect(decodedRequest).toEqual({ kind: 'probe', shardId: 'default' });
+
+    const reply = buildSummaryReply(request, 'dc-b', { kind: 'probe-reply', shardId: 'default', digest }, ts);
+    const decodedReply = decodeSummary(reply.payload);
+    expect(decodedReply).toMatchObject({ kind: 'probe-reply', shardId: 'default', digest: { root: 'root-hash' } });
+    // The reply carries no `want`: a probe is not a reconciliation, and a `want`
+    // here would be a push the requester never agreed to.
+    expect(decodedReply).not.toHaveProperty('want');
+    expect(reply.messageId).toBe(request.messageId);
+    expect(reply.targetPeerId).toBe('dc-a');
+  });
+
+  it('rejects a probe-reply whose digest cannot be read', () => {
+    expect(decodeSummary(encode({ kind: 'probe-reply', shardId: 'default', digest: { root: 'x' } }))).toBeNull();
+  });
+
+  it('rejects an unknown kind', () => {
+    expect(decodeSummary(encode({ kind: 'gossip', shardId: 'default' }))).toBeNull();
+  });
+});
+
+describe('antientropyFrames — the bucket read', () => {
+  it('round-trips a page and its cursor', () => {
+    const request = buildFetchRequest(
+      'f1',
+      'dc-a',
+      'dc-b',
+      { kind: 'request', shardId: 'default', prefix: '01', afterKey: null, limit: 2 },
+      ts,
+    );
+    expect(decodeFetch(request.payload)).toEqual({
+      kind: 'request',
+      shardId: 'default',
+      prefix: '01',
+      afterKey: null,
+      limit: 2,
+    });
+
+    const reply = buildFetchReply(
+      request,
+      'dc-b',
+      { kind: 'reply', shardId: 'default', prefix: '01', entries: [entry], more: false, nextAfterKey: null },
+      ts,
+    );
+    const decoded = decodeFetch(reply.payload);
+    expect(decoded).toMatchObject({ kind: 'reply', prefix: '01', more: false, nextAfterKey: null });
+    expect(decoded).not.toBeNull();
+    expect((decoded as { entries: DataEntry[] }).entries).toHaveLength(1);
+    expect(reply.targetPeerId).toBe('dc-a');
+  });
+
+  it('accepts a page with more left, and the cursor that continues it', () => {
+    const first: DataEntry = { ...entry, key: 'orders/1' };
+    const decoded = decodeFetch(
+      encode({
+        kind: 'reply',
+        shardId: 'default',
+        prefix: '01',
+        entries: [first],
+        more: true,
+        nextAfterKey: 'orders/1',
+      }),
+    );
+    expect(decoded).toMatchObject({ more: true, nextAfterKey: 'orders/1' });
+  });
+
+  it('refuses a page that says there is more but names no cursor', () => {
+    const first: DataEntry = { ...entry, key: 'orders/1' };
+    expect(
+      decodeFetch(
+        encode({ kind: 'reply', shardId: 'default', prefix: '01', entries: [first], more: true, nextAfterKey: null }),
+      ),
+    ).toBeNull();
+  });
+
+  it('refuses a cursor that is not the last key of the page', () => {
+    const first: DataEntry = { ...entry, key: 'orders/1' };
+    const second: DataEntry = { ...entry, key: 'orders/2' };
+    expect(
+      decodeFetch(
+        encode({
+          kind: 'reply',
+          shardId: 'default',
+          prefix: '01',
+          entries: [first, second],
+          more: true,
+          nextAfterKey: 'orders/1',
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it('refuses a cursor when the page is already complete', () => {
+    expect(
+      decodeFetch(
+        encode({
+          kind: 'reply',
+          shardId: 'default',
+          prefix: '01',
+          entries: [entry],
+          more: false,
+          nextAfterKey: entry.key,
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it('refuses a page whose keys are out of order', () => {
+    const first: DataEntry = { ...entry, key: 'orders/2' };
+    const second: DataEntry = { ...entry, key: 'orders/1' };
+    expect(
+      decodeFetch(
+        encode({
+          kind: 'reply',
+          shardId: 'default',
+          prefix: '01',
+          entries: [first, second],
+          more: false,
+          nextAfterKey: null,
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it('refuses a request with a bad cursor or limit', () => {
+    const base = { kind: 'request', shardId: 'default', prefix: '01' };
+    expect(decodeFetch(encode({ ...base, afterKey: 7, limit: 2 }))).toBeNull();
+    expect(decodeFetch(encode({ ...base, afterKey: null, limit: 0 }))).toBeNull();
+    expect(decodeFetch(encode({ ...base, afterKey: null, limit: 1.5 }))).toBeNull();
+    expect(decodeFetch(encode({ ...base, afterKey: null }))).toBeNull();
+  });
+
+  it('refuses an unreadable entry in a page', () => {
+    expect(
+      decodeFetch(
+        encode({
+          kind: 'reply',
+          shardId: 'default',
+          prefix: '01',
+          entries: [{ key: 'k' }],
+          more: false,
+          nextAfterKey: null,
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it('is its own frame type, and part of the family', () => {
+    const request = buildFetchRequest(
+      'f2',
+      'dc-a',
+      'dc-b',
+      { kind: 'request', shardId: 'default', prefix: '01', afterKey: null, limit: 1 },
+      ts,
+    );
+    expect(request.type).toBe(AE_FETCH_TYPE);
+    expect(isAntiEntropyFrame(AE_FETCH_TYPE)).toBe(true);
+  });
+
+  it('refuses a fetch body of another kind or a missing field', () => {
+    expect(decodeFetch(encode({ kind: 'probe', shardId: 'default', prefix: '01' }))).toBeNull();
+    expect(decodeFetch(encode({ kind: 'request', shardId: 'default' }))).toBeNull();
+    expect(
+      decodeFetch(encode({ kind: 'request', shardId: 'default', prefix: '01', afterKey: null, limit: 'many' })),
+    ).toBeNull();
+  });
+
+  it('refuses a page with a repeated key', () => {
+    const first: DataEntry = { ...entry, key: 'orders/1' };
+    expect(
+      decodeFetch(
+        encode({
+          kind: 'reply',
+          shardId: 'default',
+          prefix: '01',
+          entries: [first, { ...first }],
+          more: false,
+          nextAfterKey: null,
+        }),
+      ),
+    ).toBeNull();
+  });
+});
+
+describe('antientropyFrames — digest guards', () => {
+  const leaf = { prefix: '00', hash: 'h', count: 1 };
+  const base = { kind: 'request', shardId: 'default' };
+
+  it('refuses a leaf that is not an object, or whose count is not a count', () => {
+    const leaves = [leaf, leaf, leaf, null];
+    expect(decodeSummary(encode({ ...base, digest: { ...digest, leaves } }))).toBeNull();
+    expect(
+      decodeSummary(
+        encode({
+          ...base,
+          digest: { ...digest, leaves: [leaf, leaf, leaf, { ...leaf, count: -1 }] },
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      decodeSummary(
+        encode({
+          ...base,
+          digest: { ...digest, leaves: [leaf, leaf, leaf, { ...leaf, count: 0.5 }] },
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it('refuses a leaf prefix of the wrong depth', () => {
+    const leaves = [leaf, leaf, leaf, { ...leaf, prefix: '0000' }];
+    // Four leaves at depth 2, but one prefix is four bits long: the bucket cannot
+    // be lined up with this node's own, so the digest is refused.
+    expect(decodeSummary(encode({ ...base, digest: { ...digest, leaves } }))).toBeNull();
   });
 });

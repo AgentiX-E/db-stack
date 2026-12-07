@@ -90,44 +90,44 @@ The whole surface as data. Each row carries a stable identifier (`C-01` … `C-3
 a method, a path, whether replaying it can produce a second effect, the scope it
 requires, a one-line summary and the fields its response guarantees.
 
-| #    | Method | Path                                        | Idempotent | Scope | Response                                                         |
-| ---- | ------ | ------------------------------------------- | :--------: | :---: | ---------------------------------------------------------------- |
-| C-01 | GET    | `/control/health`                           |    yes     | read  | alive, pid, role, uptimeMs, modules                              |
-| C-02 | GET    | `/control/status`                           |    yes     | read  | faces[], groups[], federation, queue, positions                  |
-| C-03 | GET    | `/control/config`                           |    yes     | read  | config tree                                                      |
-| C-04 | PUT    | `/control/config`                           |    yes     | admin | applied, rejected[], restartRequired[]                           |
-| C-05 | GET    | `/control/config/schema`                    |    yes     | read  | JSON Schema document                                             |
-| C-06 | GET    | `/control/faces`                            |    yes     | read  | faceId, codec, port, pid, stateKeys, currentPort, redirects      |
-| C-07 | GET    | `/control/faces/{faceId}`                   |    yes     | read  | maxObservedInFlight, queueDepth, upstreamErrors                  |
-| C-08 | POST   | `/control/faces/{faceId}/drain`             |    yes     | admin | drained, inFlight, queueDepth                                    |
-| C-09 | POST   | `/control/faces/{faceId}/restart`           |   **no**   | admin | oldPid, newPid, port                                             |
-| C-10 | POST   | `/control/faces/{faceId}/reload`            |    yes     | admin | applied                                                          |
-| C-11 | GET    | `/control/cluster/groups`                   |    yes     | read  | groupId, replicas, leaderId, term, commitIndex                   |
-| C-12 | GET    | `/control/cluster/groups/{groupId}`         |    yes     | read  | group detail, replica progress[] (null where unobservable)       |
-| C-13 | GET    | `/control/cluster/groups/{groupId}/leader`  |    yes     | read  | leaderId, leaderPort, term, partitioned (null when unobservable) |
-| C-14 | GET    | `/control/cluster/replicas`                 |    yes     | read  | groupId, nodeId, pid, role, term, appliedIndex, restore          |
-| C-15 | POST   | `/control/cluster/checkpoint`               |    yes     | admin | taken, appliedIndex, term, bytes                                 |
-| C-16 | GET    | `/control/cluster/positions`                |    yes     | read  | groupId -> lsn map                                               |
-| C-17 | POST   | `/control/cluster/partitions`               |    yes     | admin | partitionId, applied                                             |
-| C-18 | DELETE | `/control/cluster/partitions/{partitionId}` |    yes     | admin | removed                                                          |
-| C-19 | POST   | `/control/cluster/verify/linearizability`   |    yes     | admin | linearizable, fuzzyValid, negativeCase                           |
-| C-20 | POST   | `/control/cluster/verify/snapshot`          |    yes     | admin | version, corruptRejected, detail                                 |
-| C-21 | POST   | `/control/cluster/verify/burst`             |   **no**   | admin | failed, maxObservedInFlight, distinctIndices                     |
-| C-22 | POST   | `/control/cluster/verify/persistence`       |   **no**   | admin | perCommitCompleted, checkpointCompleted, elapsedMs               |
-| C-23 | GET    | `/control/federation/status`                |    yes     | read  | positions, seen, forwarded, pollRounds, leaders                  |
-| C-24 | GET    | `/control/federation/positions`             |    yes     | read  | groupId -> lsn map                                               |
-| C-25 | POST   | `/control/federation/checkpoint`            |    yes     | admin | positions, seen                                                  |
-| C-26 | POST   | `/control/federation/verify/convergence`    |    yes     | admin | keyCount, divergedKeys                                           |
-| C-27 | GET    | `/control/errors`                           |    yes     | read  | code, meaning, retryable                                         |
-| C-28 | GET    | `/control/metrics`                          |    yes     | read  | text/plain; version=0.0.4                                        |
-| C-29 | GET    | `/control/audit/events`                     |    yes     | audit | events[], nextCursor                                             |
-| C-30 | GET    | `/control/policies/views`                   |    yes     | read  | viewId, columns, policy                                          |
-| C-31 | PUT    | `/control/policies/views/{viewId}`          |    yes     | admin | applied                                                          |
-| C-32 | GET    | `/control/quotas`                           |    yes     | read  | scope -> limits                                                  |
-| C-33 | PUT    | `/control/quotas/{scope}`                   |    yes     | admin | applied                                                          |
-| C-34 | POST   | `/control/verify/experiments`               |   **no**   | admin | runId                                                            |
-| C-35 | GET    | `/control/verify/experiments/{runId}`       |    yes     | read  | assertions, passed, failed, allGreen, metrics                    |
-| C-36 | GET    | `/control/dependencies`                     |    yes     | read  | name, kind, required, purpose                                    |
+| #    | Method | Path                                        | Idempotent | Scope | Response                                                                 |
+| ---- | ------ | ------------------------------------------- | :--------: | :---: | ------------------------------------------------------------------------ |
+| C-01 | GET    | `/control/health`                           |    yes     | read  | alive, pid, role, uptimeMs, modules                                      |
+| C-02 | GET    | `/control/status`                           |    yes     | read  | faces[], groups[], federation, queue, positions                          |
+| C-03 | GET    | `/control/config`                           |    yes     | read  | config tree                                                              |
+| C-04 | PUT    | `/control/config`                           |    yes     | admin | applied, rejected[], restartRequired[]                                   |
+| C-05 | GET    | `/control/config/schema`                    |    yes     | read  | JSON Schema document                                                     |
+| C-06 | GET    | `/control/faces`                            |    yes     | read  | faceId, codec, port, pid, stateKeys, currentPort, redirects              |
+| C-07 | GET    | `/control/faces/{faceId}`                   |    yes     | read  | maxObservedInFlight, queueDepth, upstreamErrors                          |
+| C-08 | POST   | `/control/faces/{faceId}/drain`             |    yes     | admin | drained, inFlight, queueDepth                                            |
+| C-09 | POST   | `/control/faces/{faceId}/restart`           |   **no**   | admin | oldPid, newPid, port                                                     |
+| C-10 | POST   | `/control/faces/{faceId}/reload`            |    yes     | admin | applied                                                                  |
+| C-11 | GET    | `/control/cluster/groups`                   |    yes     | read  | groupId, replicas, leaderId, term, commitIndex                           |
+| C-12 | GET    | `/control/cluster/groups/{groupId}`         |    yes     | read  | group detail, replica progress[] (null where unobservable)               |
+| C-13 | GET    | `/control/cluster/groups/{groupId}/leader`  |    yes     | read  | leaderId, leaderPort, term, partitioned (null when unobservable)         |
+| C-14 | GET    | `/control/cluster/replicas`                 |    yes     | read  | groupId, nodeId, pid, role, term, appliedIndex, restore                  |
+| C-15 | POST   | `/control/cluster/checkpoint`               |    yes     | admin | taken, appliedIndex, term, bytes                                         |
+| C-16 | GET    | `/control/cluster/positions`                |    yes     | read  | groupId -> lsn map                                                       |
+| C-17 | POST   | `/control/cluster/partitions`               |    yes     | admin | partitionId, applied                                                     |
+| C-18 | DELETE | `/control/cluster/partitions/{partitionId}` |    yes     | admin | removed                                                                  |
+| C-19 | POST   | `/control/cluster/verify/linearizability`   |    yes     | admin | linearizable, fuzzyValid, negativeCase                                   |
+| C-20 | POST   | `/control/cluster/verify/snapshot`          |    yes     | admin | version, corruptRejected, detail                                         |
+| C-21 | POST   | `/control/cluster/verify/burst`             |   **no**   | admin | failed, maxObservedInFlight, distinctIndices                             |
+| C-22 | POST   | `/control/cluster/verify/persistence`       |   **no**   | admin | perCommitCompleted, checkpointCompleted, elapsedMs                       |
+| C-23 | GET    | `/control/federation/status`                |    yes     | read  | node, dc, lsn, selfRoot, counters, peers[], outbox                       |
+| C-24 | GET    | `/control/federation/positions`             |    yes     | read  | peerId, root, entries, heardAt, backlog, oldestBacklogAgeMs              |
+| C-25 | POST   | `/control/federation/sweep`                 |   **no**   | admin | swept, peersAsked, answered, bucketsPushed, entriesPushed, elapsedMs     |
+| C-26 | POST   | `/control/federation/verify/convergence`    |    yes     | admin | leftRoot, rightRoot, comparedKeys, divergedBuckets, divergedKeys, agreed |
+| C-27 | GET    | `/control/errors`                           |    yes     | read  | code, meaning, retryable                                                 |
+| C-28 | GET    | `/control/metrics`                          |    yes     | read  | text/plain; version=0.0.4                                                |
+| C-29 | GET    | `/control/audit/events`                     |    yes     | audit | events[], nextCursor                                                     |
+| C-30 | GET    | `/control/policies/views`                   |    yes     | read  | viewId, columns, policy                                                  |
+| C-31 | PUT    | `/control/policies/views/{viewId}`          |    yes     | admin | applied                                                                  |
+| C-32 | GET    | `/control/quotas`                           |    yes     | read  | scope -> limits                                                          |
+| C-33 | PUT    | `/control/quotas/{scope}`                   |    yes     | admin | applied                                                                  |
+| C-34 | POST   | `/control/verify/experiments`               |   **no**   | admin | runId                                                                    |
+| C-35 | GET    | `/control/verify/experiments/{runId}`       |    yes     | read  | assertions, passed, failed, allGreen, metrics                            |
+| C-36 | GET    | `/control/dependencies`                     |    yes     | read  | name, kind, required, purpose                                            |
 
 **Totals:** 36 endpoints — 32 idempotent, 4 not (`C-09`, `C-21`, `C-22`, `C-34`);
 19 `read`, 16 `admin`, 1 `audit`. Every mutating method requires `admin`, so the
@@ -307,7 +307,7 @@ Ten ports, every member optional, every member a callback:
 | `config`      | C-03 C-04 C-05           | `read` `apply` `schema`                                                                                                                                                      |
 | `faces`       | C-06 C-07 C-08 C-09 C-10 | `list` `describe` `drain` `restart` `reload`                                                                                                                                 |
 | `cluster`     | C-11 … C-22              | `groups` `group` `leader` `replicas` `checkpoint` `positions` `injectPartition` `removePartition` `verifyLinearizability` `verifySnapshot` `verifyBurst` `verifyPersistence` |
-| `federation`  | C-23 C-24 C-25 C-26      | `status` `positions` `checkpoint` `verifyConvergence`                                                                                                                        |
+| `federation`  | C-23 C-24 C-25 C-26      | `status` `positions` `sweep` `verifyConvergence`                                                                                                                             |
 | `errors`      | C-27                     | `catalogue`                                                                                                                                                                  |
 | `audit`       | C-29                     | `events`                                                                                                                                                                     |
 | `policies`    | C-30 C-31                | `list` `put`                                                                                                                                                                 |
@@ -319,28 +319,50 @@ problem document — so a host can be exercised without a socket. Absence is che
 per member: `{ faces: { list } }` answers C-06 and refuses C-07 … C-10 with
 `E_CAPABILITY_GAP` naming `faces.describe`, `faces.drain`, and so on.
 
-The cluster endpoints (C-11 … C-16) have a shipped adapter: `clusterControlPort`
-in `@agentix-e/db-cluster/assemblers` answers them from a live `RaftGroupManager`,
-with `null` wherever a follower cannot prove a value. The federation endpoints do
-not yet: the shape they promise does not match what the replication layer can
-measure, and the next iteration corrects the contract before binding it.
+Two adapters ship with the middleware:
+
+- `clusterControlPort` in `@agentix-e/db-cluster/assemblers` answers C-11 … C-16
+  from a live `RaftGroupManager`, with `null` wherever a follower cannot prove a
+  value.
+- `federationControlPort` in `@agentix-e/db-federation/assemblers` answers C-23 …
+  C-26 from a live federation manager: per-peer roots and outbox debt for status,
+  a real anti-entropy round for `sweep`, and a key-level audit over the wire for
+  convergence. Its contract was rewritten in the same iteration that bound it —
+  the previous `positions: groupId -> lsn` and `leaders` fields described a shared
+  log a federation does not have, and nothing in the middleware could produce
+  them.
 
 #### When the answer is null, and why that is not zero
 
 Three members are nullable, and the rule is the same in all three: `null` is the
 absent answer, never a zero that reads like a real value.
 
-| Field                                                            | `null` when                                  | Why not `0`/`false`                                                                         |
-| ---------------------------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `GroupDetail.replicas[].matchIndex`, `nextIndex`, `appliedIndex` | this node cannot see that replica's position | index 0 is a real position — the empty log                                                  |
-| `LeaderInfo.partitioned`                                         | this node is not the leader                  | only a leader holds the acknowledgment ledger; a follower's empty ledger is not a partition |
-| `CheckpointReport.bytes`                                         | the host supplied no measurement             | a guessed size is worse than none                                                           |
+| Field                                                                      | `null` when                                  | Why not `0`/`false`                                                                         |
+| -------------------------------------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `GroupDetail.replicas[].matchIndex`, `nextIndex`, `appliedIndex`           | this node cannot see that replica's position | index 0 is a real position — the empty log                                                  |
+| `LeaderInfo.partitioned`                                                   | this node is not the leader                  | only a leader holds the acknowledgment ledger; a follower's empty ledger is not a partition |
+| `CheckpointReport.bytes`                                                   | the host supplied no measurement             | a guessed size is worse than none                                                           |
+| `FederationPeerPosition.root`, `entries`, `heardAt`                        | that peer has never claimed a digest         | an empty dataset has a root of its own, and `0` is a real entry count                       |
+| `FederationPeerPosition.oldestBacklogAgeMs`, `FederationOutbox` as a whole | nothing is owed / this host runs no outbox   | a queue of zero is a measurement; "no queue" is not                                         |
+| `FederationPeerView.agrees`                                                | either side has not spoken yet               | two claims from different instants are not agreement — C-26 is the authority                |
+| `FederationSweepReport.selfRoot`                                           | no digest has been built yet                 | a sweep that has not run cannot report a root                                               |
 
 `LeaderInfo.partitioned` is the one worth reading twice: a leader answers `false`
 while it holds a quorum and `true` once its watchdog closes, and a follower
 answers `null`. A follower that answered `false` would be asserting a quorum it
 has no evidence about, and the failure that matters — sending a client to a node
 that cannot commit — is exactly what a wrong `false` causes.
+
+#### Wired, but not running: `E_NOT_READY`
+
+`null` from a port member and an absent member are two different refusals. The
+first is a deployment that has not finished starting (`503 E_NOT_READY`); the
+second is a configuration that never supplied the callback (`501
+E_CAPABILITY_GAP`, naming the member). The federation endpoints are where the
+distinction first mattered: a `FederationManager` object exists before `start()`
+does, so a host can wire the port and still have no protocol behind it. Answering
+`200` there would tell an operator the federation has no peers and owes nothing —
+the one answer that stops them looking.
 
 ### `buildControlHandlers` / `CONTROL_CAPABILITIES`
 
@@ -376,7 +398,7 @@ default is `[]`, because a watcher does not know which of its keys are structura
 
 ### `errorCataloguePort` / `CONTROL_ERROR_DOCUMENTS`
 
-`CONTROL_ERROR_DOCUMENTS` is the eight codes this listener can emit.
+`CONTROL_ERROR_DOCUMENTS` is the nine codes this listener can emit.
 `errorCataloguePort(additional)` appends a host's engine codes and refuses a
 duplicate code instead of resolving it silently: a dictionary with two meanings for
 one code is not a dictionary.

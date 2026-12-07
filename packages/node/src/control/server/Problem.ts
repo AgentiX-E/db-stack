@@ -19,6 +19,8 @@ export type ControlProblemCode =
   | 'E_NOT_FOUND'
   /** The host did not supply the port this endpoint needs. */
   | 'E_CAPABILITY_GAP'
+  /** The host supplied the port, but the subsystem it reads from is not running. */
+  | 'E_NOT_READY'
   /** The request body is not the JSON the endpoint accepts. */
   | 'E_PROTOCOL'
   /** The request body exceeded the configured limit. */
@@ -42,6 +44,7 @@ const TITLES: Record<ControlProblemCode, string> = {
   E_SCOPE_DENIED: 'Insufficient scope',
   E_NOT_FOUND: 'Resource not found',
   E_CAPABILITY_GAP: 'Capability not registered',
+  E_NOT_READY: 'Subsystem not running',
   E_PROTOCOL: 'Malformed request',
   E_REQUEST_TOO_LARGE: 'Request body too large',
   E_HANDLER_FAILED: 'Handler failed',

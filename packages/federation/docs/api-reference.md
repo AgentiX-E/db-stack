@@ -1264,8 +1264,18 @@ class AntiEntropyProtocol {
   start(): void; // binds every target, owns the timer. Does not sweep.
   stop(): void; // unbinds, and settles every outstanding round trip.
   sweep(): Promise<void>; // one sweep, one at a time.
+  isSweeping(): boolean; // whether the call above would be declined right now
   handle(msg: InboundMessage): Promise<boolean>;
   getStatus(): AntiEntropyProtocolStatus;
+
+  // The read half, used by the convergence audit and by nothing else.
+  fetchDigest(peerId: string, shardId?: string): Promise<DatasetDigest | null>;
+  fetchBucket(
+    peerId: string,
+    prefix: string,
+    options?: { shardId?: string; limit?: number; maxPages?: number },
+  ): Promise<DataEntry[] | null>;
+  remoteView(peerId: string, shardId?: string): RemoteDatasetView;
 }
 ```
 
@@ -1273,9 +1283,18 @@ class AntiEntropyProtocol {
 `0` leaves the timer off), `exchangeTimeoutMs?` (5 000), `maxEntriesPerFrame?` (500).
 
 `AntiEntropyProtocolStatus`: `sweeps`, `requestsSent`, `repliesSent`,
-`repliesReceived`, `pushesSent`, `pushesReceived`, `entriesApplied`,
-`entriesSkipped`, `conflicts`, `timeouts`, `malformed`, `unsolicited`, `selfRoot`,
-`peers` (per peer: `{ root, total, depth, at }`), `lastError`.
+`repliesReceived`, `pushesSent`, `pushesReceived`, `fetchesSent`,
+`fetchesAnswered`, `fetchEntriesSent`, `fetchEntriesReceived`, `entriesApplied`,
+`entriesSkipped`, `conflicts`, `pushEntriesSent`, `timeouts`, `malformed`,
+`unsolicited`, `selfRoot`, `peers` (per peer: `{ root, total, depth, at }`),
+`lastError`.
+
+`entriesApplied` and `pushEntriesSent` are deliberately two counters. The first
+counts what peers pushed _to_ this node; the second counts what this node handed
+over, in entries rather than frames. Neither is a count of what the other side
+applied: a push is unacknowledged, so the peer's apply lands after the sweep that
+caused it has returned. A receipt that reported it would be a race dressed as a
+measurement — which is why `FederationSweepReport` has no `appliedEntries`.
 
 Pushes are not acknowledged. A push is idempotent and a sweep repeats it, so the
 divergence is its own receipt; an ack would cost a second state machine with its
@@ -1462,6 +1481,7 @@ literal routes a heartbeat into the replicate path and nothing reports it.
 | `HEARTBEAT_TYPE`         | `fed_heartbeat`     | `HeartbeatProtocol`                                                       |
 | `AE_SUMMARY_TYPE`        | `fed_ae_summary`    | `AntiEntropyProtocol` — digest request and reply                          |
 | `AE_PUSH_TYPE`           | `fed_ae_push`       | `AntiEntropyProtocol` — one bucket's entries                              |
+| `AE_FETCH_TYPE`          | `fed_ae_fetch`      | `AntiEntropyProtocol` — a paged read of one bucket                        |
 | `BOOTSTRAP_REQUEST_TYPE` | `bootstrap_request` | `SnapshotBootstrap` — source role                                         |
 | `BOOTSTRAP_CHUNK_TYPE`   | `bootstrap_chunk`   | `SnapshotBootstrap` — receiver role                                       |
 | `BOOTSTRAP_DONE_TYPE`    | `bootstrap_done`    | `SnapshotBootstrap` — receiver asks for the handoff                       |
@@ -1470,10 +1490,91 @@ literal routes a heartbeat into the replicate path and nothing reports it.
 
 `BOOTSTRAP_FRAME_TYPES` is the list of the five bootstrap types in one place.
 
+Within `AE_SUMMARY_TYPE` there are four kinds: `request` and `reply` are the
+reconciliation pair, and `probe` / `probe-reply` are the read-only pair an audit
+uses. A probe carries no digest, so the peer answers with its root and pushes
+nothing — a summary request carrying an auditor's empty digest would make both
+data centres push their whole store into the auditor, which is a mutation wearing
+a query's name.
+
 `isHeartbeatFrame(type)`, `isAntiEntropyFrame(type)` and `isBootstrapFrame(type)`
 answer "does this protocol own this frame?" and are what the router asks before it
 decodes anything. They are disjoint by construction: one type, one owner, so a
 frame cannot be applied twice by two protocols that both claimed it.
+
+### `ConvergenceAudit` — naming the key, not the bucket
+
+```typescript
+class ConvergenceAudit {
+  run(left: RemoteDatasetView, right: RemoteDatasetView): Promise<ConvergenceAuditReport>;
+}
+```
+
+A digest says _where_ two data centres disagree (one hash per bucket). That is the
+right granularity for repair and the wrong one for an operator, who needs the key.
+The audit does the second step: for every bucket whose leaf hash differs, it reads
+both sides and compares them key by key.
+
+```typescript
+interface ConvergenceAuditReport {
+  left: string;
+  right: string;
+  leftRoot: string | null; // null: that side could not be read
+  rightRoot: string | null;
+  comparedKeys: number; // the union of keys in the buckets that disagreed
+  divergedBuckets: string[];
+  divergedKeys: KeyDivergence[]; // { key, kind: 'left-only' | 'right-only' | 'value', left, right }
+  unreadableBuckets: string[];
+  agreed: boolean; // both roots read, nothing disagreed, nothing unreadable
+  diagnosis: string | null;
+}
+```
+
+Four properties are load-bearing:
+
+- **The auditor is not one of the two sides.** `run()` takes two views, so a node
+  in DC-A can audit DC-B against DC-C. A view whose id is the auditor's own reads
+  the local dataset without a socket, which is what makes "this data centre
+  against that one" work.
+- **An unreadable side is not agreement.** It reports a `null` root, `agreed:
+false`, and a diagnosis naming the side.
+- **A depth mismatch is not an empty comparison.** Two digests built at different
+  depths do not line up, and the diagnosis names both depths.
+- **A clock difference over an equal value is not a divergence.** The digests hash
+  keys and values, not clocks, so such a bucket never reaches the read half; its
+  next write resolves the version through `applyRemote`. There is therefore no
+  `version` kind — a kind no input can produce.
+
+`comparedKeys` counts keys actually read, not entries held: a dataset that agrees
+reads nothing and reports zero.
+
+### `federationControlPort` — the control plane's federation endpoints
+
+```typescript
+function federationControlPort(options: FederationControlOptions): FederationPort;
+```
+
+`FederationControlOptions`: `manager` (the getters below), `outbox?` (an
+`IOutboxStore`), `now?`, `shardId?`.
+
+The manager surface is structural — `getProtocolStatus()`,
+`getAntiEntropyProtocol()`, `getHealth()`, `getLocalStoreSize?()` — so a host can
+pass a `FederationManager`, a subclass, or its own object. Every member of the
+returned port answers `null` when no anti-entropy protocol exists, which the
+control plane turns into `503 E_NOT_READY`; an absent callback is a different
+refusal (`501 E_CAPABILITY_GAP`), because the remedy is different.
+
+| Endpoint | Member              | Answer                                                                                |
+| -------- | ------------------- | ------------------------------------------------------------------------------------- |
+| C-23     | `status`            | node, dc, lsn, `selfRoot`, counters, one row per peer (root, debt, heartbeat), outbox |
+| C-24     | `positions`         | the per-peer half of the above, for a dashboard that does not want the counters       |
+| C-25     | `sweep`             | one real round: peers asked, replies answered, buckets and entries pushed             |
+| C-26     | `verifyConvergence` | a `ConvergenceAudit` over the two named peer ids                                      |
+
+`agrees` in a status row compares the peer's last claimed root with this node's
+last built one. The two were observed at different instants, so a peer one write
+behind reports `false` until the next sweep; the authority is C-26, which reads
+both sides in one audit rather than comparing two memories.
 
 ## Topology
 

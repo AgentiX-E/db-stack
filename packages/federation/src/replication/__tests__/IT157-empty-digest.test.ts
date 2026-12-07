@@ -48,7 +48,11 @@ describe('IT-157: decodeDigest rejects an incomplete leaf set', () => {
   it('keeps a complete leaf set decodable', () => {
     const decoded = decodeSummary(encode({ kind: 'request', shardId: 'default', digest: full }));
     expect(decoded).not.toBeNull();
-    expect(decoded?.digest.leaves).toHaveLength(4);
+    // The union now has probe bodies, which carry no digest by design; this
+    // request is one of the two kinds that do.
+    expect(decoded?.kind).toBe('request');
+    if (decoded?.kind !== 'request') throw new Error('expected a digest request');
+    expect(decoded.digest.leaves).toHaveLength(4);
   });
 
   // The strict decoder's remaining defensive branches. The empty-leaf fix

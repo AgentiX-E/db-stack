@@ -7,30 +7,30 @@ four lines of work: one dependency, one import prefix, once.
 
 ## What changed
 
-| Before | After |
-| --- | --- |
-| `@agentix-e/db-operations` | nothing — the umbrella re-exported every module and a version constant, and both are gone |
-| `@agentix-e/db-operations-core` | `@agentix-e/db-node/core` |
-| `@agentix-e/db-operations-audit` | `@agentix-e/db-node/audit` |
-| `@agentix-e/db-operations-auth` | `@agentix-e/db-node/auth` |
-| `@agentix-e/db-operations-autoscaler` | `@agentix-e/db-node/autoscaler` |
-| `@agentix-e/db-operations-autotuner` | `@agentix-e/db-node/autotuner` |
-| `@agentix-e/db-operations-backup` | `@agentix-e/db-node/backup` |
-| `@agentix-e/db-operations-chaosengine` | `@agentix-e/db-node/chaosengine` |
-| `@agentix-e/db-operations-circuitbreaker` | `@agentix-e/db-node/circuitbreaker` |
-| `@agentix-e/db-operations-configwatcher` | `@agentix-e/db-node/configwatcher` |
-| `@agentix-e/db-operations-control` | `@agentix-e/db-node/control` |
-| `@agentix-e/db-operations-health` | `@agentix-e/db-node/health` |
-| `@agentix-e/db-operations-logger` | `@agentix-e/db-node/logger` |
-| `@agentix-e/db-operations-maintenance` | `@agentix-e/db-node/maintenance` |
-| `@agentix-e/db-operations-memoryguard` | `@agentix-e/db-node/memoryguard` |
-| `@agentix-e/db-operations-metrics` | `@agentix-e/db-node/metrics` |
-| `@agentix-e/db-operations-monitor` | `@agentix-e/db-node/monitor` |
-| `@agentix-e/db-operations-observability` | `@agentix-e/db-node/observability` |
-| `@agentix-e/db-operations-otel` | `@agentix-e/db-node/otel` |
-| `@agentix-e/db-operations-rollingupgrade` | `@agentix-e/db-node/rollingupgrade` |
-| `@agentix-e/db-operations-security` | `@agentix-e/db-node/security` |
-| `@agentix-e/db-operations-slacollector` | `@agentix-e/db-node/slacollector` |
+| Before                                    | After                                                                                     |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `@agentix-e/db-operations`                | nothing — the umbrella re-exported every module and a version constant, and both are gone |
+| `@agentix-e/db-operations-core`           | `@agentix-e/db-node/core`                                                                 |
+| `@agentix-e/db-operations-audit`          | `@agentix-e/db-node/audit`                                                                |
+| `@agentix-e/db-operations-auth`           | `@agentix-e/db-node/auth`                                                                 |
+| `@agentix-e/db-operations-autoscaler`     | `@agentix-e/db-node/autoscaler`                                                           |
+| `@agentix-e/db-operations-autotuner`      | `@agentix-e/db-node/autotuner`                                                            |
+| `@agentix-e/db-operations-backup`         | `@agentix-e/db-node/backup`                                                               |
+| `@agentix-e/db-operations-chaosengine`    | `@agentix-e/db-node/chaosengine`                                                          |
+| `@agentix-e/db-operations-circuitbreaker` | `@agentix-e/db-node/circuitbreaker`                                                       |
+| `@agentix-e/db-operations-configwatcher`  | `@agentix-e/db-node/configwatcher`                                                        |
+| `@agentix-e/db-operations-control`        | `@agentix-e/db-node/control`                                                              |
+| `@agentix-e/db-operations-health`         | `@agentix-e/db-node/health`                                                               |
+| `@agentix-e/db-operations-logger`         | `@agentix-e/db-node/logger`                                                               |
+| `@agentix-e/db-operations-maintenance`    | `@agentix-e/db-node/maintenance`                                                          |
+| `@agentix-e/db-operations-memoryguard`    | `@agentix-e/db-node/memoryguard`                                                          |
+| `@agentix-e/db-operations-metrics`        | `@agentix-e/db-node/metrics`                                                              |
+| `@agentix-e/db-operations-monitor`        | `@agentix-e/db-node/monitor`                                                              |
+| `@agentix-e/db-operations-observability`  | `@agentix-e/db-node/observability`                                                        |
+| `@agentix-e/db-operations-otel`           | `@agentix-e/db-node/otel`                                                                 |
+| `@agentix-e/db-operations-rollingupgrade` | `@agentix-e/db-node/rollingupgrade`                                                       |
+| `@agentix-e/db-operations-security`       | `@agentix-e/db-node/security`                                                             |
+| `@agentix-e/db-operations-slacollector`   | `@agentix-e/db-node/slacollector`                                                         |
 
 The module keeps its name, so the edit is the same everywhere:
 
@@ -65,6 +65,29 @@ that is a boundary rather than a topic:
 
 Consult the [user guide](./README.md) for each package's entry points; the [glossary](./glossary.md)
 names the concepts, and `architecture.md` states why the split falls where it does.
+
+## The federation endpoints changed shape
+
+Four control endpoints (`C-23` … `C-26`) declared fields a federation cannot
+produce. Each is replaced by one it can:
+
+| Was                                                                 | Is                                                                                                          |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `C-23` `positions: groupId -> lsn`, `seen`, `forwarded`, `leaders`  | per-peer `root`, `entries`, `heardAt`, backlog, heartbeat age, outbox debt                                  |
+| `C-24` `groupId -> lsn` map                                         | one row per peer: the root it claimed and what is still owed to it                                          |
+| `C-25` `POST /control/federation/checkpoint` -> `positions`, `seen` | `POST /control/federation/sweep` -> `peersAsked`, `answered`, `bucketsPushed`, `entriesPushed`, `elapsedMs` |
+| `C-26` `keyCount`, `divergedKeys: string[]`                         | `leftRoot`, `rightRoot`, `comparedKeys`, `divergedBuckets`, key-level `divergedKeys`, `agreed`, `diagnosis` |
+
+There is no shared log across data centres, so there is no `lsn` both sides agree
+on and no `groupId` to key it by; each side has a Merkle root and a debt to the
+other. `checkpoint` never wrote a checkpoint — the federation has no such object —
+and a sweep is an action rather than an idempotent write, which is why `C-25` is
+no longer marked idempotent.
+
+`federationControlPort` in `@agentix-e/db-federation/assemblers` implements the new
+shape from a live manager, and a member that returns `null` — the manager exists,
+the protocol does not — is `503 E_NOT_READY`, distinct from the `501
+E_CAPABILITY_GAP` a host gets for not wiring the callback at all.
 
 ## What this page is checked against
 

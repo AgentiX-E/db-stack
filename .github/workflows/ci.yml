@@ -473,6 +473,44 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # ── E2E: the federation control plane, in real processes ──────────
+  #
+  # `e2e/tests/federation-control-plane.test.ts` boots two three-member Raft
+  # groups, two gateway processes and a TLS 1.3 link with mutual certificate
+  # verification between them, then asserts AC-F10..F12 across those process
+  # boundaries: a root fetched from the peer, a lost/duplicated/late heartbeat
+  # distinguished, and a snapshot transfer resumed after a kill.
+  #
+  # It had no job. The suite existed, the root `e2e` script ran it, and CI did
+  # not — which is the exact shape of a suite that decays: everything it asserts
+  # is true on the day it is written and unverified afterwards. Its own job, not a
+  # step in the job above: it needs the machine to itself for the Raft election
+  # and resume timings to mean anything.
+  e2e-federation-control:
+    name: E2E — federation control plane (two real DCs, mTLS)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build workspace packages (E2E loads the published dist)
+        run: pnpm build
+      - name: Roots, heartbeats and resumed snapshots across processes (AC-F10..F12)
+        run: pnpm --filter @agentix-e/db-e2e run test:control-plane
+      - name: Upload E2E logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-federation-control-logs
+          path: e2e/**/*.log
+          retention-days: 7
+          if-no-files-found: ignore
+
   # ── E2E: the operations layer in real processes ───────────────────
   #
   # A durability recipe is only ever observed by a process that died, so the

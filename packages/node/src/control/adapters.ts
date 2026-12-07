@@ -149,6 +149,11 @@ export const CONTROL_ERROR_DOCUMENTS = Object.freeze([
   },
   { code: 'E_NOT_FOUND', meaning: 'The resource named in the path does not exist on this node.', retryable: false },
   { code: 'E_CAPABILITY_GAP', meaning: 'The host did not supply the callback the endpoint needs.', retryable: false },
+  {
+    code: 'E_NOT_READY',
+    meaning: 'The host supplied the callback, but the subsystem it reads from is not running.',
+    retryable: true,
+  },
   { code: 'E_PROTOCOL', meaning: 'The request is not the shape the endpoint accepts.', retryable: false },
   { code: 'E_REQUEST_TOO_LARGE', meaning: 'The request body exceeded the configured limit.', retryable: false },
   {

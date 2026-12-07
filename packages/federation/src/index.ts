@@ -77,8 +77,27 @@ export type {
   BootstrapSource,
   TransferReport,
 } from './core/SnapshotBootstrap';
-export { AE_SUMMARY_TYPE, AE_PUSH_TYPE, isAntiEntropyFrame } from './replication/antientropyFrames';
-export type { SummaryBody, SummaryRequestBody, SummaryReplyBody, PushBody } from './replication/antientropyFrames';
+export { AE_SUMMARY_TYPE, AE_PUSH_TYPE, AE_FETCH_TYPE, isAntiEntropyFrame } from './replication/antientropyFrames';
+export type {
+  SummaryBody,
+  SummaryRequestBody,
+  SummaryReplyBody,
+  SummaryProbeBody,
+  SummaryProbeReplyBody,
+  PushBody,
+  FetchBody,
+  FetchRequestBody,
+  FetchReplyBody,
+} from './replication/antientropyFrames';
+export { ConvergenceAudit } from './replication/ConvergenceAudit';
+export type {
+  ConvergenceAuditReport,
+  KeyDivergence,
+  KeyDivergenceKind,
+  RemoteDatasetView,
+} from './replication/ConvergenceAudit';
+export { federationControlPort } from './assemblers/control/FederationControlPort';
+export type { FederationControlManager, FederationControlOptions } from './assemblers/control/FederationControlPort';
 export { HEARTBEAT_TYPE, isHeartbeatFrame } from './core/heartbeatFrame';
 export type { HeartbeatBody } from './core/heartbeatFrame';
 export {

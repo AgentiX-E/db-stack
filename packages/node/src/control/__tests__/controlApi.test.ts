@@ -41,10 +41,13 @@ describe('the control surface', () => {
     }
   });
 
-  it('declares thirty-two idempotent endpoints and exactly four that are not', () => {
-    expect(countControlRoutes('idempotent')).toEqual({ idempotent: 32, 'non-idempotent': 4 });
+  it('declares thirty-one idempotent endpoints and exactly five that are not', () => {
+    // C-25 joined the list: a sweep is an action, and running it twice performs
+    // two rounds. The endpoint used to be a "checkpoint" that wrote a position,
+    // which was idempotent because it wrote the same nothing every time.
+    expect(countControlRoutes('idempotent')).toEqual({ idempotent: 31, 'non-idempotent': 5 });
     const nonIdempotent = CONTROL_ROUTES.filter((route) => !route.idempotent).map((route) => route.id);
-    expect(nonIdempotent).toEqual(['C-09', 'C-21', 'C-22', 'C-34']);
+    expect(nonIdempotent).toEqual(['C-09', 'C-21', 'C-22', 'C-25', 'C-34']);
   });
 
   it('splits scopes nineteen read, sixteen admin, one audit', () => {

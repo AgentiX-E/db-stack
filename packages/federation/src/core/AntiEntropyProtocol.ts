@@ -38,13 +38,25 @@ import type { InboundMessage } from '../interfaces/transport/InboundMessage';
 import type { DatasetDigest } from '../interfaces/replication/IAntiEntropy';
 import type { HLC } from '../hlc/HLC';
 import type { AntiEntropy, DataEntry, DigestExchange, MerklePeer } from '../replication/AntiEntropy';
-import type { PushBody, SummaryBody } from '../replication/antientropyFrames';
+import type { RemoteDatasetView } from '../replication/ConvergenceAudit';
+import type {
+  FetchBody,
+  FetchReplyBody,
+  FetchRequestBody,
+  PushBody,
+  SummaryBody,
+} from '../replication/antientropyFrames';
 import {
+  AE_FETCH_TYPE,
   AE_PUSH_TYPE,
   AE_SUMMARY_TYPE,
+  buildFetchReply,
+  buildFetchRequest,
+  buildProbeRequest,
   buildPushFrame,
   buildSummaryReply,
   buildSummaryRequest,
+  decodeFetch,
   decodePush,
   decodeSummary,
 } from '../replication/antientropyFrames';
@@ -87,10 +99,27 @@ export interface AntiEntropyProtocolStatus {
   repliesReceived: number;
   pushesSent: number;
   pushesReceived: number;
+  /** Bucket reads this node asked a peer for. */
+  fetchesSent: number;
+  /** Bucket reads this node answered. */
+  fetchesAnswered: number;
+  /** Entries this node handed over in answers. */
+  fetchEntriesSent: number;
+  /** Entries this node received in answers. */
+  fetchEntriesReceived: number;
+  /** Entries a peer pushed to this node and this node applied. */
   entriesApplied: number;
   entriesSkipped: number;
   conflicts: number;
-  /** Digest round trips that expired without an answer. */
+  /**
+   * Entries this node handed to peers in push frames.
+   *
+   * Counted apart from `pushesSent` (frames): one bucket can span several frames,
+   * and a receipt that said "three pushes" for a repair of three thousand entries
+   * would describe the protocol rather than the work.
+   */
+  pushEntriesSent: number;
+  /** Digest or bucket-read round trips that expired without an answer. */
   timeouts: number;
   /** Frames that were this protocol's type but could not be read. */
   malformed: number;
@@ -108,11 +137,19 @@ interface PendingExchange {
   timer: ReturnType<typeof setTimeout>;
 }
 
+/** One bounded read waiting for its answer. `T` is what a failed read resolves to. */
+interface PendingRead<T> {
+  resolve: (answer: T | null) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
 // ── Protocol ──
 
 export class AntiEntropyProtocol {
   private readonly config: Required<AntiEntropyProtocolConfig>;
   private readonly pending = new Map<string, PendingExchange>();
+  private readonly pendingFetches = new Map<string, PendingRead<FetchReplyBody>>();
+  private readonly pendingProbes = new Map<string, PendingRead<DatasetDigest>>();
   private readonly peerRoots = new Map<string, PeerRootReport>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private unbind: Array<() => void> = [];
@@ -125,9 +162,14 @@ export class AntiEntropyProtocol {
   private repliesReceived = 0;
   private pushesSent = 0;
   private pushesReceived = 0;
+  private fetchesSent = 0;
+  private fetchesAnswered = 0;
+  private fetchEntriesSent = 0;
+  private fetchEntriesReceived = 0;
   private entriesApplied = 0;
   private entriesSkipped = 0;
   private conflicts = 0;
+  private pushEntriesSent = 0;
   private timeouts = 0;
   private malformed = 0;
   private unsolicited = 0;
@@ -189,6 +231,7 @@ export class AntiEntropyProtocol {
     // stopped protocol has no `handle()` to answer it, and a promise resolved
     // five seconds after `stop()` resolved is a leak with a delay.
     for (const messageId of [...this.pending.keys()]) this.settle(messageId, null);
+    for (const messageId of [...this.pendingFetches.keys()]) this.settleFetch(messageId, null);
   }
 
   /** Run one sweep across every bound target. */
@@ -199,6 +242,9 @@ export class AntiEntropyProtocol {
     this.sweeping = true;
     this.sweeps += 1;
     try {
+      // The sweep decides *what* to push; every push is awaited inside it, so the
+      // counters are complete when it resolves. What the peer then applies is not
+      // awaited and cannot be: a push is unacknowledged by design.
       await this.antiEntropy.syncAll(this.config.shardId);
       const local = await this.antiEntropy.buildDigest(this.config.shardId);
       this.selfRoot = local.root;
@@ -225,7 +271,9 @@ export class AntiEntropyProtocol {
         return true;
       }
       if (body.kind === 'request') await this.answerSummary(body, msg);
-      else this.acceptReply(body, msg);
+      else if (body.kind === 'reply') this.acceptReply(body, msg);
+      else if (body.kind === 'probe') await this.answerProbe(body.shardId, msg);
+      else this.acceptProbeReply(body.digest, msg);
       return true;
     }
 
@@ -240,7 +288,24 @@ export class AntiEntropyProtocol {
       return true;
     }
 
+    if (msg.type === AE_FETCH_TYPE) {
+      const body = decodeFetch(msg.payload);
+      if (!body) {
+        this.malformed += 1;
+        this.lastError = `frame ${msg.messageId} is not a decodable anti-entropy fetch`;
+        return true;
+      }
+      if (body.kind === 'request') await this.answerFetch(body, msg);
+      else this.acceptFetch(body, msg);
+      return true;
+    }
+
     return false;
+  }
+
+  /** Whether a sweep is in progress right now, so a caller can tell "ran" from "skipped". */
+  isSweeping(): boolean {
+    return this.sweeping;
   }
 
   getStatus(): AntiEntropyProtocolStatus {
@@ -251,15 +316,133 @@ export class AntiEntropyProtocol {
       repliesReceived: this.repliesReceived,
       pushesSent: this.pushesSent,
       pushesReceived: this.pushesReceived,
+      fetchesSent: this.fetchesSent,
+      fetchesAnswered: this.fetchesAnswered,
+      fetchEntriesSent: this.fetchEntriesSent,
+      fetchEntriesReceived: this.fetchEntriesReceived,
       entriesApplied: this.entriesApplied,
       entriesSkipped: this.entriesSkipped,
       conflicts: this.conflicts,
+      pushEntriesSent: this.pushEntriesSent,
       timeouts: this.timeouts,
       malformed: this.malformed,
       unsolicited: this.unsolicited,
       selfRoot: this.selfRoot,
       peers: Object.fromEntries([...this.peerRoots].map(([peerId, report]) => [peerId, { ...report }])),
       lastError: this.lastError,
+    };
+  }
+
+  // ── Reads ──
+
+  /**
+   * The digest a peer claims right now, or `null` when it cannot be read.
+   *
+   * A probe rather than a summary request: a summary carries this node's digest,
+   * and the peer answers it by pushing every bucket that differs. An audit is a
+   * read, so it must not make either side write.
+   */
+  async fetchDigest(peerId: string, shardId = this.config.shardId): Promise<DatasetDigest | null> {
+    const messageId = randomUUID();
+
+    return new Promise<DatasetDigest | null>((resolve) => {
+      const timer = setTimeout(() => {
+        this.pendingProbes.delete(messageId);
+        this.timeouts += 1;
+        this.lastError = `no probe answer from ${peerId} within ${this.config.exchangeTimeoutMs}ms`;
+        resolve(null);
+      }, this.config.exchangeTimeoutMs);
+      timer.unref?.();
+
+      this.pendingProbes.set(messageId, { resolve, timer });
+
+      const frame = buildProbeRequest(
+        messageId,
+        this.config.nodeId,
+        peerId,
+        { kind: 'probe', shardId },
+        this.hlc.now(),
+      );
+
+      void this.transport
+        .send(frame)
+        .then((sent) => {
+          if (sent) {
+            this.requestsSent += 1;
+            return;
+          }
+          this.lastError = `the transport refused a probe for ${peerId}`;
+          this.settleProbe(messageId, null);
+        })
+        .catch((err: unknown) => {
+          this.lastError = describe(err);
+          this.settleProbe(messageId, null);
+        });
+    });
+  }
+
+  /**
+   * Every entry of one bucket on a peer, page by page.
+   *
+   * `null` means the peer could not be read at all — no transport, a timeout, a
+   * reply that would not decode. A *partial* read is never returned as if it were
+   * whole: an audit that reported "these are all the keys" from a truncated page
+   * would name a divergence it invented and miss the one it was asked about. If
+   * the page budget is exhausted the call throws, because that is a dataset the
+   * auditor refused to finish reading rather than an empty one.
+   */
+  async fetchBucket(
+    peerId: string,
+    prefix: string,
+    options: { shardId?: string; limit?: number; maxPages?: number } = {},
+  ): Promise<DataEntry[] | null> {
+    const shardId = options.shardId ?? this.config.shardId;
+    const limit = Math.max(
+      1,
+      Math.min(options.limit ?? this.config.maxEntriesPerFrame, this.config.maxEntriesPerFrame),
+    );
+    const maxPages = options.maxPages ?? 1_024;
+    const collected: DataEntry[] = [];
+    let afterKey: string | null = null;
+
+    for (let page = 0; page < maxPages; page += 1) {
+      const answer = await this.requestPage(peerId, { kind: 'request', shardId, prefix, afterKey, limit });
+      if (!answer) return null;
+      collected.push(...answer.entries);
+      if (!answer.more) return collected;
+      // `decodeFetch` refuses a page that says "more" without naming the last key
+      // it sent, so a page that read successfully always has a cursor here.
+      afterKey = answer.nextAfterKey;
+    }
+
+    throw new Error(
+      `bucket ${prefix} on ${peerId} is longer than ${maxPages} pages of ${limit} entries; ` +
+        'refusing to report a truncated comparison as a complete one',
+    );
+  }
+
+  /**
+   * A view of one side, in the shape a convergence audit reads.
+   *
+   * `peerId` may be this node's own id. It has to be: the common audit is "this
+   * data centre against that one", and a transport does not deliver a frame to
+   * its own id — a TLS transport refuses it outright, which surfaced as a probe
+   * that could never be answered for the *local* side of the comparison. A local
+   * view reads the same dataset without a socket, and there is nothing to read
+   * over a wire that this process already holds.
+   */
+  remoteView(peerId: string, shardId = this.config.shardId): RemoteDatasetView {
+    if (peerId === this.config.nodeId) {
+      return {
+        peerId,
+        digest: () => this.antiEntropy.buildDigest(shardId),
+        fetch: (prefix) => this.antiEntropy.entriesInBucket(prefix),
+      };
+    }
+    return {
+      peerId,
+      digest: () => this.fetchDigest(peerId, shardId),
+      fetch: (prefix) => this.fetchBucket(peerId, prefix, { shardId }),
     };
   }
 
@@ -341,9 +524,44 @@ export class AntiEntropyProtocol {
         return false;
       }
       this.pushesSent += 1;
+      this.pushEntriesSent += slice.length;
     }
 
     return true;
+  }
+
+  /** Ask one peer for one page of one bucket, with a bounded wait. */
+  private requestPage(peerId: string, body: FetchRequestBody): Promise<FetchReplyBody | null> {
+    const messageId = randomUUID();
+
+    return new Promise<FetchReplyBody | null>((resolve) => {
+      const timer = setTimeout(() => {
+        this.pendingFetches.delete(messageId);
+        this.timeouts += 1;
+        this.lastError = `no fetch answer from ${peerId} for bucket ${body.prefix} within ${this.config.exchangeTimeoutMs}ms`;
+        resolve(null);
+      }, this.config.exchangeTimeoutMs);
+      timer.unref?.();
+
+      this.pendingFetches.set(messageId, { resolve, timer });
+
+      const frame = buildFetchRequest(messageId, this.config.nodeId, peerId, body, this.hlc.now());
+
+      void this.transport
+        .send(frame)
+        .then((sent) => {
+          if (sent) {
+            this.fetchesSent += 1;
+            return;
+          }
+          this.lastError = `the transport refused a fetch of bucket ${body.prefix} for ${peerId}`;
+          this.settleFetch(messageId, null);
+        })
+        .catch((err: unknown) => {
+          this.lastError = describe(err);
+          this.settleFetch(messageId, null);
+        });
+    });
   }
 
   // ── Inbound ──
@@ -412,6 +630,89 @@ export class AntiEntropyProtocol {
     }
   }
 
+  /** Answer a probe with a digest — and nothing else. */
+  private async answerProbe(shardId: string, msg: InboundMessage): Promise<void> {
+    try {
+      const mine = await this.antiEntropy.buildDigest(shardId);
+      this.selfRoot = mine.root;
+      const reply = buildSummaryReply(
+        msg,
+        this.config.nodeId,
+        { kind: 'probe-reply', shardId, digest: mine },
+        this.hlc.now(),
+      );
+      const sent = await this.transport.send(reply);
+      if (sent) this.repliesSent += 1;
+      else this.lastError = `the transport refused a probe reply for ${msg.sourcePeerId}`;
+    } catch (err: unknown) {
+      this.lastError = describe(err);
+    }
+  }
+
+  private acceptProbeReply(digest: DatasetDigest, msg: InboundMessage): void {
+    this.recordPeer(msg.sourcePeerId, digest);
+    const waiter = this.pendingProbes.get(msg.messageId);
+    if (!waiter) {
+      this.unsolicited += 1;
+      return;
+    }
+    this.repliesReceived += 1;
+    this.settleProbe(msg.messageId, digest);
+  }
+
+  /**
+   * Answer a fetch: one page of one bucket, from a cursor.
+   *
+   * The page is read from the local dataset at the moment of the request rather
+   * than from a cached snapshot, and the cursor is the last key handed over, so a
+   * write that lands between two pages is delivered by the page after it instead
+   * of being skipped.
+   */
+  private async answerFetch(body: Extract<FetchBody, { kind: 'request' }>, msg: InboundMessage): Promise<void> {
+    try {
+      const all = await this.antiEntropy.entriesInBucket(body.prefix);
+      const after = body.afterKey;
+      const remaining = after === null ? all : all.filter((entry) => entry.key > after);
+      const limit = Math.max(1, Math.min(body.limit, this.config.maxEntriesPerFrame));
+      const page = remaining.slice(0, limit);
+      const more = remaining.length > page.length;
+      const reply = buildFetchReply(
+        msg,
+        this.config.nodeId,
+        {
+          kind: 'reply',
+          shardId: body.shardId,
+          prefix: body.prefix,
+          entries: page,
+          more,
+          // A page is non-empty whenever `more` is: the limit is at least one and
+          // `more` means the bucket held strictly more than this page.
+          nextAfterKey: more ? page[page.length - 1]!.key : null,
+        },
+        this.hlc.now(),
+      );
+      const sent = await this.transport.send(reply);
+      if (sent) {
+        this.fetchesAnswered += 1;
+        this.fetchEntriesSent += page.length;
+      } else {
+        this.lastError = `the transport refused a fetch reply for ${msg.sourcePeerId}`;
+      }
+    } catch (err: unknown) {
+      this.lastError = describe(err);
+    }
+  }
+
+  private acceptFetch(body: Extract<FetchBody, { kind: 'reply' }>, msg: InboundMessage): void {
+    const waiter = this.pendingFetches.get(msg.messageId);
+    if (!waiter) {
+      this.unsolicited += 1;
+      return;
+    }
+    this.fetchEntriesReceived += body.entries.length;
+    this.settleFetch(msg.messageId, body);
+  }
+
   private async sendPushTo(peerId: string, shardId: string, prefix: string): Promise<void> {
     const entries = await this.antiEntropy.entriesInBucket(prefix);
     if (entries.length === 0) {
@@ -432,6 +733,22 @@ export class AntiEntropyProtocol {
     const waiter = this.pending.get(messageId);
     if (!waiter) return;
     this.pending.delete(messageId);
+    clearTimeout(waiter.timer);
+    waiter.resolve(answer);
+  }
+
+  private settleFetch(messageId: string, answer: FetchReplyBody | null): void {
+    const waiter = this.pendingFetches.get(messageId);
+    if (!waiter) return;
+    this.pendingFetches.delete(messageId);
+    clearTimeout(waiter.timer);
+    waiter.resolve(answer);
+  }
+
+  private settleProbe(messageId: string, answer: DatasetDigest | null): void {
+    const waiter = this.pendingProbes.get(messageId);
+    if (!waiter) return;
+    this.pendingProbes.delete(messageId);
     clearTimeout(waiter.timer);
     waiter.resolve(answer);
   }

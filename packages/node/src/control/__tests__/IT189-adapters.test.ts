@@ -157,13 +157,17 @@ describe('the configuration adapter', () => {
 });
 
 describe('the error catalogue', () => {
-  it('ships the eight codes this listener emits', async () => {
+  it('ships the nine codes this listener emits, and marks the two a caller may retry', async () => {
     const port = errorCataloguePort();
     const documents = await port.catalogue();
 
     expect(documents).toHaveLength(CONTROL_ERROR_DOCUMENTS.length);
     expect(documents.map((document) => document.code)).toContain('E_NOT_FOUND');
+    // `E_NOT_READY` is retryable and `E_HANDLER_FAILED` is offered as retryable
+    // for the same reason: the subsystem may come up, and the cause is named in
+    // the detail. A `400`-class refusal is not.
     expect(documents.filter((document) => document.retryable).map((document) => document.code)).toEqual([
+      'E_NOT_READY',
       'E_HANDLER_FAILED',
     ]);
   });
