@@ -693,8 +693,39 @@ export function spawnFaceSupervisor(spec: FaceSupervisorSpec): ChildNode {
   return new ChildNode(`supervisor@${spec.listenPort}`, child);
 }
 
-/** Spawn the process that writes the change log. */
-export function spawnChangeWriter(config: Record<string, unknown>, label: string): ChildNode {
+/**
+ * What the control-plane node process is started with.
+ *
+ * `role` and `faceId` are the two facts the endpoints report verbatim; everything
+ * else — the configuration tree, the schema, the face's port — is built inside the
+ * process, because a value passed in from here would only prove that it was passed.
+ */
+export interface ControlNodeSpec {
+  readonly role?: string;
+  readonly faceId?: string;
+}
+
+/**
+ * Spawn a node with a real control plane, a real config watcher and a real face.
+ *
+ * One process, three real objects: the control plane answers C-01 … C-05 over HTTP,
+ * the watcher holds the configuration tree C-03 reads and C-04 mutates, and the face
+ * in front of a `FrameHost` is on a socket the test connects to. Nothing is shared
+ * with the test's memory, which is the property that makes `pid` and `uptimeMs`
+ * mean anything.
+ */
+export function spawnControlNode(spec: ControlNodeSpec, label = 'control-node'): ChildNode {
+  const child = spawn(process.execPath, [join(HARNESS_DIR, 'control-node.mjs')], {
+    env: { ...process.env, CONTROL_NODE_CONFIG: JSON.stringify(spec) },
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+  });
+  return new ChildNode(label, child);
+}
+
+/** Spawn the process that writes the change log. */ export function spawnChangeWriter(
+  config: Record<string, unknown>,
+  label: string,
+): ChildNode {
   const child = spawn(process.execPath, [join(HARNESS_DIR, 'change-writer.mjs')], {
     env: { ...process.env, CHANGE_WRITER_CONFIG: JSON.stringify(config) },
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],

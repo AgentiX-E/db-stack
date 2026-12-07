@@ -99,7 +99,20 @@ export interface ControlServerOptions {
   /** Source for `/control/dependencies`. Defaults to this package's manifest. */
   readonly dependencies?: () => ControlDependency[];
   /** Identity reported by `/control/health`. */
-  readonly identity?: { readonly role?: string; readonly pid?: number };
+  readonly identity?: {
+    readonly role?: string;
+    readonly pid?: number;
+    /**
+     * The modules this host loaded, by name.
+     *
+     * C-01 answers with their count. It used to answer `handlers.size` — the number
+     * of endpoints installed — which is not a fact about modules at all: a node with
+     * one face and one group reported the same number as an empty one, because both
+     * serve the same thirty-six routes. A count of nothing is better than a count of
+     * the wrong thing, and a host that knows what it loaded says so here.
+     */
+    readonly modules?: readonly string[];
+  };
   /** Request body limit. Default 1 MiB. */
   readonly maxBodyBytes?: number;
   readonly now?: () => number;
@@ -415,7 +428,10 @@ export class ControlServer {
         pid: this.options.identity?.pid ?? process.pid,
         role: this.options.identity?.role ?? 'node',
         uptimeMs: this.clock() - this.startedAt,
-        modules: this.handlers.size,
+        // Declared modules, not installed handlers. The two were the same field for
+        // as long as nobody read it closely; a health answer that moves when an
+        // endpoint is added is answering a different question than the one asked.
+        modules: this.options.identity?.modules?.length ?? 0,
       },
     }));
 

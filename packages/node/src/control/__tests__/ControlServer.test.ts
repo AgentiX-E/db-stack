@@ -11,6 +11,7 @@ import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { CONTROL_ROUTES } from '../controlApi.js';
 import { ControlServer, type ControlPeer } from '../server/ControlServer.js';
 import { testCertificates } from './test-certs.js';
 
@@ -82,7 +83,7 @@ describe('what the listener does with a request', () => {
     let clock = 5_000;
     const server = await listening({
       port: 0,
-      identity: { role: 'witness', pid: 4_242 },
+      identity: { role: 'witness', pid: 4_242, modules: ['cluster', 'control'] },
       authorize: readOnly,
       now: () => clock,
     });
@@ -96,9 +97,24 @@ describe('what the listener does with a request', () => {
       pid: 4_242,
       role: 'witness',
       uptimeMs: 250,
-      modules: expect.any(Number),
+      // The modules the host declared, not the endpoints this listener installed:
+      // the two numbers coincidentally matched for as long as nobody read the field.
+      modules: 2,
     });
     expect(answer.headers['content-type']).toBe('application/json; charset=utf-8');
+  });
+
+  it('reports zero modules for a host that declared none, never the route count', async () => {
+    const server = await listening({ port: 0, authorize: readOnly });
+
+    const answer = await call(server.port!, { path: '/control/health' });
+
+    // This listener serves every route without a single capability port, so a count
+    // of handlers would be large and a count of modules is zero. The second is the
+    // only one of the two that is a fact about the process.
+    const modules = (answer.json as { modules: number }).modules;
+    expect(modules).toBe(0);
+    expect(modules).not.toBe(CONTROL_ROUTES.length);
   });
 
   it('refuses an unknown path with a problem document, not an empty 200', async () => {

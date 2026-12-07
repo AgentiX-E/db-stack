@@ -406,6 +406,14 @@ jobs:
       # disk, and the suite compacts the log every eight entries to make the point.
       - name: WAL projection across a crash (AC-C28..C30)
         run: pnpm --filter @agentix-e/db-e2e run test:wal-projection
+      # C-01 … C-05 in their own step because they are the five answers an operator
+      # reads first, and every in-process case holds the handler table next to the
+      # objects it reads. Across a socket, a health count taken from the wrong field,
+      # a config tree read from a copy and a schema that drifted from its validator
+      # all become visible — and each of them makes the page wrong rather than the
+      # process unhealthy.
+      - name: Node state and configuration over HTTP (AC-C31..C35)
+        run: pnpm --filter @agentix-e/db-e2e run test:control-state
       # The same three processes again, driven through a *scaling* plan rather than
       # a write: the member set an executor reads is the committed configuration,
       # and a suite that no job invoked would have been green in the coverage run

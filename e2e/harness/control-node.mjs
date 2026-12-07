@@ -1,0 +1,188 @@
+/**
+ * A node process with a real control plane, a real configuration watcher and a
+ * real access face — everything C-01 … C-05 report, in its own OS process.
+ *
+ * The five endpoints are the ones an operator reaches first: is this process alive,
+ * what is it running, what is it configured with, can the configuration be changed,
+ * and what shape must a change have. Each answer is a fact about *this* process:
+ * the pid is `process.pid`, the uptime is measured from the moment this file began,
+ * the configuration tree is the one `ConfigWatcher` holds after this process seeded
+ * it, and the face is a `FrameFace` answering on a socket the test can connect to.
+ *
+ * That is the difference from the in-process cases in `packages/node/src/control`:
+ * they prove the surface; this proves the surface *of a deployment*. A handler that
+ * reads a stale snapshot, or a schema that does not describe what the watcher
+ * validates against, is invisible to a test that holds both objects in one hand.
+ *
+ * IPC contract
+ * ------------
+ *   parent → node : { cmd: 'stop' }
+ *   node → parent : { type: 'ready', data: { controlPort, facePort, upstreamPort, pid } }
+ *                   { type: 'stopped' } | { type: 'error', data, fatal? }
+ */
+
+import { FrameFace, FrameHost } from '@agentix-e/db-cluster/edge';
+import { frameFacePort } from '@agentix-e/db-cluster/assemblers';
+import { ControlServer, configWatcherPort } from '@agentix-e/db-node/control';
+import { ConfigWatcher } from '@agentix-e/db-node/configwatcher';
+
+const RAW = process.env.CONTROL_NODE_CONFIG;
+if (!RAW) {
+  process.stderr.write('[control-node] CONTROL_NODE_CONFIG missing\n');
+  process.exit(2);
+}
+const cfg = JSON.parse(RAW);
+
+function send(message) {
+  process.send?.(message);
+}
+
+/**
+ * The configuration this process starts with.
+ *
+ * Dotted keys, because that is how the watcher stores them: `log.level` is one key
+ * whose name contains a dot, not a nested object. A schema that described a nested
+ * tree would validate nothing, and C-04 would accept anything — which is exactly the
+ * failure the atomicity case is written to catch.
+ */
+const INITIAL = {
+  'log.level': 'info',
+  'storage.path': '/var/lib/db',
+  'limits.maxConnections': 128,
+};
+
+/** What the watcher validates against, keyed the same way. */
+const SCHEMA = {
+  'log.level': { type: 'string', enum: ['debug', 'info', 'warn', 'error'], description: 'Log verbosity' },
+  'storage.path': { type: 'string', pattern: '^/', description: 'Root directory for data files' },
+  'limits.maxConnections': { type: 'number', min: 1, max: 10_000, description: 'Admission ceiling' },
+};
+
+/**
+ * The document C-05 serves.
+ *
+ * Published from the same `SCHEMA` object the watcher validates with, so a
+ * discrepancy between "what the schema says" and "what C-04 accepts" is a defect in
+ * this file rather than in a copy of it.
+ *
+ * `additionalProperties: true` is the honest setting, not the strict one: the watcher
+ * validates the keys it has a field for and warns about the rest, so C-04 today
+ * accepts an unknown key. A document claiming `false` would describe an endpoint this
+ * deployment does not have — and the test asserts the two agree rather than that either
+ * is strict.
+ */
+const SCHEMA_DOCUMENT = {
+  $schema: 'https://json-schema.org/draft/2020-12/schema',
+  title: 'node configuration',
+  type: 'object',
+  additionalProperties: true,
+  properties: {
+    'log.level': { type: 'string', enum: SCHEMA['log.level'].enum },
+    'storage.path': { type: 'string', pattern: SCHEMA['storage.path'].pattern },
+    'limits.maxConnections': {
+      type: 'number',
+      minimum: SCHEMA['limits.maxConnections'].min,
+      maximum: SCHEMA['limits.maxConnections'].max,
+    },
+  },
+};
+
+let face;
+let upstream;
+let server;
+
+async function main() {
+  // A state owner the face forwards to, and a face in front of it. The control plane
+  // reports the face; the test connects to it, so `port` is a socket and not a field.
+  upstream = new FrameHost(
+    {
+      health: () => ({ alive: true, pid: process.pid }),
+      role: () => ({ role: cfg.role ?? 'follower' }),
+      apply: async (request) => ({ accepted: true, key: request?.key ?? null }),
+      applyBatch: async () => ({ accepted: [] }),
+      query: async () => ({ value: null }),
+      verdict: async () => ({ committed: true }),
+      position: () => ({ index: 0, term: 0 }),
+      snapshot: async () => ({ data: null }),
+    },
+    { listen: { host: '127.0.0.1', port: 0 } },
+  );
+  await upstream.listen();
+
+  face = new FrameFace({
+    listen: { host: '127.0.0.1', port: 0 },
+    upstream: { host: '127.0.0.1', port: upstream.port },
+    queue: { maxQueueDepth: 256, overflowPolicy: 'reject' },
+    requestTimeoutMs: 15_000,
+    graceMs: 2_000,
+  });
+  const bound = await face.listen();
+
+  const watcher = new ConfigWatcher();
+  watcher.registerSchema(SCHEMA);
+  for (const [key, value] of Object.entries(INITIAL)) await watcher.set(key, value);
+
+  const faces = frameFacePort({ faceId: cfg.faceId ?? 'edge-a', face });
+  const config = configWatcherPort(watcher, { schema: () => SCHEMA_DOCUMENT });
+
+  /**
+   * C-02, assembled from the objects this process already owns.
+   *
+   * `faces` is the same function C-06 serves, not a second derivation of it: two
+   * endpoints describing one face must not be able to disagree, and the way to make
+   * that structural is to hand one function to both. The rest is empty on purpose —
+   * this deployment runs no groups and no federation, and a status page that invented
+   * one would be worse than one that says so.
+   */
+  const status = {
+    read: async () => {
+      const s = face.stats();
+      return {
+        faces: (await faces.list?.()) ?? [],
+        groups: [],
+        federation: null,
+        queue: { depth: s.queueDepth, inFlight: s.inFlight, rejected: s.rejected },
+        positions: {},
+      };
+    },
+  };
+
+  server = new ControlServer({
+    port: 0,
+    host: '127.0.0.1',
+    authorize: () => ['read', 'admin'],
+    capabilities: { faces, config, status },
+    identity: {
+      role: cfg.role ?? 'follower',
+      pid: process.pid,
+      // Declared, so C-01's count is a fact about what this process loaded rather
+      // than a count of the endpoints it happens to serve.
+      modules: ['cluster', 'configwatcher', 'edge', 'control'],
+    },
+  });
+  const controlPort = await server.start();
+
+  send({
+    type: 'ready',
+    data: { controlPort, facePort: bound.port, upstreamPort: upstream.port, pid: process.pid },
+  });
+}
+
+for (const signal of ['SIGTERM', 'SIGINT']) {
+  process.on(signal, () => process.exit(0));
+}
+
+main().catch((error) => {
+  process.stderr.write(`[control-node] fatal: ${error?.stack ?? error}\n`);
+  send({ type: 'error', data: String(error?.message ?? error), fatal: true });
+  process.exit(1);
+});
+
+process.on('message', async (msg) => {
+  if (!msg || msg.cmd !== 'stop') return;
+  await server?.stop().catch(() => undefined);
+  await face?.close(2_000).catch(() => undefined);
+  await upstream?.close().catch(() => undefined);
+  send({ type: 'stopped' });
+  setTimeout(() => process.exit(0), 50);
+});

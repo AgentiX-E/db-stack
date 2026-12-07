@@ -195,6 +195,12 @@ route with no handler, or a listener with no `authorize` port, answers
 Built-in handlers cover three endpoints without any host code: `C-01` health,
 `C-28` metrics (when a `metrics` source is supplied) and `C-36` dependencies.
 
+`C-01`'s `modules` is the number of module names the host declared in
+`identity.modules` — the modules it actually loaded. It is not the number of
+endpoints installed: a node with one face and one group serves the same
+thirty-six routes as an empty one, so a count of handlers answers a question
+nobody asked.
+
 `capabilities` installs `buildControlHandlers(ports)` — one handler for each of the
 other thirty-three endpoints. A handler's explicit entry in `handlers` replaces the
 generated one, which is how a deployment overrides a single endpoint without

@@ -122,6 +122,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`C-01` reported the number of endpoints as its module count.** `modules` answered
+  `handlers.size`, so every node serving the full surface said thirty-five regardless of what it had
+  loaded — a node with one face and one group and a node with neither were indistinguishable, and the
+  field named the one thing it was not counting. `identity.modules` now carries the module names a host
+  declared and the answer is their count (`0` for a host that declares none). Measured against a real
+  process: the old field said 35 where the deployment had four modules, and `AC-C31` fails on exactly
+  that number.
+
 - **`_validatePlan` had an unreachable second empty-node check** — the first test already covers it —
   and `_checkBatchHealth` guarded against a missing check function that validation has already refused.
   Both removed rather than covered.
