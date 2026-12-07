@@ -81,9 +81,15 @@ vi.mock('../../consensus/core/RaftGroup', () => {
       async getProgress() {
         return this._progress;
       }
+      public _proposedIndex = 1;
+
       async propose(entry: any) {
         this._proposeCalls.push(entry);
         return { index: '1', term: '1' };
+      }
+      async proposeAt(entry: any) {
+        this._proposeCalls.push(entry);
+        return { index: this._proposedIndex, term: this._term };
       }
       async proposeAndWait(entry: any) {
         this._proposeAndWaitCalls.push(entry);
@@ -277,12 +283,15 @@ describe('RaftGroupManager — interface/health/topology/learner/transfer/pipeli
       await expect(manager.propose('999', '{}')).rejects.toThrow('not found');
     });
 
-    it('proposes on leader via string path and returns commit', async () => {
+    it('proposes on leader via string path and returns the entry position', async () => {
       const g = registerOne();
       g._leader = 1;
+      // Two different numbers, so the assertion says which one came back: the
+      // entry's position, not the group's commit index read afterwards.
       g._progress.commit = 9;
+      g._proposedIndex = 6;
       const result = await manager.propose('1', JSON.stringify({ sql: 'SELECT 1' }));
-      expect(result).toBe(9);
+      expect(result).toBe(6);
       expect(g._proposeCalls.length).toBe(1);
     });
 

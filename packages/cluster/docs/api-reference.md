@@ -294,6 +294,7 @@ class RaftGroupManager {
   resumeShard(shardId: number): Promise<void>;
   start(): Promise<void>;
   waitForRaftLeaders(timeoutMs?: number): Promise<boolean>;
+  /** `value` is JSON; the answer is the index this entry committed at. */
   propose(shardId: string, value: string): Promise<number>;
   proposeBatch(shardId: number, entries: any[]): Promise<void>;
   proposeAndWait(shardId: number, entry: any): Promise<void>;

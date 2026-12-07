@@ -15,8 +15,9 @@
  * Acceptance criteria:
  *   AC-C21a: a burst through the real commit path gets one distinct index per
  *            acknowledgement
- *   AC-C21b: a seam that re-reads the commit index is reported as shared positions,
- *            which is the defect the field exists to expose
+ *   AC-C21b: the manager's string overload answers the entry's own position, so
+ *            eight concurrent writes report eight positions — the defect the field
+ *            was built to expose is fixed rather than documented
  *   AC-C22a: the persistence drill takes real boundaries, each after new applies
  */
 
@@ -122,12 +123,12 @@ describe('C-21 over a live group', () => {
     expect(report.maxObservedInFlight).toBe(2);
   }, 60_000);
 
-  it('AC-C21b: a seam that re-reads the commit index is reported as shared positions', async () => {
-    // `RaftGroupManager.propose(shard, payload)` commits and then answers
-    // `progress.commit`. Two writes in flight therefore answer with the same number,
-    // and the drill sees fewer distinct positions than acknowledgements — the defect
-    // the field exists to expose, reproduced on a live cluster rather than argued
-    // about.
+  it("AC-C21b: the string overload answers the entry's own position", async () => {
+    // This overload used to commit and then answer `progress.commit`. Under two
+    // writes in flight that is the same number for both, and the drill reported four
+    // positions for eight acknowledgements with nothing failing. It now returns the
+    // position `proposeAt()` observed for this entry, so the equality below is the
+    // regression test for that fix.
     const write = {
       commit: async (payload: DrillPayload) => (await live.manager.propose('1', drillEntry(payload).data)) as number,
     };
@@ -136,7 +137,7 @@ describe('C-21 over a live group', () => {
     const report = await port.verifyBurst!({ operations: 8, concurrency: 2 });
 
     expect(report.failed).toBe(0);
-    expect(report.distinctIndices).toBeLessThan(8);
+    expect(report.distinctIndices).toBe(8);
   }, 60_000);
 });
 

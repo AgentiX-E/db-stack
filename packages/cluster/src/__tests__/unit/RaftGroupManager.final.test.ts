@@ -76,9 +76,15 @@ vi.mock('../../consensus/core/RaftGroup', () => ({
     async getTerm() {
       return this._term;
     }
+    public _proposedIndex = 0;
+
     async propose(e: any) {
       this._proposeCalls.push(e);
       return { index: '1', term: '1' };
+    }
+    async proposeAt(e: any) {
+      this._proposeCalls.push(e);
+      return { index: this._proposedIndex, term: this._term };
     }
     async proposeBatch(entries: any[]) {
       return this._proposeBatch(entries);
@@ -506,13 +512,16 @@ describe('RaftGroupManager — final branch completion', () => {
       expect(manager.getAvgRtt(1)).toBe(120);
     });
 
-    it('propose(string) returns 0 when commit is undefined', async () => {
+    it('propose(string) answers the position the group assigned, not a re-read index', async () => {
       const g = registerOne();
       g._leader = 1;
       g._isLeader = true;
-      g._progress = { commit: undefined, applied: 0, lastLog: 0 };
+      // The commit index is deliberately a different number: answering it would be
+      // the group's position, and the entry's is the one the caller asked for.
+      g._progress = { commit: 9, applied: 0, lastLog: 9 };
+      g._proposedIndex = 4;
       const idx = await manager.propose('1', JSON.stringify({ data: { sql: 'x' } }));
-      expect(idx).toBe(0);
+      expect(idx).toBe(4);
     });
   });
 

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`RaftGroupManager.propose(shardId, value)` answers the entry's position, not the
+  group's.** The overload committed and then returned `getProgress().commit` — an index
+  read after the fact, which under two writers in flight is the same number for both. A
+  burst of eight concurrent writes through it reported four distinct positions with
+  `failed: 0`: every write succeeded and four were told they shared a position. The
+  answer now comes from `proposeAt()`, the call that returns the position it observed,
+  and `AC-C21b` asserts eight positions for eight acknowledgements. The drill that found
+  it reports `distinctIndices` as a set precisely so this inequality is visible.
+
 ### Added
 
 - **`runBurstDrill()` and `runPersistenceDrill()` — C-21 and C-22, measured at a write seam

@@ -817,7 +817,9 @@ export class RaftGroupManager implements IConsensusLayer {
 
   /**
    * IConsensusLayer-compatible overload.
-   * Propose a string value for a named shard. Returns the committed raft index.
+   * Propose a string value for a named shard. Returns the raft index this entry
+   * committed at — not the group's commit index read afterwards, which under a
+   * concurrent writer is somebody else's position.
    */
   async propose(shardId: string, value: string): Promise<number>;
 
@@ -854,9 +856,12 @@ export class RaftGroupManager implements IConsensusLayer {
         }
         return;
       }
-      await group.propose(JSON.parse(valueOrEntry));
-      const progress = await group.getProgress();
-      return progress.commit ?? 0;
+      // `proposeAt()` answers the position Raft assigned to *this* entry. Re-reading
+      // `getProgress().commit` afterwards answers the group's index, which under
+      // concurrency is somebody else's entry — four writes could report two shared
+      // positions and every one of them succeed.
+      const at = await group.proposeAt(JSON.parse(valueOrEntry));
+      return at.index;
     }
 
     // ── Original path (number shardId + object entry) ──

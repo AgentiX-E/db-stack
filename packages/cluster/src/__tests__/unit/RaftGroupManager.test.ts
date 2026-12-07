@@ -74,6 +74,11 @@ vi.mock('../../consensus/core/RaftGroup', () => {
         this._proposed.push(data);
       }
 
+      async proposeAt(data: any) {
+        this._proposed.push(data);
+        return { index: this._proposed.length, term: 1 };
+      }
+
       async proposeBatch(entries: any[]) {
         this._batched.push(entries);
       }
