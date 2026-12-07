@@ -20,6 +20,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`FrameFace.reload()` — a new upstream behind the same listener.** A face's port is
+  what clients hold; its upstream is what changes underneath it during a rolling
+  upgrade or a failover. The replaced upstream is retired rather than closed: it stays
+  open and keeps answering the requests it already accepted until the face has nothing
+  in flight, so a reload is safe during traffic and not only at a quiet moment. Refuses
+  with `{ applied: false }` while draining or closed, and does not half-apply — a
+  malformed admission window is refused before anything changes. `FaceStats` gains
+  `upstreamPort`, the field that says which state owner a face is pointed at.
+- **`facesControlPort` and `frameFacePort` — C-06 … C-10 bound to what a host owns.**
+  `facesControlPort` assembles the five endpoints and leaves out every member the host
+  did not supply, so a restart the deployment cannot perform is `E_CAPABILITY_GAP`
+  rather than a pid that never changed. `frameFacePort` reports one in-process face from
+  the counters the face itself observed, and deliberately supplies no `restart`: a
+  process cannot replace itself. `drain`/`restart`/`reload` returning `null` now means
+  "no face by that name on this node", which the control plane answers as `404` — not
+  `{ drained: false }`, which is a face that ran out of its grace period.
 - **`RaftAdapter.getApplyFailure()`, `RaftGroup.getApplyFailure()` and
   `getStatus().applyFailure` — a refused entry now leaves evidence.** Raft's fail-stop
   contract is correct and unchanged: an entry the engine throws on is not marked applied,

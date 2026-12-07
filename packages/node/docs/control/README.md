@@ -319,6 +319,13 @@ problem document — so a host can be exercised without a socket. Absence is che
 per member: `{ faces: { list } }` answers C-06 and refuses C-07 … C-10 with
 `E_CAPABILITY_GAP` naming `faces.describe`, `faces.drain`, and so on.
 
+`drain`, `restart` and `reload` answer `null` for a face this node does not own, and
+the endpoint turns that into `404`. It is not `{ drained: false }`: that is a face
+that ran out of its grace period with work still in progress, where waiting or
+escalating is the right move, while an unknown name will never drain. The read
+half already drew that line — C-07 answers `404` for an unknown face — and the
+write half now agrees with it.
+
 Two adapters ship with the middleware:
 
 - `clusterControlPort` in `@agentix-e/db-cluster/assemblers` answers all twelve

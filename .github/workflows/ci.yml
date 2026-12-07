@@ -392,6 +392,13 @@ jobs:
       # filter if nothing else on the runner is competing for the same two seconds.
       - name: Partition injection over mTLS (C-17/C-18)
         run: pnpm --filter @agentix-e/db-e2e run test:partition
+      # C-06 … C-10 driven over a real HTTP socket by a real client, against a face
+      # the control plane ends and replaces. A face running inside the control
+      # plane's own process could not be restarted by it, so C-09 has no meaning
+      # without this arrangement — and it is the only job that puts the control
+      # plane's own listener in front of an operator.
+      - name: Face control over HTTP (C-06..C-10)
+        run: pnpm --filter @agentix-e/db-e2e run test:face-control
       # The same three processes again, driven through a *scaling* plan rather than
       # a write: the member set an executor reads is the committed configuration,
       # and a suite that no job invoked would have been green in the coverage run

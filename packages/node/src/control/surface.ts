@@ -281,7 +281,9 @@ const ENDPOINTS: readonly EndpointHandler[] = [
       if (!body.ok) return body.reply;
       const timeout = limitField(body.value, 'timeoutMs', instanceOf(context));
       if (!timeout.ok) return timeout.reply;
-      return { body: await drain.value(faceId.value, timeout.value === undefined ? {} : { timeoutMs: timeout.value }) };
+      const result = await drain.value(faceId.value, timeout.value === undefined ? {} : { timeoutMs: timeout.value });
+      if (result === null) return absent('face', faceId.value, instanceOf(context));
+      return { body: result };
     },
   },
   {
@@ -292,7 +294,9 @@ const ENDPOINTS: readonly EndpointHandler[] = [
       if (!restart.ok) return restart.reply;
       const faceId = pathParameter(context, 'faceId');
       if (!faceId.ok) return faceId.reply;
-      return { body: await restart.value(faceId.value) };
+      const result = await restart.value(faceId.value);
+      if (result === null) return absent('face', faceId.value, instanceOf(context));
+      return { body: result };
     },
   },
   {
@@ -303,7 +307,9 @@ const ENDPOINTS: readonly EndpointHandler[] = [
       if (!reload.ok) return reload.reply;
       const faceId = pathParameter(context, 'faceId');
       if (!faceId.ok) return faceId.reply;
-      return { body: await reload.value(faceId.value) };
+      const result = await reload.value(faceId.value);
+      if (result === null) return absent('face', faceId.value, instanceOf(context));
+      return { body: result };
     },
   },
   {

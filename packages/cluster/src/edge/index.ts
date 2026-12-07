@@ -32,7 +32,13 @@ export {
   type FramedClientReconnectOptions,
   type FramedClientStats,
 } from './client';
-export { FrameFace, type FaceStats, type FrameFaceOptions } from './face';
+export {
+  FrameFace,
+  type FaceReloadOptions,
+  type FaceReloadOutcome,
+  type FaceStats,
+  type FrameFaceOptions,
+} from './face';
 export {
   FrameHost,
   type FrameCommandPort,

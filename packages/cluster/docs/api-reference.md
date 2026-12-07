@@ -1968,6 +1968,58 @@ cluster report a minority partition. `fencingRequest()` reads that evidence and
 refuses to mint with `fencingState: 'unknown'` rather than entering read-only for
 a partition nobody measured.
 
+### `facesControlPort` and `frameFacePort` (from `@agentix-e/db-cluster/assemblers`)
+
+C-06 … C-10 are about a process this one may not own, and that is the shape of the
+API: `facesControlPort` assembles the five endpoints from callbacks and leaves out
+every member the host did not supply, so the control plane refuses it as
+`E_CAPABILITY_GAP` instead of calling something that would have to invent an answer.
+A restart especially: ending a process and starting another needs a supervisor, and a
+face that restarted inside the control plane's own process would prove nothing about
+a face that can crash.
+
+```typescript
+import { facesControlPort, frameFacePort } from '@agentix-e/db-cluster/assemblers';
+
+// One face in this process: list, describe, drain, reload. No restart — a process
+// cannot replace itself, and the endpoint says so.
+capabilities: {
+  faces: frameFacePort({
+    faceId: 'edge-a',
+    face,
+    next: () => ({ upstream: { host: '127.0.0.1', port: 45_012 } }),
+  }),
+}
+
+// Or the general form, for a supervisor that owns the process:
+capabilities: {
+  faces: facesControlPort({
+    faces: () => supervisor.list(),
+    describe: (faceId) => supervisor.describe(faceId),
+    drain: (faceId, options) => supervisor.drain(faceId, options),  // optional
+    restart: (faceId) => supervisor.restart(faceId),                // optional
+    reload: (faceId) => supervisor.reload(faceId),                  // optional
+  }),
+}
+```
+
+| Endpoint     | Answered from                                                                                  |
+| ------------ | ---------------------------------------------------------------------------------------------- |
+| C-06 faces   | the host's list: id, codec, port, pid, state keys, current port, redirects                     |
+| C-07 face    | the counters the face itself observed: peak in flight, queue depth, upstream errors            |
+| C-08 drain   | `FrameFace.drain(timeoutMs)` — `drained: false` on timeout, a refusal rather than an exception |
+| C-09 restart | the host's supervisor only; absent when the face is not a separate process                     |
+| C-10 reload  | `FrameFace.reload()` — the listener survives, in-flight work finishes on the old upstream      |
+
+`null` from `drain`, `restart` or `reload` means this node owns no face by that name,
+which the endpoint answers as `404`. It is not `{ drained: false }`: that is a face
+that ran out of its grace period with work still in progress — wait or escalate —
+while an unknown face is one that will never drain.
+
+`FrameFace.reload()` retires the upstream it replaces rather than closing it, so a
+request already in flight is answered by the state owner it started on. See
+[`edge.md`](edge.md#reload--a-new-upstream-behind-the-same-listener).
+
 ## Consistency drills
 
 Two drills answer the control plane's verification endpoints. Both are pure with

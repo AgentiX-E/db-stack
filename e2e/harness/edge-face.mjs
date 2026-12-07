@@ -51,6 +51,10 @@ async function main() {
         send({ type: 'status', data: { ...face.stats(), pid: process.pid } });
       } else if (msg.cmd === 'drain') {
         send({ type: 'drained', data: await face.drain(msg.timeoutMs ?? 5_000) });
+      } else if (msg.cmd === 'reload') {
+        // The supervisor decides where to, because only it knows which state owner
+        // replaced the one this face was pointed at.
+        send({ type: 'reloaded', data: face.reload(msg.options ?? {}) });
       } else if (msg.cmd === 'stop') {
         await face.close(cfg.graceMs ?? 5_000);
         send({ type: 'stopped' });

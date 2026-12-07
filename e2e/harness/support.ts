@@ -655,6 +655,36 @@ export function spawnEdgeFace(spec: EdgeFaceSpec): ChildNode {
   return new ChildNode(`face@${spec.listenPort}`, child);
 }
 
+/** What the face supervisor needs: two upstreams, one face, one fixed port. */
+export interface FaceSupervisorSpec {
+  /** The name C-06 … C-10 use. It is the supervisor's vocabulary. */
+  faceId?: string;
+  /** The port the face binds. Fixed, so a restart can be proven to keep it. */
+  listenPort: number;
+  /** The upstream the face starts on. */
+  upstreamPort: number;
+  /** The upstream a reload moves it to. */
+  reloadTo: number;
+  /** How long a graceful close waits for in-flight work. */
+  graceMs?: number;
+}
+
+/**
+ * Spawn one process that owns a control plane and a face it can end.
+ *
+ * Two processes, one socket between them: the control plane answers C-06 … C-10
+ * over HTTP and the face is a child it kills and replaces. A face running inside
+ * the control plane's own process could not be restarted by it, which is the whole
+ * reason C-09 needs a supervisor rather than a method.
+ */
+export function spawnFaceSupervisor(spec: FaceSupervisorSpec): ChildNode {
+  const child = spawn(process.execPath, [join(HARNESS_DIR, 'face-supervisor.mjs')], {
+    env: { ...process.env, SUPERVISOR_CONFIG: JSON.stringify(spec) },
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+  });
+  return new ChildNode(`supervisor@${spec.listenPort}`, child);
+}
+
 /** Spawn the process that writes the change log. */
 export function spawnChangeWriter(config: Record<string, unknown>, label: string): ChildNode {
   const child = spawn(process.execPath, [join(HARNESS_DIR, 'change-writer.mjs')], {

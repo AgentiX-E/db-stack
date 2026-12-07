@@ -603,9 +603,20 @@ export interface ConfigPort {
 export interface FacesPort {
   readonly list?: () => Awaitable<readonly FaceSummary[]>;
   readonly describe?: (faceId: string) => Awaitable<FaceDetail | null>;
-  readonly drain?: (faceId: string, options: { readonly timeoutMs?: number }) => Awaitable<FaceDrain>;
-  readonly restart?: (faceId: string) => Awaitable<FaceRestart>;
-  readonly reload?: (faceId: string) => Awaitable<FaceReload>;
+  /**
+   * Stop admitting new work on one face and finish what is in flight.
+   *
+   * `null` means this node does not own a face by that name, which the endpoint
+   * answers as `404`. It is not `{ drained: false }`: that is a face which ran out
+   * of its grace period with work still in progress — the operator should wait or
+   * escalate — while `null` is a face that does not exist here, where waiting
+   * forever is the wrong move.
+   */
+  readonly drain?: (faceId: string, options: { readonly timeoutMs?: number }) => Awaitable<FaceDrain | null>;
+  /** Restart one face process. `null` means no such face is owned by this node. */
+  readonly restart?: (faceId: string) => Awaitable<FaceRestart | null>;
+  /** Reload one face in place. `null` means no such face is owned by this node. */
+  readonly reload?: (faceId: string) => Awaitable<FaceReload | null>;
 }
 
 /** Consensus groups, replicas and drill endpoints. */

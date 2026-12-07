@@ -74,12 +74,40 @@ pipeline, because a window that is larger hides the pipeline's saturation and a
 window that is smaller starves it. Override both together, or neither.
 
 `face.stats()` reports `served`, `rejected`, `upstreamErrors`, `redirects`,
-`maxObservedInFlight`, `inFlight`, `queueDepth`, `draining` and
+`maxObservedInFlight`, `inFlight`, `queueDepth`, `draining`, `upstreamPort` and
 `cachedStateEntries` (structurally zero — the face caches nothing).
 
 `close()` is terminal. It closes the upstream client the face owns, so a later
 `listen()` refuses with `E_CONFIG_INCONSISTENT` rather than accepting work it
 cannot forward; restart by constructing a new face on the same port.
+
+### `reload()` — a new upstream behind the same listener
+
+```ts
+face.reload({ upstream: { host: '127.0.0.1', port: 45012 } });
+// => { applied: true }
+```
+
+The listener is what clients hold and the upstream is what changes underneath it —
+a rolling upgrade, a failover, a state owner replaced on another port. Rebuilding
+the face would hand clients a new port to discover; a reload keeps the port and
+swaps what is behind it.
+
+A request already in flight is **not** interrupted. The upstream it started on is
+retired rather than closed: it stays open and keeps answering the requests it
+already accepted, until the face has nothing left in flight. That is the difference
+between a reload an operator can do during traffic and one they can only do at a
+quiet moment.
+
+`reload()` refuses with `{ applied: false }` while the face is draining or closed,
+and does not half-apply: a malformed admission window is refused before anything
+changes. An empty `reload()` asks the only question a supervisor needs answered
+before it stops a process — "would you take a reload right now?" — and a listening
+face answers yes.
+
+`queue` moves together with `cluster.submitPipelineMax`, exactly as it does at
+construction: the window and the commit pipeline are the same number by
+construction, so a reload that moved one and not the other is refused.
 
 ## `FramedClient`
 
@@ -180,12 +208,12 @@ await frameHost.listen();
 Four properties are worth stating because each one is a decision, not an
 implementation detail:
 
-| Decision | Because |
-|---|---|
-| The codec is injected | A write is SQL, a `put` or a protobuf; the port must not choose. An engine reaches this seam with its own bytes and no change here. |
-| `proposeAndWaitAt` is used, not `propose` | The reply to a write is its position, and the next frame on the same connection may read the value back. Returning at commit time made that read a race the caller could not see. |
-| A failed commit is translated by *accounting*, not by message text | The quorum answer comes from the adapter's own watchdog, so "retry elsewhere" and "open the log" are distinguishable without parsing an error string. |
-| `snapshotIntegrity` validates and does not install | `restore` is the raft path, where a failure is deliberately sticky. A probe that installed a corrupted byte wedged a healthy node — observed the first time the command was driven over a socket. |
+| Decision                                                           | Because                                                                                                                                                                                           |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The codec is injected                                              | A write is SQL, a `put` or a protobuf; the port must not choose. An engine reaches this seam with its own bytes and no change here.                                                               |
+| `proposeAndWaitAt` is used, not `propose`                          | The reply to a write is its position, and the next frame on the same connection may read the value back. Returning at commit time made that read a race the caller could not see.                 |
+| A failed commit is translated by _accounting_, not by message text | The quorum answer comes from the adapter's own watchdog, so "retry elsewhere" and "open the log" are distinguishable without parsing an error string.                                             |
+| `snapshotIntegrity` validates and does not install                 | `restore` is the raft path, where a failure is deliberately sticky. A probe that installed a corrupted byte wedged a healthy node — observed the first time the command was driven over a socket. |
 
 `RaftGroup.init(sharedTransport?, tcpConfig?)` takes the second parameter for
 the same reason: a group that owns its TLS listener is a complete node, and

@@ -32,7 +32,7 @@
 import net from 'node:net';
 
 import { FramedClient } from './client';
-import { resolveEdgeConfig, type EdgeQueueSettings } from './config';
+import { resolveEdgeConfig, type EdgeConfigInput, type EdgeQueueSettings } from './config';
 import { asEdgeError, EdgeError, toErrorFrame } from './errors';
 import { writeFrame, FrameDecoder } from './framing';
 
@@ -73,11 +73,49 @@ export interface FaceStats {
   readonly queueDepth: number;
   readonly draining: boolean;
   /**
+   * The upstream this face is forwarding to right now.
+   *
+   * A face always has one, so this is a position rather than an option — and it is
+   * the field that changes when a reload takes effect. A supervisor that reported
+   * "port 7001" without saying which upstream it points at would be describing half
+   * of what a reload changes.
+   */
+  readonly upstreamPort: number;
+  /**
    * Entries of application state held by this process. Structurally zero: the
    * face owns no cache, no position and no snapshot. It is reported rather than
    * assumed so a test can assert the property instead of reading the source.
    */
   readonly cachedStateEntries: 0;
+}
+
+/**
+ * What {@link FrameFace.reload} may change about a running face.
+ *
+ * Everything is optional, and an empty object is a valid request: it asks the face
+ * whether it would accept a reload right now, which is the question a supervisor
+ * wants answered before it decides to stop a process.
+ */
+export interface FaceReloadOptions {
+  /** The upstream to forward to from now on. Omitted keeps the current one. */
+  readonly upstream?: { readonly host?: string; readonly port: number };
+  /**
+   * The admission window new work is measured against. Omitted keeps the current
+   * one.
+   *
+   * Partial in the same way construction is: a reload that only changes the queue
+   * depth must not be forced to restate the window it is not touching, because the
+   * value it would restate is the one it read a moment ago and a caller that gets it
+   * wrong moves the window by accident.
+   */
+  readonly queue?: EdgeConfigInput['queue'];
+  /** The cluster-derived ceiling the queue is sized against, when the face uses one. */
+  readonly cluster?: { readonly submitPipelineMax?: number };
+}
+
+/** Whether a reload took effect. `false` is a face that is draining or closed. */
+export interface FaceReloadOutcome {
+  readonly applied: boolean;
 }
 
 interface QueuedRequest {
@@ -97,11 +135,16 @@ const DEFAULT_GRACE_MS = 5_000;
 export class FrameFace {
   private readonly listenHost: string;
   private readonly listenPort: number;
-  private readonly queueSettings: EdgeQueueSettings;
+  private queueSettings: EdgeQueueSettings;
   private readonly requestTimeoutMs: number;
   private readonly graceMs: number;
-  private readonly client: FramedClient;
-  private readonly ownsClient: boolean;
+  private client: FramedClient;
+  private ownsClient: boolean;
+  /**
+   * Upstreams replaced by {@link reload} while requests were still using them.
+   * Closed as soon as the face is idle. See {@link retire}.
+   */
+  private readonly retired: FramedClient[] = [];
 
   private server: net.Server | null = null;
   private readonly sockets = new Set<net.Socket>();
@@ -155,6 +198,7 @@ export class FrameFace {
       inFlight: this.inFlight,
       queueDepth: this.queued.length,
       draining: this.draining,
+      upstreamPort: this.client.stats().targetPort,
       cachedStateEntries: 0,
     };
   }
@@ -229,8 +273,80 @@ export class FrameFace {
     if (server) {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+    this.retireIdleClients();
     if (this.ownsClient) this.client.close();
     this.boundPort = 0;
+  }
+
+  /**
+   * Point this face at a different upstream, or resize its admission window,
+   * without dropping a single listener.
+   *
+   * The listener is the part clients hold and the upstream is the part that
+   * changes when a state owner is replaced — a rolling upgrade, a failover, a
+   * shard moving between groups. Rebuilding the face would hand clients a new port
+   * to discover; a reload keeps the port and swaps what is behind it.
+   *
+   * A request already in flight is not interrupted. The upstream it is using is
+   * retired rather than closed: it stays open, and keeps answering the requests it
+   * already accepted, until the face has nothing left in flight. That is the
+   * difference between a reload an operator can do during traffic and one they can
+   * only do at a quiet moment.
+   *
+   * Refused while draining or closed, with `applied: false`. A face that has
+   * promised to finish its work has no business starting new work somewhere else,
+   * and a reload that took effect mid-drain would be the face quietly breaking
+   * that promise. The refusal is an answer, not an exception — the same rule the
+   * drain itself follows.
+   */
+  reload(options: FaceReloadOptions = {}): FaceReloadOutcome {
+    if (this.closed || this.draining) return { applied: false };
+
+    if (options.queue !== undefined) {
+      // Resolved before anything is committed to, so a bad window is refused with
+      // the face untouched rather than half-reloaded.
+      this.queueSettings = resolveEdgeConfig({
+        queue: options.queue,
+        ...(options.cluster === undefined ? {} : { cluster: options.cluster }),
+      });
+    }
+
+    if (options.upstream !== undefined) {
+      const previous = this.client;
+      const ownsPrevious = this.ownsClient;
+      this.client = new FramedClient({
+        port: options.upstream.port,
+        ...(options.upstream.host === undefined ? {} : { host: options.upstream.host }),
+        requestTimeoutMs: this.requestTimeoutMs,
+      });
+      this.ownsClient = true;
+      // A client the caller handed over keeps its own lifetime: closing it would
+      // end a connection this face was only ever borrowing.
+      if (ownsPrevious) this.retire(previous);
+    }
+
+    return { applied: true };
+  }
+
+  /**
+   * Park an upstream until the face is idle, then close it.
+   *
+   * `retired` is a list and not a slot: two reloads inside one long-running
+   * request would otherwise drop the first retired client on the floor, and a
+   * socket nobody closes is a peer that never learns the connection ended.
+   */
+  private retire(client: FramedClient): void {
+    if (this.inFlight === 0 && this.queued.length === 0) {
+      client.close();
+      return;
+    }
+    this.retired.push(client);
+  }
+
+  /** Close every parked upstream once there is nothing left that could be using it. */
+  private retireIdleClients(): void {
+    if (this.inFlight > 0 || this.queued.length > 0) return;
+    for (const client of this.retired.splice(0)) client.close();
   }
 
   private accept(socket: net.Socket): void {
@@ -334,6 +450,9 @@ export class FrameFace {
     } finally {
       this.inFlight -= 1;
       this.pump();
+      // Only now is a replaced upstream provably unused: every request that could
+      // have been holding it has settled.
+      this.retireIdleClients();
     }
   }
 
