@@ -579,6 +579,38 @@ describe('engine SPI on a real cluster (mTLS, separate processes)', () => {
     const indexes = acked.map((entry) => entry.index);
     expect(new Set(indexes).size, `two acknowledged writes shared an index: ${indexes.join(',')}`).toBe(indexes.length);
 
+    /*
+     * Visibility is eventual, and the acknowledgement does not promise otherwise.
+     *
+     * `propose` resolves when a majority holds the entry; the apply loop is a second
+     * stage that catches up on its own schedule. Reading the state as soon as the
+     * new leader commits its first probe measures the reader's patience, not
+     * durability: under a slower disk the entry is committed and not yet applied,
+     * and `readKey` answers `null` for a write that is not lost but not yet visible.
+     * That is exactly how this case failed on the runner — `acked-14 at index 80`
+     * — while the log held the entry.
+     *
+     * So the assertion is stated as the promise actually is: once the survivor has
+     * *applied* past an acknowledged index, the key must be there. A lost entry
+     * never becomes visible at any patience, and the timeout reports which keys were
+     * missing alongside the positions that would explain it.
+     */
+    const lastAcked = Math.max(...acked.map((entry) => Number(entry.index)));
+    await waitUntil(
+      async () => {
+        const status = await statusOf(survivor);
+        if (status.raftApplied < lastAcked) return undefined;
+        for (const entry of acked) {
+          if ((await readKey(survivor, entry.key)) !== entry.key) return undefined;
+        }
+        return true;
+      },
+      60_000,
+      `every acknowledged key to be visible once the survivor applied index ${lastAcked}`,
+      200,
+      async () => `wrote ${acked.length}, last acked index ${lastAcked}: ${await describeDivergence()}`,
+    );
+
     for (const entry of acked) {
       expect(await readKey(survivor, entry.key), `acknowledged ${entry.key} at index ${entry.index} was lost`).toBe(
         entry.key,
