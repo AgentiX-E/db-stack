@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { CONTROL_ROUTES } from '../controlApi.js';
 import { ControlServer, type ControlPeer } from '../server/ControlServer.js';
+import { PortRejectionError } from '../server/PortRejection.js';
 import { testCertificates } from './test-certs.js';
 
 interface Answer {
@@ -190,6 +191,77 @@ describe('what the listener does with a request', () => {
       code: 'E_HANDLER_FAILED',
       detail: expect.stringContaining('engine went away'),
     });
+  });
+
+  it('reports a port that blames the caller as a malformed request, not a failure', async () => {
+    const server = await listening({
+      port: 0,
+      authorize: () => ['read', 'admin', 'audit'] as const,
+      handlers: {
+        'C-29': () => {
+          throw new PortRejectionError('the cursor "abc" is not one this node issued');
+        },
+      },
+    });
+    const answer = await call(server.port!, { path: '/control/audit/events?cursor=abc' });
+
+    expect(answer.status).toBe(400);
+    expect(answer.json).toMatchObject({
+      status: 400,
+      code: 'E_PROTOCOL',
+      title: 'Malformed request',
+      instance: '/control/audit/events',
+      detail: expect.stringContaining('the cursor "abc"'),
+    });
+  });
+
+  it('keeps an untyped throw a failure, so the two are not confused', async () => {
+    const server = await listening({
+      port: 0,
+      authorize: () => ['read', 'admin', 'audit'] as const,
+      handlers: {
+        'C-29': () => {
+          throw Object.assign(new Error('the cursor "abc" is not one this node issued'), { status: 400 });
+        },
+      },
+    });
+    const answer = await call(server.port!, { path: '/control/audit/events?cursor=abc' });
+
+    // An error object that merely *looks* like a refusal is still a handler fault:
+    // the mapping keys on the class, so a host cannot turn a crash into a 400 by
+    // decorating the exception with a status.
+    expect(answer.status).toBe(500);
+    expect(answer.json).toMatchObject({ code: 'E_HANDLER_FAILED' });
+  });
+
+  it('answers a request whose authorization port throws, and keeps serving', async () => {
+    let calls = 0;
+    const server = await listening({
+      port: 0,
+      authorize: () => {
+        calls += 1;
+        if (calls === 1) throw new Error('the policy store is unreadable');
+        return ['read'] as const;
+      },
+      handlers: { 'C-01': () => ({ body: { alive: true } }) },
+    });
+
+    // The authorize callback is awaited outside any guard in a listener that is
+    // invoked with `void`, so a throwing policy backend used to reject into
+    // nowhere: the caller waited for a response that never came, and Node's
+    // default unhandled-rejection policy took the process down. Both halves are
+    // asserted here — the first request is answered as a failure, the second is
+    // answered as work, on the same listener.
+    const first = await call(server.port!, { path: '/control/health' });
+    expect(first.status).toBe(500);
+    expect(first.json).toMatchObject({
+      code: 'E_HANDLER_FAILED',
+      detail: expect.stringContaining('the policy store is unreadable'),
+    });
+
+    const second = await call(server.port!, { path: '/control/health' });
+    expect(second.status).toBe(200);
+    expect(second.json).toEqual({ alive: true });
   });
 
   it('hands a handler its path parameters and its parsed body', async () => {

@@ -213,6 +213,9 @@ body (or `undefined`) and the peer identity, and returns `{ status?, body?,
 contentType? }`. Throwing produces `500 E_HANDLER_FAILED` with the thrown message
 in `detail`, so a failure is visible to the operator instead of dropping the socket.
 
+The one exception is `PortRejectionError`: a port raises it to blame the caller's own
+input, and the listener answers `400 E_PROTOCOL` instead. See below.
+
 ---
 
 ## Problem documents
@@ -295,7 +298,11 @@ through an injected port, then asks the host to execute the side effect. Reusing
   handshake and never reaches routing.
 - `authorize` receives the verified peer and the resolved route, and returns the
   scopes held. Scope checks happen _before_ the body is read, so an unauthorized
-  caller cannot consume the body budget.
+  caller cannot consume the body budget. An `authorize` implementation that throws
+  is answered as `500 E_HANDLER_FAILED` on that request — it runs under the same
+  guard as the handler, because the listener is invoked with `void` and a rejection
+  raised outside the guard would hang the caller and terminate the process under
+  Node's default unhandled-rejection policy.
 - Request bodies are limited to 1 MiB by default (`maxBodyBytes`); a larger body is
   refused with `413 E_REQUEST_TOO_LARGE` rather than truncated.
 
@@ -422,8 +429,38 @@ Adapts an `IAuditStore` to the audit port. A cursor is the offset of the next en
 as a decimal string; the page size defaults to 100 and is capped at 1 000. Without a
 tenant filter the store pages natively; with one, the adapter filters the scan,
 because the store has no tenant column — a store that indexes tenants should supply
-its own port. A cursor that is not an offset throws, and the listener reports
-`E_HANDLER_FAILED` rather than silently paging from zero.
+its own port. A cursor that is not an offset raises `PortRejectionError` — the cursor
+is opaque to callers, so only this adapter knows the shape it issued — and the
+listener answers `400 E_PROTOCOL` naming the value, rather than silently paging from
+zero or reporting a server failure.
+
+### `PortRejectionError`
+
+The exception a port uses when the request it was handed is one it cannot answer:
+an audit cursor it never issued, a token it cannot decode, a name that is not in its
+own vocabulary. The listener maps it to `400 E_PROTOCOL` and puts the message in
+`detail`.
+
+```typescript
+import { PortRejectionError } from '@agentix-e/db-node/control';
+
+const port = {
+  events: async (query: { cursor?: string }) => {
+    if (query.cursor !== undefined && !/^[0-9]+$/.test(query.cursor)) {
+      throw new PortRejectionError(`the cursor "${query.cursor}" is not an offset this node issued`);
+    }
+    // …
+    return { events: [], nextCursor: null };
+  },
+};
+```
+
+Why a class and not a `status` field: the mapping keys on `instanceof`, so an engine
+client's error that happens to carry `status: 400` stays a `500` here — its status is
+about its upstream, not about this request. Why it matters: a caller's typo answered
+with a 5xx makes the client retry, fires every availability alert built on 5xx, and
+destroys the one distinction an error rate exists to make — a bad client versus a
+sick node.
 
 ### `configWatcherPort`
 

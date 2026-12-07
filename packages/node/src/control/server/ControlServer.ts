@@ -27,6 +27,7 @@ import { buildControlHandlers } from '../surface.js';
 import type { ControlHostPorts } from '../ports.js';
 import type { MetricsSnapshot } from '../../core/types.js';
 import { isControlProblem, problem, type ControlProblem } from './Problem.js';
+import { PortRejectionError } from './PortRejection.js';
 import { manifestDependencies, type ControlDependency } from './dependencies.js';
 import { renderPrometheus } from './prometheus.js';
 
@@ -66,7 +67,13 @@ export interface ControlReply {
   readonly contentType?: string;
 }
 
-/** An endpoint implementation. Throwing produces `E_HANDLER_FAILED`. */
+/**
+ * An endpoint implementation.
+ *
+ * Throwing produces `E_HANDLER_FAILED`, with one exception: a `PortRejectionError`
+ * is the port blaming the request, and becomes `400 E_PROTOCOL` instead. The two
+ * are deliberately not the same answer — see `PortRejection.ts`.
+ */
 export type ControlHandler = (context: ControlRequestContext) => ControlReply | Promise<ControlReply>;
 
 /** How the listener is configured. */
@@ -324,22 +331,28 @@ export class ControlServer {
       );
       return;
     }
-    const scopes = await this.options.authorize(peer, matched.route);
-    if (!scopes.includes(matched.route.scope)) {
-      this.sendProblem(
-        response,
-        problem('E_SCOPE_DENIED', 403, `${matched.route.id} requires the "${matched.route.scope}" scope`, path),
-      );
-      return;
-    }
 
-    const read = await this.readBody(request);
-    if (!read.ok) {
-      this.sendProblem(response, read.problem);
-      return;
-    }
-
+    // Everything below runs under one guard, including the authorization call and
+    // the body read. The listener is invoked with `void`, so a rejection raised
+    // outside this block has no owner: the caller waits for an answer that never
+    // comes and Node's unhandled-rejection policy terminates the process — one
+    // unreadable policy store would take the control plane of a live node with it.
     try {
+      const scopes = await this.options.authorize(peer, matched.route);
+      if (!scopes.includes(matched.route.scope)) {
+        this.sendProblem(
+          response,
+          problem('E_SCOPE_DENIED', 403, `${matched.route.id} requires the "${matched.route.scope}" scope`, path),
+        );
+        return;
+      }
+
+      const read = await this.readBody(request);
+      if (!read.ok) {
+        this.sendProblem(response, read.problem);
+        return;
+      }
+
       const reply = await handler({
         route: matched.route,
         params: matched.params,
@@ -349,6 +362,16 @@ export class ControlServer {
       });
       this.send(response, reply);
     } catch (error) {
+      // A port that refuses the caller's own input is not a node failure. The
+      // distinction has to be made here, at the only place that sees every
+      // exception on its way to a status line. A plain `Error` from the audit
+      // adapter meant that "your cursor is not an offset" reached callers as
+      // `500 E_HANDLER_FAILED` — a lie about the node, a 5xx on the alerting
+      // path, and a client that retries a request only it can fix.
+      if (error instanceof PortRejectionError) {
+        this.sendProblem(response, problem('E_PROTOCOL', 400, error.message, path));
+        return;
+      }
       this.sendProblem(
         response,
         problem('E_HANDLER_FAILED', 500, `endpoint ${matched.route.id} failed: ${(error as Error).message}`, path),

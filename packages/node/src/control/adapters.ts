@@ -15,6 +15,7 @@
 import type { IAuditStore } from '../audit/interfaces/index.js';
 import type { IConfigWatcherV2, ReloadResult } from '../configwatcher/index.js';
 import type { AuditEventView, AuditPage, AuditPort, AuditQuery, ConfigApply, ConfigPort, JsonRecord } from './ports.js';
+import { PortRejectionError } from './server/PortRejection.js';
 
 /** Rows the audit endpoint returns when the caller does not say. */
 const DEFAULT_AUDIT_LIMIT = 100;
@@ -73,7 +74,10 @@ export function auditStorePort(store: IAuditStore): AuditPort {
       const limit = Math.min(query.limit ?? DEFAULT_AUDIT_LIMIT, MAX_AUDIT_LIMIT);
       const offset = query.cursor === undefined ? 0 : Number(query.cursor);
       if (!Number.isSafeInteger(offset) || offset < 0) {
-        throw new Error(`auditStorePort: the cursor "${query.cursor}" is not an offset`);
+        // The cursor is opaque to callers, so the surface cannot validate it: only
+        // this adapter knows the shape it issued. A refusal therefore leaves here
+        // typed, and the listener answers `400 E_PROTOCOL` rather than `500`.
+        throw new PortRejectionError(`the cursor "${String(query.cursor)}" is not an offset this node issued`);
       }
 
       if (query.tenant === undefined) {

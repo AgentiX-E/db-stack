@@ -12,6 +12,7 @@ import { InMemoryAuditStore } from '../../audit/impl/InMemoryAuditStore.js';
 import { ConfigWatcher } from '../../configwatcher/impl/ConfigWatcher.js';
 import type { IConfigWatcherV2, ReloadResult } from '../../configwatcher/index.js';
 import { CONTROL_ERROR_DOCUMENTS, auditStorePort, configWatcherPort, errorCataloguePort } from '../adapters.js';
+import { PortRejectionError } from '../server/PortRejection.js';
 
 /** An audit store with `count` entries, the first `tenant` of them for `acme`. */
 async function storeOf(count: number, tenant: number): Promise<InMemoryAuditStore> {
@@ -91,8 +92,13 @@ describe('the audit adapter', () => {
   it('refuses a cursor that is not an offset, rather than silently paging from zero', async () => {
     const port = auditStorePort(await storeOf(1, 0));
 
-    await expect(port.events!({ cursor: 'abc' })).rejects.toThrow(/not an offset/);
-    await expect(port.events!({ cursor: '-1' })).rejects.toThrow(/not an offset/);
+    // The refusal is typed. An untyped throw becomes `500 E_HANDLER_FAILED` at the
+    // listener, which tells an operator the node broke when the caller mistyped a
+    // cursor — and sends every 5xx alert in the building to the wrong place.
+    await expect(port.events!({ cursor: 'abc' })).rejects.toBeInstanceOf(PortRejectionError);
+    await expect(port.events!({ cursor: 'abc' })).rejects.toThrow(/"abc" is not an offset/);
+    await expect(port.events!({ cursor: '-1' })).rejects.toBeInstanceOf(PortRejectionError);
+    await expect(port.events!({ cursor: '1.5' })).rejects.toBeInstanceOf(PortRejectionError);
   });
 });
 

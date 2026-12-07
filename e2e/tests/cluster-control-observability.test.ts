@@ -203,10 +203,17 @@ describe('the observability endpoints, over a socket, on a cluster node', () => 
     for (const event of tenantEvents) expect(event.tenant).toBe('team-b');
     expect(tenantEvents.every((event) => event.resource !== 'key:audit-1')).toBe(true);
 
-    // A cursor the adapter cannot read is a client error, and the adapter refuses it
-    // with a sentence that names the value. The status it arrives with is registered
-    // as an open item rather than asserted here: `500 E_HANDLER_FAILED` says the
-    // server broke, and the caller cannot fix that by sending a better cursor.
+    // A cursor the adapter cannot read is a client error. It used to reach the
+    // caller as `500 E_HANDLER_FAILED` — a status that says the node broke and
+    // that a 5xx alert cannot distinguish from the disk filling up.
+    const unreadable = await call(index, 'GET', '/control/audit/events?cursor=not-a-cursor');
+    expect(unreadable.status).toBe(400);
+    expect(unreadable.body).toMatchObject({
+      code: 'E_PROTOCOL',
+      title: 'Malformed request',
+      instance: '/control/audit/events',
+      detail: expect.stringContaining('not-a-cursor'),
+    });
   }, 120_000);
 
   it('AC-C49: the capabilities this deployment did not wire refuse by name', async () => {
@@ -224,4 +231,141 @@ describe('the observability endpoints, over a socket, on a cluster node', () => 
       expect(answer.body.detail).toContain(capability);
     }
   }, 60_000);
+
+  /**
+   * The regression this iteration closes, swept rather than spot-checked.
+   *
+   * Two different layers can refuse a request: the surface, which knows the shape
+   * every endpoint accepts, and a port, which owns values it alone issued — an
+   * audit cursor is the only such value on this surface today. Only the first had
+   * a way to say `400`; a port could only throw, and every throw became
+   * `500 E_HANDLER_FAILED`. The table below is the class rather than the instance:
+   * each row is a request a client can produce by mistake, and no row may earn a
+   * status that says the node failed.
+   */
+  it('AC-C50: a request the node cannot decode is a refusal, never a server failure', async () => {
+    const index = await findLeaderIndex();
+    const cases: Array<{ label: string; method: string; path: string; body?: unknown; status: number; code: string }> =
+      [
+        {
+          label: 'cursor that is not a number',
+          method: 'GET',
+          path: '/control/audit/events?cursor=abc',
+          status: 400,
+          code: 'E_PROTOCOL',
+        },
+        {
+          label: 'negative cursor',
+          method: 'GET',
+          path: '/control/audit/events?cursor=-1',
+          status: 400,
+          code: 'E_PROTOCOL',
+        },
+        {
+          label: 'fractional cursor',
+          method: 'GET',
+          path: '/control/audit/events?cursor=1.5',
+          status: 400,
+          code: 'E_PROTOCOL',
+        },
+        {
+          label: 'empty cursor',
+          method: 'GET',
+          path: '/control/audit/events?cursor=',
+          status: 400,
+          code: 'E_PROTOCOL',
+        },
+        {
+          label: 'limit that is not a number',
+          method: 'GET',
+          path: '/control/audit/events?limit=ten',
+          status: 400,
+          code: 'E_PROTOCOL',
+        },
+        {
+          label: 'empty tenant',
+          method: 'GET',
+          path: '/control/audit/events?tenant=',
+          status: 400,
+          code: 'E_PROTOCOL',
+        },
+        {
+          label: 'array where the body is an object',
+          method: 'POST',
+          path: '/control/cluster/partitions',
+          body: [],
+          status: 400,
+          code: 'E_PROTOCOL',
+        },
+        {
+          label: 'partition with no targets',
+          method: 'POST',
+          path: '/control/cluster/partitions',
+          body: { groupId: GROUP_ID, targets: [] },
+          status: 400,
+          code: 'E_PROTOCOL',
+        },
+        {
+          label: 'history that is not an array',
+          method: 'POST',
+          path: '/control/cluster/verify/linearizability',
+          body: { history: 'nope' },
+          status: 400,
+          code: 'E_PROTOCOL',
+        },
+        {
+          label: 'burst of zero operations',
+          method: 'POST',
+          path: '/control/cluster/verify/burst',
+          body: { operations: 0 },
+          status: 400,
+          code: 'E_PROTOCOL',
+        },
+        {
+          label: 'group id the node never issued',
+          method: 'GET',
+          path: '/control/cluster/groups/not-a-number',
+          status: 404,
+          code: 'E_NOT_FOUND',
+        },
+        {
+          label: 'partition the node never cut',
+          method: 'DELETE',
+          path: '/control/cluster/partitions/never-cut',
+          status: 404,
+          code: 'E_NOT_FOUND',
+        },
+        {
+          label: 'unknown path',
+          method: 'GET',
+          path: '/control/does-not-exist',
+          status: 404,
+          code: 'E_UNKNOWN_ENDPOINT',
+        },
+        {
+          label: 'method the path does not serve',
+          method: 'DELETE',
+          path: '/control/audit/events',
+          status: 405,
+          code: 'E_METHOD_NOT_ALLOWED',
+        },
+      ];
+
+    const answers: string[] = [];
+    for (const one of cases) {
+      const answer = await call(index, one.method, one.path, one.body);
+      answers.push(`${one.label} -> ${answer.status} ${(answer.body as { code?: string }).code ?? 'no code'}`);
+      expect(answer.status, one.label).toBe(one.status);
+      expect(answer.body, one.label).toMatchObject({ status: one.status, code: one.code });
+      expect(answer.status, one.label).toBeLessThan(500);
+    }
+
+    // The control: an offset this node did issue is still served, so the sweep is
+    // not passing because every read of this endpoint refuses.
+    const served = await call(index, 'GET', '/control/audit/events?cursor=0&limit=1');
+    expect(served.status).toBe(200);
+    expect(Array.isArray((served.body as { events?: unknown }).events)).toBe(true);
+
+    expect(answers).toHaveLength(cases.length);
+  }, 120_000);
 });

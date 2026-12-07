@@ -16,6 +16,7 @@ export { DEPENDENCY_NOTES, describeManifest, manifestDependencies } from './depe
 export type { ControlDependency, ManifestShape } from './dependencies.js';
 
 export { isControlProblem, problem } from './Problem.js';
+export { PortRejectionError } from './PortRejection.js';
 export type { ControlProblem, ControlProblemCode } from './Problem.js';
 
 export { renderPrometheus } from './prometheus.js';

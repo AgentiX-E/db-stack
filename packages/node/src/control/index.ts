@@ -40,7 +40,7 @@ export type {
   IEndpointExecutor,
 } from './ControlPlane.js';
 
-export { ControlServer, isControlProblem, problem, renderPrometheus } from './server/index.js';
+export { ControlServer, PortRejectionError, isControlProblem, problem, renderPrometheus } from './server/index.js';
 export { DEPENDENCY_NOTES, describeManifest, manifestDependencies } from './server/index.js';
 export type {
   ControlDependency,
