@@ -42,6 +42,10 @@ interface Addresses {
   peerPort: number;
   pid: number;
   nodeId: number;
+  /** What this process said about its boot: `none` unless it installed an envelope. */
+  restoreState?: string;
+  /** The boundary the installed envelope covered, when one was installed. */
+  restoredIndex?: number;
 }
 
 interface LeaderInfo {
@@ -52,6 +56,11 @@ interface LeaderInfo {
 const nodes: ChildNode[] = [];
 const addresses: Addresses[] = [];
 const dirs: string[] = [];
+/**
+ * The specification each node was spawned from, kept so the crash case can start
+ * the same node again: same data directory, same peer port, same certificate.
+ */
+const specs: ManagerNodeSpec[] = [];
 
 function call(index: number, method: string, path: string, body?: unknown) {
   return controlCall(addresses[index]!.controlPort, method, path, body);
@@ -89,6 +98,24 @@ async function timedWrite(
   return { index: answer.index, startedAt, returnedAt: Date.now() };
 }
 
+/** The commit index the named node reports for the group, or 0 before it knows one. */
+async function commitIndexOf(index: number): Promise<number> {
+  const answer = await call(index, 'GET', '/control/cluster/groups');
+  expect(answer.status).toBe(200);
+  const groups = answer.body as Array<{ groupId: string; commitIndex: number }>;
+  return groups.find((group) => group.groupId === GROUP_ID)?.commitIndex ?? 0;
+}
+
+/** What the named node says about its own boot, read from C-14. */
+async function restoreOf(index: number): Promise<{ restore: string; appliedIndex: number }> {
+  const answer = await call(index, 'GET', '/control/cluster/replicas');
+  expect(answer.status).toBe(200);
+  const rows = answer.body as Array<{ groupId: string; restore: string; appliedIndex: number }>;
+  const row = rows.find((entry) => entry.groupId === GROUP_ID);
+  if (!row) throw new Error(`node ${index} reports no replica for group ${GROUP_ID}`);
+  return { restore: row.restore, appliedIndex: row.appliedIndex };
+}
+
 /** One read from the engine of a named node, with the interval it occupied. */
 async function timedRead(
   node: number,
@@ -102,7 +129,6 @@ async function timedRead(
 beforeAll(async () => {
   const certs = makeCertificates(NODE_COUNT);
   const ports = await getFreePorts(NODE_COUNT);
-  const specs: ManagerNodeSpec[] = [];
   for (let index = 0; index < NODE_COUNT; index += 1) {
     const dataDir = makeTempDir(`drills-${index + 1}`);
     dirs.push(dataDir);
@@ -245,4 +271,67 @@ describe('the cluster drills, over a socket, on three processes', () => {
     // eight serial commits took at least one millisecond in total on any host.
     expect(report.elapsedMs).toBeGreaterThan(0);
   }, 180_000);
+
+  it('AC-C51: a node killed mid-workload comes back from the envelope it checkpointed', async () => {
+    const leader = await findLeaderIndex();
+    const followerIndex = [0, 1, 2].find((index) => index !== leader)!;
+    const follower = nodes[followerIndex]!;
+    const nodeId = addresses[followerIndex]!.nodeId;
+
+    // Two writes before the checkpoint, so the restored boundary is a position
+    // rather than the first index a group ever applied.
+    await timedWrite(leader, 'crash-key', 'before-the-crash');
+    await timedWrite(leader, 'crash-key-2', 'also-before');
+    await follower.request('untilApplied', { index: await commitIndexOf(leader) }, 'applied', 30_000);
+
+    const checkpoint = await call(followerIndex, 'POST', '/control/cluster/checkpoint', { groupId: GROUP_ID });
+    expect(checkpoint.status).toBe(200);
+    const boundary = checkpoint.body as { taken: boolean; appliedIndex: number; bytes: number | null };
+    expect(boundary.taken).toBe(true);
+    expect(boundary.appliedIndex).toBeGreaterThan(0);
+
+    // Before the kill: this boot restored nothing, and the field says so. A host
+    // that reported `complete` unconditionally would make the next assertion
+    // unfalsifiable.
+    expect((await restoreOf(followerIndex)).restore).toBe('none');
+
+    // The crash. SIGKILL is the only signal that leaves no chance to flush, which
+    // is the case the envelope exists for.
+    follower.kill('SIGKILL');
+    await follower.waitForExit(15_000);
+
+    // Work continues without it — a three-node group keeps its majority — and the
+    // restarted node therefore has to restore *and* catch up.
+    const whileDown = await timedWrite(leader, 'crash-key-3', 'while-it-was-down');
+
+    const revived = spawnManagerNode(specs[followerIndex]!);
+    nodes[followerIndex] = revived;
+    const ready = await revived.waitForType('ready', 120_000);
+    const revivedAddress = ready.data as Addresses;
+    addresses[followerIndex] = revivedAddress;
+
+    // The boot itself, not a later read: the envelope was installed at `start()`,
+    // and the boundary it covered is the one the checkpoint reported.
+    expect(revivedAddress.restoreState).toBe('complete');
+    expect(revivedAddress.restoredIndex).toBe(boundary.appliedIndex);
+
+    const restored = await restoreOf(followerIndex);
+    expect(restored.restore).toBe('complete');
+    expect(restored.appliedIndex).toBeGreaterThanOrEqual(boundary.appliedIndex);
+
+    // The engine's own state, read through the engine: a node that came back empty
+    // and re-applied the log would pass the index assertions and fail this one.
+    const readBack = await revived.request<{ key: string; value: string | null }>(
+      'read',
+      { key: 'crash-key' },
+      'read',
+      20_000,
+    );
+    expect(readBack.value).toBe('before-the-crash');
+
+    // And it is a member again: it applies the entry committed while it was dead.
+    await revived.request('untilApplied', { index: whileDown.index }, 'applied', 60_000);
+    expect(await commitIndexOf(followerIndex)).toBeGreaterThanOrEqual(whileDown.index);
+    expect(revivedAddress.nodeId).toBe(nodeId);
+  }, 240_000);
 });

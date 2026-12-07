@@ -67,6 +67,19 @@ let audit;
 /** The replica whose envelope C-20 corrupts on purpose. */
 let replica;
 /**
+ * What C-14's `restore` field reports, decided by this process rather than assumed.
+ *
+ * `none` until an envelope is installed into the engine, `complete` once one has
+ * been. A restart that replayed the log instead of restoring a snapshot therefore
+ * says `none`, which is the distinction the field exists for: "no snapshot was
+ * needed" and "a snapshot was installed" are different facts about a boot, and a
+ * host that reported `complete` unconditionally would make a crash drill unable to
+ * tell them apart.
+ */
+let restoreState = 'none';
+/** The boundary the installed envelope covered, in this replica's log. */
+let restoredIndex = 0;
+/**
  * The last envelope this node's engine produced.
  *
  * C-20 hands the drill bytes from *this* process rather than letting it synthesize
@@ -125,6 +138,20 @@ async function main() {
   manager = new RaftGroupManager(NO_OUTBOX, cfg.tickMs ?? 50);
   manager.setSharedTransport(transport);
   replica = new EngineBackedReplica({ shardId: SHARD_ID, engine: new MemoryStorageEngine() });
+  /**
+   * The boot path C-14 talks about.
+   *
+   * `RaftGroup` hands raft-core `installSnapshot: (data) => replica.restore(data)`,
+   * so a boot that finds a persisted envelope calls the method patched below. The
+   * patch records the boundary the envelope covered; it does not change what the
+   * restore does, and the method it calls is the product's.
+   */
+  const install = replica.restore.bind(replica);
+  replica.restore = async (data) => {
+    await install(data);
+    restoredIndex = replica.lastAppliedIndex();
+    restoreState = 'complete';
+  };
   manager.registerShardWithReplica(
     SHARD_ID,
     replica,
@@ -188,6 +215,8 @@ async function main() {
     manager,
     writes,
     readSnapshot: () => snapshotBytes,
+    // C-14's `restore`: what this boot actually did, set by the restore above.
+    restoreState: () => restoreState,
     // Derived per request: a group registered after this port was assembled still
     // answers with the seam of the transport it is actually using.
     partitions: (groupId) => {
@@ -234,7 +263,7 @@ async function main() {
 
   send({
     type: 'ready',
-    data: { controlPort, peerPort: cfg.port, pid: process.pid, nodeId: cfg.id },
+    data: { controlPort, peerPort: cfg.port, pid: process.pid, nodeId: cfg.id, restoreState, restoredIndex },
   });
 }
 
