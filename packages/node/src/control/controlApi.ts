@@ -152,7 +152,8 @@ export const CONTROL_ROUTES: readonly ControlRoute[] = [
     idempotent: true,
     scope: 'read',
     summary: 'One group with per-replica progress and applied positions.',
-    response: 'group detail, replica progress[] (null where unobservable)',
+    response:
+      'group detail, replica progress[] (null where unobservable), applyFailure (null when nothing was refused)',
   },
   {
     id: 'C-13',

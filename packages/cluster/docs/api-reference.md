@@ -73,6 +73,7 @@ class RaftAdapter {
   removeServer(nodeId: number): Promise<MembershipChangeResult>;
   getPeerProgress(): Promise<Record<number, { next: number; match: number }>>;
   getQuorumHealth(): QuorumHealth;
+  getApplyFailure(): ApplyFailure | null;
   partitionSeam(): PartitionSeam | null;
   readBarrier(): Promise<void>;
   stop(): Promise<void>;
@@ -97,6 +98,28 @@ storage, the application registered `takeSnapshot`, and no `installSnapshot` was
 registered to receive the state. `getStatus()` reports `applicationApplied` and
 `appliedGap` for monitoring; both are `null` when no provider is registered,
 because "not published" is not "zero".
+
+### When the engine refuses an entry
+
+Raft's contract for an application that throws from `apply` is fail-stop, and this
+adapter implements it: the entry is not marked applied, the apply loop ends, and every
+later write is answered with `Node is not started`. Continuing would be worse — the
+next entry would be applied over a state the engine refused to advance, so every
+position after it would be a claim the node cannot support.
+
+What fail-stop does not give you is evidence. The library's `FatalError` carries a
+message and no position, and `appliedIndex < commitIndex` is exactly what a node that
+is merely behind looks like. `getApplyFailure()` closes that gap: it returns
+`{ index, term, message, at }` for the first entry the engine refused, or `null` when
+there is nothing to report. `getStatus().applyFailure` carries the same record, and
+C-12 reports it per group, so a reader of `/control/cluster/groups/{id}` can tell
+"behind" from "stopped" without reading logs.
+
+The record is per run and nothing clears it. A restart replays the entry from whatever
+state the engine recovered; whether the replay applies or stops again is the answer,
+and it belongs to the new run. Recovering a shard whose engine genuinely cannot accept
+an entry is an operator decision — repair the engine and restart, or restore a snapshot
+that covers the index — and the recorded index is what says which one to look at.
 
 ### Where a quorum's member set comes from
 
@@ -190,6 +213,7 @@ class RaftGroup {
   getLeader(): Promise<number>;
   getTerm(): Promise<number>;
   getProgress(): Promise<Record<string, number>>;
+  getApplyFailure(): ApplyFailure | null;
   getLearners(): Map<string, LearnerInfo>;
   addLearner(nodeId: string): Promise<boolean>;
   removeLearner(nodeId: string): boolean;
@@ -253,14 +277,14 @@ interface MajorityEvidence {
 }
 ```
 
-| Field | Meaning |
-| --- | --- |
-| `known` | Whether a channel could answer at all. `false` is not a minority. |
-| `inMajority` | The channel's verdict; always `false` when `known` is `false`. |
-| `source` | `quorum-ledger` (completed round trips), `membership` (configured voters and the group's message log), or `null`. |
-| `size` | Voting members the answer is about, this node included. `0` when no voter list is known. |
-| `majority` | How many members make a majority of `size`. |
-| `heardFrom` | Peers heard from inside the freshness window, excluding this node. |
+| Field        | Meaning                                                                                                           |
+| ------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `known`      | Whether a channel could answer at all. `false` is not a minority.                                                 |
+| `inMajority` | The channel's verdict; always `false` when `known` is `false`.                                                    |
+| `source`     | `quorum-ledger` (completed round trips), `membership` (configured voters and the group's message log), or `null`. |
+| `size`       | Voting members the answer is about, this node included. `0` when no voter list is known.                          |
+| `majority`   | How many members make a majority of `size`.                                                                       |
+| `heardFrom`  | Peers heard from inside the freshness window, excluding this node.                                                |
 
 `isInMajority()` is `known && inMajority`. A caller whose next step is destructive
 — entering read-only, dropping a fencing token — should read the evidence instead,
@@ -709,11 +733,7 @@ beyond committed history — neither is silently clamped.
 
 ```typescript
 class WatchApi {
-  constructor(
-    eventBus: IEventBus,
-    onListenerFailure?: ListenerFailureReporter,
-    historySource?: IWatchHistorySource,
-  );
+  constructor(eventBus: IEventBus, onListenerFailure?: ListenerFailureReporter, historySource?: IWatchHistorySource);
   watch(keyPrefix: string, handler: WatchHandler, options?: WatchOptions): IDisposable;
   activeWatchCount(): number;
   shutdown(): void;
@@ -860,18 +880,18 @@ The live partition decision, read at the three points a link can be opened or us
 `_sendFrame` (before compression, before the queue, before the socket), the pool's
 `getConnection`/`_connect` (before a dial, before a retry) and the pool's
 `onIncoming` (after the TLS handshake, before the socket is adopted). One decision
-in three places is what makes a cut *symmetric*; a filter that only guards the send
+in three places is what makes a cut _symmetric_; a filter that only guards the send
 path leaves the peer's `AppendEntries` arriving, so the "isolated" node keeps
 appending a leader's entries and loses only its acknowledgements.
 
 ```typescript
 class PeerFilter {
-  block(peerId: number, reason: string): void;   // idempotent for an identical reason
+  block(peerId: number, reason: string): void; // idempotent for an identical reason
   unblock(peerId: number): boolean;
   isBlocked(peerId: number): boolean;
   reasonOf(peerId: number): string | null;
-  snapshot(): Array<{ peerId: number; reason: string }>;  // ordered by peer id
-  get version(): number;  // moves only when the decision moves
+  snapshot(): Array<{ peerId: number; reason: string }>; // ordered by peer id
+  get version(): number; // moves only when the decision moves
 }
 ```
 
@@ -1895,12 +1915,13 @@ const control = new ControlServer({
   authorize: () => ['read', 'admin'],
   capabilities: {
     cluster: clusterControlPort({
-      manager,                                             // the live manager
+      manager, // the live manager
       members: (groupId, ids) => ids.map((id) => names[id]), // raft id → your names
       snapshotBytes: (groupId) => sizes.get(groupId) ?? null,
       readSnapshot: () => readFileSync(join(dataDir, 'snapshot.bin')), // optional
-      partitions: (groupId) => adapter.partitionSeam(),    // optional; C-17/C-18
-      writes: {                                            // optional; C-21/C-22
+      partitions: (groupId) => adapter.partitionSeam(), // optional; C-17/C-18
+      writes: {
+        // optional; C-21/C-22
         commit: (payload, timeoutMs) =>
           group.proposeAt({ command: 'drill', data: encode(payload) }).then((at) => at.index),
       },
@@ -1909,19 +1930,19 @@ const control = new ControlServer({
 });
 ```
 
-| Endpoint | Answered from |
-| --- | --- |
-| C-11 groups | `getMembership()` per group, `getLeader()`, `getTerm()`, `getProgress()` |
-| C-12 group | the local replica's own log position, plus the leader's `getPeerProgress()` |
-| C-13 leader | `getLeader()`, the host's port mapping, and the leader's quorum ledger |
-| C-14 replicas | one entry per local shard: role, term, applied index, restore state |
-| C-15 checkpoint | `readSnapshotMeta()` before and after `trySnapshot()` — a no-op says so |
-| C-16 positions | `getProgress().commit` per local group |
-| C-19 linearizability | `runLinearizabilityDrill()` over the caller's history, plus the vacuity check |
-| C-20 snapshot | `runSnapshotEnvelopeDrill()` over `readSnapshot()` when the host supplies it |
-| C-17 / C-18 partition | a `PartitionController` over the host's seam, with names resolved through `members` |
-| C-21 burst | `runBurstDrill()` over the host's `writes` seam: failures, observed peak, distinct indices |
-| C-22 persistence | `runPersistenceDrill()` over the same seam, with this node's own checkpoints |
+| Endpoint              | Answered from                                                                              |
+| --------------------- | ------------------------------------------------------------------------------------------ |
+| C-11 groups           | `getMembership()` per group, `getLeader()`, `getTerm()`, `getProgress()`                   |
+| C-12 group            | the local replica's own log position, plus the leader's `getPeerProgress()`                |
+| C-13 leader           | `getLeader()`, the host's port mapping, and the leader's quorum ledger                     |
+| C-14 replicas         | one entry per local shard: role, term, applied index, restore state                        |
+| C-15 checkpoint       | `readSnapshotMeta()` before and after `trySnapshot()` — a no-op says so                    |
+| C-16 positions        | `getProgress().commit` per local group                                                     |
+| C-19 linearizability  | `runLinearizabilityDrill()` over the caller's history, plus the vacuity check              |
+| C-20 snapshot         | `runSnapshotEnvelopeDrill()` over `readSnapshot()` when the host supplies it               |
+| C-17 / C-18 partition | a `PartitionController` over the host's seam, with names resolved through `members`        |
+| C-21 burst            | `runBurstDrill()` over the host's `writes` seam: failures, observed peak, distinct indices |
+| C-22 persistence      | `runPersistenceDrill()` over the same seam, with this node's own checkpoints               |
 
 C-17/C-18 are omitted entirely when `partitions` is absent, so the control plane
 reports them as `E_CAPABILITY_GAP` rather than as endpoints that always answer
@@ -1939,7 +1960,7 @@ single-voter group is the exception that needs no ledger: its majority is itself
 `getQuorumHealth()` first, because that ledger records completed round trips
 through the innermost transport and therefore empties when a partition stops the
 sends. Only when the adapter keeps no ledger does it fall back to the protocol
-messages the *group layer* saw — which is zero whenever raft-core owns the
+messages the _group layer_ saw — which is zero whenever raft-core owns the
 transport. When neither channel exists the answer is `known: false`, not `false`:
 counting a missing voter list as `[self]` would have every isolated node claim a
 majority, and counting it as empty is what made all three nodes of a healthy
@@ -1977,7 +1998,7 @@ not an event — the checker throws on an unpaired return, and a thrown error at
 control surface becomes a 500, which is the wrong answer to a malformed request.
 
 `negativeCase` is the vacuity check: a checker that accepts everything also
-accepts a correct history, so only a history that *must* be rejected separates the
+accepts a correct history, so only a history that _must_ be rejected separates the
 two. A negative history that is itself linearizable, unreadable or undecidable is
 reported as `detected: false` with the reason, never as a pass.
 
@@ -2003,8 +2024,8 @@ unstartable if it crashes halfway, and the question worth asking is about the co
 path every restore runs.
 
 Three outcomes are distinguished because they call for different actions: bytes
-the node holds that do not decode are a finding about *this node*; a flipped
-envelope that decodes is a finding about *this build's decoder*; a refusal is the
+the node holds that do not decode are a finding about _this node_; a flipped
+envelope that decodes is a finding about _this build's decoder_; a refusal is the
 pass. `deps` exists so the second can be observed without waiting for the decoder
 to develop the bug.
 

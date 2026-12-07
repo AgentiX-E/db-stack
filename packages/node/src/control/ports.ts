@@ -113,6 +113,32 @@ export interface ReplicaProgress {
   readonly state: string;
 }
 
+/**
+ * An entry the engine refused to apply.
+ *
+ * Raft's answer to an application that throws is fail-stop, and the stop is
+ * permanent within the run: the group's apply loop ends and every later write is
+ * answered with a "node is not started" error. That message describes the symptom.
+ * This record is the cause — the log index, the term it belonged to, and what the
+ * engine said — and it is the field that turns
+ * `appliedIndex < commitIndex` from a puzzle into a diagnosis: a node that is merely
+ * behind catches up, and a node carrying one of these will not.
+ *
+ * `null` means the engine has accepted every entry it was handed. It is not
+ * "unknown": the adapter that applies entries is the one that fills this in, so a
+ * group with no adapter cannot answer at all rather than answering `null`.
+ */
+export interface ApplyFailure {
+  /** The log index the engine refused. */
+  readonly index: number;
+  /** The term that entry belonged to. */
+  readonly term: number;
+  /** What the engine, or the adapter in front of it, said. */
+  readonly message: string;
+  /** Wall-clock milliseconds at the refusal, so a report can be placed in time. */
+  readonly at: number;
+}
+
 /** A group in full, as `/control/cluster/groups/{groupId}` reports it. */
 export interface GroupDetail {
   readonly groupId: string;
@@ -120,6 +146,11 @@ export interface GroupDetail {
   readonly term: number;
   readonly commitIndex: number;
   readonly appliedIndex: number;
+  /**
+   * The first entry this group's engine refused, or `null` when it has applied
+   * everything. See {@link ApplyFailure}.
+   */
+  readonly applyFailure: ApplyFailure | null;
   readonly replicas: readonly ReplicaProgress[];
 }
 

@@ -213,6 +213,9 @@ function fullHost(observed: Observed): ControlHostPorts {
               term: 4,
               commitIndex: 19,
               appliedIndex: 19,
+              // A group that has accepted every entry it was handed. `null` is the
+              // answer, not a zeroed record: index 0 is the empty log.
+              applyFailure: null,
               replicas: [{ replicaId: 'n1', matchIndex: 19, nextIndex: 20, appliedIndex: 19, state: 'leader' }],
             }
           : null,

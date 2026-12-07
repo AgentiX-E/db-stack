@@ -20,6 +20,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`RaftAdapter.getApplyFailure()`, `RaftGroup.getApplyFailure()` and
+  `getStatus().applyFailure` — a refused entry now leaves evidence.** Raft's fail-stop
+  contract is correct and unchanged: an entry the engine throws on is not marked applied,
+  the apply loop ends, and every later write is answered with `Node is not started`.
+  What was missing was the cause. The library's `FatalError` carries a message and no
+  position, and `appliedIndex < commitIndex` is exactly what a node that is merely
+  behind looks like — two very different conditions with one shape. The adapter now
+  records the first refusal as `{ index, term, message, at }`, `getStatus()` carries it,
+  and C-12 reports it per group, so `/control/cluster/groups/{id}` answers "behind or
+  stopped" without a log dig. `AC-C23` asserts the record names the poison entry's own
+  index and the engine's message; `AC-C24` asserts a healthy group reports `null` rather
+  than a zeroed record; `AC-C25` asserts a poison entry stops all three replicas of a
+  group at the same index — the fact a control plane needs in order to page someone.
 - **`runBurstDrill()` and `runPersistenceDrill()` — C-21 and C-22, measured at a write seam
   the host owns (C-21/C-22).** Both are pure orchestration over one callback: commit a
   payload, answer the log index the write was acknowledged at. `maxObservedInFlight` is
@@ -38,7 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`PeerFilter`, `RaftTcpTransport.applyFilter()` and `PartitionController` — a partition
   that is symmetric, and a drill that can prove it (C-17/C-18).** The obvious
   implementation, wrapping a running transport, was rejected on evidence: `swap()` calls
-  `onMessage()` again and `RaftTcpTransport` *appends* listeners, so every inbound frame
+  `onMessage()` again and `RaftTcpTransport` _appends_ listeners, so every inbound frame
   would be delivered twice, and — even fixed — inbound frames would still arrive through the
   original listener. That is outbound-only isolation: the "isolated" leader's entries keep
   being appended by the peer and only the acknowledgements are lost. The filter is now read
@@ -74,7 +87,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   has not found a violation; it has found nothing.
 
 - **`RaftGroup.majorityEvidence()` — an answer that names its evidence, or says it has
-  none.** `isInMajority()` counted the protocol messages the *group layer* saw, which is zero
+  none.** `isInMajority()` counted the protocol messages the _group layer_ saw, which is zero
   whenever raft-core owns the transport: on a healthy three-node cluster it answered `false` on
   all three nodes, including the leader that had just committed a write, and `fencingRequest()`
   turned that into `enterReadOnlyMode()`. The evidence now comes from the adapter's acknowledgment

@@ -24,6 +24,7 @@ export type {
   MembershipChangeReason,
   MembershipChangeResult,
   ShardSnapshotMeta,
+  ApplyFailure,
 } from './consensus/core/RaftAdapter';
 export { RaftGroup } from './consensus/core/RaftGroup';
 export type {

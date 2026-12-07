@@ -59,6 +59,7 @@ export { CONTROL_CAPABILITIES, buildControlHandlers } from './surface.js';
 
 export type {
   AuditEventView,
+  ApplyFailure,
   AuditPage,
   AuditPort,
   AuditQuery,

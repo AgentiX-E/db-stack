@@ -12,7 +12,7 @@
  *   C4: Leader Transfer — graceful leadership handoff
  */
 
-import { RaftAdapter, RaftConfig, ShardSnapshotMeta } from './RaftAdapter';
+import { ApplyFailure, RaftAdapter, RaftConfig, ShardSnapshotMeta } from './RaftAdapter';
 import type { RaftTcpTransportConfig } from '../transport/RaftTcpTransport';
 import { IShardReplica, ApplyEntry } from '../../interfaces/IShardReplica';
 import type { EngineReadHandler } from '../../interfaces/EngineIO';
@@ -1300,6 +1300,16 @@ export class RaftGroup {
 
   async getProgress(): Promise<Record<string, number>> {
     return await this.raft.getProgress();
+  }
+
+  /**
+   * The entry this group's engine refused, or `null`.
+   *
+   * Delegated rather than cached: the adapter is the only object that sees the
+   * apply callback, and a second copy of the fact could disagree with it.
+   */
+  getApplyFailure(): ApplyFailure | null {
+    return this.raft.getApplyFailure();
   }
 
   getRaftAdapter(): RaftAdapter {

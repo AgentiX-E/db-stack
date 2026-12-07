@@ -313,6 +313,34 @@ export interface MembershipChangeResult {
 }
 
 /**
+ * The position at which this node stopped applying, and why.
+ *
+ * Raft's answer to an application that throws is fail-stop, and it is the right
+ * one: a node that skipped the entry and continued would report positions it never
+ * reached. What fail-stop does not provide is evidence — the library's `FatalError`
+ * carries a message and no position, and afterwards every write is answered with
+ * "Node is not started", which describes the symptom and not the cause. This record
+ * is the cause: the log index, the term, and the error the application raised.
+ *
+ * It is not cleared by anything this node can do. A restart replays the entry from
+ * the engine's own recovered state; whether the replay applies or stops again is
+ * the answer, and it belongs to the new run. Recovering a shard whose engine
+ * genuinely cannot accept an entry is an operator decision — repair the engine and
+ * restart, or restore from a snapshot that covers the index — and this record is
+ * what tells them which index to look at.
+ */
+export interface ApplyFailure {
+  /** The log index the engine refused. */
+  readonly index: number;
+  /** The term that entry belonged to. */
+  readonly term: number;
+  /** What the engine (or the adapter in front of it) said. */
+  readonly message: string;
+  /** Wall-clock time of the refusal, so a report can be placed in a timeline. */
+  readonly at: number;
+}
+
+/**
  * How long a node named in a membership change gets to answer on the wire.
  *
  * A member that cannot be reached in this budget is not a member this leader can
@@ -354,6 +382,24 @@ export class RaftAdapter {
    * position to read; the normal path derives the index from raft itself.
    */
   private _appliedIndex = 0;
+
+  /**
+   * The first entry this node refused to apply, or `null` while it has applied
+   * everything it was handed.
+   *
+   * Raft's contract for an application that throws is fail-stop, and raft-core
+   * implements it: the apply loop ends, the node sets `started = false`, and every
+   * later write is answered with `Node is not started`. That is correct — applying
+   * the next entry over a state the engine refused to advance would make every
+   * later position a lie — but the library emits a bare `FatalError` with a message
+   * and no position, so the one fact an operator needs ("which entry, in which term,
+   * saying what") exists only here, at the call site that has the index in hand.
+   *
+   * Kept for the life of the adapter. A restart builds a new one, which is right:
+   * the new node will replay the entry and either apply it or stop at it again, and
+   * either answer is about *this* run.
+   */
+  private _applyFailure: ApplyFailure | null = null;
 
   private nodeStorage: NodeStorage | null = null;
   /**
@@ -613,7 +659,22 @@ export class RaftAdapter {
             // Rethrow: an unapplied command that raft-core marks as applied is
             // silent divergence. Fail-stopping the apply loop lets the node replay
             // the entry after a restart instead.
-            await this.applyHandler(data, appliedIndex, appliedTerm);
+            try {
+              await this.applyHandler(data, appliedIndex, appliedTerm);
+            } catch (error) {
+              // Plain assignment, not `??=`: raft-core turns this throw into
+              // `ApplyEntryFailed`, ends its apply loop and sets `started = false`,
+              // so this callback runs at most once per adapter. A "keep the first
+              // one" guard would be a branch that cannot be taken — and the position
+              // recorded here is by definition the one the loop stopped on.
+              this._applyFailure = {
+                index: appliedIndex,
+                term: appliedTerm,
+                message: getErrorMessage(error),
+                at: Date.now(),
+              };
+              throw error;
+            }
           }
           this._appliedIndex = appliedIndex;
         },
@@ -1479,6 +1540,19 @@ export class RaftAdapter {
    * and a status that reports a snapshot index the node no longer holds (or omits
    * one raft-core took on its own threshold) is worse than no field at all.
    */
+  /**
+   * The first entry this node refused to apply, or `null` if it has applied all of
+   * them.
+   *
+   * A non-null answer means the node is fail-stopped: raft-core ended its apply
+   * loop and refuses every later write with `Node is not started`. The record says
+   * which index stopped it and what the engine said, which is the difference between
+   * an operator reading a log and an operator reading a symptom.
+   */
+  getApplyFailure(): ApplyFailure | null {
+    return this._applyFailure;
+  }
+
   async getStatus(): Promise<any> {
     if (!this.node) return null;
     try {
@@ -1508,6 +1582,11 @@ export class RaftAdapter {
         // is a provider that drifts during the run, which is also worth seeing.
         applicationApplied,
         appliedGap: applicationApplied === null ? null : this.node.getLastApplied() - applicationApplied,
+        // Non-null only after the apply loop has stopped on a refused entry. A
+        // status reader that sees `lastApplied < commitIndex` alongside this knows
+        // whether the node is merely behind or permanently stuck, which the two
+        // numbers alone cannot distinguish.
+        applyFailure: this._applyFailure,
         snapshot: snapshot
           ? { lastIncludedIndex: snapshot.lastIncludedIndex, lastIncludedTerm: snapshot.lastIncludedTerm }
           : null,

@@ -226,6 +226,10 @@ export function clusterControlPort(options: ClusterControlOptions): ClusterPort 
       term: await live.getTerm(),
       commitIndex: progress.commit,
       appliedIndex: progress.applied,
+      // Not derived from `appliedIndex < commitIndex`: a node that is behind and a
+      // node that has stopped both show the same gap, and only this record says
+      // which one the reader is looking at.
+      applyFailure: live.getApplyFailure(),
       replicas,
     };
   };

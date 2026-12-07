@@ -288,6 +288,10 @@ describe('the cluster control port over a live node', () => {
       term: 0,
       commitIndex: 0,
       appliedIndex: 0,
+      // A node that never started has been handed nothing, so it has refused
+      // nothing. `null` is the true answer here, not "unknown": the adapter that
+      // would record a refusal exists and has recorded none.
+      applyFailure: null,
       // The node has no raft id until init(), so it cannot name itself in its
       // own replica list; the voter row is reported without a self view.
       replicas: [{ replicaId: 'node-1', matchIndex: null, nextIndex: null, appliedIndex: null, state: 'peer' }],
