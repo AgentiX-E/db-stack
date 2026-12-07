@@ -917,6 +917,70 @@ Four rules it enforces, each replacing a simpler shape that would have been wron
 `null` for an in-process shared one — the answer the control port needs to report a
 capability gap instead of a partition that cut nothing.
 
+### `runBurstDrill` and `runPersistenceDrill`
+
+C-21 and C-22, as two pure functions over one injected callback. They live in
+`@agentix-e/db-cluster/assemblers` next to `clusterControlPort`, which binds them to a
+host's write seam.
+
+```typescript
+runBurstDrill({
+  operations: 1_000,
+  concurrency: 64,
+  write: { commit: (payload: DrillPayload, timeoutMs) => Promise<number> },
+  timeoutMs?: 15_000,
+}): Promise<{ failed, maxObservedInFlight, distinctIndices }>;
+
+runPersistenceDrill({
+  commits: 200,
+  checkpoints: 5,
+  write,                                        // the same seam
+  checkpoint: () => Promise<{ taken: boolean } | null>,
+  timeoutMs?: 15_000,
+  now?: () => number,
+}): Promise<{ perCommitCompleted, checkpointCompleted, elapsedMs }>;
+```
+
+`DrillPayload` is `{ drill: 'burst' | 'persist'; ordinal: number }` — a description,
+not bytes. The host decides the shape its own engine accepts, and that division is
+load-bearing rather than tidy: an engine that decodes entries refuses a payload it
+does not recognise, and raft-core treats a failed apply as fatal — it stops the node
+rather than apply past the hole — so a drill that chose the wire form itself could
+stop a live node by writing something the engine never learned to read.
+
+Three properties the numbers have, each of which a cheaper implementation would have
+lost:
+
+- **The peak is observed.** `maxObservedInFlight` is counted at the seam as commits
+  start and settle, so it is bounded by the requested concurrency but never restated
+  from it.
+- **Indices are a set.** `distinctIndices` counts the log positions the
+  acknowledgements named, once each. Two writes told they committed at the same index
+  leave `distinctIndices < operations - failed`, which is the sharpest statement a
+  three-field report can make about a shared position.
+- **A per-commit cost is serial.** C-22 commits one at a time: parallel commits share
+  one fsync and one round trip, so a total divided by a count would report a
+  durability cost no caller pays.
+
+Boundaries are spread across the commit stream — one after every
+`commits / checkpoints` commits — so each covers entries the previous one did not. A
+checkpoint that wrote nothing is not a completed checkpoint, and neither a refused
+checkpoint nor a commit that missed its deadline stops the rest of the stream.
+
+Both drills enforce their own deadline — `DEFAULT_DRILL_COMMIT_TIMEOUT_MS`, 15 s per
+commit and per checkpoint. A seam that never settles would otherwise hold an HTTP
+request open for as long as the engine is wedged, and an endpoint that hangs is not a
+measurement of anything. Fifteen seconds is long enough for a commit behind a loaded
+pipeline and short enough that a wedged engine still answers.
+
+The port binds them only when the host supplies `writes`; both members are then
+absent and the control plane reports a capability gap. The adapter waits for the
+apply side to catch up before asking for a boundary, because a boundary covers what
+has been **applied**, not what has been committed — `settleTimeoutMs` (5 s by default)
+bounds that wait, and when it expires the boundary is taken anyway and reported on its
+own terms. Without the bound the wait would outlive the request it belongs to on a
+node whose apply loop has stopped.
+
 ### `FramesDroppedEvent`
 
 The payload of the `frames-dropped` event: `{ peerId, count, reason, head }`,
@@ -1835,6 +1899,10 @@ const control = new ControlServer({
       snapshotBytes: (groupId) => sizes.get(groupId) ?? null,
       readSnapshot: () => readFileSync(join(dataDir, 'snapshot.bin')), // optional
       partitions: (groupId) => adapter.partitionSeam(),    // optional; C-17/C-18
+      writes: {                                            // optional; C-21/C-22
+        commit: (payload, timeoutMs) =>
+          group.proposeAt({ command: 'drill', data: encode(payload) }).then((at) => at.index),
+      },
     }),
   },
 });
@@ -1851,10 +1919,14 @@ const control = new ControlServer({
 | C-19 linearizability | `runLinearizabilityDrill()` over the caller's history, plus the vacuity check |
 | C-20 snapshot | `runSnapshotEnvelopeDrill()` over `readSnapshot()` when the host supplies it |
 | C-17 / C-18 partition | a `PartitionController` over the host's seam, with names resolved through `members` |
+| C-21 burst | `runBurstDrill()` over the host's `writes` seam: failures, observed peak, distinct indices |
+| C-22 persistence | `runPersistenceDrill()` over the same seam, with this node's own checkpoints |
 
 C-17/C-18 are omitted entirely when `partitions` is absent, so the control plane
 reports them as `E_CAPABILITY_GAP` rather than as endpoints that always answer
-`applied: false`. A seam is also refused per request when it returns `null` for a
+`applied: false`. C-21/C-22 are omitted on the same rule when `writes` is absent: a
+host that cannot name the log position of an acknowledged write can only produce a
+report that looks like a measurement. A seam is also refused per request when it returns `null` for a
 group — a node whose transport has no sockets to cut says so in `detail`.
 
 Three values are `null` because this node cannot prove them, and `0` would be a

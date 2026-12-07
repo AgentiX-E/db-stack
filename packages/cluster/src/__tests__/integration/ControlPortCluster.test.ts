@@ -19,7 +19,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { join } from 'node:path';
 
 import { clusterControlPort } from '../../assemblers/control/ClusterControlPort.js';
-import type { ClusterPort } from '@agentix-e/db-node/control';
+import type { ClusterPort, LeaderInfo } from '@agentix-e/db-node/control';
 import { RaftGroupManager } from '../../consensus/core/RaftGroupManager.js';
 import { NodeTransport } from '../../consensus/transport/NodeTransport.js';
 import { EngineBackedReplica } from '../../engines/EngineBackedReplica.js';
@@ -55,6 +55,30 @@ async function findLeader(): Promise<HarnessNode> {
     await sleep(100);
   }
   throw new Error('no leader was elected');
+}
+
+/**
+ * Wait until every node names `leader` for the group, and answer with what each one
+ * said.
+ *
+ * A follower learns the leader from the first `AppendEntries` it accepts, so asking
+ * all three the moment one of them reports itself as leader asks for a fact the
+ * cluster has not finished producing — and on a loaded runner the answer arrives
+ * after the assertion. The wait is the property rather than a tolerance for
+ * flakiness: AC-N1 is about agreement, and agreement is something the cluster
+ * reaches. When it never does, the failure names the node that disagreed and what it
+ * said instead.
+ */
+async function waitForAgreement(leader: HarnessNode, timeoutMs = LEADER_TIMEOUT_MS): Promise<LeaderInfo[]> {
+  const deadline = Date.now() + timeoutMs;
+  let answers: Array<LeaderInfo | null> = [];
+  while (Date.now() < deadline) {
+    answers = await Promise.all(nodes.map((node) => node.port.leader!(String(SHARD_ID))));
+    if (answers.every((answer) => answer?.leaderId === `node-${leader.id}`)) return answers as LeaderInfo[];
+    await sleep(50);
+  }
+  const named = answers.map((answer, at) => `node-${nodes[at]!.id} said ${answer?.leaderId ?? 'null'}`).join('; ');
+  throw new Error(`the nodes did not agree on node-${leader.id} within ${timeoutMs} ms (${named})`);
 }
 
 beforeAll(async () => {
@@ -110,7 +134,7 @@ describe('the cluster control port across three nodes', () => {
     'AC-N1: every node names the same leader and term',
     async () => {
       const leader = await findLeader();
-      const answers = await Promise.all(nodes.map((node) => node.port.leader!(String(SHARD_ID))));
+      const answers = await waitForAgreement(leader);
 
       for (const answer of answers) {
         expect(answer).not.toBeNull();
@@ -187,6 +211,15 @@ describe('the cluster control port across three nodes', () => {
   it('AC-N3: a follower reports null exactly where it cannot see', async () => {
     const leader = await findLeader();
     const follower = nodes.find((node) => node.id !== leader.id)!;
+    // The follower must have learned the leader before its answer can name one, and
+    // must have applied something before its own applied index can be non-zero.
+    await waitForAgreement(leader);
+    const deadline = Date.now() + 20_000;
+    while (Date.now() < deadline) {
+      const applied = (await follower.manager.getGroup(SHARD_ID)!.getProgress()).applied ?? 0;
+      if (applied > 0) break;
+      await sleep(100);
+    }
 
     const detail = await follower.port.group!(String(SHARD_ID));
     expect(detail).not.toBeNull();

@@ -51,6 +51,7 @@ import type { RaftGroupManager } from '../../consensus/core/RaftGroupManager.js'
 import { runLinearizabilityDrill } from '../../consistency/LinearizabilityDrill.js';
 import { runSnapshotEnvelopeDrill } from '../../snapshot/SnapshotDrill.js';
 import { PartitionController, type PartitionSeam } from './PartitionController.js';
+import { runBurstDrill, runPersistenceDrill, type DrillWrite } from './WriteDrills.js';
 
 /** The slice of the manager this adapter reads. Structural, so a host can narrow it. */
 export type ClusterControlManager = Pick<
@@ -98,6 +99,26 @@ export interface ClusterControlOptions {
    * than a partition that is installed somewhere and cuts nothing.
    */
   readonly partitions?: (groupId: string) => PartitionSeam | null;
+  /**
+   * The write seam C-21 and C-22 measure, when the host can name a log position.
+   *
+   * Absent means the two drills are not offered at all, for the same reason
+   * `partitions` is: their reports are statements about log indices, and a host
+   * that cannot say where an acknowledged write landed can only produce a report
+   * that looks like a measurement and is not one. It is the *engine's* callback, not
+   * this package's: the drills never learn what commits the payload.
+   */
+  readonly writes?: DrillWrite;
+  /**
+   * How long C-22 may wait for the apply side before taking its boundary anyway.
+   *
+   * Defaults to five seconds. A node whose apply loop is behind is waited for,
+   * because a boundary covers what has been applied; a node whose apply loop has
+   * stopped is not waited on forever, because an endpoint that never answers is not
+   * a measurement. When the wait expires the checkpoint reports `taken: false` on its
+   * own terms and the drill carries on.
+   */
+  readonly settleTimeoutMs?: number;
 }
 
 /** A group's membership, as the adapter needs it. */
@@ -330,6 +351,72 @@ export function clusterControlPort(options: ClusterControlOptions): ClusterPort 
     verifyLinearizability: (input) => runLinearizabilityDrill(input),
     verifySnapshot: () => runSnapshotEnvelopeDrill({ read: options.readSnapshot }),
     ...(options.partitions === undefined ? {} : partitionMembers(options)),
+    ...(options.writes === undefined
+      ? {}
+      : drillMembers(manager, { write: options.writes, checkpoint }, options.settleTimeoutMs ?? 5_000)),
+  };
+}
+
+/**
+ * C-21/C-22, bound to the host's write seam and this node's own checkpoint.
+ *
+ * The defaults repeat the control surface's (1 000 × 64, 200 commits and 5
+ * boundaries) because `BurstOptions` and `PersistenceOptions` are optional per
+ * field: a caller that drives the port directly gets the same drill the endpoint
+ * would have run.
+ *
+ * A boundary covers what this node has **applied**, not what it has committed, so
+ * the drill waits for the apply side to catch up before asking for one. Skipping
+ * that wait measures apply lag rather than durability: on a healthy single node the
+ * four commits C-22 takes by default are acknowledged before the apply loop has seen
+ * them, and every checkpoint would report `taken: false` for a host that is working
+ * correctly.
+ *
+ * The wait has a deadline, and the deadline is not a nicety: the drill's own timeout
+ * bounds how long the *caller* waits, but a loop that kept polling after that would
+ * outlive the request and run forever on a node whose apply side never catches up.
+ */
+function drillMembers(
+  manager: ClusterControlManager,
+  seams: {
+    readonly write: DrillWrite;
+    readonly checkpoint: (groupId?: string) => Promise<{ readonly taken: boolean } | null>;
+  },
+  settleTimeoutMs: number,
+): Pick<ClusterPort, 'verifyBurst' | 'verifyPersistence'> {
+  /** Wait until every local group has applied what it committed, or give up. */
+  const settle = async (): Promise<void> => {
+    const deadline = Date.now() + settleTimeoutMs;
+    while (Date.now() < deadline) {
+      const behind = await Promise.all(
+        manager.getLocalShardIds().map(async (shardId) => {
+          const live = manager.getGroup(shardId)!;
+          const progress = await progressOf(live);
+          return progress.applied < progress.commit;
+        }),
+      );
+      if (!behind.includes(true)) return;
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    }
+  };
+
+  return {
+    verifyBurst: (burst) =>
+      runBurstDrill({
+        operations: burst.operations ?? 1_000,
+        concurrency: burst.concurrency ?? 64,
+        write: seams.write,
+      }),
+    verifyPersistence: (persist) =>
+      runPersistenceDrill({
+        commits: persist.commits ?? 200,
+        checkpoints: persist.checkpoints ?? 5,
+        write: seams.write,
+        checkpoint: async () => {
+          await settle();
+          return seams.checkpoint();
+        },
+      }),
   };
 }
 

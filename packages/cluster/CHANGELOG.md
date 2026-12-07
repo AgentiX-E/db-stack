@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`runBurstDrill()` and `runPersistenceDrill()` — C-21 and C-22, measured at a write seam
+  the host owns (C-21/C-22).** Both are pure orchestration over one callback: commit a
+  payload, answer the log index the write was acknowledged at. `maxObservedInFlight` is
+  counted at the seam rather than restated from the requested concurrency, and
+  `distinctIndices` is a set — two acknowledgements naming one position leave it below
+  `operations - failed`, which is the sharpest statement a three-field report can make about
+  a shared log position. The persistence drill commits one at a time (a parallel commit
+  shares an fsync, so a divided total reports a cost no caller pays) and spreads its
+  boundaries across the stream, so a checkpoint that wrote nothing is reported as one that
+  did not complete. The payload a drill commits is `{ drill, ordinal }`, not bytes: the host
+  decides the shape its engine accepts, because raft-core stops the node when an apply
+  throws and a drill that chose the wire form itself could stop a live node by writing
+  something the engine never learned to read. `clusterControlPort` binds both only when the
+  host supplies `writes`, and waits for the apply side before asking for a boundary — a
+  boundary covers what has been applied, not what has been committed.
 - **`PeerFilter`, `RaftTcpTransport.applyFilter()` and `PartitionController` — a partition
   that is symmetric, and a drill that can prove it (C-17/C-18).** The obvious
   implementation, wrapping a running transport, was rejected on evidence: `swap()` calls

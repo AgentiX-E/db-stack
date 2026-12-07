@@ -55,3 +55,6 @@ export type {
   PartitionView,
 } from './control/PartitionController.js';
 export type { ClusterControlManager, ClusterControlOptions } from './control/ClusterControlPort.js';
+
+export { runBurstDrill, runPersistenceDrill, DEFAULT_DRILL_COMMIT_TIMEOUT_MS } from './control/WriteDrills.js';
+export type { BurstDrillOptions, DrillPayload, DrillWrite, PersistenceDrillOptions } from './control/WriteDrills.js';

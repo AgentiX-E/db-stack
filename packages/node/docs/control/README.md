@@ -321,15 +321,17 @@ per member: `{ faces: { list } }` answers C-06 and refuses C-07 … C-10 with
 
 Two adapters ship with the middleware:
 
-- `clusterControlPort` in `@agentix-e/db-cluster/assemblers` answers C-11 … C-20
-  from a live `RaftGroupManager`, with `null` wherever a follower cannot prove a
-  value. C-19 runs the linearizability checker on the caller's history, C-20
-  corrupts a snapshot envelope to prove the decoder refuses it, and C-17/C-18 cut
-  and restore a peer's link through the transport's `PeerFilter` — offered only
-  when the host passes a `partitions` seam, because a transport with no sockets
-  (an in-process shared one) cannot be partitioned and must not pretend it was.
-  The remaining two (C-21, C-22) need a write path and are named as
-  `E_CAPABILITY_GAP` until they land.
+- `clusterControlPort` in `@agentix-e/db-cluster/assemblers` answers all twelve
+  cluster endpoints from a live `RaftGroupManager`, with `null` wherever a follower
+  cannot prove a value. C-19 runs the linearizability checker on the caller's
+  history, C-20 corrupts a snapshot envelope to prove the decoder refuses it,
+  C-17/C-18 cut and restore a peer's link through the transport's `PeerFilter`, and
+  C-21/C-22 drive a burst and a durability measurement through the host's write
+  seam. Two seams decide what the port offers, and absence is the answer for both:
+  no `partitions` means the transport has no sockets to cut (an in-process shared
+  one), and no `writes` means the host cannot name the log position of an
+  acknowledged write — in either case the control plane reports
+  `E_CAPABILITY_GAP` rather than an endpoint that reports zeroes as findings.
 - `federationControlPort` in `@agentix-e/db-federation/assemblers` answers C-23 …
   C-26 from a live federation manager: per-peer roots and outbox debt for status,
   a real anti-entropy round for `sweep`, and a key-level audit over the wire for
