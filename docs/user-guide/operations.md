@@ -910,6 +910,29 @@ aborts (rather than continuing) on the first unhealthy node. The constructor tak
 canary bake time and a sleep function — the plan is the argument to `execute`, because a
 long-lived orchestrator runs more than one upgrade.
 
+#### Cutting a link on purpose
+
+An operator drills a partition through the control plane (`C-17` / `C-18`), which reaches the
+peer filter the node's transport actually reads:
+
+```json
+POST /control/cluster/partitions
+{ "groupId": "1", "targets": ["node-2", "node-3"], "durationMs": 30000 }
+```
+
+```json
+{ "partitionId": "partition-1", "applied": true, "detail": "cut 2 link(s) on group 1" }
+```
+
+The cut is symmetric for the links it names: the filter is consulted before a dial, before a
+frame is written and when a peer's socket arrives, and `apply()` closes the sockets that already
+exist. A node running every group over one `NodeTransport` — the shape
+`RaftGroupManager` exists for — cuts the same filter, because the shared transport publishes it
+and `RaftAdapter.partitionSeam()` asks the object that owns the sockets. A transport with no
+sockets (an in-process test pair) answers `null`, and `C-17` then reports
+`applied: false` rather than a partition that cuts nothing. `DELETE
+/control/cluster/partitions/{partitionId}` lifts one request; a duration lifts it on its own.
+
 ### 3.7 Maintenance windows
 
 ```ts

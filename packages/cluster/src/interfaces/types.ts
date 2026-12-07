@@ -2,6 +2,8 @@
  * Shared type definitions for @agentix-e/db-cluster
  */
 
+import type { PartitionSeam } from '../consensus/transport/PeerFilter';
+
 /** Roles a node can assume in a Raft consensus group */
 export enum ConsensusRole {
   Follower = 'follower',
@@ -76,6 +78,18 @@ export interface SharedTransport {
   forShard?(
     shardId: number | string,
   ): { send(fromId: string | number, msgs: unknown[]): Promise<void> } | SharedTransport;
+  /**
+   * The links this transport can cut, or `null` when it owns no sockets.
+   *
+   * A node that runs every group over one transport is the deployment shape the
+   * manager exists for, and it used to be the one shape a partition drill could not
+   * reach: `RaftAdapter.partitionSeam()` read only the transport the adapter itself
+   * had built, so a shared transport answered `null` — while the `RaftTcpTransport`
+   * underneath it had a peer filter all along. C-17 then reported "no peer filter on
+   * this node" for a node whose filter was two frames below the caller. Optional
+   * because an in-process test transport genuinely has no sockets to cut.
+   */
+  partitionSeam?(): PartitionSeam | null;
 }
 
 export class SqlVecError extends Error {

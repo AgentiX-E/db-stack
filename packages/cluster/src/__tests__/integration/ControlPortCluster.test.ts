@@ -303,6 +303,31 @@ describe('the cluster control port across three nodes', () => {
     expect(snapshot.detail).toContain('a synthesized envelope');
   }, 60_000);
 
+  it('AC-N8: a manager-level group can cut its links, because the shared transport owns them', async () => {
+    const leader = await findLeader();
+    const port = clusterControlPort({
+      manager: leader.manager,
+      partitions: (groupId: string) => {
+        const group = leader.manager.getGroup(Number(groupId));
+        return group ? group.getRaftAdapter().partitionSeam() : null;
+      },
+    });
+
+    const peers = nodes.filter((node) => node !== leader).map((node) => `node-${node.id}`);
+    const injection = await port.injectPartition!({ groupId: String(SHARD_ID), targets: peers });
+
+    // Before the shared transport published its filter, this answered
+    // `applied: false` with "no peer filter on this node" for a node whose
+    // `RaftTcpTransport` held the filter all along.
+    expect(injection.applied).toBe(true);
+    expect([...leader.transport.getStatus().blockedPeers].sort((a, b) => a - b)).toEqual(
+      nodes.filter((node) => node !== leader).map((node) => node.id),
+    );
+
+    expect(await port.removePartition!(injection.partitionId)).toBe(true);
+    expect(leader.transport.getStatus().blockedPeers).toEqual([]);
+  }, 60_000);
+
   it('AC-N5: a node that loses its quorum never claims it can still commit', async () => {
     const leader = await findLeader();
     const followers = nodes.filter((node) => node !== leader);

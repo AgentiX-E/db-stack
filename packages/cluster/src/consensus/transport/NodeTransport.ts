@@ -45,6 +45,7 @@
 
 import { EventEmitter } from 'node:events';
 import { RaftTcpTransport, RaftTcpTransportConfig } from './RaftTcpTransport';
+import type { PartitionSeam } from './PeerFilter';
 import type { RaftMessage } from './MessageCodec';
 import type { SharedTransport } from '../../interfaces/types';
 import type { CircuitBreakerMetric } from '../opt/CircuitBreaker';
@@ -241,6 +242,31 @@ export class NodeTransport extends EventEmitter implements SharedTransport {
    */
   getCircuitBreakerMetrics(): CircuitBreakerMetric[] {
     return this.tcpTransport.getCircuitBreakerMetrics();
+  }
+
+  /**
+   * The peer filter this node's single TCP transport already reads, published as
+   * the seam C-17/C-18 drive.
+   *
+   * The filter and the reconciliation were never missing: `RaftTcpTransport` checks
+   * the filter before a dial, before a frame is written and when a peer's socket
+   * arrives, and `applyFilter()` closes or re-arms the sockets that already exist.
+   * What was missing was a way to reach them through the shared transport, so a
+   * manager-level deployment — every group on one transport, the shape this class
+   * exists for — answered `null` to `RaftAdapter.partitionSeam()` and the control
+   * plane reported "no peer filter on this node" about a filter it was holding.
+   *
+   * The object is derived rather than stored, so a restart that replaces the inner
+   * transport replaces the seam with it.
+   */
+  partitionSeam(): PartitionSeam | null {
+    const transport = this.tcpTransport;
+    return {
+      filter: transport.filter,
+      apply: () => {
+        transport.applyFilter();
+      },
+    };
   }
 
   // ── Internal ──

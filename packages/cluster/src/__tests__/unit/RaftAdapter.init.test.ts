@@ -30,6 +30,7 @@ import { MockTransport } from '@maboke123/raft-core/testing';
 import { InMemoryNodeStorage } from '@maboke123/raft-core';
 import { RaftAdapter, type RaftConfig } from '../../consensus/core/RaftAdapter';
 import { ObservedTransport } from '../../consensus/transport/ObservedTransport';
+import { PeerFilter } from '../../consensus/transport/PeerFilter';
 import { PartitionTransport } from '../../testing/partition';
 
 // Capture the logger object passed to RaftNode so its debug/warn/error
@@ -534,6 +535,48 @@ describe('RaftAdapter.init — shared transport & tcp transport', () => {
     await adapter.init(undefined, undefined, { transport: shared as any, shardId: 5 } as any);
     expect((adapter as any).transport).not.toBeNull();
     expect((adapter as any).node).not.toBeNull();
+    await adapter.stop();
+  });
+
+  // AC 34.50x: the seam C-17/C-18 drive is answered by whoever owns the sockets.
+  //
+  // `partitionSeam()` used to read only `originalTcpTransport` — the transport the
+  // adapter itself built — so a group on a shared transport answered `null` while
+  // the node's `RaftTcpTransport` held a live peer filter. The control plane then
+  // refused a partition on every manager-level deployment, naming a missing filter
+  // that was two frames below the caller. These cases pin the delegation: the seam
+  // is the shared transport's, is null for one that owns no sockets, and is gone
+  // when the adapter stops.
+  it('answers the shared transport partition seam, and forgets it on stop', async () => {
+    const filter = new PeerFilter();
+    const apply = vi.fn();
+    const seam = { filter, apply };
+    const shared = {
+      onMessage: () => () => {},
+      send: () => Promise.resolve({}),
+      partitionSeam: () => seam,
+    };
+    const adapter = new RaftAdapter(minimalConfig({ useInMemoryStorage: true }));
+    expect(adapter.partitionSeam()).toBeNull();
+
+    await adapter.init(undefined, undefined, shared as any);
+    expect(adapter.partitionSeam()).toBe(seam);
+
+    await adapter.stop();
+    expect(adapter.partitionSeam()).toBeNull();
+  });
+
+  it('answers null for a shared transport that owns no sockets', async () => {
+    const shared = {
+      onMessage: () => () => {},
+      send: () => Promise.resolve({}),
+    };
+    const adapter = new RaftAdapter(minimalConfig({ useInMemoryStorage: true }));
+    await adapter.init(undefined, undefined, shared as any);
+
+    // Not an empty seam: an in-process transport genuinely cannot cut a link, and
+    // a drill that reported `applied: true` over it would be measuring nothing.
+    expect(adapter.partitionSeam()).toBeNull();
     await adapter.stop();
   });
 

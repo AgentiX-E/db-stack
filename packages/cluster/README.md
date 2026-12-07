@@ -481,14 +481,14 @@ Every important operation emits structured logs and optional OTEL spans:
 ## Testing
 
 ```bash
-pnpm test                  # 3 194 tests, 249 test files
+pnpm test                  # 3 200 tests, 250 test files
 pnpm coverage              # the same, with per-file coverage gates
 pnpm test:perf             # performance benchmarks on a real 3-node TLS cluster
 pnpm tla-check             # TLA+ model checking
 ```
 
-- **249 test files, 3 194 tests** — unit, integration, boundary, chaos, LTS — 99.35 % lines,
-  99.58 % functions, 98.35 % branches, with a per-file floor of 95 %
+- **250 test files, 3 200 tests** — unit, integration, boundary, chaos, LTS — 99.37 % lines,
+  99.58 % functions, 98.34 % branches, with a per-file floor of 95 %
 - **TLA+ formal verification** — JointConsensus elections + log replication
 - **Jepsen-style validation** — fuzzy register checker + end-state scanning
 - **LTS soak tests** — 5-minute adaptive stability cycles, 0 leader changes

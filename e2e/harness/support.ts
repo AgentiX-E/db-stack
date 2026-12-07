@@ -722,10 +722,44 @@ export function spawnControlNode(spec: ControlNodeSpec, label = 'control-node'):
   return new ChildNode(label, child);
 }
 
-/** Spawn the process that writes the change log. */ export function spawnChangeWriter(
-  config: Record<string, unknown>,
-  label: string,
-): ChildNode {
+/**
+ * What the manager-backed node process is started with.
+ *
+ * The ports and the data directory are the caller's; everything the endpoints
+ * report — the leader, the term, the commit index, the per-peer positions — is
+ * produced by the group inside the process and by the other two processes, because
+ * a value passed in from here would only prove that it was passed.
+ */
+export interface ManagerNodeSpec {
+  readonly id: number;
+  readonly shardId: number;
+  readonly host: string;
+  readonly port: number;
+  readonly dataDir: string;
+  readonly cert: { cert: string; key: string; ca: string };
+  readonly peers: Array<{ id: number; host: string; port: number }>;
+  readonly tickMs?: number;
+}
+
+/**
+ * Spawn one process that owns a `RaftGroupManager`, its mTLS transport and a control
+ * plane over both.
+ *
+ * This is the harness the control plane needs and `raft-node.mjs` cannot be: the
+ * endpoints are assembled from a manager, so the manager has to be what the process
+ * runs. Three of them over TLS are the deployment shape C-02 and C-11 … C-16 claim
+ * to describe.
+ */
+export function spawnManagerNode(spec: ManagerNodeSpec): ChildNode {
+  const child = spawn(process.execPath, [join(HARNESS_DIR, 'manager-node.mjs')], {
+    env: { ...process.env, MANAGER_NODE_CONFIG: JSON.stringify(spec), LOG_LEVEL: process.env.LOG_LEVEL ?? 'warn' },
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+  });
+  return new ChildNode(`manager-${spec.id}@${spec.port}`, child);
+}
+
+/** Spawn the process that writes the change log. */
+export function spawnChangeWriter(config: Record<string, unknown>, label: string): ChildNode {
   const child = spawn(process.execPath, [join(HARNESS_DIR, 'change-writer.mjs')], {
     env: { ...process.env, CHANGE_WRITER_CONFIG: JSON.stringify(config) },
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],

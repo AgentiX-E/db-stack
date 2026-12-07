@@ -414,6 +414,14 @@ jobs:
       # process unhealthy.
       - name: Node state and configuration over HTTP (AC-C31..C35)
         run: pnpm --filter @agentix-e/db-e2e run test:control-state
+      # The cluster control plane in front of a real `RaftGroupManager` on three
+      # processes. C-11 … C-16 had only ever been answered from a manager the test
+      # process itself had built, where a status page and a group page can agree
+      # because one hand wrote both. This step also drives C-17/C-18 through HTTP,
+      # which is the only path that proves the partition reaches the sockets the
+      # node actually owns.
+      - name: Cluster control plane over HTTP (AC-C37..C41)
+        run: pnpm --filter @agentix-e/db-e2e run test:cluster-control-plane
       # The same three processes again, driven through a *scaling* plan rather than
       # a write: the member set an executor reads is the committed configuration,
       # and a suite that no job invoked would have been green in the coverage run

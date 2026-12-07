@@ -418,6 +418,14 @@ export class RaftAdapter {
   /** How long an answer counts as contact, kept so a watchdog can be built later. */
   private quorumWindowMs = 0;
   private originalTcpTransport: OriginalRaftTcpTransport | null = null;
+  /**
+   * Where a shared transport keeps the links this node can cut.
+   *
+   * `null` both before `init()` and for a transport that owns no sockets (an
+   * in-process pair), which is the same answer for two different reasons: neither
+   * can be cut, so a drill must not report that it cut something.
+   */
+  private sharedSeam: (() => PartitionSeam | null) | null = null;
 
   /**
    * The partition seam for this node's socket transport, or `null` when it has none.
@@ -430,13 +438,18 @@ export class RaftAdapter {
    */
   partitionSeam(): PartitionSeam | null {
     const transport = this.originalTcpTransport;
-    if (!transport) return null;
-    return {
-      filter: transport.filter,
-      apply: () => {
-        transport.applyFilter();
-      },
-    };
+    if (transport) {
+      return {
+        filter: transport.filter,
+        apply: () => {
+          transport.applyFilter();
+        },
+      };
+    }
+    // A group on a shared transport: the sockets belong to the node, so the seam
+    // has to be asked of the object that owns them. Answering `null` here is what
+    // made C-17 refuse a partition for every manager-level deployment.
+    return this.sharedSeam?.() ?? null;
   }
 
   /**
@@ -607,6 +620,14 @@ export class RaftAdapter {
         }
         const { SharedBatchedTransport } = await import('../transport/SharedBatchedTransport');
         raftTransport = new SharedBatchedTransport(st, shardId, String(this.config.id));
+        // The links a shared transport owns are cut through it, not through this
+        // adapter: the adapter built no socket of its own. Remember the provider
+        // rather than its answer, because a transport that restarts is still the
+        // same object while the filter inside it may have been replaced.
+        this.sharedSeam =
+          typeof st.partitionSeam === 'function'
+            ? () => (st.partitionSeam as () => PartitionSeam | null).call(st)
+            : null;
       } else if (tcpConfig) {
         // TCP + mTLS — BatchedRaftTransport wraps the single RaftTcpTransport instance.
         // The config is forwarded whole. It used to be copied field by field from a
@@ -1677,6 +1698,7 @@ export class RaftAdapter {
 
     const original = this.originalTcpTransport;
     this.originalTcpTransport = null;
+    this.sharedSeam = null;
     // The batched wrapper owns the underlying transport; the reference is taken
     // before the field is cleared so this only runs when they are different
     // objects.
