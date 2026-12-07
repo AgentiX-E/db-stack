@@ -30,7 +30,9 @@ import { join } from 'node:path';
 
 import { RaftGroupManager, NodeTransport, EngineBackedReplica, MemoryStorageEngine } from '@agentix-e/db-cluster';
 import { clusterControlPort, statusControlPort } from '@agentix-e/db-cluster/assemblers';
-import { ControlServer } from '@agentix-e/db-node/control';
+import { ControlServer, auditStorePort, errorCataloguePort } from '@agentix-e/db-node/control';
+import { MetricsRegistry } from '@agentix-e/db-node/metrics';
+import { FileAuditStore } from '@agentix-e/db-node/audit';
 
 const RAW = process.env.MANAGER_NODE_CONFIG;
 if (!RAW) {
@@ -56,6 +58,12 @@ const NO_OUTBOX = {
 let manager;
 let transport;
 let server;
+/** C-28's registry and the counter the propose path moves. */
+let metrics;
+let writesCounter;
+let commitGauge;
+/** C-29's trail: the product's own store, on this process's data directory. */
+let audit;
 /** The replica whose envelope C-20 corrupts on purpose. */
 let replica;
 /**
@@ -77,6 +85,16 @@ async function refreshSnapshot() {
     // A replica that cannot serialize is a fact the drill will report; keeping the
     // previous envelope would make it look like a snapshot of the current state.
     snapshotBytes = null;
+  }
+}
+
+/** The key an entry carries, when it carries one. */
+function keyOfPayload(data) {
+  try {
+    const parsed = JSON.parse(data);
+    return typeof parsed?.key === 'string' ? parsed.key : null;
+  } catch {
+    return null;
   }
 }
 
@@ -119,6 +137,28 @@ async function main() {
     { storagePath: join(cfg.dataDir, `shard-${SHARD_ID}.db`), useInMemoryStorage: false },
   );
   await manager.start();
+
+  /**
+   * C-28's source: the registry this process increments as it does its work.
+   *
+   * Not a fixture with numbers in it: every proposal this process commits moves
+   * `dbstack_writes_total`, and C-28 renders the snapshot the registry holds at the
+   * moment of the scrape. A test that compares the exposition with the number of
+   * writes the process acknowledged is therefore comparing two measurements of the
+   * same work.
+   */
+  metrics = new MetricsRegistry();
+  writesCounter = metrics.counter('dbstack_writes_total', { op: 'put' });
+  commitGauge = metrics.gauge('dbstack_commit_index');
+
+  /**
+   * C-29's source: a real audit trail on disk, written by this process.
+   *
+   * Every acknowledged proposal appends one entry through the product's own store,
+   * so the endpoint reads a segment this node created rather than a page of objects
+   * the harness kept in memory.
+   */
+  audit = new FileAuditStore({ dataDir: join(cfg.dataDir, 'audit'), retentionDays: 1 });
 
   /**
    * C-19 … C-22's write seam.
@@ -171,7 +211,19 @@ async function main() {
     port: 0,
     host: '127.0.0.1',
     authorize: () => ['read', 'admin', 'audit'],
-    capabilities: { cluster, status },
+    capabilities: {
+      cluster,
+      status,
+      errors: errorCataloguePort([
+        {
+          code: 'E_RAFT_NOT_LEADER',
+          meaning: 'The node is not the leader for the named group, so it cannot commit.',
+          retryable: true,
+        },
+      ]),
+      audit: auditStorePort(audit),
+    },
+    metrics: () => metrics.snapshot(),
     identity: {
       role: 'cluster-node',
       pid: process.pid,
@@ -202,16 +254,39 @@ process.on('message', async (message) => {
     if (message.cmd === 'propose') {
       const group = manager.getGroup(SHARD_ID);
       if (!group) throw new Error(`shard ${SHARD_ID} is not served by this node`);
-      const position = await group.proposeAt({ data: message.data });
-      // Answer after the apply loop has reached the position, so a caller that reads
-      // the engine next is reading a state that includes this write.
-      await until(
-        async () => (await group.getProgress()).applied >= position.index,
-        20_000,
-        `shard ${SHARD_ID} to apply index ${position.index}`,
-      );
-      await refreshSnapshot();
-      send({ type: 'proposed', data: position });
+      const key = keyOfPayload(message.data);
+      try {
+        const position = await group.proposeAt({ data: message.data });
+        // Answer after the apply loop has reached the position, so a caller that reads
+        // the engine next is reading a state that includes this write.
+        await until(
+          async () => (await group.getProgress()).applied >= position.index,
+          20_000,
+          `shard ${SHARD_ID} to apply index ${position.index}`,
+        );
+        await refreshSnapshot();
+        writesCounter.inc();
+        commitGauge.set(position.index);
+        await audit.write({
+          operation: 'kv.put',
+          actor: 'manager-node',
+          resource: `key:${key ?? 'opaque'}`,
+          result: 'success',
+          severity: 'info',
+          details: { tenant: message.tenant ?? 'default', index: String(position.index) },
+        });
+        send({ type: 'proposed', data: position });
+      } catch (error) {
+        await audit.write({
+          operation: 'kv.put',
+          actor: 'manager-node',
+          resource: `key:${key ?? 'opaque'}`,
+          result: 'failure',
+          severity: 'warning',
+          details: { tenant: message.tenant ?? 'default', reason: String(error?.message ?? error) },
+        });
+        throw error;
+      }
     } else if (message.cmd === 'read') {
       // The engine's own read path, not a map this harness keeps: a drill that
       // compared its history against a copy would be judging the copy.

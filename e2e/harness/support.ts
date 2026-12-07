@@ -457,9 +457,13 @@ export class ChildNode {
    * timeout with no diagnosis — which is exactly how the first run of the membership
    * suite reported a cluster that had simply moved its leader.
    */
-  async propose(data: string, timeoutMs = 30_000): Promise<{ ok: true; index: number } | { ok: false; error: string }> {
+  async propose(
+    data: string,
+    timeoutMs = 30_000,
+    tenant = 'default',
+  ): Promise<{ ok: true; index: number } | { ok: false; error: string }> {
     const start = this.messages.length;
-    this.send({ cmd: 'propose', data });
+    this.send({ cmd: 'propose', data, tenant });
     const msg = await this.waitFor(
       (m) => (m.type === 'proposed' || m.type === 'error') && this.messages.indexOf(m) >= start,
       timeoutMs,

@@ -19,8 +19,15 @@ export interface ControlAnswer {
   readonly body: any;
 }
 
-/** Send one request to `127.0.0.1:<port>` and read the whole reply. */
-export function controlCall(port: number, method: string, path: string, body?: unknown): Promise<ControlAnswer> {
+/** What one exchange produced, before anybody decides the body is JSON. */
+export interface ControlRawAnswer {
+  readonly status: number;
+  readonly contentType: string;
+  readonly text: string;
+}
+
+/** Send one request to `127.0.0.1:<port>` and read the whole reply, unparsed. */
+export function controlCallRaw(port: number, method: string, path: string, body?: unknown): Promise<ControlRawAnswer> {
   return new Promise((resolve, reject) => {
     const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body));
     const req = request(
@@ -36,12 +43,15 @@ export function controlCall(port: number, method: string, path: string, body?: u
         const chunks: Buffer[] = [];
         res.on('data', (chunk: Buffer) => chunks.push(chunk));
         res.on('end', () => {
-          const text = Buffer.concat(chunks).toString('utf8');
           // Node sets `statusCode` before the handler runs, so there is no default
           // worth inventing: a `?? 0` here is a branch no server can produce, and a
           // status of zero is a value no endpoint sends. A conversion keeps the type
           // honest without a fallback that would hide a missing status behind `0`.
-          resolve({ status: Number(res.statusCode), body: text.length === 0 ? null : JSON.parse(text) });
+          resolve({
+            status: Number(res.statusCode),
+            contentType: String(res.headers['content-type'] ?? ''),
+            text: Buffer.concat(chunks).toString('utf8'),
+          });
         });
       },
     );
@@ -49,4 +59,10 @@ export function controlCall(port: number, method: string, path: string, body?: u
     if (payload !== undefined) req.write(payload);
     req.end();
   });
+}
+
+/** Send one request and read the reply as JSON. An empty body is `null`, not `{}`. */
+export async function controlCall(port: number, method: string, path: string, body?: unknown): Promise<ControlAnswer> {
+  const { status, text } = await controlCallRaw(port, method, path, body);
+  return { status, body: text.length === 0 ? null : JSON.parse(text) };
 }

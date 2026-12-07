@@ -429,6 +429,12 @@ jobs:
       # back to a synthesized envelope is visible here and nowhere else.
       - name: Cluster drills over HTTP (AC-C42..C45)
         run: pnpm --filter @agentix-e/db-e2e run test:cluster-drills
+      # Metrics, audit and the error dictionary, each read from the process that
+      # produced it: the registry counts the writes this node acknowledged, the trail
+      # is a segment this node wrote to its own disk, and the dictionary is checked
+      # against the code a real refusal carried.
+      - name: Observability endpoints over HTTP (AC-C46..C49)
+        run: pnpm --filter @agentix-e/db-e2e run test:cluster-observability
       # The same three processes again, driven through a *scaling* plan rather than
       # a write: the member set an executor reads is the committed configuration,
       # and a suite that no job invoked would have been green in the coverage run
