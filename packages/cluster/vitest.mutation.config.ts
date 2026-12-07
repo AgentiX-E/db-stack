@@ -72,6 +72,17 @@ export default defineConfig({
       'src/observability/ClusterHealth.test.ts',
       // IT-119: judges the clamp itself, not only its consumers.
       'src/consensus/helpers/MonotonicClock.test.ts',
+      // IT-209: the control assemblers. Three suites, one per file, because each
+      // assembler is a projection of a different live object and a mutant has to be
+      // blamed on the projection it changed.
+      'src/assemblers/control/__tests__/StatusControlPort.test.ts',
+      'src/assemblers/control/__tests__/FacesControlPort.test.ts',
+      'src/assemblers/control/__tests__/ClusterControlPort.test.ts',
+      // The same file has two other halves: the partition members and the drill
+      // members are spread into the port only when the host supplies them, and
+      // these suites are the only place those branches are reached.
+      'src/assemblers/control/__tests__/PartitionEndpoints.test.ts',
+      'src/assemblers/control/__tests__/DrillEndpoints.test.ts',
     ],
     exclude: [],
     pool: 'forks',

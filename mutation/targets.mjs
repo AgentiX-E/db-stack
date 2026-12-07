@@ -125,6 +125,14 @@ export const TARGETS = {
       // a health verdict. A mutant that drops the timestamp, ignores the source,
       // or never records the failure must be caught by a mutant, not only coverage.
       "packages/cluster/src/observability/ClusterHealth.ts",
+      // IT-209: the three control assemblers. These files decide what an operator
+      // is shown — which faces exist, which queue they add up to, which checkpoint
+      // a drill counted — and every one of them reads a live object, so a wrong
+      // field is a wrong answer about a running cluster rather than a wrong number
+      // on a chart. A survivor here is a page that reports the wrong group.
+      "packages/cluster/src/assemblers/control/StatusControlPort.ts",
+      "packages/cluster/src/assemblers/control/FacesControlPort.ts",
+      "packages/cluster/src/assemblers/control/ClusterControlPort.ts",
     ],
     testConfig: "packages/cluster/vitest.mutation.config.ts",
     // Raised with the assemblers rather than lowered around them. Every file in

@@ -108,6 +108,43 @@ describe('statusControlPort', () => {
     expect(status.queue.rejected).toBe(first.stats().rejected + second.stats().rejected);
   });
 
+  it('adds every queue counter, and two faces that differ prove it is an addition', async () => {
+    // The case above sums two *idle* faces, which is the one arrangement in which
+    // `+=` and `-=` produce the same number: both are zero. A mutant made that
+    // concrete — three `AssignmentOperator` mutants survived the whole file. The
+    // contract this port depends on is `stats()` and nothing else, so the two faces
+    // here are the smallest objects that satisfy it: a real `FrameFace` cannot be
+    // driven to a chosen queue depth and rejection count on demand.
+    const busy = (queueDepth: number, inFlight: number, rejected: number): FrameFace =>
+      ({
+        stats: () => ({
+          pid: 4_242,
+          port: 7_001,
+          served: 0,
+          rejected,
+          upstreamErrors: 0,
+          redirects: 0,
+          maxObservedInFlight: inFlight,
+          inFlight,
+          queueDepth,
+          draining: false,
+          upstreamPort: 7_002,
+          cachedStateEntries: 0,
+        }),
+      }) as unknown as FrameFace;
+
+    const status = await statusControlPort({
+      faces: [
+        { faceId: 'edge-a', face: busy(3, 2, 1) },
+        { faceId: 'edge-b', face: busy(5, 4, 2) },
+      ],
+    }).read!();
+
+    // Every component is named: a sum that dropped one of them would still be a
+    // plausible number, which is why each is asserted rather than the total.
+    expect(status.queue).toEqual({ depth: 8, inFlight: 6, rejected: 3 });
+  });
+
   it('reads a face once per answer, so its row and its queue entry describe one instant', async () => {
     const face = await faceInFrontOf((await upstream()).port);
     const original = face.stats.bind(face);

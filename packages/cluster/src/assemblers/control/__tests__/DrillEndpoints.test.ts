@@ -48,10 +48,23 @@ function snapshotGroup(fires: boolean, behind = 0) {
   let applied = 0;
   let boundary: number | null = null;
   let lagging = behind;
+  /**
+   * Whether the apply side was still behind when the boundary was asked for.
+   *
+   * The settle loop exists so a checkpoint covers what has been *applied*; a loop
+   * that returned immediately, or never ran, would take the boundary anyway and
+   * look identical from the report. Recording the state at the moment of the
+   * request is what makes the wait observable.
+   */
+  let behindAtSnapshot = false;
   return {
+    get behindAtSnapshot() {
+      return behindAtSnapshot;
+    },
     readSnapshotMeta: () =>
       boundary === null ? null : { lastIncludedIndex: boundary, lastIncludedTerm: 1, lastIncludedChecksum: '' },
     trySnapshot: async () => {
+      behindAtSnapshot = lagging > 0;
       applied += 10;
       if (fires) boundary = applied;
     },
@@ -67,7 +80,7 @@ function snapshotGroup(fires: boolean, behind = 0) {
       getMembership: async () => ({ voters: [1], learners: [] }),
       getNodeId: () => 1,
     }),
-  } as never;
+  };
 }
 
 function managerOf(group: ReturnType<typeof snapshotGroup>) {
@@ -161,6 +174,34 @@ describe('C-22 over a supplied write seam', () => {
 
     expect(report.perCommitCompleted).toBe(2);
     expect(report.checkpointCompleted).toBe(1);
+  });
+
+  it('waits while the apply side is behind, and the boundary is taken after it catches up', async () => {
+    const group = snapshotGroup(true, 3);
+    const port = clusterControlPort({ manager: managerOf(group), writes: indexSeam(), settleTimeoutMs: 5_000 });
+
+    await port.verifyPersistence!({ commits: 1, checkpoints: 1 });
+
+    // Read by the group itself at the moment `trySnapshot()` was called: a settle
+    // that returned at once would have asked while `applied < commit`, which is the
+    // state the wait is for.
+    expect(group.behindAtSnapshot).toBe(false);
+  });
+
+  it('does not spend the settle budget when nothing is behind', async () => {
+    // `settleTimeoutMs` is a ceiling, not a pause. A loop whose exit condition was
+    // wrong — `applied <= commit`, or an unconditional retry — would still produce
+    // the same report and burn the whole budget doing it.
+    const port = clusterControlPort({
+      manager: managerOf(snapshotGroup(true)),
+      writes: indexSeam(),
+      settleTimeoutMs: 5_000,
+    });
+
+    const startedAt = Date.now();
+    await port.verifyPersistence!({ commits: 1, checkpoints: 1 });
+
+    expect(Date.now() - startedAt).toBeLessThan(1_000);
   });
 
   it('waits for the apply side before asking for a boundary', async () => {

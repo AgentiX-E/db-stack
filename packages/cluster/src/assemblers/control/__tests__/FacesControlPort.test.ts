@@ -169,6 +169,30 @@ describe('frameFacePort', () => {
     expect(await port.drain!('elsewhere', {})).toBeNull();
   });
 
+  it('forwards the caller’s deadline to the face as given, and absence as absence', async () => {
+    // The assertions above compare the face's *answer*, and an idle face answers the
+    // same way for a deadline of 50 ms and for no deadline at all — which is how a
+    // mutant that dropped the argument survived this file. The wrapper records what
+    // actually crossed the boundary into `FrameFace.drain`; the face itself is the
+    // real one, and the recording is the only thing added.
+    const behind = await upstream('a');
+    const face = await faceOf(behind.port);
+    const original = face.drain.bind(face);
+    const seen: Array<number | undefined> = [];
+    face.drain = (timeoutMs?: number) => {
+      seen.push(timeoutMs);
+      return original(timeoutMs);
+    };
+
+    const port = frameFacePort({ faceId: 'edge-a', face });
+    await port.drain!('edge-a', { timeoutMs: 50 });
+    await port.drain!('edge-a', {});
+
+    // `undefined` is the documented "use the face's own grace period"; a `0` would
+    // mean "expire now" and is a different request, so the two must stay distinct.
+    expect(seen).toEqual([50, undefined]);
+  });
+
   it('reloads through the host callback, and only when the host has one', async () => {
     const first = await upstream('first');
     const second = await upstream('second');

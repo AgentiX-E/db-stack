@@ -59,6 +59,63 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/**
+ * A manager that answers like a node which is not the leader of a larger group.
+ *
+ * `leader()` is the one endpoint whose two halves — the local port and the peer
+ * port, the leader's watchdog and a follower's silence — cannot both be reached on
+ * a single-voter cluster. The collaborators here are interface implementations, the
+ * same shape `PartitionEndpoints.test.ts` uses for the same reason: the port is the
+ * subject, and the cluster it reads is a contract it must not assume.
+ */
+function followerManager(options: {
+  leader: number;
+  self: number;
+  voters: readonly number[];
+  /** The leader's data port as the host's mapping knows it, or `null` for no entry. */
+  peerPort: number | null;
+  quorumHealth?: { hasQuorum: boolean } | null;
+  isLeader?: boolean;
+}) {
+  const adapter = {
+    getMembership: async () => ({ voters: [...options.voters], learners: [] }),
+    getNodeId: () => options.self,
+    getPeerProgress: async () => ({}),
+    getQuorumHealth: () => (options.quorumHealth === undefined ? { hasQuorum: true } : options.quorumHealth),
+  };
+  const group = {
+    getRaftAdapter: () => adapter,
+    getLeader: async () => options.leader,
+    getTerm: async () => 4,
+    isLeader: async () => options.isLeader ?? true,
+    getProgress: async () => ({ commit: 7, applied: 7, lastLog: 7 }),
+  };
+  return {
+    getLocalShardIds: () => [1],
+    getGroup: (shardId: number) => (shardId === 1 ? group : undefined),
+    getLocalPgPort: () => 6_500,
+    getPeerPgPorts: () =>
+      options.peerPort === null
+        ? new Map<number, { host: string; port: number }>()
+        : new Map([[options.leader, { host: '127.0.0.1', port: options.peerPort }]]),
+  } as never;
+}
+
+/** One write through both shards, waited for until shard 1's apply loop moves. */
+async function writeAndApply(key: string, value: string): Promise<void> {
+  const before = (await manager.getGroup(1)!.getProgress()).applied ?? 0;
+  await writeAndWait(key, value);
+  const deadline = Date.now() + 20_000;
+  while (Date.now() < deadline) {
+    // The boundary a checkpoint can cover is what has been *applied*, and the
+    // proposal above is only acknowledged: waiting for the applied index to move
+    // is what keeps this case measuring a snapshot rather than a race.
+    if (((await manager.getGroup(1)!.getProgress()).applied ?? 0) > before) return;
+    await sleep(20);
+  }
+  throw new Error(`shard 1 did not apply ${key}=${value} in time`);
+}
+
 /** Propose a real write and wait until every group has applied it. */
 async function writeAndWait(key: string, value: string): Promise<void> {
   const payload = JSON.stringify({ op: 'put', key, value });
@@ -166,10 +223,21 @@ describe('the cluster control port over a live node', () => {
   it('AC-C3: a group this node does not own is absent, and only canonical ids name one', async () => {
     const port = clusterControlPort({ manager });
 
-    for (const id of ['3', '0', '01', ' 1', '1e0', '+1', 'one', '', '-1', '9007199254740993']) {
+    for (const id of ['3', '0', '01', ' 1', '1e0', '+1', 'one', '', '-1', '9007199254740993', '1x', '1/2', '0x1']) {
       expect(await port.group!(id)).toBeNull();
       expect(await port.leader!(id)).toBeNull();
     }
+  });
+
+  it('AC-C1c: the group page names the leader it reports, not an unnamed replica', async () => {
+    // `groups()` and `group()` are two answers to the same question, and only the
+    // list was pinned. A mutant that dropped the leader from the detail page
+    // survived, which is a group page whose client is told to follow nobody.
+    const port = clusterControlPort({ manager });
+    const detail = await port.group!('1');
+
+    expect(detail!.leaderId).toBe('node-1');
+    expect(detail!.replicas[0]!.replicaId).toBe(detail!.leaderId);
   });
 
   it('AC-C4: the leader port is the host mapping, and the default 0 is reported as absent', async () => {
@@ -205,6 +273,23 @@ describe('the cluster control port over a live node', () => {
 
     const second = await port.checkpoint!('1');
     expect(second!.taken).toBe(false);
+  });
+
+  it('AC-C5b: a boundary that moves again reports `taken` again', async () => {
+    // The first checkpoint of a fresh group compares against "no snapshot at all",
+    // so it proves the null branch and says nothing about a boundary that moved
+    // from one index to the next. A mutant that ignored the comparison survived
+    // exactly because every checkpoint in this file started from `null`.
+    const port = clusterControlPort({ manager });
+    await port.checkpoint!('1');
+    await writeAndApply('moved', '2');
+
+    const again = await port.checkpoint!('1');
+    expect(again!.taken).toBe(true);
+    expect(again!.appliedIndex).toBeGreaterThan(0);
+
+    // And a third with nothing in between still says nothing was written.
+    expect((await port.checkpoint!('1'))!.taken).toBe(false);
   });
 
   it('AC-C6: an aggregate checkpoint reports the lowest boundary it reached', async () => {
@@ -263,6 +348,95 @@ describe('the cluster control port over a live node', () => {
     expect(checkpoint!.bytes).toBe(4_096);
     const other = await port.checkpoint!('2');
     expect(other!.bytes).toBeNull();
+  });
+
+  it('AC-C8b: a host that cannot name a member falls back per member, not for the whole group', async () => {
+    // Two ways a name can be missing: the host's list is shorter than the member
+    // list, and the host returns an empty string for one slot. Both have to fall
+    // back to `node-<id>` for that member alone — a group whose every name turns
+    // to `node-undefined` because one slot was empty is worse than no naming at all.
+    const short = clusterControlPort({ manager, members: () => [] });
+    const blank = clusterControlPort({ manager, members: () => [''] });
+
+    for (const port of [short, blank]) {
+      const groups = await port.groups!();
+      expect(groups[0]!.replicas).toEqual(['node-1']);
+      expect(groups[0]!.leaderId).toBe('node-1');
+    }
+  });
+
+  it('AC-C8c: a host that cannot partition or drill does not offer to', async () => {
+    // The members are absent rather than present-and-refusing: an endpoint that
+    // exists and returns a made-up report is the failure mode this shape prevents.
+    const plain = clusterControlPort({ manager });
+    expect(plain.injectPartition).toBeUndefined();
+    expect(plain.removePartition).toBeUndefined();
+    expect(plain.verifyBurst).toBeUndefined();
+    expect(plain.verifyPersistence).toBeUndefined();
+
+    const drilling = clusterControlPort({ manager, writes: { commit: async () => 1 } });
+    expect(drilling.verifyBurst).toBeDefined();
+    expect(drilling.verifyPersistence).toBeDefined();
+    expect(drilling.injectPartition).toBeUndefined();
+  });
+
+  it('AC-C4b: a follower points at the leader through the host’s peer-port map', async () => {
+    // On the leader the port comes from `getLocalPgPort()`; on a follower it can
+    // only come from the peer map, and a port lookup that always answered with the
+    // local one would send every follower's client to itself.
+    const follower = followerManager({ leader: 2, self: 1, voters: [1, 2, 3], peerPort: 6_600 });
+    const port = clusterControlPort({ manager: follower });
+
+    expect(await port.leader!('1')).toEqual({
+      leaderId: 'node-2',
+      leaderPort: 6_600,
+      term: 4,
+      // A leader with a health reading and a majority is not partitioned; the
+      // port reports the verdict, not the absence of one.
+      partitioned: false,
+    });
+  });
+
+  it('AC-C4d: a leader the host has no port for is reported without one, not as a crash', async () => {
+    // The peer-port map is the host's knowledge, and a host that has not been told
+    // where the leader listens has no entry rather than an entry of zero. Reading
+    // `.port` off the missing entry would throw inside the handler — a 500 for a
+    // node that is merely unconfigured — so absence is the answer.
+    const port = clusterControlPort({
+      manager: followerManager({ leader: 2, self: 1, voters: [1, 2], peerPort: null }),
+    });
+
+    expect(await port.leader!('1')).toMatchObject({ leaderId: 'node-2', leaderPort: null });
+  });
+
+  it('AC-C4c: only a leader of a majority group can report a lost quorum', async () => {
+    // `partitioned` is a claim that this node can no longer commit. A follower has
+    // an empty acknowledgment ledger by construction, so its silence is not
+    // evidence; a leader of a single-voter group always has its majority; and a
+    // leader whose watchdog has no reading yet says `null` rather than "healthy".
+    const alone = followerManager({ leader: 1, self: 1, voters: [1], peerPort: 6_600 });
+    expect((await clusterControlPort({ manager: alone }).leader!('1'))!.partitioned).toBe(false);
+
+    const minority = followerManager({
+      leader: 1,
+      self: 1,
+      voters: [1, 2, 3],
+      peerPort: 6_600,
+      quorumHealth: { hasQuorum: false },
+    });
+    expect((await clusterControlPort({ manager: minority }).leader!('1'))!.partitioned).toBe(true);
+
+    const unknown = followerManager({
+      leader: 1,
+      self: 1,
+      voters: [1, 2, 3],
+      peerPort: 6_600,
+      quorumHealth: null,
+    });
+    expect((await clusterControlPort({ manager: unknown }).leader!('1'))!.partitioned).toBeNull();
+
+    const following = followerManager({ leader: 1, self: 1, voters: [1, 2, 3], peerPort: 6_600, isLeader: false });
+    expect((await clusterControlPort({ manager: following }).leader!('1'))!.partitioned).toBeNull();
   });
 
   it('AC-C9: a node that has not started reports the empty log instead of failing', async () => {
