@@ -26,8 +26,8 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { request } from 'node:http';
 
+import { controlCall } from '../harness/control-http';
 import {
   type ChildNode,
   type ManagerNodeSpec,
@@ -94,31 +94,7 @@ let certs: ReturnType<typeof makeCertificates>;
 
 /** One HTTP exchange against one process's control plane. */
 function call(index: number, method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> {
-  const port = addresses[index]!.controlPort;
-  return new Promise((resolve, reject) => {
-    const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body));
-    const req = request(
-      {
-        host: '127.0.0.1',
-        port,
-        method,
-        path,
-        headers:
-          payload === undefined ? {} : { 'content-type': 'application/json', 'content-length': String(payload.length) },
-      },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on('data', (chunk: Buffer) => chunks.push(chunk));
-        res.on('end', () => {
-          const text = Buffer.concat(chunks).toString('utf8');
-          resolve({ status: res.statusCode ?? 0, body: text.length === 0 ? null : JSON.parse(text) });
-        });
-      },
-    );
-    req.on('error', reject);
-    if (payload !== undefined) req.write(payload);
-    req.end();
-  });
+  return controlCall(addresses[index]!.controlPort, method, path, body);
 }
 
 async function groupsOf(index: number): Promise<GroupSummary[]> {

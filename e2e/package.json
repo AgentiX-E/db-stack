@@ -21,6 +21,7 @@
     "test:wal-projection": "vitest run tests/cluster-wal-projection.test.ts",
     "test:control-state": "vitest run tests/node-control-state.test.ts",
     "test:cluster-control-plane": "vitest run tests/cluster-control-plane.test.ts",
+    "test:cluster-drills": "vitest run tests/cluster-drills.test.ts",
     "test:scaling": "vitest run tests/cluster-scaling.test.ts",
     "test:membership": "vitest run tests/cluster-membership.test.ts",
     "test:artefact": "vitest run tests/published-artefact.test.ts",

@@ -422,6 +422,13 @@ jobs:
       # node actually owns.
       - name: Cluster control plane over HTTP (AC-C37..C41)
         run: pnpm --filter @agentix-e/db-e2e run test:cluster-control-plane
+      # The four endpoints that *do* work: linearizability over a history this
+      # cluster produced, a snapshot byte corrupted on purpose, a burst and a
+      # persistence measurement. Their own step because they write through the log
+      # the read-only suite asserts about, and because a drill that silently fell
+      # back to a synthesized envelope is visible here and nowhere else.
+      - name: Cluster drills over HTTP (AC-C42..C45)
+        run: pnpm --filter @agentix-e/db-e2e run test:cluster-drills
       # The same three processes again, driven through a *scaling* plan rather than
       # a write: the member set an executor reads is the committed configuration,
       # and a suite that no job invoked would have been green in the coverage run

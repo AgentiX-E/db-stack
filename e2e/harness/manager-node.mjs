@@ -56,6 +56,29 @@ const NO_OUTBOX = {
 let manager;
 let transport;
 let server;
+/** The replica whose envelope C-20 corrupts on purpose. */
+let replica;
+/**
+ * The last envelope this node's engine produced.
+ *
+ * C-20 hands the drill bytes from *this* process rather than letting it synthesize
+ * an envelope: the checksum path under test is the one a restore runs, and a
+ * synthesized buffer would prove the codec while saying nothing about the engine
+ * behind it. Refreshed whenever the apply loop moves, so the bytes are of a state
+ * the node actually reached.
+ */
+let snapshotBytes = null;
+
+/** Re-read the engine's own envelope, keeping the previous one if it refuses. */
+async function refreshSnapshot() {
+  try {
+    snapshotBytes = await replica.snapshot(replica.lastAppliedIndex());
+  } catch {
+    // A replica that cannot serialize is a fact the drill will report; keeping the
+    // previous envelope would make it look like a snapshot of the current state.
+    snapshotBytes = null;
+  }
+}
 
 /** Await a predicate with a deadline, so a slow disk is a wait and a wedge is a failure. */
 async function until(predicate, timeoutMs, what) {
@@ -83,9 +106,10 @@ async function main() {
 
   manager = new RaftGroupManager(NO_OUTBOX, cfg.tickMs ?? 50);
   manager.setSharedTransport(transport);
+  replica = new EngineBackedReplica({ shardId: SHARD_ID, engine: new MemoryStorageEngine() });
   manager.registerShardWithReplica(
     SHARD_ID,
-    new EngineBackedReplica({ shardId: SHARD_ID, engine: new MemoryStorageEngine() }),
+    replica,
     [{ id: cfg.id, host: cfg.host, port: cfg.port }, ...cfg.peers].map((peer) => ({
       nodeId: `node-${peer.id}`,
       raftIndex: peer.id,
@@ -123,6 +147,7 @@ async function main() {
   const cluster = clusterControlPort({
     manager,
     writes,
+    readSnapshot: () => snapshotBytes,
     // Derived per request: a group registered after this port was assembled still
     // answers with the seam of the transport it is actually using.
     partitions: (groupId) => {
@@ -178,7 +203,20 @@ process.on('message', async (message) => {
       const group = manager.getGroup(SHARD_ID);
       if (!group) throw new Error(`shard ${SHARD_ID} is not served by this node`);
       const position = await group.proposeAt({ data: message.data });
+      // Answer after the apply loop has reached the position, so a caller that reads
+      // the engine next is reading a state that includes this write.
+      await until(
+        async () => (await group.getProgress()).applied >= position.index,
+        20_000,
+        `shard ${SHARD_ID} to apply index ${position.index}`,
+      );
+      await refreshSnapshot();
       send({ type: 'proposed', data: position });
+    } else if (message.cmd === 'read') {
+      // The engine's own read path, not a map this harness keeps: a drill that
+      // compared its history against a copy would be judging the copy.
+      const response = await replica.query(Buffer.from(JSON.stringify({ op: 'get', key: message.key }), 'utf8'));
+      send({ type: 'read', data: { key: message.key, value: JSON.parse(response.toString('utf8')).value ?? null } });
     } else if (message.cmd === 'applied') {
       // The position the engine says it has reached, which is the only number a
       // test may compare against a commit index: a log position is not an applied one.

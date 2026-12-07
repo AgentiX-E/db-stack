@@ -16,9 +16,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { createServer } from 'node:net';
+import { createServer as createHttpServer } from 'node:http';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { controlCall } from '../harness/control-http';
 import {
   assertGatewayConfig,
   ChildNode,
@@ -594,5 +596,39 @@ describe('gateway configuration contract', () => {
     expect(() => assertGatewayConfig({ ...coherent, outbox: { dataDir: '/tmp/x', mapSize: 1 } })).toThrow(
       /outbox\.dataDir, mapSize are set by the gateway/,
     );
+  });
+});
+
+describe('the control-plane HTTP client', () => {
+  it('CC.1: a refused port rejects instead of hanging, so a dead child fails the case', async () => {
+    const [port] = await getFreePorts(1);
+    // Nothing listens there. A client that swallowed the error would turn "the node
+    // never started" into a test timeout with no diagnosis; the rejection names the
+    // port, which is the one fact the deadline could not carry.
+    await expect(controlCall(port!, 'GET', '/control/health')).rejects.toThrow(/ECONNREFUSED/);
+  });
+
+  it('CC.2: reads a JSON answer and an empty body as two different things', async () => {
+    const [port] = await getFreePorts(1);
+    const server = createHttpServer((req, res) => {
+      if (req.url === '/empty') {
+        res.writeHead(204).end();
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ alive: true }));
+    });
+    await new Promise<void>((resolve) => server.listen(port!, '127.0.0.1', resolve));
+    try {
+      await expect(controlCall(port!, 'GET', '/control/health')).resolves.toEqual({
+        status: 200,
+        body: { alive: true },
+      });
+      // `null`, not `{}`: an endpoint that answered nothing is not an endpoint that
+      // answered an empty object, and a suite that conflated them would assert
+      // against a value the server never sent.
+      await expect(controlCall(port!, 'GET', '/empty')).resolves.toEqual({ status: 204, body: null });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });
