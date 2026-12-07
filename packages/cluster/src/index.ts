@@ -268,6 +268,8 @@ export type { Entry, IMerkleTreeSync } from './interfaces/IMerkleTreeSync';
 export { IConsensusLayer, TopologyChange, IClusterTopology } from './consensus/interfaces/interfaces';
 export type { IOutboxWriter, OutboxRecord } from './interfaces/IOutboxWriter';
 export { IWalStorage } from './interfaces/wal/IWalStorage';
+export { adapterLogSource, RaftLogWalStorage } from './stream/RaftLogWalStorage';
+export type { RaftLogAdapterView, RaftLogSourceEntry, RaftLogSource } from './stream/RaftLogWalStorage';
 export { IShardManager } from './interfaces/shard/IShardManager';
 export { IShardStrategy } from './interfaces/shard/IShardStrategy';
 export { IReshardPlanner, ReshardPlan, IMigrationProgress } from './interfaces/shard/IReshardPlanner';

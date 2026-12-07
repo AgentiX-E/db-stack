@@ -18,6 +18,7 @@
     "test:engine": "vitest run tests/cluster-engine-durability.test.ts",
     "test:partition": "vitest run tests/cluster-partition.test.ts",
     "test:face-control": "vitest run tests/face-control.test.ts",
+    "test:wal-projection": "vitest run tests/cluster-wal-projection.test.ts",
     "test:scaling": "vitest run tests/cluster-scaling.test.ts",
     "test:membership": "vitest run tests/cluster-membership.test.ts",
     "test:artefact": "vitest run tests/published-artefact.test.ts",

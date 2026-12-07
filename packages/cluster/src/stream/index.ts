@@ -14,6 +14,8 @@ export type {
   GroupWatermark,
 } from './IWalStreamer';
 export { WalStreamer } from './WalStreamer';
+export { adapterLogSource, RaftLogWalStorage } from './RaftLogWalStorage';
+export type { RaftLogAdapterView, RaftLogSource, RaftLogSourceEntry } from './RaftLogWalStorage';
 export { GroupWatermarkSource, MultiGroupWatermarks } from './GroupWatermarkSource';
 export type { GroupProgressView } from './GroupWatermarkSource';
 export { WalStreamError } from './StreamErrors';

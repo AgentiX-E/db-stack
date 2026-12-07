@@ -1683,6 +1683,58 @@ class WalStreamer {
 `E_WATERMARK_NOT_REACHED` with both numbers attached, instead of a short result
 that a caller cannot distinguish from "nothing matched".
 
+### `RaftLogWalStorage`
+
+`IWalStorage` over the log this node already has: the reader a host needs to put
+`WalStreamer` in front of a Raft log without writing its own WAL access.
+
+```typescript
+class RaftLogWalStorage implements IWalStorage {
+  constructor(source: RaftLogSource, groupId?: string);
+  read(index: number): Promise<OperationResult<LogEntry | null>>;
+  readRange(startIndex: number, endIndex: number): Promise<OperationResult<LogEntry[]>>;
+  lastEntry(): Promise<OperationResult<LogEntry | null>>;
+  length(): Promise<OperationResult<number>>;
+  latestSnapshot(): Promise<OperationResult<SnapshotMeta | null>>;
+  close(): Promise<void>;
+}
+```
+
+Five writes — `append`, `appendBatch`, `truncate`, `deleteFrom`,
+`storeSnapshot` — refuse by name: *this view of the Raft log is read-only:
+consensus decides every index*. A component handed the log to read that could
+still append to it would be a second writer on a log whose positions are agreed
+by quorum.
+
+Two numbers read differently here than on a WAL the caller owns:
+
+- `length()` is the width of the retained range, not the last index. A log
+  compacted to 40 001 has a length of one; answering 40 001 would size a batch
+  that reads nothing.
+- `close()` releases nothing. The log belongs to the node, so a relay that stops
+  must not end it.
+
+`timestamp` is `0` when the source records none — "not recorded", not an event in
+1970. A view that stamped `Date.now()` at read time would give the same entry a
+different timestamp on every poll, and a consumer de-duplicating on it would see
+a new entry each time.
+
+### `adapterLogSource`
+
+Binds `RaftLogWalStorage` to anything that can answer three reads — a
+`RaftLogAdapterView`: entries from an index, the retained bounds, and the current
+snapshot. `RaftAdapter` satisfies it structurally, so no class needs to be
+constructed to stream its log; a group manager or a stand-in does too.
+
+The snapshot boundary is re-read per call rather than cached. It is the answer to
+"has this entry been compacted away", and a stale boundary either replays entries
+the node no longer holds or skips a range it still does.
+
+```typescript
+const wal = new RaftLogWalStorage(adapterLogSource(group.getRaftAdapter()), 'shard-1');
+await streamer.init(wal, { batchSize: 64 });
+```
+
 ### `WatermarkSource`
 
 The read-only view of consensus progress a host supplies: `committed()` gates

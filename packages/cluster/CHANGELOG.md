@@ -20,6 +20,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`RaftLogWalStorage` and `adapterLogSource` — the log a node already has, as an
+  `IWalStorage`.** `WalStreamer` speaks `IWalStorage`, and until now the only
+  implementations were its own test doubles: a host that wanted to stream its log had
+  to write a WAL reader against eleven methods, seven of which it must never call.
+  `adapterLogSource(adapter)` binds the view to three reads any `RaftAdapter` (or
+  anything shaped like one) already answers, and the snapshot boundary is re-read per
+  call so a stream never replays entries compaction took away. The five writes refuse
+  by name — *consensus decides every index* — and `length()` answers the retained
+  width, not the last index: a log compacted to 40 001 is one entry long.
+  `AC-C28`–`AC-C30` drive it against three real processes over mTLS and kill one of
+  them: every index a writer was acknowledged at is still readable after the restart,
+  or inside the snapshot boundary the same view reports.
 - **`FrameFace.reload()` — a new upstream behind the same listener.** A face's port is
   what clients hold; its upstream is what changes underneath it during a rolling
   upgrade or a failover. The replaced upstream is retired rather than closed: it stays

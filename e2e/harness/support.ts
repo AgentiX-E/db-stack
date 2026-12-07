@@ -63,6 +63,7 @@ export interface NodeMessage {
     | 'pushed'
     // A cluster node's answer to `partition`: the peers it is now not talking to,
     // in both directions, after the request was applied to a live transport.
+    | 'wal'
     | 'partition'
     // The fenced store's answer to a write and its report of what it holds, plus
     // the client it dropped because the CA did not vouch for it.
@@ -468,7 +469,12 @@ export class ChildNode {
     // No fallback for a missing index: the child answers a proposal with the index
     // raft assigned it, and a harness that invented `-1` would turn a broken reply
     // into a passing assertion about index -1.
-    return { ok: true, index: (msg.data as { index: number }).index };
+    //
+    // Converted, not cast. `RaftAdapter.propose` carries raft's positions as decimal
+    // strings — the library's counters are bigints — so a consumer that compared an
+    // index to a number was comparing `'26'` with `26`. The declared type said
+    // `number` and the run disagreed, which is exactly the drift a cast hides.
+    return { ok: true, index: Number((msg.data as { index: string | number }).index) };
   }
 
   /**
@@ -491,8 +497,10 @@ export class ChildNode {
       'a gated proposal answer',
     );
     if (msg.type === 'error') return { ok: false, error: String(msg.data) };
-    const data = msg.data as { index: number; token: string };
-    return { ok: true, index: data.index, token: data.token };
+    const data = msg.data as { index: string | number; token: string };
+    // Same conversion as `propose`: the position crosses the IPC boundary as the
+    // decimal string raft stored it in.
+    return { ok: true, index: Number(data.index), token: data.token };
   }
 
   /** What this node believes the committed configuration is. */

@@ -241,6 +241,62 @@ async function main() {
           nodeId: cfg.id,
           data: { key: msg.key, value: await readValue(msg.key) },
         });
+      } else if (msg.cmd === 'wal') {
+        // The product's own read-only view over this node's log, run in the process
+        // that holds the log. A view that worked only against an in-process stand-in
+        // would say nothing about a restart, which is the case this exists for.
+        const { RaftLogWalStorage, adapterLogSource } = await import('@agentix-e/db-cluster');
+        const wal = new RaftLogWalStorage(adapterLogSource(adapter), `shard-${cfg.shardId ?? 1}`);
+        const length = await wal.length();
+        const last = await wal.lastEntry();
+        const snapshot = await wal.latestSnapshot();
+        const from = msg.from ?? 1;
+        const to = msg.to ?? (last.data === null ? from : last.data.index + 1);
+        const range = to > from ? await wal.readRange(from, to) : { success: true, data: [] };
+        const entries = (range.data ?? []).map((entry) => ({
+          index: entry.index,
+          term: entry.term,
+          data: entry.data,
+        }));
+        send({
+          type: 'wal',
+          nodeId: cfg.id,
+          data: {
+            length: length.data ?? 0,
+            // The retained floor, derived from what the view actually returned rather
+            // than from a second read: after compaction the first served entry *is*
+            // the floor, and a caller that assumed index 1 would read a hole as data.
+            first: entries.length === 0 ? null : entries[0].index,
+            last: last.data === null ? null : last.data.index,
+            snapshot: snapshot.data ?? null,
+            entries,
+          },
+        });
+      } else if (msg.cmd === 'wal:append') {
+        // A consumer handed the log to *read* must not be able to move it. The
+        // refusal is asserted here in a real process because the consequence is
+        // process-wide: a second writer would create an index consensus never
+        // assigned, and every peer would reject the node's next append.
+        const { RaftLogWalStorage, adapterLogSource } = await import('@agentix-e/db-cluster');
+        const wal = new RaftLogWalStorage(adapterLogSource(adapter), `shard-${cfg.shardId ?? 1}`);
+        const before = await wal.lastEntry();
+        const answer = await wal.append({
+          term: await adapter.getTerm(),
+          command: 'kv',
+          data: msg.data ?? '{"key":"intruder","value":"1"}',
+        });
+        const after = await wal.lastEntry();
+        send({
+          type: 'wal',
+          nodeId: cfg.id,
+          data: {
+            append: { success: answer.success, error: answer.error ?? null },
+            // The head either moved or it did not; a refusal that still appended
+            // would be the one outcome the wording cannot save.
+            before: before.data === null ? null : before.data.index,
+            after: after.data === null ? null : after.data.index,
+          },
+        });
       } else if (msg.cmd === 'partition') {
         // The drill's own seam, driven the way the control plane drives it: the
         // filter is mutated, then reconciled with the transport so sockets that

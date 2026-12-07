@@ -399,6 +399,13 @@ jobs:
       # plane's own listener in front of an operator.
       - name: Face control over HTTP (C-06..C-10)
         run: pnpm --filter @agentix-e/db-e2e run test:face-control
+      # The WAL projection in its own job because its central case kills a process:
+      # it asserts that after a SIGKILL the restarted node still answers for every
+      # index a writer was told about. Sharing a runner slot with other clusters
+      # would make "the log came back" depend on what else was competing for the
+      # disk, and the suite compacts the log every eight entries to make the point.
+      - name: WAL projection across a crash (AC-C28..C30)
+        run: pnpm --filter @agentix-e/db-e2e run test:wal-projection
       # The same three processes again, driven through a *scaling* plan rather than
       # a write: the member set an executor reads is the committed configuration,
       # and a suite that no job invoked would have been green in the coverage run
