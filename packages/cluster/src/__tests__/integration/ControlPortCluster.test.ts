@@ -217,6 +217,36 @@ describe('the cluster control port across three nodes', () => {
     expect(new Set(positions.map((map) => map[String(SHARD_ID)])).size).toBe(1);
   }, 60_000);
 
+  it('AC-N6: a healthy leader answers "in majority" from its acknowledgment ledger', async () => {
+    const leader = await findLeader();
+    const group = leader.manager.getGroup(SHARD_ID)!;
+
+    const evidence = group.majorityEvidence();
+    // The defect: under a shared transport raft-core owns the socket and never
+    // calls the group's message handler, so `_activePeers` is empty on every node
+    // — including the leader that just committed a write. Counting that set made
+    // all three report a minority partition. The ledger is fed by completed round
+    // trips, so the leader's answer is a measurement.
+    expect(evidence).toMatchObject({
+      known: true,
+      inMajority: true,
+      source: 'quorum-ledger',
+      size: NODE_COUNT,
+      majority: 2,
+    });
+    expect(evidence.heardFrom).toBeGreaterThanOrEqual(evidence.majority - 1);
+    expect(group.isInMajority()).toBe(true);
+
+    // Every node declares the same three voters, so every node can at least ask
+    // the question; only the leader holds acknowledgments.
+    for (const node of nodes) {
+      const each = node.manager.getGroup(SHARD_ID)!.majorityEvidence();
+      expect(each.known).toBe(true);
+      expect(each.size).toBe(NODE_COUNT);
+      expect(each.majority).toBe(2);
+    }
+  }, 60_000);
+
   it('AC-N5: a node that loses its quorum never claims it can still commit', async () => {
     const leader = await findLeader();
     const followers = nodes.filter((node) => node !== leader);
@@ -238,5 +268,21 @@ describe('the cluster control port across three nodes', () => {
 
     expect(answer).not.toBeNull();
     expect(answer!.partitioned === true || answer!.leaderId === null).toBe(true);
+
+    // The fence asks the same evidence. Once the ledger has emptied, a forced
+    // check must refuse to mint, which is the half `isInMajority()` could never
+    // answer on this transport.
+    const group = leader.manager.getGroup(SHARD_ID)!;
+    const evidenceDeadline = Date.now() + 20_000;
+    let evidence = group.majorityEvidence();
+    while (Date.now() < evidenceDeadline && evidence.inMajority) {
+      await sleep(200);
+      evidence = group.majorityEvidence();
+    }
+    expect(evidence).toMatchObject({ known: true, inMajority: false, source: 'quorum-ledger' });
+
+    await expect(group.fencingRequest(true)).resolves.toBe(false);
+    expect(group.getFencingToken()).toBeNull();
+    expect(group.getSplitBrainStatus().fencingState).toBe('minority');
   }, 90_000);
 });

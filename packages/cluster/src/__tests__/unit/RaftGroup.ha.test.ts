@@ -25,6 +25,7 @@ const mockRaftAdapter: any = {
   getAppliedIndex: vi.fn().mockResolvedValue(5),
   setApplicationSnapshotHandlers: vi.fn(),
   getStatus: vi.fn().mockResolvedValue({ term: '1', leader: '1' }),
+  getQuorumHealth: vi.fn().mockReturnValue(null),
   getRetainedLogLength: vi.fn().mockResolvedValue(0),
   getLogBounds: vi.fn().mockResolvedValue(null),
   getLogEntries: vi.fn().mockResolvedValue([]),
@@ -56,6 +57,7 @@ vi.mock('../../consensus/core/RaftAdapter', () => ({
     getAppliedIndex = mockRaftAdapter.getAppliedIndex;
     setApplicationSnapshotHandlers = mockRaftAdapter.setApplicationSnapshotHandlers;
     getStatus = mockRaftAdapter.getStatus;
+    getQuorumHealth = mockRaftAdapter.getQuorumHealth;
     getRetainedLogLength = mockRaftAdapter.getRetainedLogLength;
     getLogBounds = mockRaftAdapter.getLogBounds;
     getLogEntries = mockRaftAdapter.getLogEntries;
@@ -91,6 +93,7 @@ describe('RaftGroup — HA, stopped-guards, and fallback branches', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     vi.resetModules();
+    mockRaftAdapter.getQuorumHealth.mockReturnValue(null);
     const mod = await import('../../consensus/core/RaftGroup');
     RaftGroup = mod.RaftGroup;
     group = new RaftGroup(0, MOCK_CONFIG, MOCK_REPLICA, MOCK_OUTBOX);
@@ -131,7 +134,74 @@ describe('RaftGroup — HA, stopped-guards, and fallback branches', () => {
 
     it('returns true when config is absent', () => {
       delete (group.raft as any).config;
+      // No voter list and no ledger: nothing can count a majority, so the answer
+      // is "unknown", which `isInMajority` reports as false rather than as a
+      // confident minority.
+      expect(group.majorityEvidence().known).toBe(false);
+      expect(group.isInMajority()).toBe(false);
+    });
+
+    it('answers from the acknowledgment ledger even when no frame reached the group', () => {
+      // A shared transport never calls `handleRaftMessage`, so `_activePeers` is
+      // empty on a perfectly healthy node. The ledger is the channel that saw the
+      // round trips.
+      mockRaftAdapter.getQuorumHealth.mockReturnValue({
+        size: 3,
+        majority: 2,
+        windowMs: 1_000,
+        hasQuorum: true,
+        unheardPeers: [],
+      });
+
+      expect(group.majorityEvidence()).toEqual({
+        known: true,
+        inMajority: true,
+        source: 'quorum-ledger',
+        size: 3,
+        majority: 2,
+        heardFrom: 2,
+      });
       expect(group.isInMajority()).toBe(true);
+    });
+
+    it('believes the ledger over its own message log', () => {
+      // The false-positive direction: the old primary still hears one peer and
+      // calls that a majority. The ledger stops completing sends, so it does not.
+      group.reportPeerActivity('2');
+      mockRaftAdapter.getQuorumHealth.mockReturnValue({
+        size: 3,
+        majority: 2,
+        windowMs: 1_000,
+        hasQuorum: false,
+        unheardPeers: [2, 3],
+      });
+
+      const evidence = group.majorityEvidence();
+      expect(evidence).toMatchObject({ source: 'quorum-ledger', inMajority: false, heardFrom: 0 });
+      expect(group.isInMajority()).toBe(false);
+    });
+
+    it('falls back to the group message log when the adapter keeps no ledger', () => {
+      (group.raft as any).config = { peers: [1, 2, 3], electionTick: 10, tickIntervalMs: 100 };
+      group.reportPeerActivity('2');
+      group.reportPeerActivity('3');
+
+      expect(group.majorityEvidence()).toMatchObject({
+        known: true,
+        inMajority: true,
+        source: 'membership',
+        size: 3,
+        majority: 2,
+        heardFrom: 2,
+      });
+    });
+
+    it('cannot answer when there is neither a ledger nor a voter list', () => {
+      (group.raft as any).config = { peers: [], electionTick: 10, tickIntervalMs: 100 };
+
+      const evidence = group.majorityEvidence();
+      expect(evidence).toEqual({ known: false, inMajority: false, source: null, size: 0, majority: 0, heardFrom: 0 });
+      expect(group.isInMajority()).toBe(false);
     });
   });
 
@@ -212,12 +282,19 @@ describe('RaftGroup — HA, stopped-guards, and fallback branches', () => {
       expect(s).toHaveProperty('fencingState');
       expect(s.connectedPeers).toBe(1);
       expect(s.totalPeers).toBe(3);
+      // The status carries the evidence, not just its conclusion: a reader that
+      // sees `inMajority: false` needs to know whether a partition was measured
+      // or whether nothing could measure it.
+      expect(s.evidence).toMatchObject({ known: true, source: 'membership', heardFrom: 1, majority: 2 });
     });
 
-    it('falls back to totalPeers=1 when config is absent', () => {
+    it('reports zero voters when no voter list and no ledger exist', () => {
       delete (group.raft as any).config;
       const s = group.getSplitBrainStatus();
-      expect(s.totalPeers).toBe(1);
+      expect(s.totalPeers).toBe(0);
+      expect(s.connectedPeers).toBe(0);
+      expect(s.inMajority).toBe(false);
+      expect(s.evidence).toMatchObject({ known: false, source: null });
     });
   });
 

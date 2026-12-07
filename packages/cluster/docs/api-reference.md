@@ -213,12 +213,15 @@ class RaftGroup {
   trySnapshot(): Promise<void>;
   enforceLogLimit(): Promise<void>;
   enterReadOnlyMode(): Promise<void>;
+  majorityEvidence(): MajorityEvidence;
+  isInMajority(): boolean;
   getSplitBrainStatus(): {
     inMajority: boolean;
+    evidence: MajorityEvidence;
     readOnly: boolean;
     connectedPeers: number;
     totalPeers: number;
-    fencingState: string;
+    fencingState: 'normal' | 'fencing' | 'minority' | 'unknown';
   };
   stop(): void;
 }
@@ -232,6 +235,36 @@ carries a new sub-`msgId` still applies that sub-entry instead of swallowing it.
 `requestForLearner()` reads the leader's retained log for a learner that fell
 behind; when the requested range is already compacted it reports
 `snapshotAvailable: true` instead of pretending the range is empty.
+
+### Majority evidence
+
+`majorityEvidence()` is the one place the two questions — "is a majority
+reachable" and "can anything prove it" — are answered together:
+
+```typescript
+interface MajorityEvidence {
+  known: boolean;
+  inMajority: boolean;
+  source: 'quorum-ledger' | 'membership' | null;
+  size: number;
+  majority: number;
+  heardFrom: number;
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `known` | Whether a channel could answer at all. `false` is not a minority. |
+| `inMajority` | The channel's verdict; always `false` when `known` is `false`. |
+| `source` | `quorum-ledger` (completed round trips), `membership` (configured voters and the group's message log), or `null`. |
+| `size` | Voting members the answer is about, this node included. `0` when no voter list is known. |
+| `majority` | How many members make a majority of `size`. |
+| `heardFrom` | Peers heard from inside the freshness window, excluding this node. |
+
+`isInMajority()` is `known && inMajority`. A caller whose next step is destructive
+— entering read-only, dropping a fencing token — should read the evidence instead,
+because only one of the two situations behind `false` is a finding about the
+cluster.
 
 ### `RaftGroupManager`
 
@@ -1733,12 +1766,17 @@ real position: a peer's `matchIndex`/`nextIndex` on a follower, a peer's
 `appliedIndex` everywhere, and `partitioned` on anything that is not the leader. A
 single-voter group is the exception that needs no ledger: its majority is itself.
 
-`RaftGroup.isInMajority()` is deliberately not used here. It counts protocol
-messages the *group layer* sees, which is zero whenever raft-core owns the
-transport, so on a healthy three-node cluster it answers `false` on all three
-nodes — including the leader. The leader's acknowledgment watchdog
-(`getQuorumHealth()`) is the ledger that can answer the question, and it is the
-one the port reads.
+`RaftGroup.isInMajority()` answers from the same ledger. It reads
+`getQuorumHealth()` first, because that ledger records completed round trips
+through the innermost transport and therefore empties when a partition stops the
+sends. Only when the adapter keeps no ledger does it fall back to the protocol
+messages the *group layer* saw — which is zero whenever raft-core owns the
+transport. When neither channel exists the answer is `known: false`, not `false`:
+counting a missing voter list as `[self]` would have every isolated node claim a
+majority, and counting it as empty is what made all three nodes of a healthy
+cluster report a minority partition. `fencingRequest()` reads that evidence and
+refuses to mint with `fencingState: 'unknown'` rather than entering read-only for
+a partition nobody measured.
 
 ## Errors and enums
 

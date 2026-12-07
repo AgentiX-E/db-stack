@@ -285,6 +285,9 @@ describe('RaftGroup — Unit', () => {
   // AC 15.14: fencingRequest passes when in majority
   //
   it('AC 15.14: fencingRequest passes in majority', async () => {
+    // The voter list is what a majority is counted against; without one the
+    // group cannot answer at all, and the fence refuses rather than guessing.
+    (group.raft as any).config = MOCK_CONFIG;
     // Report all peers as active, so we're in majority
     group.reportPeerActivity('2');
     group.reportPeerActivity('3');

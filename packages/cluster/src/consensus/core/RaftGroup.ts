@@ -71,6 +71,44 @@ export interface ProposedPosition {
   term: number;
 }
 
+/**
+ * Which channel answered "can this node still hear a majority".
+ *
+ * `quorum-ledger` is the acknowledgment ledger the adapter keeps: it records a
+ * peer only when a real round trip through the innermost transport returned, so
+ * a partitioned node's ledger empties as its sends stop completing. `membership`
+ * is arithmetic over the configured voter list and the messages this group was
+ * handed, which is all that is left when accounting is off or the adapter has no
+ * voter list to count against.
+ */
+export type MajoritySource = 'quorum-ledger' | 'membership';
+
+/**
+ * The answer, and what it is based on.
+ *
+ * `known: false` is its own outcome, not a slow `false`. Under a shared
+ * transport raft-core owns the socket and never calls the group's message
+ * handler, so the group hears nothing; a voter list that does not exist cannot
+ * be counted either. Reporting `false` there made every healthy node in a
+ * three-node cluster claim a minority partition, which is a measurement failure
+ * dressed as a finding. `known: false` says which question could not be
+ * answered, and `source: null` says nothing answered it.
+ */
+export interface MajorityEvidence {
+  /** Whether a channel could answer at all. */
+  readonly known: boolean;
+  /** Whether the channel says a majority is reachable. Always false when unknown. */
+  readonly inMajority: boolean;
+  /** The channel that answered, or null when none could. */
+  readonly source: MajoritySource | null;
+  /** Voting members the answer is about, this node included. */
+  readonly size: number;
+  /** How many members make a majority of `size`. */
+  readonly majority: number;
+  /** Peers heard from inside the freshness window; this node is not counted. */
+  readonly heardFrom: number;
+}
+
 // ──────────────────────────────────────────
 //  RaftGroup
 
@@ -143,8 +181,8 @@ export class RaftGroup {
   private _activePeerTimestamps: Map<string, number> = new Map();
   /** Timer for periodic active peer cleanup. */
   private _activePeerCleanupTimer: ReturnType<typeof setInterval> | null = null;
-  /** Current fencing state. */
-  private _fencingState: 'normal' | 'fencing' | 'minority' = 'normal';
+  /** Current fencing state. `unknown` means no evidence channel could answer. */
+  private _fencingState: 'normal' | 'fencing' | 'minority' | 'unknown' = 'normal';
   /**
    * The token the last successful fence minted, or null when this node has no
    * right to write. It is handed to the engine, which presents it to the resource;
@@ -1545,29 +1583,70 @@ export class RaftGroup {
   // ════════════════════════════════════════════════════════════════
 
   /**
+   * What this node knows about its own quorum, and which channel told it.
+   *
+   * The acknowledgment ledger comes first because it is the only channel that is
+   * fed by completed round trips: a leader that has lost its majority stops
+   * completing sends, and the ledger empties without anyone having to remember to
+   * clear it. The group's own message log is the fallback, for a deployment whose
+   * host dispatches frames into `handleRaftMessage` and whose adapter is not
+   * accounting for quorum.
+   *
+   * When neither exists the answer is `known: false` rather than a confident
+   * "no". A voter list that is absent is not a voter list of one: counting a
+   * missing set as `[self]` would have every isolated node claim a majority,
+   * which is the direction that loses data.
+   */
+  majorityEvidence(): MajorityEvidence {
+    const ledger = this.raft.getQuorumHealth?.() ?? null;
+    if (ledger) {
+      // `unheardPeers` names members other than this node, so the peers heard
+      // from are the voter list minus this node minus the silent ones.
+      return {
+        known: true,
+        inMajority: ledger.hasQuorum,
+        source: 'quorum-ledger',
+        size: ledger.size,
+        majority: ledger.majority,
+        heardFrom: Math.max(0, ledger.size - 1 - ledger.unheardPeers.length),
+      };
+    }
+
+    const size = (this.raft as any).config?.peers?.length ?? 0;
+    if (size === 0) {
+      return { known: false, inMajority: false, source: null, size: 0, majority: 0, heardFrom: 0 };
+    }
+
+    // A cluster of one is a majority of itself — arithmetic, not contact.
+    if (size === 1) {
+      return { known: true, inMajority: true, source: 'membership', size: 1, majority: 1, heardFrom: 0 };
+    }
+
+    const majority = Math.floor(size / 2) + 1;
+    const heardFrom = this._activePeers.size;
+    return {
+      known: true,
+      inMajority: heardFrom + 1 >= majority,
+      source: 'membership',
+      size,
+      majority,
+      heardFrom,
+    };
+  }
+
+  /**
    * Check whether this node is in the majority partition.
    *
-   * Uses the Raft config's peer list as the total voting member count,
-   * and compares it against the number of peers we have received recent
-   * messages from (tracked via `_activePeers`).
-   *
-   * @returns true if the number of active peers + self > total peers / 2
+   * `false` covers two different situations, and {@link majorityEvidence} is how
+   * a caller tells them apart: the node measured a minority, or the node has no
+   * channel that can measure anything. A caller whose next step is destructive
+   * (entering read-only, dropping a fencing token) must ask for the evidence
+   * rather than this boolean, because only one of the two is a finding about the
+   * cluster.
    */
   isInMajority(): boolean {
-    const config = (this.raft as any).config as RaftConfig | undefined;
-    if (!config) return true; // No config → assume majority
-
-    const totalPeers = config.peers.length;
-
-    // Single-node cluster is always in majority
-    if (totalPeers <= 1) return true;
-
-    // Count active peers (those we've received messages from)
-    // Plus 1 for self — we're always connected to ourselves
-    const activeCount = this._activePeers.size + 1;
-
-    // Strict majority: need > totalPeers / 2
-    return activeCount > totalPeers / 2;
+    const evidence = this.majorityEvidence();
+    return evidence.known && evidence.inMajority;
   }
 
   /**
@@ -1627,14 +1706,17 @@ export class RaftGroup {
    *   1. Is this node's own view current? Its term must not be behind a term the
    *      group has already observed. A node that is behind cannot mint a token —
    *      the quorum has moved on without it — and enters read-only.
-   *   2. Can it hear a majority of its peers? That is a belief assembled from the
-   *      messages it happens to receive, and it is the weaker half of the check.
+   *   2. Is a majority reachable, and is there a channel that can say so? The
+   *      answer comes from {@link majorityEvidence}: the adapter's acknowledgment
+   *      ledger first, the group's own message log second, and "cannot answer"
+   *      when neither exists. The third case used to be indistinguishable from a
+   *      partition, which turned every node on a shared transport into a minority.
    *
    * When both hold, the fence mints a token from the term the group is in and the
    * index it has committed. The token is what the *resource* compares: it refuses
    * any write carrying a position below the highest it has accepted, which is the
-   * only place a partitioned leader can actually be stopped. `isInMajority()`
-   * alone cannot do that, because the old primary's own answer is "yes".
+   * only place a partitioned leader can actually be stopped. This check is not
+   * that wall, and cannot be: the old primary's own answer is "yes".
    *
    * The check respects `_fencingInterval` to avoid excessive checks.
    *
@@ -1667,13 +1749,29 @@ export class RaftGroup {
       return false;
     }
 
-    // Check if we're in majority
-    const inMajority = this.isInMajority();
+    // Check whether a majority is reachable, and whether anything can prove it.
+    const evidence = this.majorityEvidence();
 
-    if (!inMajority) {
+    if (!evidence.known) {
+      // No channel answered: this is not a partition, it is an absence of
+      // evidence. Entering read-only here would report a minority that was never
+      // observed, so the token is dropped (a node with no evidence has no right
+      // to write) and the state names the gap instead.
+      logger.warn(
+        `[RaftGroup] Fencing check UNDECIDED (shard ${this.shardId}). ` +
+          `No quorum ledger and no voter list, so a majority cannot be counted. ` +
+          `No fencing token is minted.`,
+      );
+      this._fencingToken = null;
+      this._fencingState = 'unknown';
+      return false;
+    }
+
+    if (!evidence.inMajority) {
       logger.warn(
         `[RaftGroup] Fencing check FAILED (shard ${this.shardId}). ` +
-          `Active peers: ${this._activePeers.size}, total peers in config.`,
+          `Heard from ${evidence.heardFrom} of ${evidence.size} voters via ${evidence.source}; ` +
+          `a majority needs ${evidence.majority}.`,
       );
 
       // Step down and enter read-only
@@ -1712,23 +1810,29 @@ export class RaftGroup {
 
   /**
    * Get the split-brain status summary.
+   *
+   * `connectedPeers` and `inMajority` are read from the same evidence the fence
+   * uses, so a status reader cannot see a peer count from one channel next to a
+   * majority verdict from another. `evidence` is the whole answer, including the
+   * case where no channel could answer — the boolean alone cannot express it.
    */
   getSplitBrainStatus(): {
     inMajority: boolean;
+    evidence: MajorityEvidence;
     readOnly: boolean;
     connectedPeers: number;
     totalPeers: number;
     fencingState: string;
     fencingToken: FencingToken | null;
   } {
-    const config = (this.raft as any).config as RaftConfig | undefined;
-    const totalPeers = config?.peers.length ?? 1;
+    const evidence = this.majorityEvidence();
 
     return {
-      inMajority: this.isInMajority(),
+      inMajority: evidence.known && evidence.inMajority,
+      evidence,
       readOnly: this._readOnly,
-      connectedPeers: this._activePeers.size,
-      totalPeers,
+      connectedPeers: evidence.heardFrom,
+      totalPeers: evidence.size,
       fencingState: this._fencingState,
       fencingToken: this._fencingToken,
     };

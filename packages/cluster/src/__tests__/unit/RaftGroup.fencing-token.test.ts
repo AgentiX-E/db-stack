@@ -25,6 +25,7 @@ const mockRaftAdapter: any = {
   getAppliedIndex: vi.fn().mockResolvedValue(5),
   setApplicationSnapshotHandlers: vi.fn(),
   getStatus: vi.fn().mockResolvedValue({ term: '3', lead: '9' }),
+  getQuorumHealth: vi.fn().mockReturnValue(null),
   getRetainedLogLength: vi.fn().mockResolvedValue(0),
   getLogBounds: vi.fn().mockResolvedValue(null),
   getLogEntries: vi.fn().mockResolvedValue([]),
@@ -56,6 +57,7 @@ vi.mock('../../consensus/core/RaftAdapter', () => ({
     getAppliedIndex = mockRaftAdapter.getAppliedIndex;
     setApplicationSnapshotHandlers = mockRaftAdapter.setApplicationSnapshotHandlers;
     getStatus = mockRaftAdapter.getStatus;
+    getQuorumHealth = mockRaftAdapter.getQuorumHealth;
     getRetainedLogLength = mockRaftAdapter.getRetainedLogLength;
     getLogBounds = mockRaftAdapter.getLogBounds;
     getLogEntries = mockRaftAdapter.getLogEntries;
@@ -93,6 +95,7 @@ describe('RaftGroup — fencing tokens', () => {
     vi.resetModules();
     mockRaftAdapter.getTerm.mockResolvedValue(3);
     mockRaftAdapter.getCommitIndex.mockResolvedValue(77);
+    mockRaftAdapter.getQuorumHealth.mockReturnValue(null);
     const mod = await import('../../consensus/core/RaftGroup');
     RaftGroup = mod.RaftGroup;
     group = new RaftGroup(0, MOCK_CONFIG, MOCK_REPLICA, MOCK_OUTBOX);
@@ -190,5 +193,64 @@ describe('RaftGroup — fencing tokens', () => {
 
     expect(mockRaftAdapter.getTerm).not.toHaveBeenCalled();
     expect(group.getFencingToken()).toEqual({ term: 3, index: 77 });
+  });
+
+  it('refuses to mint when the ledger says the quorum is gone, however much chatter it hears', async () => {
+    // The reported belief is the false-positive direction: one peer still
+    // answers, so the group's own log calls that a majority of three. The
+    // ledger records completed round trips, and none of them complete.
+    group.reportPeerActivity('2');
+    mockRaftAdapter.getQuorumHealth.mockReturnValue({
+      size: 3,
+      majority: 2,
+      windowMs: 1_000,
+      hasQuorum: false,
+      unheardPeers: [2, 3],
+    });
+
+    await expect(group.fencingRequest(true)).resolves.toBe(false);
+
+    expect(group.getFencingToken()).toBeNull();
+    expect(group.isReadOnly()).toBe(true);
+    expect(group.getSplitBrainStatus().fencingState).toBe('minority');
+    expect(mockRaftAdapter.getCommitIndex).not.toHaveBeenCalled();
+  });
+
+  it('says it cannot decide when no channel can count a majority, and does not claim a partition', async () => {
+    // A shared transport: raft-core owns the socket, so `_activePeers` stays
+    // empty on a healthy node; and a group with no declared voters has no ledger
+    // to read either. The old code called that "not in majority" and entered
+    // read-only, so every node in a healthy three-node cluster reported a
+    // minority.
+    (group.raft as any).config = { ...MOCK_CONFIG, peers: [] };
+
+    await expect(group.fencingRequest(true)).resolves.toBe(false);
+
+    const status = group.getSplitBrainStatus();
+    expect(status.fencingState).toBe('unknown');
+    expect(status.evidence).toEqual({
+      known: false,
+      inMajority: false,
+      source: null,
+      size: 0,
+      majority: 0,
+      heardFrom: 0,
+    });
+    expect(group.getFencingToken()).toBeNull();
+    expect(group.isReadOnly()).toBe(false);
+    expect(mockRaftAdapter.getCommitIndex).not.toHaveBeenCalled();
+  });
+
+  it('drops a token it can no longer justify when the evidence channel disappears', async () => {
+    group.reportPeerActivity('2');
+    group.reportPeerActivity('3');
+    await group.fencingRequest(true);
+    expect(group.getFencingToken()).not.toBeNull();
+
+    (group.raft as any).config = { ...MOCK_CONFIG, peers: [] };
+    await expect(group.fencingRequest(true)).resolves.toBe(false);
+
+    expect(group.getFencingToken()).toBeNull();
+    expect(group.getSplitBrainStatus().fencingState).toBe('unknown');
   });
 });

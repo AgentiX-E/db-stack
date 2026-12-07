@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`RaftGroup.majorityEvidence()` — an answer that names its evidence, or says it has
+  none.** `isInMajority()` counted the protocol messages the *group layer* saw, which is zero
+  whenever raft-core owns the transport: on a healthy three-node cluster it answered `false` on
+  all three nodes, including the leader that had just committed a write, and `fencingRequest()`
+  turned that into `enterReadOnlyMode()`. The evidence now comes from the adapter's acknowledgment
+  ledger first — it records a peer only when a round trip through the innermost transport
+  completed, so it empties when a partition stops the sends — and from the configured voters plus
+  the group's own message log second. `MajorityEvidence` carries `known`, `inMajority`, `source`,
+  `size`, `majority` and `heardFrom`, and `getSplitBrainStatus()` reports it next to the boolean.
+  `known: false` is its own outcome: a group with neither a ledger nor a voter list says so
+  instead of reporting a minority nobody measured, and `fencingRequest()` refuses to mint with
+  `fencingState: 'unknown'` rather than entering read-only for a partition that was not observed.
+  `isInMajority()` is now `known && inMajority`, and for the first time it answers `true` on the
+  leader of a cluster whose transport raft-core owns.
+
 - **`FencingTokenGuard` — the resource layer's own answer to "may this write land?" (F-22).** A
   fencing check that decides from `isInMajority()` is a belief, and the old primary's belief is that
   it is fine: it still hears one peer, so it answers yes and keeps writing. The only place a

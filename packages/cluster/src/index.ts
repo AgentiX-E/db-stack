@@ -26,7 +26,13 @@ export type {
   ShardSnapshotMeta,
 } from './consensus/core/RaftAdapter';
 export { RaftGroup } from './consensus/core/RaftGroup';
-export type { ProposedEntry, ProposedPosition, RaftGroupQuorumResult } from './consensus/core/RaftGroup';
+export type {
+  MajorityEvidence,
+  MajoritySource,
+  ProposedEntry,
+  ProposedPosition,
+  RaftGroupQuorumResult,
+} from './consensus/core/RaftGroup';
 export { RaftGroupManager } from './consensus/core/RaftGroupManager';
 export type {
   RaftGroupDescriptor,

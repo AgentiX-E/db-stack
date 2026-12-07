@@ -112,6 +112,12 @@ A node that cannot reach the leader must not accept writes — but a *paused* pr
 The HA layer (`HAFailoverDetector`, `HAFailoverCoordinator`, `HAConsistencyVerifier`)
 automates 1–3 and verifies afterwards that the surviving nodes actually agree.
 
+"Reaching a majority" means a *completed round trip* through the transport, not a
+message the group layer happened to see. The adapter records a peer only when its
+send returned, so a partition empties the record on its own; when a deployment
+gives the group no ledger and no voter list, the answer is "cannot tell" rather
+than "in the minority", because the second is a measurement and the first is not.
+
 ---
 
 ## 6. Federation: why a second consensus group, not a bigger one
