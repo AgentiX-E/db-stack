@@ -1,10 +1,14 @@
 export {
   InterfaceToken,
   type IProviderLifecycle,
+  PROVIDER_ERROR_BRAND,
+  ProviderDuplicateError,
+  ProviderError,
   ProviderRegistry,
   ProviderNotFoundError,
   ProviderStartError,
   ProviderStopError,
+  isProviderError,
   token,
 } from './provider.js';
 

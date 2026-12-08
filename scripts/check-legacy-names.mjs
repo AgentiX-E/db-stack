@@ -7,6 +7,9 @@
  * moves and nobody edits it. This gate is the compiler for that sentence:
  *
  *   1. **Every retired name has a row in `docs/migration-2.0.md`, and every row names a retired name.**
+ *      A module added *after* the rename has no old name to migrate from, so the page declares it under
+ *      `## Modules with no 1.x predecessor` instead of inventing a row that would name a package nobody
+ *      ever published.
  *      A new module with no migration row is a consumer's `MODULE_NOT_FOUND`; a row for a name that
  *      never existed is a reader following a link to nothing.
  *   2. **Every row's target is a subpath `@agentix-e/db-node` actually exports, and the one its own
@@ -83,6 +86,29 @@ export function rowsInPage(text) {
 }
 
 /**
+ * Subpaths the page declares as new, read from the section that says so.
+ *
+ * A row is a promise about an old import; a module with no 1.x predecessor has no old import to
+ * promise. Writing a row for it anyway would put a package name in the table that was never
+ * published, which is the one thing this page must not do — so the page says it in prose, in one
+ * named section, and the gate reads the section rather than trusting the prose.
+ */
+export function newModulesInPage(text) {
+  const heading = "## Modules with no 1.x predecessor";
+  const start = text.indexOf(heading);
+  if (start === -1) return new Set();
+  const rest = text.slice(start + heading.length);
+  const end = rest.indexOf("\n## ");
+  const section = end === -1 ? rest : rest.slice(0, end);
+  const found = new Set();
+  for (const match of section.matchAll(
+    /`@agentix-e\/db-node\/([a-z][a-z0-9-]*)`/g,
+  ))
+    found.add(match[1]);
+  return found;
+}
+
+/**
  * Every problem the page has, given the retired set and the subpaths the package exports.
  *
  * Returned rather than thrown so the self-test can assert on the list instead of on an exit code.
@@ -92,10 +118,30 @@ export function checkPage(text, legacy, subpaths) {
   const rows = rowsInPage(text);
   const covered = new Set(rows.map((row) => row.name));
   const saidSo = new Set();
+  const declaredNew = newModulesInPage(text);
 
   for (const name of legacy) {
-    if (!covered.has(name))
-      problems.push(`${PAGE} has no row for the retired name ${name}`);
+    if (covered.has(name)) continue;
+    const module = name.startsWith(`@agentix-e/${SCOPE}-`)
+      ? name.slice(`@agentix-e/${SCOPE}-`.length)
+      : null;
+    // A module that did not exist under the old name has nothing to migrate from. It still has to be
+    // exported — the second loop checks that — and it may not also carry a row.
+    if (module !== null && declaredNew.has(module)) continue;
+    problems.push(`${PAGE} has no row for the retired name ${name}`);
+  }
+
+  for (const module of declaredNew) {
+    if (!subpaths.includes(`./${module}`)) {
+      problems.push(
+        `${PAGE} declares @agentix-e/db-node/${module} new, but the package does not export that subpath`,
+      );
+    }
+    if (covered.has(`@agentix-e/${SCOPE}-${module}`)) {
+      problems.push(
+        `${PAGE} both declares @agentix-e/db-node/${module} new and gives @agentix-e/${SCOPE}-${module} a row`,
+      );
+    }
   }
 
   for (const { name, target } of rows) {

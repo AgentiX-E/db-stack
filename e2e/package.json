@@ -27,6 +27,7 @@
     "test:membership": "vitest run tests/cluster-membership.test.ts",
     "test:artefact": "vitest run tests/published-artefact.test.ts",
     "test:harness": "vitest run tests/harness-contract.test.ts",
+    "test:extension": "vitest run tests/extension-shared-deps.test.ts",
     "lint": "eslint .",
     "format:check": "prettier --check \"harness/**/*.{ts,mjs}\" \"tests/**/*.ts\" \"bench/**/*.ts\" \"*.ts\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",

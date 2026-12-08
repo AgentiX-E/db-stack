@@ -997,28 +997,28 @@ That mutant is a heartbeat that updates a status page and never reaches the dete
 says the peer is alive; a datacenter that goes silent is never declared silent; and nothing in the unit
 suite noticed, because the suite asked whether `handle()` returned `true`, not what it handed on. The
 case that kills it feeds three beats from each of two datacenters through `handle()` and then asks the
-*detector* whether it sees the divergence — which is the only thing a heartbeat is for.
+_detector_ whether it sees the divergence — which is the only thing a heartbeat is for.
 
 The rest read as a list of promises a running process depends on and a happy-path suite never checks:
 
-| What the report said                                  | The question it was asking                                                              |
-| ----------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `sentAt = Date.now()` on the refused path             | does a beat the transport threw away still count as a datacenter that spoke?             |
-| `intervalMs: config.intervalMs ?? 1_000`              | is a caller that omits the interval beating once a second, or on a one-millisecond timer? |
-| `if (this.started) return`                            | do two `start()`s install two intervals, and does one `stop()` clear both?               |
-| `if (this.config.intervalMs > 0)`                     | does `0` mean "I will drive the beat myself" or "as fast as possible"?                   |
-| `this.timer.unref?.()`                                | does `start()` throw under a timer seam that has no `unref`?                             |
-| `if (this.timer)` in `stop()`                         | is a timer this object never set something it may clear?                                 |
-| `body.seq <= previous.seq`                            | is a repeated interval a duplicate, or a second interval?                                |
-| `body.sentAt < previous.sentAt`                       | is a clock that stepped backwards a reason to freeze the peer's liveness?                 |
-| `return true` on the rejected path                    | is a frame this family dropped still this family's frame?                                |
-| `this.peerState.clear()` in `stop()`                  | does a stopped protocol keep reporting peers it heard before the stop?                    |
+| What the report said                      | The question it was asking                                                                |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `sentAt = Date.now()` on the refused path | does a beat the transport threw away still count as a datacenter that spoke?              |
+| `intervalMs: config.intervalMs ?? 1_000`  | is a caller that omits the interval beating once a second, or on a one-millisecond timer? |
+| `if (this.started) return`                | do two `start()`s install two intervals, and does one `stop()` clear both?                |
+| `if (this.config.intervalMs > 0)`         | does `0` mean "I will drive the beat myself" or "as fast as possible"?                    |
+| `this.timer.unref?.()`                    | does `start()` throw under a timer seam that has no `unref`?                              |
+| `if (this.timer)` in `stop()`             | is a timer this object never set something it may clear?                                  |
+| `body.seq <= previous.seq`                | is a repeated interval a duplicate, or a second interval?                                 |
+| `body.sentAt < previous.sentAt`           | is a clock that stepped backwards a reason to freeze the peer's liveness?                 |
+| `return true` on the rejected path        | is a frame this family dropped still this family's frame?                                 |
+| `this.peerState.clear()` in `stop()`      | does a stopped protocol keep reporting peers it heard before the stop?                    |
 
-| Step                                                        |        Score | Cases |
-| ----------------------------------------------------------- | -----------: | ----: |
-| before                                                      |      77.91 % |     — |
-| the body on the wire, the schedule, the frames it takes, the beat reaching the detector | 97.67 % | 11 |
-| the duplicate answers `true`; a timer this object never set is not cleared | **100.00 %** | 12 |
+| Step                                                                                    |        Score | Cases |
+| --------------------------------------------------------------------------------------- | -----------: | ----: |
+| before                                                                                  |      77.91 % |     — |
+| the body on the wire, the schedule, the frames it takes, the beat reaching the detector |      97.67 % |    11 |
+| the duplicate answers `true`; a timer this object never set is not cleared              | **100.00 %** |    12 |
 
 Both of the last two kills came from reading the replacement rather than the line. `if (this.timer)`
 mutated to `if (true)` calls `clearInterval(null)`, which Node ignores and a timer seam that keeps books
@@ -1037,16 +1037,16 @@ failures and were a fixture that had never supplied the thing production supplie
 `heartbeatFrame.ts` stood at 87.23 % (82 of 94). All twelve survivors sat in `decodeHeartbeat`, and nine
 of them are equivalent, for one reason that is worth stating once:
 
-| Shape                                     | Survivors                     | Why nothing distinguishes them                                                                                                                                                                                         |
-| ----------------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A `typeof` clause the next check subsumes | `44`, `54`, `61`, `76`, `83`  | `Number.isFinite` and `Number.isInteger` do not coerce: `Number.isFinite('now')` is `false`. Every value that fails `typeof x !== 'number'` also fails the clause after it, so the first clause is documentation, not a decision |
-| A structural check the field checks subsume | `20`, `70`                   | a JSON array is refused by `Array.isArray`, and a string, number or boolean reaches `body.dcId` as `undefined`, which the first field check refuses                                                                        |
-| A cheap path to an answer another path reaches | `9`, `12`                 | `JSON.parse('')` throws into the `catch` that returns `null`; and a `catch` with an empty body leaves `parsed` as `undefined`, which the object check refuses                                                            |
+| Shape                                          | Survivors                    | Why nothing distinguishes them                                                                                                                                                                                                   |
+| ---------------------------------------------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A `typeof` clause the next check subsumes      | `44`, `54`, `61`, `76`, `83` | `Number.isFinite` and `Number.isInteger` do not coerce: `Number.isFinite('now')` is `false`. Every value that fails `typeof x !== 'number'` also fails the clause after it, so the first clause is documentation, not a decision |
+| A structural check the field checks subsume    | `20`, `70`                   | a JSON array is refused by `Array.isArray`, and a string, number or boolean reaches `body.dcId` as `undefined`, which the first field check refuses                                                                              |
+| A cheap path to an answer another path reaches | `9`, `12`                    | `JSON.parse('')` throws into the `catch` that returns `null`; and a `catch` with an empty body leaves `parsed` as `undefined`, which the object check refuses                                                                    |
 
 The other three were not equivalent, and the suite could not have killed them as written: they are the
 `||` → `&&` mutants of the sentences `typeof x !== 'number' || !Number.isFinite(x)`. For every value
 `JSON.stringify` can write the two operators agree — `Infinity` is written as `null`, and `null` fails
-the first clause either way. JSON *text*, however, can carry an overflow that `JSON.parse` returns as
+the first clause either way. JSON _text_, however, can carry an overflow that `JSON.parse` returns as
 `Infinity`:
 
 ```
@@ -1073,19 +1073,19 @@ already strong about what a resume cursor may **say** — a negative index is no
 is a cursor, another process's cursor needs the caller's promise — and silent about the **type** of the
 number, and about one guard that has nothing to do with cursors at all.
 
-| What the report said                         | The question it was asking                                                                                    |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `record.nextChunk` guard → `false`           | what does a host that stringified its integer do to a transfer?                                                |
-| the same guard, `\|\|` → `&&`                | is `{"nextChunk":1e999}` a position?                                                                           |
-| `transfer.phase = 'snapshot'` on the restart | after a restart against a new snapshot, what does the status page say the transfer is doing?                   |
-| `if (!path) return` in `persistResume`       | what does a node that keeps no cursor file do when it applies a chunk?                                         |
+| What the report said                         | The question it was asking                                                                   |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `record.nextChunk` guard → `false`           | what does a host that stringified its integer do to a transfer?                              |
+| the same guard, `\|\|` → `&&`                | is `{"nextChunk":1e999}` a position?                                                         |
+| `transfer.phase = 'snapshot'` on the restart | after a restart against a new snapshot, what does the status page say the transfer is doing? |
+| `if (!path) return` in `persistResume`       | what does a node that keeps no cursor file do when it applies a chunk?                       |
 
 The two cursor rows are one failure told twice. A cursor of `"2"` passes a check that only asks whether the
 value is a number; the string then travels into the request frame, where the **sender** refuses the frame —
 so the receiver waits for chunks nobody will send and the transfer never completes. A cursor of `1e999` is
 valid JSON text that `JSON.parse` returns as `Infinity`; the request then names chunk infinity, and a sender
 slicing entries by that index serves nothing, for ever. Both are refused now, with `resumeAcrossRestarts`
-set so the *type* of the number is the only thing left that can refuse them.
+set so the _type_ of the number is the only thing left that can refuse them.
 
 The phase row is a status-page claim: a transfer reset to chunk zero of a new snapshot is in `snapshot`, and
 a case that only checks `expected` leaves the phase at whatever the abandoned snapshot left it. The
@@ -1095,15 +1095,15 @@ about the operation that worked.
 
 **91.64 % → 92.60 %** (275 → 278 killed). Twenty-two survivors and one uncovered statement remain:
 
-| Shape                                          | Survivors                       | Why nothing distinguishes them                                                                                                                                              |
-| ---------------------------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A guard the next check already makes           | `690` (4), `692` (5), `695` (1) | every `parsed` or `entry` the rule refuses is refused again by its own field checks, and `Number.isInteger` refuses the same non-numbers `typeof !== 'number'` does         |
-| A cheap path to an answer another path reaches | `686`, `713`                    | `readFileSync(undefined)` throws into the `catch` that returns `null`, and that `catch` with an empty body returns `undefined` — `begin()` reads both as "no cursor"        |
-| An encoding `JSON.parse` does not see          | `689`, `751`                    | `readFileSync(path, '')` returns a `Buffer` whose `toString()` is the file, and `JSON.parse` calls `ToString` on its argument; the encoding is unobservable through it       |
-| A field assigned and never read                | `630`                           | `phase = 'done'` is set and the transfer is deleted from `inbound` in the same breath, so no status page can show it                                                        |
-| Memory rather than behaviour                   | `665`, `666` (4)                | the per-transfer promise is dropped from `serial` when it settles; keeping it changes how much is held, not what happens next                                               |
-| A rewrite that writes the same bytes           | `737`                           | clearing a peer that is not in the file rewrites the file with identical content                                                                                            |
-| Unreachable, kept as a guard                   | `289` (no coverage)             | `msg.type ?? ''`: `isBootstrapFrame` has already refused an absent type, so the default is dead — reaching it would take a frame this family never sees                       |
+| Shape                                          | Survivors                       | Why nothing distinguishes them                                                                                                                                         |
+| ---------------------------------------------- | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A guard the next check already makes           | `690` (4), `692` (5), `695` (1) | every `parsed` or `entry` the rule refuses is refused again by its own field checks, and `Number.isInteger` refuses the same non-numbers `typeof !== 'number'` does    |
+| A cheap path to an answer another path reaches | `686`, `713`                    | `readFileSync(undefined)` throws into the `catch` that returns `null`, and that `catch` with an empty body returns `undefined` — `begin()` reads both as "no cursor"   |
+| An encoding `JSON.parse` does not see          | `689`, `751`                    | `readFileSync(path, '')` returns a `Buffer` whose `toString()` is the file, and `JSON.parse` calls `ToString` on its argument; the encoding is unobservable through it |
+| A field assigned and never read                | `630`                           | `phase = 'done'` is set and the transfer is deleted from `inbound` in the same breath, so no status page can show it                                                   |
+| Memory rather than behaviour                   | `665`, `666` (4)                | the per-transfer promise is dropped from `serial` when it settles; keeping it changes how much is held, not what happens next                                          |
+| A rewrite that writes the same bytes           | `737`                           | clearing a peer that is not in the file rewrites the file with identical content                                                                                       |
+| Unreachable, kept as a guard                   | `289` (no coverage)             | `msg.type ?? ''`: `isBootstrapFrame` has already refused an absent type, so the default is dead — reaching it would take a frame this family never sees                |
 
 One survivor is **killed by hand and reported as survived**: `735` (`if (!path) return` in `persistResume`).
 The case that catches it asserts `lastError` is `null` after a node with no cursor path completes a
@@ -1119,15 +1119,15 @@ before it, there was nothing to write: each mutant was injected and the four sui
 were run against it, and **all seventeen survived**. The question this iteration answers is not "which test
 is missing" but "what would have to exist to ask".
 
-| Shape                                          | Survivors          | Why nothing distinguishes them                                                                                                                                                                             |
-| ---------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| A map entry that is memory                   | `36`, `40`, `64`   | a cleared retry timer left in `_retryTimers` (or a stale entry deleted) is cleared again on the next reconnect; `clearTimeout` of a fired handle is a no-op, and nothing reads the map for liveness    |
-| A guard whose other operand already refuses  | `93`, `94`, `96`   | `reachable` is only consulted when `this.transport.canReach` is truthy, and the branch that builds `reachable` from `getStatus()` runs only when it is not — so `?? true` and `?? false` reach the same verdict, and `getStatus?.()` cannot be absent on the path that reads its answer |
-| A short-circuit over an empty collection     | `127`, `136`       | `broadcast` with no peers maps over an empty array and filters it; a rejected `Promise.allSettled` result carries no `value`, so `r.status === 'fulfilled'` as `true` filters it out anyway                |
-| A guard the next parse already refuses       | `165`, `166`, `255`, `280` | `Number('a7')` is `NaN` and `logicalByNumeric` has no `NaN` key, so a lenient digit regex maps the id to itself; `parseInt('')` is `NaN`, so `?? ''` and a longer string both fall through to `7000` |
-| A test that is true of every string          | `272`, `273`, `274` | `extractHost`'s `host && host.length > 0` and `host.length >= 0` and plain `host` all agree, because the empty string is falsy — the only value `length > 0` excludes is the one `host &&` already excluded |
-| A field assigned from a peer's frame         | `205`              | `sourceEpoch: typeof epoch === 'number' ? epoch : undefined` — a peer that stamps a string epoch is the only input that tells the two apart, and no frame that crosses a real socket carries one    |
-| A list cleared after the channel is closed   | `185`              | `destroy()` clears `messageHandlers` after `stop()`; a handler that is never called again and an unsubscribed one are the same object graph with one reference fewer                                   |
+| Shape                                       | Survivors                  | Why nothing distinguishes them                                                                                                                                                                                                                                                          |
+| ------------------------------------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A map entry that is memory                  | `36`, `40`, `64`           | a cleared retry timer left in `_retryTimers` (or a stale entry deleted) is cleared again on the next reconnect; `clearTimeout` of a fired handle is a no-op, and nothing reads the map for liveness                                                                                     |
+| A guard whose other operand already refuses | `93`, `94`, `96`           | `reachable` is only consulted when `this.transport.canReach` is truthy, and the branch that builds `reachable` from `getStatus()` runs only when it is not — so `?? true` and `?? false` reach the same verdict, and `getStatus?.()` cannot be absent on the path that reads its answer |
+| A short-circuit over an empty collection    | `127`, `136`               | `broadcast` with no peers maps over an empty array and filters it; a rejected `Promise.allSettled` result carries no `value`, so `r.status === 'fulfilled'` as `true` filters it out anyway                                                                                             |
+| A guard the next parse already refuses      | `165`, `166`, `255`, `280` | `Number('a7')` is `NaN` and `logicalByNumeric` has no `NaN` key, so a lenient digit regex maps the id to itself; `parseInt('')` is `NaN`, so `?? ''` and a longer string both fall through to `7000`                                                                                    |
+| A test that is true of every string         | `272`, `273`, `274`        | `extractHost`'s `host && host.length > 0` and `host.length >= 0` and plain `host` all agree, because the empty string is falsy — the only value `length > 0` excludes is the one `host &&` already excluded                                                                             |
+| A field assigned from a peer's frame        | `205`                      | `sourceEpoch: typeof epoch === 'number' ? epoch : undefined` — a peer that stamps a string epoch is the only input that tells the two apart, and no frame that crosses a real socket carries one                                                                                        |
+| A list cleared after the channel is closed  | `185`                      | `destroy()` clears `messageHandlers` after `stop()`; a handler that is never called again and an unsubscribed one are the same object graph with one reference fewer                                                                                                                    |
 
 Five of the seventeen (`185`, `205`, and the `93`/`94`/`96` triple) are reachable in principle — through a
 socket pool that has no `getStatus()`, or one that hands a hand-built frame to the bridge. This package
@@ -1185,15 +1185,139 @@ and it is handed its clock by every host that injects one. **94.31 % → 94.79 %
 
 The eleven that remain are argued:
 
-| Shape                                          | Survivors          | Why nothing distinguishes them                                                                                                                                                            |
-| ---------------------------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A guard the heuristic already implies          | `313`              | `dcIds.length < 2` and the `divergedList.length >= 2` test below refuse the same inputs: the local datacenter alone cannot diverge from itself                                            |
-| A collection overwritten before it is read     | `180`              | the new chain is pushed to before anything reads it, and the splice that trims it removes the phantom element first                                                                       |
-| A splice that removes nothing at the boundary  | `188` (2)          | `splice(0, chain.length - 100)` with a length at or under 100 deletes zero elements, so `>` and `>=` and `true` all trim the same way                                                    |
-| A loop bound whose extra iteration ends immediately | `318`         | `i === dcIds.length` starts an inner loop at `length + 1`, which runs zero times — the outer bound cannot be observed                                                                     |
-| An empty chain that cannot exist               | `346` (2)          | a chain is created by `receiveHeartbeat` with one entry in it and is never emptied, so `chain.length > 0` is true whenever the chain exists                                              |
-| A tie that cannot happen                       | `350`              | `compareHLC` breaks ties by `nodeId`, and the two chains being compared belong to different datacenters — the comparison is never zero                                                     |
-| A state that is already correct                | `372` (2), `139`   | re-setting the winner's entry with the same event is idempotent, and `expiredDcs` is cleared by the next heartbeat from that datacenter before any scan can read it                       |
+| Shape                                               | Survivors        | Why nothing distinguishes them                                                                                                                                      |
+| --------------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A guard the heuristic already implies               | `313`            | `dcIds.length < 2` and the `divergedList.length >= 2` test below refuse the same inputs: the local datacenter alone cannot diverge from itself                      |
+| A collection overwritten before it is read          | `180`            | the new chain is pushed to before anything reads it, and the splice that trims it removes the phantom element first                                                 |
+| A splice that removes nothing at the boundary       | `188` (2)        | `splice(0, chain.length - 100)` with a length at or under 100 deletes zero elements, so `>` and `>=` and `true` all trim the same way                               |
+| A loop bound whose extra iteration ends immediately | `318`            | `i === dcIds.length` starts an inner loop at `length + 1`, which runs zero times — the outer bound cannot be observed                                               |
+| An empty chain that cannot exist                    | `346` (2)        | a chain is created by `receiveHeartbeat` with one entry in it and is never emptied, so `chain.length > 0` is true whenever the chain exists                         |
+| A tie that cannot happen                            | `350`            | `compareHLC` breaks ties by `nodeId`, and the two chains being compared belong to different datacenters — the comparison is never zero                              |
+| A state that is already correct                     | `372` (2), `139` | re-setting the winner's entry with the same event is idempotent, and `expiredDcs` is cleared by the next heartbeat from that datacenter before any scan can read it |
+
+### IT-229 — an extension could build a second registry, and nothing said so
+
+Issue #1 measured the defect against this repository's own source:
+
+```
+registered=2  get()=2.0.0#1  all=2.0.0#1,1.0.0#2
+```
+
+Two copies of a package are a legal install. Two copies are also two module scopes, so an extension that
+imported the core package to construct its own `ProviderRegistry` got one that shared nothing with the
+host's — no state, no `instanceof`, no error. The registry recorded both registrations faithfully and `get()`
+returned one; the loser was unreachable while still holding whatever it had opened.
+
+Three changes, all in `packages/node/src/extension`:
+
+| Piece              | What it establishes                                                                      | Where                 |
+| ------------------ | ---------------------------------------------------------------------------------------- | --------------------- |
+| `ExtensionContext` | the host constructs the registries and the store, and hands them over                    | `ExtensionContext.ts` |
+| `sharedStore()`    | process-unique state is reached through `Symbol.for`, so two copies compute the same key | `shared-store.ts`     |
+| `loadExtension()`  | an extension that imports `@agentix-e/db-node` is refused before it is evaluated         | `ExtensionContext.ts` |
+
+The scanner is the part that had to be asked carefully, because a guard that fires on the _word_ would
+reject correct code and a guard that misses `import('…')` would admit the one import an author writes when
+they think they are being clever. It reads five shapes and ignores two:
+
+| Shape                                                                  | Read?                                                                                        |
+| ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `import { a } from 'pkg'`, `import 'pkg'`, `import * as ns from 'pkg'` | yes                                                                                          |
+| `export { b } from 'pkg'`, `export * from 'pkg'`                       | yes                                                                                          |
+| `await import('pkg')`, `require('pkg')`                                | yes                                                                                          |
+| a specifier inside `//` or `/* */`                                     | no — a comment is not an import                                                              |
+| a specifier inside a template literal                                  | no — it cannot be a static import, and a runtime-built one is out of scope for every scanner |
+
+`@agentix-e/db-node-compat` is admitted: the guard compares the package name, not a prefix of the string.
+The order of `loadExtension` is asserted rather than described — the refused extension's `importModule` is
+never called, which is the difference between refusing an extension and refusing it after its first side
+effect. **20 cases**, including the two that a grep would fail: a comment mentioning the package, and a
+package whose name merely starts the same way.
+
+### IT-230 — a package can declare what it holds in module scope, and the gate is the reader
+
+A declaration nobody reads is documentation. `packages/cluster/package.json` now publishes the block the
+issue proposed:
+
+```json
+"novadb": {
+  "moduleScopeState": ["LoggingAdapter", "createLogger", "traceContext"],
+  "singleton": true
+}
+```
+
+Those three are the honest list: `createLogger` and `LoggingAdapter` reach `_rootLogger` (a module-scope
+pino instance), and `traceContext` reaches `_traceStorage` (a module-scope `AsyncLocalStorage`). Two copies
+of that package mean two root loggers with two level settings and two trace storages — trace ids that do
+not cross the boundary they exist to cross.
+
+Rule 10 of `check-gates` is the reader: a named import or a re-export of a declared export from another
+workspace package fails, naming the file, the export and the declaration. The owning package may use its own
+export — that is one module scope and one copy, which is exactly what the declaration says is not true of a
+consumer. Four fixture trees assert the rule: the import, the re-export, the subpath, the own-package use
+that must stay quiet, and an undeclared export that must stay quiet.
+
+### IT-231 — a duplicate is visible to the registrant, and an error keeps its identity across copies
+
+`register` returns `this`, so the caller who lost could not learn it. Two additions and one comment fix:
+
+| Change               | Before                          | After                                                                                                  |
+| -------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `registerUnique`     | —                               | throws `ProviderDuplicateError` (`E_PROVIDER_DUPLICATE`) naming the token, the holder and the newcomer |
+| `getSummary()`       | two identical rows              | `shadowed: true` on every row `get()` cannot return                                                    |
+| `InterfaceToken` doc | "Unique symbol-based token"     | the namespace string is the ABI; the instance is not                                                   |
+| `isProviderError()`  | `instanceof`, which is per-copy | `Symbol.for` brand, which is per-process                                                               |
+
+The brand is registered with `Symbol.for('@agentix-e/db-node/provider-error.v1')`, so a
+`ProviderNotFoundError` thrown by one copy is recognised by the other — the case asserts both halves at
+once: `foreign instanceof ProviderNotFoundError` is `false` and `isProviderError(foreign)` is `true`. The
+brand is non-enumerable, so a JSON dump of an error does not grow a symbol key. **13 cases.**
+
+### IT-232 — the boot that names the layout
+
+`diagnoseCopies` takes evidence the host collected — name, version, resolved path, declaring dependency and
+declared range — and reports the packages installed more than once. Three decisions were measured rather
+than assumed:
+
+| Question                              | Answer                            | Why it matters                                                                                                                                             |
+| ------------------------------------- | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Copies counted by version or by path? | **by path**                       | two dependencies that resolve to one copy are one copy with two declarants — the `overrides` remedy, which must not be reported as the disease             |
+| Is every split a failure?             | **no**                            | two copies of a pure function agree; the risk line is derived from the declaration, and `failOnAnySplit` exists for a deployment that wants to know anyway |
+| What does the message name?           | both paths, both ranges, the risk | "2.0.0 and 1.0.0 are installed" is a fact; "`@acme/ext-reader` declares `^1.0.0`" is the sentence that tells an operator which dependency to change        |
+
+The message is deterministic for a given evidence set — rows sort by version then path, declarations by
+declarant — because diffing two boots is the most common way it gets read. **14 cases**, including the
+pinned layout (two rows, one path) that must not be reported as a split.
+
+### IT-233 — the layout measured on real installs, two processes, and mutual TLS
+
+The suite builds two releases of one package with `npm pack`, two extensions that pin different ones, and
+installs them into two real trees: `split` (two copies) and `pinned` (`overrides`, one copy). A host process
+loads the extensions with the loader under test and serves what it found over TLS 1.3 with client
+certificates required.
+
+| Case | Measured                                                                                                                                                                           |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| S1   | split install resolves `@acme/kit` at `1.0.0` and `2.0.0`, one hoisted and one nested under `ext-writer`                                                                           |
+| S2   | a row written through the host's store is read by the _other_ extension; the same write through the module scope is `undefined`                                                    |
+| S2b  | the two copies opened two pools — `2.0.0` and `1.0.0` — which is the cost being avoided                                                                                            |
+| S4   | one copy's error: `instanceof` is `false`, the branded check is `true`                                                                                                             |
+| S5   | an extension importing `@agentix-e/db-node/core` is refused with `E_EXTENSION_IMPORTS_CORE` and no `MODULE_NOT_FOUND` — the package is not installed, so the scan had to run first |
+| S6   | the second registration is refused (`E_PROVIDER_DUPLICATE`) and `getSummary()` holds exactly the winner, unshadowed                                                                |
+| S8   | split fails the boot naming both paths, both ranges and the risk; pinned starts and reports that `@acme/ext-reader` declares `^1.0.0` and now runs `2.0.0`                         |
+| S3   | a row written by the split host is **not** visible to the pinned host: `Symbol.for` is per-process, and a store that crosses a process is the host-supplied layer, not this one    |
+
+S3 is recorded as the boundary rather than implied away. The issue's version of it — two processes sharing
+one replicated store — is the layer-1 API a host supplies; what is proved here is the half this package
+owns: module state never crosses a process, and the store is the only agreement point when it is handed
+over.
+
+**Rule 11** was added with the suite, because this repository has already shipped three mutation engines
+nobody ran while a README quoted one of their scores: every `test:*` script in a workspace package must be
+named by a workflow step, directly or through the `matrix.package` a job expands over. The matrix is the
+shape CI actually uses, and a rule that looked for the literal package name would have reported every suite
+in the repository while pretending to check them. The new `e2e-extension` job and the new `test:extension`
+script satisfy it in the same commit that adds them.
 
 ### The two product targets, read the same way
 

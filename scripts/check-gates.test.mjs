@@ -225,6 +225,8 @@ test("a vitest filter that names a directory nobody has is a gate over no work",
 
   assert.deepEqual(failures, [
     '@scope/one: script "test:integration" runs vitest over packages/core/src/__tests__/e2e, which does not exist — the filter matches no file, and vitest exits 1 on that',
+    // Rule 11 also speaks, and it is right to: nothing in this tree runs it either.
+    '@scope/one defines "test:integration" but no workflow step runs it — a suite nobody runs is a green that proves nothing',
   ]);
 });
 
@@ -235,6 +237,14 @@ test("a vitest filter that names a directory which is there, or a glob, passes",
       'vitest run src --exclude "src/**/*.test.ts"';
     manifest.scripts["test:all"] = "vitest run";
     write(dir, "one/package.json", JSON.stringify(manifest));
+    // Rule 11 asks who runs them; this case is about the filter paths, so it says.
+    write(
+      dir,
+      ".github/workflows/ci.yml",
+      FILES[".github/workflows/ci.yml"] +
+        "      - run: pnpm --filter @scope/one run test:unit\n" +
+        "      - run: pnpm --filter @scope/one run test:all\n",
+    );
   });
 
   assert.deepEqual(failures, []);
@@ -1192,4 +1202,185 @@ test("ci-summary must enforce every job it waits for", async () => {
     failures.some((f) => f.includes("ci-summary") && f.includes("audit")),
     failures.join("\n"),
   );
+});
+
+/**
+ * Rule 10 — the declaration a sharing package makes about its own module state.
+ *
+ * The two packages are the whole point: a shared package that names an export, and a
+ * consumer in another package that imports it. The rule is about the consumer, so the
+ * owning package using its own function is the case that must stay quiet.
+ */
+const DECLARING_TREE = (importer) => ({
+  ...FILES,
+  "pnpm-workspace.yaml": "packages:\n  - one\n  - two\n",
+  "two/package.json": JSON.stringify({
+    name: "@scope/two",
+    scripts: {
+      build: "tsc -p tsconfig.json",
+      lint: "eslint .",
+      test: "vitest run",
+    },
+    novadb: { moduleScopeState: ["createLogger"], singleton: true },
+  }),
+  "two/tsconfig.json": "{}\n",
+  "two/src/two.ts": "export function createLogger(x) {\n  return x;\n}\n",
+  "one/src/one.ts": importer,
+});
+
+test("a declared module-scope export imported from another package is a finding", async () => {
+  const { failures } = await withTree(
+    DECLARING_TREE(
+      "import { createLogger } from '@scope/two';\n\nexport const one = createLogger(1);\n",
+    ),
+    (dir) => audit(dir),
+  );
+
+  assert.deepEqual(failures, [
+    'one/src/one.ts imports "createLogger" from @scope/two, which declares it in novadb.moduleScopeState — ' +
+      "a second copy of that package would give this caller a second set of that state, and nothing would report it",
+  ]);
+});
+
+test("a re-export of a declared export is the same import", async () => {
+  const { failures } = await withTree(
+    DECLARING_TREE("export { createLogger } from '@scope/two';\n"),
+    (dir) => audit(dir),
+  );
+
+  assert.equal(failures.length, 1, failures.join("\n"));
+  assert.ok(
+    failures[0].includes('imports "createLogger" from @scope/two'),
+    failures[0],
+  );
+});
+
+test("a subpath import of the declared export is still the same package", async () => {
+  const { failures } = await withTree(
+    DECLARING_TREE(
+      "import type { LoggingAdapter } from '@scope/two';\nimport { createLogger } from '@scope/two/observability';\n",
+    ),
+    (dir) => audit(dir),
+  );
+
+  assert.equal(failures.length, 1, failures.join("\n"));
+  assert.ok(
+    failures[0].includes("@scope/two/observability") === false,
+    failures[0],
+  );
+  assert.ok(failures[0].includes("createLogger"), failures[0]);
+});
+
+test("the owning package may use its own declared export, and the declaration is a note", async () => {
+  const { failures, notes } = await withTree(
+    {
+      ...DECLARING_TREE("export const one = 1;\n"),
+      "two/src/uses-own.ts":
+        "import { createLogger } from '@scope/two';\n\nexport const log = createLogger('x');\n",
+    },
+    (dir) => audit(dir, { verbose: true }),
+  );
+
+  assert.deepEqual(failures, []);
+  assert.ok(
+    notes.some((note) => note.includes("@scope/two(createLogger)")),
+    notes.join("\n"),
+  );
+});
+
+test("a named export the package did not declare is imported freely", async () => {
+  const { failures } = await withTree(
+    DECLARING_TREE(
+      "import { somethingElse } from '@scope/two';\n\nexport const one = somethingElse;\n",
+    ),
+    (dir) => audit(dir),
+  );
+
+  assert.deepEqual(failures, []);
+});
+
+/**
+ * Rule 11 — a test script has to be pulled by something that runs.
+ *
+ * The interesting case is the matrix: this repository pulls three packages with one
+ * step, so a rule that looked for the literal package name would report every suite
+ * it was supposed to protect.
+ */
+const withTestScript = (script) => async (dir) => {
+  const manifest = readOf("one/package.json");
+  manifest.scripts[script] = "vitest run";
+  write(dir, "one/package.json", JSON.stringify(manifest));
+};
+
+test("a test script no workflow names is a suite nobody runs", async () => {
+  const { failures } = await auditWith(withTestScript("test:unit"));
+
+  assert.deepEqual(failures, [
+    '@scope/one defines "test:unit" but no workflow step runs it — a suite nobody runs is a green that proves nothing',
+  ]);
+});
+
+test("a test script pulled through the matrix the workflow expands is run", async () => {
+  const workflow =
+    "jobs:\n" +
+    "  build:\n" +
+    "    steps:\n" +
+    "      - run: pnpm run build\n" +
+    "      - run: pnpm lint:root\n" +
+    "      - run: pnpm -w run test:mutation:one\n" +
+    "  unit:\n" +
+    "    strategy:\n" +
+    "      matrix:\n" +
+    "        package: [one]\n" +
+    "    steps:\n" +
+    '      - run: pnpm --filter "./${{ matrix.package }}" run test:unit\n';
+  const { failures } = await withTree(
+    {
+      ...FILES,
+      "one/package.json": JSON.stringify({
+        ...readOf("one/package.json"),
+        scripts: {
+          ...readOf("one/package.json").scripts,
+          "test:unit": "vitest run",
+        },
+      }),
+      ".github/workflows/ci.yml": workflow,
+    },
+    (dir) => audit(dir),
+  );
+
+  assert.deepEqual(failures, []);
+});
+
+test("a test script pulled by the package directory is run, even without a matrix", async () => {
+  const workflow =
+    "jobs:\n" +
+    "  build:\n" +
+    "    steps:\n" +
+    "      - run: pnpm run build\n" +
+    "      - run: pnpm lint:root\n" +
+    "      - run: pnpm -w run test:mutation:one\n" +
+    "      - run: pnpm --filter ./one run test:unit\n";
+  const { failures } = await withTree(
+    {
+      ...FILES,
+      "one/package.json": JSON.stringify({
+        ...readOf("one/package.json"),
+        scripts: {
+          ...readOf("one/package.json").scripts,
+          "test:unit": "vitest run",
+        },
+      }),
+      ".github/workflows/ci.yml": workflow,
+    },
+    (dir) => audit(dir),
+  );
+
+  assert.deepEqual(failures, []);
+});
+
+test("a passthrough to a root mutation target is not a suite of its own", async () => {
+  const { failures } = await auditWith();
+
+  assert.deepEqual(failures, []);
 });

@@ -21,7 +21,16 @@ import type { EngineType, LifecyclePhase } from './types.js';
 // ══════════════════════════════════════════════════════════════════════
 
 /**
- * Unique symbol-based token for looking up a provider by interface type.
+ * A typed lookup key, keyed by a **string namespace**.
+ *
+ * The string is the ABI, and the instance is not. Two copies of this package hold
+ * two different `InterfaceToken` classes, so a lookup that keyed on object identity
+ * — or on a module-scope `Symbol()` — would find nothing in the second copy. The
+ * namespace string is what lets both copies agree on which interface is being
+ * asked for, which is the property the extension context depends on.
+ *
+ * The comment here used to say "unique symbol-based token", which was the opposite
+ * of what the class does and of what it must do.
  *
  * Usage:
  * ```ts
@@ -169,6 +178,33 @@ export class ProviderRegistry {
     }
 
     return this;
+  }
+
+  /**
+   * Register a provider, refusing to shadow one that is already there.
+   *
+   * `register` is a lookup table's answer — it records both and returns the winner
+   * from `get()` — and that is correct for a table. It is the wrong answer for a
+   * caller that believes it is the only one: a second copy of a package registering
+   * under the same token produces two entries, one of them unreachable, and the
+   * caller never learns. This method is for that caller.
+   *
+   * @throws {ProviderDuplicateError} when the token already has a registration.
+   */
+  registerUnique<T>(
+    iface: InterfaceToken<T>,
+    instance: T,
+    options?: {
+      engineType?: EngineType;
+      priority?: number;
+      name?: string;
+    },
+  ): this {
+    const existing = this._registrations.get(iface.namespace)?.[0];
+    if (existing !== undefined) {
+      throw new ProviderDuplicateError(iface.namespace, options?.name ?? iface.namespace, existing.name);
+    }
+    return this.register(iface, instance, options);
   }
 
   /**
@@ -325,21 +361,28 @@ export class ProviderRegistry {
 
   /**
    * Get a summary of all registered providers.
+   *
+   * `shadowed` is the field a caller reads to learn that a row is not reachable:
+   * `get()` returns the highest priority, and every other entry for that token is
+   * still holding whatever it opened while nothing can look it up. Two rows with
+   * one marked `shadowed` is the honest report; two identical rows was not.
    */
-  getSummary(): Array<{ token: string; name: string; engineType: EngineType }> {
+  getSummary(): Array<{ token: string; name: string; engineType: EngineType; shadowed: boolean }> {
     const result: Array<{
       token: string;
       name: string;
       engineType: EngineType;
+      shadowed: boolean;
     }> = [];
     for (const [namespace, entries] of this._registrations) {
-      for (const entry of entries) {
+      entries.forEach((entry, index) => {
         result.push({
           token: namespace,
           name: entry.name,
           engineType: entry.engineType,
+          shadowed: index > 0,
         });
-      }
+      });
     }
     return result;
   }
@@ -361,34 +404,88 @@ export class ProviderRegistry {
 //  Errors
 // ══════════════════════════════════════════════════════════════════════
 
+/**
+ * The brand every provider error carries, registered process-wide.
+ *
+ * `instanceof` is a check against a class object, and a class object belongs to one
+ * copy of the module. In a deployment with two copies of this package, a
+ * `ProviderNotFoundError` thrown by one copy is not an instance of the other copy's
+ * class — so `err instanceof ProviderNotFoundError` is true in a one-copy install
+ * and false in a two-copy one, which is the worst kind of check: it is right until
+ * the day it matters.
+ *
+ * `Symbol.for` is a process-global registry, so both copies compute the same symbol
+ * and both find the same brand. `isProviderError` is the check to use in shipped
+ * code; `instanceof` remains correct inside a single module.
+ */
+export const PROVIDER_ERROR_BRAND: symbol = Symbol.for('@agentix-e/db-node/provider-error.v1');
+
+/** Attach the cross-copy brand. Non-enumerable, so a JSON dump does not grow. */
+function brand<T extends Error>(error: T): T {
+  Object.defineProperty(error, PROVIDER_ERROR_BRAND, { value: true, enumerable: false });
+  return error;
+}
+
+/** Whether a thrown value is one of this package's errors, in any copy of it. */
+export function isProviderError(value: unknown): boolean {
+  return (
+    typeof value === 'object' && value !== null && (value as Record<symbol, unknown>)[PROVIDER_ERROR_BRAND] === true
+  );
+}
+
+/** Base class for errors this registry throws. Branded, so identity survives copies. */
+export class ProviderError extends Error {
+  constructor(name: string, message: string) {
+    super(message);
+    this.name = name;
+    brand(this);
+  }
+}
+
 /** Thrown when get() is called for an unregistered token. */
-export class ProviderNotFoundError extends Error {
+export class ProviderNotFoundError extends ProviderError {
   constructor(namespace: string) {
-    super(`No provider registered for token: ${namespace}`);
-    this.name = 'ProviderNotFoundError';
+    super('ProviderNotFoundError', `No provider registered for token: ${namespace}`);
+  }
+}
+
+/**
+ * Thrown by `registerUnique` when the token already has a registration.
+ *
+ * The message names all three things a reader needs: the token, who holds it, and
+ * who tried. "Duplicate" on its own sends the reader to look for the wrong file.
+ */
+export class ProviderDuplicateError extends ProviderError {
+  public readonly code = 'E_PROVIDER_DUPLICATE';
+
+  constructor(token: string, incoming: string, existing: string) {
+    super(
+      'ProviderDuplicateError',
+      `E_PROVIDER_DUPLICATE: "${incoming}" cannot be registered for token "${token}" — ` +
+        `"${existing}" already holds it; two providers under one token means one of them ` +
+        'is unreachable while still holding whatever it opened',
+    );
   }
 }
 
 /** Thrown when provider.start() fails for one or more providers. */
-export class ProviderStartError extends Error {
+export class ProviderStartError extends ProviderError {
   public readonly failures: Array<{ id: string; error: Error }>;
 
   constructor(failures: Array<{ id: string; error: Error }>) {
     const msg = failures.map((f) => `[${f.id}] ${f.error.message}`).join('; ');
-    super(`Provider start failed: ${msg}`);
-    this.name = 'ProviderStartError';
+    super('ProviderStartError', `Provider start failed: ${msg}`);
     this.failures = failures;
   }
 }
 
 /** Thrown when provider.stop() fails for one or more providers. */
-export class ProviderStopError extends Error {
+export class ProviderStopError extends ProviderError {
   public readonly failures: Array<{ id: string; error: Error }>;
 
   constructor(failures: Array<{ id: string; error: Error }>) {
     const msg = failures.map((f) => `[${f.id}] ${f.error.message}`).join('; ');
-    super(`Provider stop failed: ${msg}`);
-    this.name = 'ProviderStopError';
+    super('ProviderStopError', `Provider stop failed: ${msg}`);
     this.failures = failures;
   }
 }

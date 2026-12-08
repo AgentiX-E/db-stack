@@ -152,3 +152,61 @@ interface IProviderLifecycle {
   getHealth(): { ok: boolean; message?: string } | null;
 }
 ```
+
+---
+
+## Duplicate registrations
+
+### `registry.registerUnique(iface, instance, options?)`
+
+Register, refusing to shadow a registration that is already there. `register` is a lookup table's answer:
+it records both entries and `get()` returns the highest priority. That is right for a table and wrong for a
+caller that believes it is the only one — a second copy of a package registering under the same token
+produces two entries, one of them unreachable, and nothing reports it.
+
+```typescript
+try {
+  registry.registerUnique(IHealthProbe, probe, { name: 'health.graphvec' });
+} catch (error) {
+  // E_PROVIDER_DUPLICATE: "health.graphvec" cannot be registered for token
+  // "health.probe" — "health.sqlvec" already holds it; two providers under one
+  // token means one of them is unreachable while still holding whatever it opened
+}
+```
+
+`ProviderDuplicateError` is the class; `error.code` is `E_PROVIDER_DUPLICATE`.
+
+### `registry.getSummary()`
+
+Every registration, with `shadowed: true` on the rows `get()` cannot return. Two identical rows was the
+report before; one row per registration with the unreachable ones marked is the report now.
+
+```typescript
+[
+  { token: 'health.probe', name: 'health.graphvec', engineType: 'graphvec', shadowed: false },
+  { token: 'health.probe', name: 'health.sqlvec', engineType: 'sqlvec', shadowed: true },
+]
+```
+
+---
+
+## Error identity across copies
+
+`instanceof` is a check against a class object, and a class object belongs to one copy of the module. In a
+deployment with two copies of this package, an error thrown by one copy is not an instance of the other
+copy's class — so `err instanceof ProviderNotFoundError` is right until the day it matters.
+
+Every error in this module derives from `ProviderError`, and every one carries `PROVIDER_ERROR_BRAND`, a
+symbol created with `Symbol.for`. Both copies compute the same symbol, so both find the same brand.
+
+```typescript
+import { isProviderError } from '@agentix-e/db-node/core';
+
+if (isProviderError(error)) {
+  // true for ProviderError, ProviderNotFoundError, ProviderDuplicateError,
+  // ProviderStartError and ProviderStopError — in any copy of the package
+}
+```
+
+The brand is non-enumerable, so a JSON dump of an error does not grow a symbol key. `instanceof` remains
+correct inside a single module; `isProviderError` is the check that survives a split layout.

@@ -38,6 +38,7 @@ export * as backup from './backup/index.js';
 export * as chaosengine from './chaosengine/index.js';
 export * as circuitbreaker from './circuitbreaker/index.js';
 export * as configwatcher from './configwatcher/index.js';
+export * as extension from './extension/index.js';
 export * as health from './health/index.js';
 export * as logger from './logger/index.js';
 export * as maintenance from './maintenance/index.js';

@@ -75,6 +75,11 @@
       "import": "./dist/experiment/index.js",
       "default": "./dist/experiment/index.js"
     },
+    "./extension": {
+      "types": "./dist/extension/index.d.ts",
+      "import": "./dist/extension/index.js",
+      "default": "./dist/extension/index.js"
+    },
     "./governance": {
       "types": "./dist/governance/index.d.ts",
       "import": "./dist/governance/index.js",

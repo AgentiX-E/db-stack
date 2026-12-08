@@ -12,3 +12,13 @@ export { HealthOrchestrator, DEFAULT_PROBE_TIMEOUT_MS } from './impl/HealthOrche
 export type { HealthOrchestratorOptions } from './impl/HealthOrchestrator.js';
 export { settleWithin, ProbeTimeoutError, systemTimer } from './impl/ProbeTimeout.js';
 export type { ProbeTimer } from './impl/ProbeTimeout.js';
+
+export { MULTIPLE_COPIES, SharedDependencyCopiesError, assertSingleCopies, diagnoseCopies } from './diagnose-copies.js';
+export type {
+  CopyDiagnosis,
+  CopyEvidence,
+  DiagnoseCopiesOptions,
+  DuplicatePackage,
+  InstalledCopy,
+  SharedDeclaration,
+} from './diagnose-copies.js';

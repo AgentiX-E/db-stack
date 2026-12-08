@@ -34,6 +34,18 @@ four lines of work: one dependency, one import prefix, once.
 | `@agentix-e/db-operations-security`       | `@agentix-e/db-node/security`                                                             |
 | `@agentix-e/db-operations-slacollector`   | `@agentix-e/db-node/slacollector`                                                         |
 
+## Modules with no 1.x predecessor
+
+One module was added while the package was being renamed, so there is no old name to migrate from and no
+row above — a row would name a package that was never published:
+
+- `@agentix-e/db-node/extension` — the context a host hands to an extension, and the loader that refuses one
+  which imports this package to build its own registries.
+
+If you are migrating, this is the one part of the page that needs nothing from you.
+
+---
+
 The module keeps its name, so the edit is the same everywhere:
 
 ```diff

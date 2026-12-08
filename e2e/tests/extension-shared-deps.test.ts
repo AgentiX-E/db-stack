@@ -1,0 +1,253 @@
+/**
+ * E2E — what an extension is handed, measured on real installs and real processes.
+ *
+ * The premise is issue #1: two extensions may legally depend on two releases of one
+ * package, and the installer nests the second copy. Everything below is a real npm
+ * operation and a real child process:
+ *
+ *   S1  the split app resolves two copies of one package, at two versions
+ *   S2  a row written through the host's store is read by the other extension;
+ *       the same write through the module scope is invisible across copies
+ *   S4  one copy's error is not an `instanceof` the other copy's class, and the
+ *       branded check still recognises it
+ *   S5  an extension that imports the core package is refused before evaluation
+ *   S6  the duplicate registration is reported to the caller that lost
+ *   S8  the split layout is named at boot; the pinned layout starts and reports
+ *       which extension declares what and which version it now runs
+ *
+ * The second host process also answers the half of S3 the store can answer today:
+ * `Symbol.for` is per-process, so a row written by one process is not visible to the
+ * other — a store that crosses processes is the host-supplied layer, not this one.
+ */
+
+import { spawn, type ChildProcess } from 'node:child_process';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import https from 'node:https';
+
+import { buildExtensionFixtures, copiesOf, declarationsOf } from '../harness/extension-fixtures.mjs';
+import { makeCertificates, makeTempDir, removeTempDir } from '../harness/support';
+
+const HOST = join(import.meta.dirname, '..', 'harness', 'extension-host.mjs');
+
+interface Ready {
+  port: number;
+  loaded: Array<{ name: string; version: string }>;
+  refused: Array<{ name: string; code: string; message: string }>;
+  duplicate: { refused: boolean; code?: string; message?: string };
+  diagnosis: { ok: boolean; code?: string; message: string; duplicates: unknown[] };
+}
+
+interface Host {
+  child: ChildProcess;
+  ready: Ready;
+}
+
+let dir: string;
+let certs: ReturnType<typeof makeCertificates>;
+let apps: ReturnType<typeof buildExtensionFixtures>;
+
+/** Spawn one host, wait for its `ready` line, and return both. */
+function startHost(app: string, options: { rogue?: string; extensions?: string[] } = {}): Promise<Host> {
+  const config = {
+    port: 0,
+    app,
+    extensions: options.extensions ?? ['ext-writer', 'ext-reader'],
+    rogue: options.rogue,
+    cert: { key: certs.nodes[0]!.key, cert: certs.nodes[0]!.cert, ca: certs.caPem },
+    evidence: declarationsOf(app),
+    declarations: {
+      '@acme/kit': { singleton: true, moduleScopeState: ['put', 'get', 'open'] },
+    },
+  };
+  const child = spawn(process.execPath, [HOST], {
+    env: { ...process.env, EXTENSION_HOST_CONFIG: JSON.stringify(config) },
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+  });
+
+  const tail: string[] = [];
+  child.stderr?.on('data', (chunk: Buffer) => {
+    tail.push(chunk.toString().trim());
+    if (tail.length > 20) tail.shift();
+  });
+
+  return new Promise<Host>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(new Error(`extension host did not start: ${tail.join(' | ')}`));
+    }, 30_000);
+    child.on('message', (message: unknown) => {
+      const typed = message as { type?: string; data?: Ready & { message?: string } };
+      if (typed.type === 'ready' && typed.data) {
+        clearTimeout(timer);
+        resolve({ child, ready: typed.data });
+        return;
+      }
+      if (typed.type === 'error') {
+        clearTimeout(timer);
+        reject(new Error(`extension host failed: ${typed.data?.message}`));
+      }
+    });
+    child.on('exit', (code) => {
+      clearTimeout(timer);
+      reject(new Error(`extension host exited with ${code}: ${tail.join(' | ')}`));
+    });
+  });
+}
+
+/** One mutual-TLS GET against a host, parsed as JSON. */
+function call(port: number, path: string): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    const request = https.get(
+      {
+        host: '127.0.0.1',
+        port,
+        path,
+        ca: certs.caPem,
+        cert: certs.nodes[1]!.cert,
+        key: certs.nodes[1]!.key,
+        minVersion: 'TLSv1.3',
+        // The generated leaf carries `localhost` as a DNS name; the socket is
+        // opened on 127.0.0.1, so the name is what has to be checked.
+        servername: 'localhost',
+      },
+      (response) => {
+        const chunks: Buffer[] = [];
+        response.on('data', (chunk: Buffer) => chunks.push(chunk));
+        response.on('end', () => {
+          try {
+            resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+          } catch (error) {
+            reject(error as Error);
+          }
+        });
+      },
+    );
+    request.on('error', reject);
+  });
+}
+
+describe('Shared dependencies across real installs and real processes', () => {
+  let split: Host;
+  let pinned: Host;
+
+  beforeAll(async () => {
+    dir = makeTempDir('ext-shared');
+    certs = makeCertificates(2);
+    apps = buildExtensionFixtures(dir);
+    [split, pinned] = await Promise.all([startHost(apps.split, { rogue: 'ext-rogue' }), startHost(apps.pinned)]);
+  }, 180_000);
+
+  afterAll(() => {
+    for (const host of [split, pinned]) {
+      if (host?.child.exitCode === null) host.child.send?.({ cmd: 'stop' });
+    }
+    if (dir) removeTempDir(dir);
+  });
+
+  it('S1 — the split install resolves two copies of one package, at two versions', () => {
+    const copies = copiesOf(apps.split);
+
+    expect(copies.map((copy) => copy.version).sort()).toEqual(['1.0.0', '2.0.0']);
+    expect(copies.map((copy) => copy.path)).toContain(
+      join(apps.split, 'node_modules', '@acme', 'ext-writer', 'node_modules', '@acme', 'kit'),
+    );
+  });
+
+  it('S2 — the host store is one object; the module scope is one per copy', async () => {
+    const written = await call(split.ready.port, '/write?i=1');
+    expect(written.entries).toBe(1);
+
+    const read = await call(split.ready.port, '/read?i=1');
+    expect(read.row).toEqual({ i: 1, by: '2.0.0' });
+    expect(read.version).toBe('1.0.0');
+
+    const moduleWritten = await call(split.ready.port, '/module-write?i=2');
+    expect(moduleWritten.entries).toBe(1);
+
+    const moduleRead = await call(split.ready.port, '/module-read?i=2');
+    expect(moduleRead.row).toBeUndefined();
+
+    const state = await call(split.ready.port, '/state');
+    expect(state.writers).toEqual(['1.0.0', '2.0.0']);
+    expect(state.entries).toBe(1);
+  });
+
+  it('S2b — each copy opened its own pool, which is the cost being avoided', async () => {
+    const pools = await call(split.ready.port, '/pools');
+
+    expect((pools.writer as { id: string }).id).toBe('2.0.0');
+    expect((pools.reader as { id: string }).id).toBe('1.0.0');
+  });
+
+  it('S4 — an error from one copy is branded for both, and an instance of neither', async () => {
+    const identity = await call(split.ready.port, '/identity');
+
+    expect(identity.faultFrom).toBe('2.0.0');
+    expect(identity.judgedBy).toBe('1.0.0');
+    expect(identity.instanceof).toBe(false);
+    expect(identity.branded).toBe(true);
+  });
+
+  it('S5 — an extension that imports the core package is refused before evaluation', () => {
+    const rogue = split.ready.refused.find((entry) => entry.name === 'ext-rogue');
+
+    expect(rogue?.code).toBe('E_EXTENSION_IMPORTS_CORE');
+    expect(rogue?.message).toContain('@agentix-e/db-node/core');
+    // The fixture does not install the core package, so a loader that evaluated it
+    // first would have failed with MODULE_NOT_FOUND instead of the guard's code.
+    expect(rogue?.message).not.toContain('MODULE_NOT_FOUND');
+  });
+
+  it('S6 — the second registration is refused, and the caller learns why', async () => {
+    const duplicate = await call(split.ready.port, '/duplicate');
+
+    expect(duplicate.refused).toBe(true);
+    expect(duplicate.code).toBe('E_PROVIDER_DUPLICATE');
+    expect(duplicate.summary).toEqual([
+      { token: 'e2e.copies.probe', name: 'ext-writer', engineType: 'custom', shadowed: false },
+    ]);
+  });
+
+  it('S8 — the split layout is named at boot, with both paths and both ranges', () => {
+    const diagnosis = split.ready.diagnosis;
+
+    expect(diagnosis.ok).toBe(false);
+    expect(diagnosis.code).toBe('E_SHARED_DEP_MULTIPLE_COPIES');
+    expect(diagnosis.message).toContain(join(apps.split, 'node_modules', '@acme', 'kit'));
+    expect(diagnosis.message).toContain(
+      join(apps.split, 'node_modules', '@acme', 'ext-writer', 'node_modules', '@acme', 'kit'),
+    );
+    expect(diagnosis.message).toContain('declared by @acme/ext-reader ^1.0.0');
+    expect(diagnosis.message).toContain('declared by @acme/ext-writer ^2.0.0');
+    expect(diagnosis.message).toContain('at risk: process-unique identity, shared state (put, get, open)');
+  });
+
+  it('S8b — the pinned layout starts, and says what it now runs', () => {
+    const diagnosis = pinned.ready.diagnosis;
+
+    expect(diagnosis.ok).toBe(true);
+    expect(diagnosis.message).toBe('no shared dependency is installed twice (1 package(s) observed)');
+
+    // The remedy is not neutral: the reader still declares ^1.0.0 and now runs 2.0.0.
+    const evidence = declarationsOf(apps.pinned);
+    const reader = evidence.find((row) => row.declaredBy === '@acme/ext-reader');
+    expect(reader?.declaredRange).toBe('^1.0.0');
+    expect(reader?.version).toBe('2.0.0');
+  });
+
+  it('S3 — the store does not cross a process boundary, and nothing pretends it does', async () => {
+    // Two hosts, two mutual-TLS sockets, one Symbol.for key — and two cells, because
+    // `globalThis` is per-process. This is the boundary the host-supplied store has
+    // to cross; the harness records it rather than implying otherwise.
+    const written = await call(split.ready.port, '/write?i=99');
+    expect(written.entries).toBe(2);
+
+    const state = await call(pinned.ready.port, '/state');
+
+    expect(state.entries).toBe(0);
+    // Each copy records its own version when it activates — that is the one thing
+    // the store does per process. Nothing else crossed.
+    expect(state.writers).toEqual(['2.0.0']);
+  });
+});

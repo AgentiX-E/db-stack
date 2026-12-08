@@ -832,6 +832,31 @@ jobs:
           echo "No credentials found in tracked files."
 
   # ── Required-check summary ────────────────────────────────────────
+  # ── E2E — shared npm dependencies (issue #1) ───────────────────────
+  #
+  # Two extensions that pin two releases of one package install as two copies, and
+  # the deployment opens two pools while believing it opened one. The suite builds
+  # the fixture tarballs with `npm pack`, installs them with `npm install` into a
+  # real tree, and runs the host as a separate process over mutual TLS. It is the
+  # only place where the split layout is produced by the installer rather than
+  # described by a test.
+  e2e-extension:
+    name: E2E — shared dependencies (two copies, one store)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build workspace packages (the host loads the published dist)
+        run: pnpm build
+      - name: Shared dependencies across real installs (S1–S8)
+        run: pnpm --filter @agentix-e/db-e2e run test:extension
+
   ci-summary:
     name: CI summary
     if: always()
@@ -848,6 +873,7 @@ jobs:
         coverage-gate,
         e2e-cluster,
         e2e-federation,
+        e2e-extension,
         e2e-operations,
         e2e-host-infra,
         load,
@@ -873,6 +899,7 @@ jobs:
           echo "| coverage-gate | ${{ needs.coverage-gate.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-cluster | ${{ needs.e2e-cluster.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-federation | ${{ needs.e2e-federation.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| e2e-extension | ${{ needs.e2e-extension.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-operations | ${{ needs.e2e-operations.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-host-infra | ${{ needs.e2e-host-infra.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| load | ${{ needs.load.result }} |" >> $GITHUB_STEP_SUMMARY
@@ -885,6 +912,7 @@ jobs:
                    "${{ needs.coverage.result }}" "${{ needs.coverage-e2e.result }}" \
                    "${{ needs.coverage-gate.result }}" \
                    "${{ needs.e2e-cluster.result }}" "${{ needs.e2e-federation.result }}" \
+                   "${{ needs.e2e-extension.result }}" \
                    "${{ needs.e2e-operations.result }}" "${{ needs.e2e-host-infra.result }}" \
                    "${{ needs.load.result }}" \
                    "${{ needs.benchmark.result }}" "${{ needs.mutation.result }}" \

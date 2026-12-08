@@ -28,6 +28,7 @@ import { dirname, join, resolve } from "node:path";
 
 import {
   checkPage,
+  newModulesInPage,
   checkTree,
   importsInText,
   legacyNames,
@@ -333,7 +334,16 @@ test("the command line exits 0 on a clean repository and says what it read", () 
   );
 
   assert.equal(child.status, 0);
-  assert.match(child.stdout, /^✓ legacy-names: 24 retired names/m);
+  // Derived, not typed: the count is the package's own module list, and a hard-coded number here
+  // would be a second copy of the manifest that only ever changes when someone remembers it.
+  const manifest = JSON.parse(
+    readFileSync(join(ROOT, "packages/node/package.json"), "utf8"),
+  );
+  const retired = legacyNames(Object.keys(manifest.exports)).length;
+  assert.match(
+    child.stdout,
+    new RegExp(`^✓ legacy-names: ${retired} retired names`, "m"),
+  );
 });
 
 test("the command line goes quiet when asked to", () => {
@@ -390,4 +400,60 @@ test("the real page and the real tree pass", () => {
   const text = readFileSync(join(ROOT, "docs/migration-2.0.md"), "utf8");
   assert.deepEqual(checkPage(text, legacyNames(exports), exports), []);
   assert.deepEqual(checkTree(ROOT).problems, []);
+});
+
+/**
+ * A module the rename never had.
+ *
+ * The real page needs this for `@agentix-e/db-node/extension`: it was added in 2.0, so there is no
+ * `@agentix-e/db-operations-extension` to migrate from, and a row for it would name a package nobody
+ * ever published. The declaration is prose in a named section, and the gate reads it.
+ */
+test("a module declared new needs no row, and its declaration is read", () => {
+  const text = [
+    page(
+      LEGACY.filter((name) => name !== "@agentix-e/db-operations-audit").map(
+        row,
+      ),
+    ),
+    "",
+    "## Modules with no 1.x predecessor",
+    "",
+    "- `@agentix-e/db-node/audit` — added after the rename.",
+  ].join("\n");
+
+  assert.deepEqual(newModulesInPage(text), new Set(["audit"]));
+  assert.deepEqual(checkPage(text, LEGACY, SUBPATHS), []);
+});
+
+test("a declared-new module the package does not export is a promise about air", () => {
+  const text = [
+    page(),
+    "",
+    "## Modules with no 1.x predecessor",
+    "",
+    "- `@agentix-e/db-node/telemetry` — never existed.",
+  ].join("\n");
+
+  assert.deepEqual(checkPage(text, LEGACY, SUBPATHS), [
+    `${PAGE} declares @agentix-e/db-node/telemetry new, but the package does not export that subpath`,
+  ]);
+});
+
+test("a module both declared new and given a row is two answers to one question", () => {
+  const text = [
+    page(),
+    "",
+    "## Modules with no 1.x predecessor",
+    "",
+    "- `@agentix-e/db-node/audit` — added after the rename.",
+  ].join("\n");
+
+  assert.deepEqual(checkPage(text, LEGACY, SUBPATHS), [
+    `${PAGE} both declares @agentix-e/db-node/audit new and gives @agentix-e/db-operations-audit a row`,
+  ]);
+});
+
+test("a page with no such section declares nothing", () => {
+  assert.deepEqual(newModulesInPage(page()), new Set());
 });

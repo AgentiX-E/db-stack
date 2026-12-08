@@ -37,6 +37,10 @@
  *      dozens of iterations while a `prefer-const` shipped to CI. A gate that
  *      checks the files a lint command *would* see has to ask which directories
  *      no lint command sees at all.
+ *  10. an export a package declares in `novadb.moduleScopeState` is not imported by
+ *      another workspace package. Two copies of a package are a legal install and
+ *      two module scopes, so importing such an export hands the caller a second set
+ *      of state the host believes is single — and says nothing about it.
  *
  * Usage: node scripts/check-gates.mjs [--verbose]
  */
@@ -211,7 +215,7 @@ export async function audit(root, options = {}) {
     return current;
   }
 
-  /** @type {{dir: string, name: string, scripts: Record<string,string>}[]} */
+  /** @type {{dir: string, name: string, scripts: Record<string,string>, manifest: any}[]} */
   const packages = [];
   for (const pattern of patterns) {
     for (const dir of expand(pattern)) {
@@ -222,6 +226,10 @@ export async function audit(root, options = {}) {
         dir,
         name: json.name ?? relative(root, dir),
         scripts: json.scripts ?? {},
+        // Rule 10 reads `novadb.moduleScopeState`; keeping the whole manifest here
+        // is the difference between a rule that can see the declaration and one
+        // that has to re-open the file to find it.
+        manifest: json,
       });
     }
   }
@@ -854,6 +862,121 @@ export async function audit(root, options = {}) {
     failures.push(
       'nothing in .github/workflows runs "pnpm lint:root" — a lint target no workflow executes is a claim nobody checks',
     );
+  }
+
+  // ── 10. a shared package's declared module-scope export is not imported ──
+  //
+  // Two copies of a package are a legal install: two consumers may declare disjoint
+  // ranges, and the installer nests the second copy. Two copies are also two module
+  // scopes, so an export that reads state held in that scope hands its importer a
+  // second set of that state — a second pool, a second logger, a second map — with
+  // nothing anywhere reporting the difference.
+  //
+  // A package can now say which of its exports those are: `novadb.moduleScopeState`
+  // in its manifest. This rule is the reader, and it is the only place where the
+  // declaration becomes a refusal. It reads the two shapes an import takes in this
+  // repository — a named import and a re-export — and names the file, the export and
+  // the package whose declaration it violated; a gate that says "somewhere, something"
+  // sends its reader looking.
+  //
+  // The owning package may use its own state: that is one module scope and one copy,
+  // which is exactly what the declaration is about not being true of a consumer.
+  /** @type {Map<string, string[]>} */
+  const moduleScopeDeclarations = new Map();
+  for (const pkg of packages) {
+    const declared = pkg.manifest?.novadb?.moduleScopeState;
+    if (!Array.isArray(declared) || declared.length === 0) continue;
+    moduleScopeDeclarations.set(pkg.name, declared.map(String));
+  }
+  for (const [owner, declaredExports] of [...moduleScopeDeclarations].sort(
+    ([a], [b]) => a.localeCompare(b),
+  )) {
+    const escapedOwner = owner.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    for (const pkg of packages) {
+      if (pkg.name === owner) continue;
+      for (const file of walk(
+        pkg.dir,
+        (path) => path.endsWith(".ts") && !path.endsWith(".d.ts"),
+      )) {
+        const text = readText(file);
+        for (const exported of declaredExports) {
+          const named = new RegExp(
+            `(?:import|export)\\s+(?:type\\s+)?\\{[^}]*\\b${exported}\\b[^}]*\\}\\s*from\\s*['"]${escapedOwner}(?:/[^'"]*)?['"]`,
+          );
+          if (!named.test(text)) continue;
+          failures.push(
+            `${relative(root, file).replaceAll("\\", "/")} imports "${exported}" from ${owner}, ` +
+              "which declares it in novadb.moduleScopeState — a second copy of that package would give " +
+              "this caller a second set of that state, and nothing would report it",
+          );
+        }
+      }
+    }
+  }
+  if (moduleScopeDeclarations.size > 0) {
+    notes.push(
+      "module-scope declarations: " +
+        [...moduleScopeDeclarations]
+          .map(
+            ([name, declaredExports]) =>
+              `${name}(${declaredExports.join(",")})`,
+          )
+          .join(" "),
+    );
+  }
+
+  // ── 11. a test script is pulled by something that runs ──────────────
+  //
+  // Rule 7 learned this the hard way for the mutation instrument: a suite nobody
+  // runs is a green that proves nothing. A `test:*` script is a claim that a suite
+  // exists, so each one has to be named by a workflow step — through the package
+  // name, the package directory, or a `matrix.package` the job expands over. The
+  // matrix is the shape this repository actually uses, and a rule that only looked
+  // for the literal package name would report every suite in the repository while
+  // pretending to check them.
+  //
+  // A passthrough (`pnpm -w run …`) is not a suite: it is a second name for a root
+  // script, and rule 7 decides whether that root target is pulled.
+  const matrixPackages = new Set(
+    [...workflowText.matchAll(/package:\s*\[([^\]]*)\]/g)].flatMap((match) =>
+      match[1]
+        .split(",")
+        .map((entry) => entry.trim().replace(/^["']|["']$/g, ""))
+        .filter(Boolean),
+    ),
+  );
+  const directoryOf = new Map(
+    packages.map((pkg) => [
+      pkg.name,
+      relative(root, pkg.dir).replaceAll("\\", "/"),
+    ]),
+  );
+  const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  for (const pkg of packages) {
+    const directory = directoryOf.get(pkg.name);
+    for (const [name, command] of Object.entries(pkg.scripts)) {
+      if (!name.startsWith("test:")) continue;
+      if (/^pnpm\s+(?:-w|--workspace-root)\s+run\s+/.test(command.trim()))
+        continue;
+
+      const called = escapeRegex(name);
+      const filters = [
+        `--filter\\s+["']?\\.?/?${escapeRegex(pkg.name)}["']?`,
+        directory
+          ? `--filter\\s+["']?\\.?/?${escapeRegex(directory)}["']?`
+          : null,
+        directory && matrixPackages.has(directory)
+          ? `--filter\\s+["']?\\.?/?\\$\\{\\{\\s*matrix\\.package\\s*\\}\\}["']?`
+          : null,
+      ].filter(Boolean);
+      const pulled = filters.some((filter) =>
+        new RegExp(`${filter}\\s+(?:run\\s+)?${called}`).test(workflowText),
+      );
+      if (pulled) continue;
+      failures.push(
+        `${pkg.name} defines "${name}" but no workflow step runs it — a suite nobody runs is a green that proves nothing`,
+      );
+    }
   }
 
   return { failures, notes, packages, turboTasks };

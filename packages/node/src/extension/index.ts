@@ -1,0 +1,38 @@
+/**
+ * IT-229 — the extension surface of the single-node host.
+ *
+ * Two exports matter to an extension author: the `ExtensionContext` type it is
+ * handed, and the `SharedStore` it reads and writes through. Two matter to the
+ * host: `createExtensionContext`, which is how the single instances are made, and
+ * `loadExtension`, which is what refuses an extension that would make its own.
+ *
+ * @module @agentix-e/db-node/extension
+ */
+
+export {
+  CORE_PACKAGE,
+  ExtensionLoadError,
+  createExtensionContext,
+  loadExtension,
+  scanModuleSpecifiers,
+} from './ExtensionContext.js';
+export type {
+  ExtensionContext,
+  ExtensionContextOptions,
+  ExtensionIdentity,
+  ExtensionLoadErrorCode,
+  IExtensionIo,
+  LoadedExtension,
+} from './ExtensionContext.js';
+
+export { SHARED_STORE_KEY, SharedStore, sharedStore } from './shared-store.js';
+
+export { ExtensionRegistry } from './ExtensionRegistry.js';
+export type {
+  IExtensionConfigSource,
+  IReferenceGuard,
+  RegistrationResult,
+  ReloadResult,
+  SlotInfo,
+  SlotState,
+} from './ExtensionRegistry.js';

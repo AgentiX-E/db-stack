@@ -1,0 +1,32 @@
+/**
+ * Types for the shared-dependency fixtures.
+ *
+ * The fixture module is `.mjs` because it shells out to `npm` from a test that may
+ * not have a TypeScript build in front of it; the declarations are here so the suite
+ * can import it without a `ts-ignore`, which is the only way an assertion about
+ * resolved paths stays honest about their types.
+ */
+
+export interface BuiltFixtures {
+  /** The app with two copies of `@acme/kit` — the legal, split layout. */
+  readonly split: string;
+  /** The same two extensions with one copy, produced by an `overrides` line. */
+  readonly pinned: string;
+  readonly tar: string;
+  readonly root: string;
+}
+
+export interface ResolvedCopy {
+  readonly packageName: string;
+  readonly version: string;
+  readonly path: string;
+}
+
+export interface DeclarationEvidence extends ResolvedCopy {
+  readonly declaredBy: string;
+  readonly declaredRange: string;
+}
+
+export function buildExtensionFixtures(root: string): BuiltFixtures;
+export function copiesOf(appDir: string, packageName?: string): ResolvedCopy[];
+export function declarationsOf(appDir: string): DeclarationEvidence[];

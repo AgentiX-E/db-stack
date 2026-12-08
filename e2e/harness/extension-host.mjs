@@ -1,0 +1,170 @@
+/**
+ * Extension host — a real process that hands its context to real extensions.
+ *
+ * The three claims this process exists to make are only true or false across a
+ * process boundary: an extension is handed the host's registries rather than
+ * building its own; two copies of a shared package agree through the store the host
+ * owns and not through their module scopes; and a split layout is named at boot
+ * instead of surfacing as a wrong number later.
+ *
+ * The extensions are installed from `file:` tarballs into a temp app directory by
+ * `extension-fixtures.mjs`; this process loads them from there with the loader under
+ * test, serves what it found over mutual TLS, and reports its startup diagnosis.
+ *
+ * IPC contract
+ * ------------
+ *   parent -> host : { cmd: 'stop' }
+ *   host -> parent : { type: 'ready', data: { port, loaded, refused, diagnosis, duplicate } }
+ *                    { type: 'error', data: { message } }
+ */
+
+import https from 'node:https';
+import { join } from 'node:path';
+
+import { token } from '@agentix-e/db-node/core';
+import { ExtensionLoadError, createExtensionContext, loadExtension } from '@agentix-e/db-node/extension';
+import { diagnoseCopies } from '@agentix-e/db-node/health';
+
+const RAW = process.env.EXTENSION_HOST_CONFIG;
+if (!RAW) {
+  process.stderr.write('[extension-host] EXTENSION_HOST_CONFIG missing\n');
+  process.exit(2);
+}
+const cfg = JSON.parse(RAW);
+
+const send = (message) => process.send?.(message);
+
+const context = createExtensionContext({ host: { name: 'e2e-host', version: '1.0.0' } });
+const loaded = [];
+const refused = [];
+
+for (const name of cfg.extensions ?? []) {
+  const entry = join(cfg.app, 'node_modules', '@acme', name, 'index.js');
+  try {
+    const extension = await loadExtension(entry, context);
+    loaded.push({ name, activation: extension.activation });
+  } catch (error) {
+    refused.push({
+      name,
+      code: error instanceof ExtensionLoadError ? error.code : 'E_UNEXPECTED',
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+if (cfg.rogue) {
+  const entry = join(cfg.app, 'node_modules', '@acme', cfg.rogue, 'index.js');
+  try {
+    await loadExtension(entry, context);
+    refused.push({ name: cfg.rogue, code: 'E_LOADED', message: 'the rogue extension was loaded' });
+  } catch (error) {
+    refused.push({
+      name: cfg.rogue,
+      code: error instanceof ExtensionLoadError ? error.code : 'E_UNEXPECTED',
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+const byName = (name) => loaded.find((entry) => entry.name === name)?.activation;
+
+// S6 — the duplicate the second copy would produce is refused, and the refusal is
+// reported to the caller that lost rather than only visible to `get()`'s winner.
+const probe = token('e2e.copies.probe');
+let duplicate;
+try {
+  if (loaded[0]) context.providers.registerUnique(probe, { id: loaded[0].name }, { name: loaded[0].name });
+  if (loaded[1]) context.providers.registerUnique(probe, { id: loaded[1].name }, { name: loaded[1].name });
+  duplicate = { refused: false };
+} catch (error) {
+  duplicate = { refused: true, code: error.code, message: error.message };
+}
+const summary = context.providers.getSummary();
+
+// S8 — the layout the installer produced, read from the process that lives in it.
+const diagnosis = diagnoseCopies(cfg.evidence ?? [], cfg.declarations ?? {});
+
+const answer = (res, status, body) => {
+  res.writeHead(status, { 'content-type': 'application/json' });
+  res.end(JSON.stringify(body));
+};
+
+const server = https.createServer(
+  {
+    key: cfg.cert.key,
+    cert: cfg.cert.cert,
+    ca: cfg.cert.ca,
+    minVersion: 'TLSv1.3',
+    requestCert: true,
+    rejectUnauthorized: true,
+  },
+  (req, res) => {
+    const url = new URL(req.url ?? '/', `https://${req.headers.host}`);
+    const index = Number(url.searchParams.get('i') ?? '0');
+    const writer = byName(cfg.extensions?.[0]);
+    const reader = byName(cfg.extensions?.[1]);
+
+    switch (url.pathname) {
+      case '/state':
+        answer(res, 200, {
+          entries: context.store.size,
+          keys: context.store.keys(),
+          writers: context.store.writers,
+          rows: Object.fromEntries(context.store.keys().map((key) => [key, context.store.get(key)])),
+        });
+        return;
+      case '/write':
+        answer(res, 200, { version: writer.version, entries: writer.write(index) });
+        return;
+      case '/read':
+        answer(res, 200, { version: reader.version, row: reader.read(index) });
+        return;
+      case '/module-write':
+        answer(res, 200, { version: writer.version, entries: writer.writeModule(index) });
+        return;
+      case '/module-read':
+        answer(res, 200, { version: reader.version, row: reader.readModule(index) });
+        return;
+      case '/identity': {
+        // S4 — one copy's error, judged by the other copy.
+        const fault = writer.fault();
+        answer(res, 200, {
+          faultFrom: writer.version,
+          judgedBy: reader.version,
+          ...reader.accepts(fault),
+        });
+        return;
+      }
+      case '/duplicate':
+        answer(res, 200, { ...duplicate, summary });
+        return;
+      case '/pools':
+        answer(res, 200, { writer: writer.open(), reader: reader.open() });
+        return;
+      default:
+        answer(res, 404, { error: 'not found' });
+    }
+  },
+);
+
+server.on('error', (error) => send({ type: 'error', data: { message: error.message } }));
+
+server.listen(cfg.port ?? 0, cfg.host ?? '127.0.0.1', () => {
+  send({
+    type: 'ready',
+    data: {
+      port: server.address().port,
+      loaded: loaded.map((entry) => ({ name: entry.name, version: entry.activation?.version })),
+      refused,
+      duplicate,
+      diagnosis,
+      storeEntries: context.store.size,
+    },
+  });
+});
+
+process.on('message', (message) => {
+  if (message?.cmd === 'stop') {
+    server.close(() => process.exit(0));
+  }
+});
