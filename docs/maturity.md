@@ -1319,6 +1319,67 @@ shape CI actually uses, and a rule that looked for the literal package name woul
 in the repository while pretending to check them. The new `e2e-extension` job and the new `test:extension`
 script satisfy it in the same commit that adds them.
 
+### IT-234 — the store that leaves the process, without the extension knowing
+
+`sharedStore()` agrees across copies of the package inside one process, because `Symbol.for` is a
+process-global registry. It agrees across two hosts only if the host supplies the agreement, and the issue's
+remaining gap was that it had no way to. `MirroredStore` is that supply: a local cell plus an
+`IStoreBackend` the host implements — `load`, `put`, `remove`, and an optional `watch`.
+
+| Decision | Why it is the decision | Case that holds it |
+| --- | --- | --- |
+| A failed write is **kept**, not thrown | `set` is synchronous and returns the store; a remote failure cannot be raised from it without lying about the API | 3 cases: rejected put, rejected remove, a `watch` that throws |
+| Hydration does not overwrite a boot value | a row written before `hydrate` is this process's responsibility, so it is pushed to the backend instead of replaced | `keeps a boot value this process wrote` |
+| A remote change is not echoed back | writing it through `set` would grow the queue with the traffic it carries | `applies a remote write and a remote delete without echoing them back` |
+| `watch` is called through the backend | a detached method loses `this`, and a class-based backend then fails on its first change | the first run of the suite failed exactly this way |
+
+`ExtensionStorePort` in `@agentix-e/db-extension` is the same shape, so an extension types against the
+contract package and the host's `IExtensionStore` is an alias of it — one definition, no drift, and the
+direction is correct: the host is the side that has to keep up.
+
+### IT-235 — the diagnosis nobody was collecting
+
+`diagnoseCopies` was correct and never called, because nothing produced the evidence it takes. The fix was
+not another report; it was the collector. `ICopyProbe` asks two questions — which copy does `packageName`
+resolve to from `dir`, and what range did the nearest manifest declare — and `nodeCopyProbe` answers both with
+Node's own resolver, so the answer the diagnosis prints is the answer the process will get.
+
+| Shape of a real install | Result |
+| --- | --- |
+| `node_modules/@acme/kit` hoisted at the host, `^2.0.0` nested under the extension | two rows, two paths, two ranges |
+| `overrides` pinning one copy for both declarants | two rows, **one** path — not reported as a split |
+| a package that blocks `./package.json` through `exports` | resolved by entry point, manifest found by walking up |
+| a manifest renamed by a patch script | the walk does not accept it; the copy is reported with an empty version |
+| 33 directories with no manifest above them | the walk stops after its bound instead of looping |
+| the filesystem root | `dirname('/') === '/'` ends the walk |
+| a dependency entry that is not a string | ignored, rather than stringified into a range |
+
+### IT-236 — the boot path, in the order a refusal has to happen
+
+The three pieces existed and were separate: build a context, load extensions, diagnose a split. Nothing put
+them in one place, so the diagnosis was available and unrun, and the order it must run in was prose.
+`startExtensionHost` is that place, and the order is the assertion: the layout is checked **before** any
+extension is evaluated, because `activate` is where a second pool is opened. The test for it asserts that the
+loader's `importModule` was never called after a refused diagnosis — not that the error was thrown.
+
+The default subjects are the host's working directory and each extension's directory. Both are needed: the
+host sees the hoisted copy, the extension sees the one the installer nested for it, and the split is the
+difference between them.
+
+### The published contract, and why the refusal is reasonable
+
+`@agentix-e/db-extension` was private, type-only and re-exported twenty types from `@agentix-e/db-specs`. It
+is now published at `2.0.0` with three interfaces and **no** dependencies: `ExtensionHostIdentity`,
+`ExtensionStorePort`, `ExtensionModule<TContext>`. Three properties decide that shape — no runtime code (an
+extension cannot depend on a behaviour by accident), no workspace dependencies (the contract cannot drift
+from a package it imports), no engine vocabulary (the context carries the host's registries, and their types
+live with the host).
+
+The old `ExtensionRegistry<T>` sketch was retired with it: it described `register(name, payload)`, a shape no
+host in this repository has, and it shared a name with the host's real two-version registry. Publishing a
+name known to be wrong would have been the defect this programme keeps finding — documentation that
+type-checks in a reader's head and nowhere else.
+
 ### The two product targets, read the same way
 
 `SqliteStorage.ts` and `TcpSecureTransport.ts` carried 215 unread verdicts between them at 74.02 %

@@ -25,32 +25,34 @@
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
+import type { ExtensionHostIdentity } from '@agentix-e/db-extension';
+
 import type { ProviderRegistry } from '../core/provider.js';
 import { ProviderRegistry as Registry } from '../core/provider.js';
 import { ExtensionRegistry } from './ExtensionRegistry.js';
-import { SharedStore, sharedStore } from './shared-store.js';
+import type { IExtensionStore } from './shared-store.js';
+import { sharedStore } from './shared-store.js';
 
 /** The package an extension may not import to construct its own registries. */
 export const CORE_PACKAGE = '@agentix-e/db-node';
 
-/** Who is loading, and who is being loaded. */
-export interface ExtensionIdentity {
-  readonly name: string;
-  readonly version: string;
-}
+/** Who is loading, and who is being loaded. Named once, in the contract package. */
+export type ExtensionIdentity = ExtensionHostIdentity;
 
 /**
  * Everything an extension is allowed to reach the host through.
  *
  * `providers` and `extensions` are the host's single instances — by construction,
  * because the host built them before handing the context out. `store` is the
- * process-wide store, so two copies of this package reach the same cell.
+ * process-wide store by default, so two copies of this package reach the same cell;
+ * a host that needs rows to agree across processes passes a `MirroredStore` backed
+ * by its own transport, and the extension's code does not change.
  */
 export interface ExtensionContext {
   readonly host: ExtensionIdentity;
   readonly providers: ProviderRegistry;
   readonly extensions: ExtensionRegistry;
-  readonly store: SharedStore;
+  readonly store: IExtensionStore;
 }
 
 export interface ExtensionContextOptions {
@@ -61,7 +63,7 @@ export interface ExtensionContextOptions {
   /** The host's extension registry. A new one is constructed when omitted. */
   readonly extensions?: ExtensionRegistry;
   /** The store to share. The process store is used when omitted. */
-  readonly store?: SharedStore;
+  readonly store?: IExtensionStore;
 }
 
 /**

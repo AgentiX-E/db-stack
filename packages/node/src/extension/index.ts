@@ -25,7 +25,11 @@ export type {
   LoadedExtension,
 } from './ExtensionContext.js';
 
-export { SHARED_STORE_KEY, SharedStore, sharedStore } from './shared-store.js';
+export { SHARED_STORE_KEY, MirroredStore, SharedStore, sharedStore } from './shared-store.js';
+export type { IExtensionStore, IStoreBackend, StoreWriteFailure } from './shared-store.js';
+
+export { startExtensionHost } from './host.js';
+export type { ExtensionHost, ExtensionHostOptions, ExtensionToLoad, StartedExtension } from './host.js';
 
 export { ExtensionRegistry } from './ExtensionRegistry.js';
 export type {

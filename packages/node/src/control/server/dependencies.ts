@@ -41,6 +41,7 @@ export const DEPENDENCY_NOTES: Readonly<Record<string, string>> = {
   '@aws-sdk/client-s3': 'Backup object storage',
   '@aws-sdk/lib-storage': 'Multipart upload for backups',
   '@agentix-e/db-specs': 'Type-only contract leaf',
+  '@agentix-e/db-extension': 'Type-only contract an extension author codes against',
 };
 
 /** Names declared in an optional record, treating absence as an empty set. */

@@ -1,3 +1,81 @@
-# db-extension
+# @agentix-e/db-extension
 
-Optional extension registry. The registry surface is a generic interface keyed by name; the shared contract types are imported as types only from `db-specs`.
+**The published contract an extension author codes against — types only, no runtime code, no dependencies.**
+
+A host loads extensions. An extension **may not import the host's implementation package**: a second import
+is a second module scope, a second registry and a second store, and the loader refuses the module before it is
+evaluated. That refusal is only reasonable if the things an extension legitimately needs are available
+somewhere else. This package is that somewhere else.
+
+## Install
+
+```bash
+npm install --save-dev @agentix-e/db-extension
+```
+
+It is a `devDependency` because nothing in it exists at runtime. A host that ships an extension bundles the
+extension's own code, not this package.
+
+## Write an extension
+
+```typescript
+import type {
+  ExtensionHostIdentity,
+  ExtensionModule,
+  ExtensionStorePort,
+} from "@agentix-e/db-extension";
+
+interface HostContext {
+  readonly host: ExtensionHostIdentity;
+  readonly store: ExtensionStorePort;
+}
+
+export const extension: ExtensionModule<HostContext> = {
+  activate(context) {
+    context.store.set("billing:cursor", 0);
+    return { slot: "billing.cursor" };
+  },
+};
+```
+
+`activate` is called once, with the host's context, before the host serves its first request. What it returns
+is recorded and handed back to the host, which is how an extension exposes the slot it took without a second
+registry.
+
+The context is generic because it carries the host's own registries, and their types are implementation
+detail. A host publishes the context type it hands out; an author writes `ExtensionModule<ThatContext>` and
+gets the host's real types without the host's real package.
+
+## What is in here, and what is not
+
+| Export                  | Kind | What it says                                          |
+| ----------------------- | ---- | ----------------------------------------------------- |
+| `ExtensionHostIdentity` | type | `name` and `version` of the process doing the loading |
+| `ExtensionStorePort`    | type | The key/value surface an extension may rely on        |
+| `ExtensionModule`       | type | `activate(context)`, generic over the context         |
+
+Not here, on purpose:
+
+- **No runtime code.** Every export is a type. There is nothing to instantiate and nothing to evaluate, so an
+  extension cannot take a dependency on a behaviour by accident.
+- **No workspace dependencies.** The contract cannot drift from a package it imports, because it imports
+  none. The host's types extend these, so the host is the side that has to keep up — the correct direction.
+- **No engine vocabulary.** Nothing here mentions an interface token, a registry implementation, a transport
+  or a storage layout. The context carries those; their types live with the host.
+
+## The store is synchronous, and that is a decision
+
+An extension reads and writes while a function of its own is running. Making every access `await` would turn
+a cache lookup into a scheduling decision and put a remote store's latency into a code path the extension
+author never wrote.
+
+Synchronous does not mean per-process. A host that needs rows to agree across nodes backs this port with a
+transport — `MirroredStore` in `@agentix-e/db-node` is that implementation — and the extension's code does not
+change.
+
+## Versioning
+
+The surface is three interfaces. A breaking change to any of them is a major version, because an extension
+compiled against the old shape is loaded by a host that hands it the new one, and the mismatch would be found
+at `activate` time rather than at install time. Additive fields are minor; an extension never constructs a
+value of these types, so a new optional member cannot break it.

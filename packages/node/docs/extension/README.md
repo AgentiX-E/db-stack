@@ -8,21 +8,26 @@ provider registry, the extension registry and the process store, and hands them 
 `@agentix-e/db-node` to build its own registry gets one that shares nothing with the host's, and nothing
 anywhere reports the difference.
 
-
 ## Exports at a glance
 
-| Export | Kind | Purpose |
-| --- | --- | --- |
-| `ExtensionContext` | type | The host's registries plus the process store |
-| `createExtensionContext` | function | Builds the context; the host passes the instances it owns |
-| `loadExtension` | function | Scans, refuses, then activates |
-| `scanModuleSpecifiers` | function | The reader behind `E_EXTENSION_IMPORTS_CORE` |
-| `ExtensionLoadError` | class | `code` plus the entry it is about |
-| `CORE_PACKAGE` | constant | `@agentix-e/db-node`, in one place |
-| `SharedStore` | class | Rows shared by every copy in the process |
-| `sharedStore` | function | The process-wide store |
-| `SHARED_STORE_KEY` | constant | The `Symbol.for` key both copies compute |
-| `ExtensionRegistry` | class | Two live versions per slot: one active, one retiring |
+| Export                   | Kind     | Purpose                                                              |
+| ------------------------ | -------- | -------------------------------------------------------------------- |
+| `ExtensionContext`       | type     | The host's registries plus the process store                         |
+| `createExtensionContext` | function | Builds the context; the host passes the instances it owns            |
+| `loadExtension`          | function | Scans, refuses, then activates                                       |
+| `scanModuleSpecifiers`   | function | The reader behind `E_EXTENSION_IMPORTS_CORE`                         |
+| `ExtensionLoadError`     | class    | `code` plus the entry it is about                                    |
+| `CORE_PACKAGE`           | constant | `@agentix-e/db-node`, in one place                                   |
+| `SharedStore`            | class    | Rows shared by every copy in the process                             |
+| `sharedStore`            | function | The process-wide store                                               |
+| `SHARED_STORE_KEY`       | constant | The `Symbol.for` key both copies compute                             |
+| `ExtensionRegistry`      | class    | Two live versions per slot: one active, one retiring                 |
+| `IExtensionStore`        | type     | The store port; `ExtensionStorePort` from `@agentix-e/db-extension`  |
+| `IStoreBackend`          | type     | The host-supplied half of a store that crosses a process             |
+| `MirroredStore`          | class    | Local cell plus write-through, with failures kept rather than thrown |
+| `StoreWriteFailure`      | type     | One write the backend refused: operation, key, error                 |
+| `startExtensionHost`     | function | Diagnose the layout, build the context, load in order                |
+| `ExtensionHost`          | type     | The context, what started, and the boot diagnosis                    |
 
 ---
 
@@ -79,7 +84,7 @@ import { sharedStore, SharedStore, SHARED_STORE_KEY } from '@agentix-e/db-node/e
 const store = sharedStore();
 store.set('billing:cursor', 42).markWriter('1.4.0');
 store.get<number>('billing:cursor'); // 42
-store.writers;                      // ['1.4.0']
+store.writers; // ['1.4.0']
 ```
 
 Module-scope state is per-copy: `require` resolves to an absolute path and the module cache is keyed by that
@@ -89,7 +94,8 @@ on `globalThis`.
 
 Three consequences worth stating:
 
-- The store is **per process**, not per cluster. A store that survives a process boundary is the host's job.
+- The store is **per process** by default. A store that survives a process boundary is the host's job, and
+  `MirroredStore` below is how the host does it.
 - `markWriter(version)` is for handovers: two live versions are normal, and the interesting question is which
   versions actually reached a row.
 - `ExtensionRegistry` is the other half of the same surface: it keeps at most two live versions of a slot,
@@ -97,14 +103,83 @@ Three consequences worth stating:
 
 ---
 
+## A store that leaves the process
+
+Two hosts, one row. `sharedStore()` cannot answer that — `Symbol.for` is a _process_-global registry, so it
+agrees across copies of this package inside one process and across no process at all. `MirroredStore` is the
+host's answer: a local cell, and a backend the host implements.
+
+```typescript
+import { MirroredStore, sharedStore } from '@agentix-e/db-node/extension';
+import type { IStoreBackend } from '@agentix-e/db-node/extension';
+
+const backend: IStoreBackend = {
+  load: async () => ({ 'billing:cursor': 42 }),
+  put: async () => undefined,
+  remove: async () => undefined,
+};
+
+const store = new MirroredStore(sharedStore(), backend);
+await store.hydrate(); // takes the shared rows; returns how many
+store.set('billing:cursor', 43);
+await store.flush(); // waits for every queued backend call
+```
+
+Three decisions are worth knowing before using it:
+
+- **A synchronous setter cannot report a remote failure.** `set` writes locally and queues the backend call;
+  a refusal lands in `store.failures` with its key and its error. `flush()` is how you wait and then decide.
+- **Hydration does not overwrite what this process wrote.** A row written before `hydrate` is a boot value
+  this process is responsible for, so it is pushed _to_ the backend instead of being replaced by it.
+- **A change that arrives from the backend is applied locally and not echoed.** `watch` gives you the value;
+  the store writes it into the cell directly, so the queue cannot grow with the traffic it is carrying.
+
+`IExtensionStore` is the port an extension sees, and it is the same shape as `ExtensionStorePort` in
+`@agentix-e/db-extension` — the package an extension author installs instead of this one.
+
+---
+
+## Starting a host
+
+Three things a host does — diagnose the install layout, build the one context, load the extensions — in the
+order that makes a refusal cheap. The diagnosis runs **before** any extension is evaluated, because
+`activate` is where a second pool gets opened.
+
+```typescript
+import { startExtensionHost } from '@agentix-e/db-node/extension';
+
+const host = await startExtensionHost({
+  host: { name: '@acme/db-host', version: '2.0.0' },
+  extensions: [{ name: 'billing', entry: '/srv/db/ext/billing/index.mjs' }],
+  sharedPackages: ['@agentix-e/db-node'],
+  declarations: { '@agentix-e/db-node': { singleton: true, moduleScopeState: ['sharedStore'] } },
+});
+
+host.copies?.ok; // false would have thrown before the first extension ran
+host.started[0]?.name; // 'billing'
+host.context; // the one context every extension was handed
+```
+
+The subjects it resolves from are the host's working directory and each extension's own directory: the host
+sees the hoisted copy, the extension sees the one the installer nested for it, and the split is the
+difference. Pass `subjects` to resolve somewhere else, and `failOnAnySplit` to treat a split of a package
+that declares nothing as fatal too.
+
+---
+
 ## What an extension should do instead
 
-| Instead of | Do |
-| --- | --- |
-| `new ProviderRegistry()` from an import of the core package | `context.providers.registerUnique(...)` |
-| A module-scope `Map` for shared rows | `context.store.set(...)` |
-| `instanceof` on a framework error | `isProviderError(error)` from `@agentix-e/db-node/core` |
-| Constructing a logger with its own root | Take the host's logger through the context |
+| Instead of                                                  | Do                                                      |
+| ----------------------------------------------------------- | ------------------------------------------------------- |
+| `new ProviderRegistry()` from an import of the core package | `context.providers.registerUnique(...)`                 |
+| A module-scope `Map` for shared rows                        | `context.store.set(...)`                                |
+| `instanceof` on a framework error                           | `isProviderError(error)` from `@agentix-e/db-node/core` |
+| Constructing a logger with its own root                     | Take the host's logger through the context              |
+
+An extension author writes `activate` against `@agentix-e/db-extension`, which publishes the context's
+shapes and nothing else — no runtime code, no workspace dependency, no engine vocabulary. That package is
+why the refusal above is reasonable: the things an extension legitimately needs are available without the
+import it may not make.
 
 A duplicate registration is not silent any more: `registerUnique` throws `E_PROVIDER_DUPLICATE` naming the
 token, the holder and the newcomer, and `getSummary()` marks every row that `get()` cannot reach as

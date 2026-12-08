@@ -170,6 +170,33 @@ describe('what an extension may not do', () => {
     expect(scanModuleSpecifiers(source)).toEqual(['the-only-one']);
   });
 
+  it('ends a line comment at the end of the text, where there is no newline to find', () => {
+    // A file whose last line is a comment has no `\n` after it. The scan must
+    // stop at the end of the text rather than searching past it.
+    expect(scanModuleSpecifiers("import { a } from 'kept-a';\n// tail comment, no newline")).toEqual(['kept-a']);
+    expect(scanModuleSpecifiers("// import { a } from 'never-seen'")).toEqual([]);
+  });
+
+  it('ends an unterminated block comment at the end of the text', () => {
+    // A truncated or malformed file is exactly the input a guard must not loop on.
+    expect(scanModuleSpecifiers("import { a } from 'kept-b';\n/* unterminated")).toEqual(['kept-b']);
+    expect(scanModuleSpecifiers("/* import { a } from 'never-seen'")).toEqual([]);
+  });
+
+  it('reads an escaped quote as part of the specifier rather than as its end', () => {
+    // `'pkg-\'quoted'` is one string. A scanner that ends at the backslash-quote
+    // sees two specifiers, and the second one is nonsense.
+    expect(scanModuleSpecifiers(String.raw`import { x } from 'pkg-\'quoted';`)).toEqual(["pkg-'quoted"]);
+  });
+
+  it('survives a text that ends in the middle of an escape', () => {
+    // The last character is a backslash with nothing after it: `source[cursor + 1]`
+    // is undefined. The scan must stop with what it has read — an unterminated
+    // string cannot hide a core import, so reading it is enough — and must not
+    // run past the end of the text.
+    expect(scanModuleSpecifiers("import { x } from 'truncated" + '\\')).toEqual(['truncated']);
+  });
+
   it('refuses an extension that imports the core package, and never imports it', async () => {
     const imported: string[] = [];
     const io = {
@@ -274,6 +301,25 @@ describe('what an extension may not do', () => {
       cause,
     });
     await expect(attempt).rejects.toThrow(/port 5432 is already taken/);
+  });
+
+  it('reports a thrown value that is not an Error by its own text', async () => {
+    // Extensions are third-party modules. A rejected promise carrying a string is
+    // legal JavaScript, and an operator still needs to read what it said.
+    const io = {
+      readSource: async () => 'export function activate() {}\n',
+      importModule: async () => ({
+        activate: () => {
+          // eslint-disable-next-line no-throw-literal -- the branch under test receives a value that is not an Error
+          throw 'engine refused the handshake';
+        },
+      }),
+    };
+
+    const attempt = loadExtension('/app/ext/index.js', createExtensionContext({ host }), io);
+
+    await expect(attempt).rejects.toMatchObject({ code: 'E_EXTENSION_ACTIVATE_FAILED' });
+    await expect(attempt).rejects.toThrow(/engine refused the handshake/);
   });
 
   it('says which package the guard is about, in one place', () => {

@@ -22,3 +22,12 @@ export type {
   InstalledCopy,
   SharedDeclaration,
 } from './diagnose-copies.js';
+
+export { assertInstalledCopies, collectCopyEvidence, diagnoseInstalledCopies, nodeCopyProbe } from './copy-evidence.js';
+export type {
+  CollectCopyEvidenceOptions,
+  CopySubject,
+  ICopyProbe,
+  InstalledCopiesOptions,
+  ResolvedCopy,
+} from './copy-evidence.js';

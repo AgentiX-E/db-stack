@@ -4,44 +4,7 @@
     "cluster": {
       "capMs": 30000,
       "resolvedOn": "2026-11-23",
-      "entries": [
-        {
-          "file": "cluster/src/consensus/transport/RaftTcpTransport.ts",
-          "line": 256,
-          "mutator": "ConditionalExpression",
-          "replacement": "false",
-          "reason": "Hit limit reached (701/700)",
-          "id": "1196",
-          "verdict": "failed",
-          "detail": "promise rejected \"Error: awaitPeerConnection did not settle…\" instead of resolving",
-          "evidence": "3339ms",
-          "tail": "Tests  2 failed | 2 passed | 108 skipped (112) ⏎ Start at  01:12:46 ⏎ Duration  3.13s (transform 149ms, setup 26ms, collect 191ms, tests 2.72s, environment 0ms, prepare 69ms)"
-        },
-        {
-          "file": "cluster/src/consensus/transport/RaftTcpTransport.ts",
-          "line": 256,
-          "mutator": "EqualityOperator",
-          "replacement": "Date.now() < deadline",
-          "reason": "Hit limit reached (701/700)",
-          "id": "1198",
-          "verdict": "failed",
-          "detail": "promise rejected \"Error: awaitPeerConnection did not settle…\" instead of resolving",
-          "evidence": "1863ms",
-          "tail": "Tests  3 failed | 1 passed | 108 skipped (112) ⏎ Start at  01:12:50 ⏎ Duration  1.65s (transform 158ms, setup 27ms, collect 201ms, tests 1.24s, environment 0ms, prepare 65ms)"
-        },
-        {
-          "file": "cluster/src/consensus/transport/RaftTcpTransport.ts",
-          "line": 814,
-          "mutator": "CallExpression",
-          "replacement": ";",
-          "reason": "Hit limit reached (1701/1700)",
-          "id": "1568",
-          "verdict": "failed",
-          "detail": "expected false to be true // Object.is equality",
-          "evidence": "2586ms",
-          "tail": "Tests  1 failed | 14 passed | 113 skipped (128) ⏎ Start at  01:12:52 ⏎ Duration  2.37s (transform 185ms, setup 38ms, collect 283ms, tests 1.69s, environment 0ms, prepare 126ms)"
-        }
-      ]
+      "entries": []
     },
     "federation": {
       "capMs": 30000,
@@ -496,44 +459,7 @@
     "node": {
       "capMs": 30000,
       "resolvedOn": "2026-11-23",
-      "entries": [
-        {
-          "file": "node/src/audit/impl/FileAuditStore.ts",
-          "line": 923,
-          "mutator": "ArrayDeclaration",
-          "replacement": "[\"Stryker was here\"]",
-          "reason": "",
-          "id": "430",
-          "verdict": "failed",
-          "detail": "a test exceeded 15000ms — and the run never exited",
-          "evidence": "30124ms",
-          "tail": "× AC 87 — what counts as expired > EX.3: the sweep deletes what is past retention and keeps what is inside it 15010ms ⏎ → Test timed out in 15000ms. ⏎ If this is a long-running test, pass a timeout value as the last argument or configure it globally with \"testTimeout\"."
-        },
-        {
-          "file": "node/src/audit/impl/FileAuditStore.ts",
-          "line": 926,
-          "mutator": "BooleanLiteral",
-          "replacement": "true",
-          "reason": "",
-          "id": "431",
-          "verdict": "failed",
-          "detail": "a test exceeded 15000ms — and the run never exited",
-          "evidence": "30037ms",
-          "tail": "× AC 87 — what counts as expired > EX.3: the sweep deletes what is past retention and keeps what is inside it 15088ms ⏎ → Test timed out in 15000ms. ⏎ If this is a long-running test, pass a timeout value as the last argument or configure it globally with \"testTimeout\"."
-        },
-        {
-          "file": "node/src/security/impl/AuditLogManager.ts",
-          "line": 275,
-          "mutator": "BlockStatement",
-          "replacement": "{}",
-          "reason": "Hit limit reached (1301/1300)",
-          "id": "3435",
-          "verdict": "stuck",
-          "detail": "no test reported anything before the cap",
-          "evidence": "30097ms",
-          "tail": "RUN  v3.2.6 /workspace/db-stack/node"
-        }
-      ]
+      "entries": []
     }
   }
 }

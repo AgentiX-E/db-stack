@@ -1,0 +1,204 @@
+/**
+ * IT-234 — the evidence nobody was collecting.
+ *
+ * `diagnoseCopies` compares copies it is handed. A host, before this module, had no
+ * way to produce that list: answering "which copy does this dependency see" means
+ * resolving from the depending directory with the same algorithm Node uses, and
+ * "with which range did it ask" means reading that directory's manifest. Both are
+ * mechanical and both were left to the caller, so the diagnosis was correct and
+ * never called.
+ *
+ * The probe is the port. Everything that is a decision — how a package is found,
+ * what a range is, whether a directory even has a manifest — sits behind
+ * `ICopyProbe`, and the default implementation is Node's own resolver, so the answer
+ * this produces is the answer the process will get. A test substitutes a probe; a
+ * host substitutes nothing.
+ *
+ * @module @agentix-e/db-node/health/copy-evidence
+ */
+
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { dirname, isAbsolute, join, resolve as resolvePath } from 'node:path';
+
+import type { CopyDiagnosis, CopyEvidence, DiagnoseCopiesOptions, SharedDeclaration } from './diagnose-copies.js';
+import { assertSingleCopies, diagnoseCopies } from './diagnose-copies.js';
+
+/** One resolved copy of one package, as Node would see it from a directory. */
+export interface ResolvedCopy {
+  /** Absolute directory holding the copy — the identity of the copy. */
+  readonly path: string;
+  /** The version its manifest declares. */
+  readonly version: string;
+}
+
+/** Where a package is resolved from, and who is doing the asking. */
+export interface CopySubject {
+  /** The depending package, e.g. `@agentix-e/db-node` or an extension's name. */
+  readonly declaredBy: string;
+  /** A directory inside that package. Resolution walks up from here. */
+  readonly dir: string;
+}
+
+/**
+ * The two questions a diagnosis needs answered, as ports.
+ *
+ * Kept apart rather than merged into one call because they fail independently: a
+ * package that is not installed is normal (an extension that does not use it), while
+ * a manifest that cannot be read is a broken install. Returning `''` for the range
+ * says "this dependency declared none", which is what a transitive install looks
+ * like, and it is not the same as failing.
+ */
+export interface ICopyProbe {
+  /** The copy `packageName` resolves to from `dir`, or `null` when it is absent. */
+  resolve(packageName: string, dir: string): Promise<ResolvedCopy | null>;
+  /** The range the nearest manifest above `dir` declares for `packageName`, or `''`. */
+  declaredRange(packageName: string, dir: string): Promise<string>;
+}
+
+/** Depth cap for the manifest walk; a filesystem that is deeper than this is a loop. */
+const MAX_MANIFEST_DEPTH = 32;
+
+interface Manifest {
+  readonly name?: unknown;
+  readonly version?: unknown;
+  readonly dependencies?: Record<string, unknown>;
+  readonly peerDependencies?: Record<string, unknown>;
+  readonly optionalDependencies?: Record<string, unknown>;
+}
+
+async function readManifest(path: string): Promise<Manifest | null> {
+  try {
+    return JSON.parse(await readFile(path, 'utf8')) as Manifest;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The nearest `package.json` at or above `dir`, choosing by name when given.
+ *
+ * Walking up is what makes this work for an extension loaded from `dist/`: its
+ * manifest is two directories above the entry file, and the dependency it declared
+ * is the one that decided the copy count.
+ */
+async function nearestManifest(dir: string, name?: string): Promise<{ path: string; manifest: Manifest } | null> {
+  let current = resolvePath(dir);
+  for (let depth = 0; depth < MAX_MANIFEST_DEPTH; depth += 1) {
+    const path = join(current, 'package.json');
+    const manifest = await readManifest(path);
+    if (manifest !== null && (name === undefined || manifest.name === name)) return { path, manifest };
+    const parent = dirname(current);
+    if (parent === current) return null;
+    current = parent;
+  }
+  return null;
+}
+
+const versionOf = (manifest: Manifest | null): string =>
+  typeof manifest?.version === 'string' ? manifest.version : '';
+
+/**
+ * Node's resolver, asked from a directory, as a probe.
+ *
+ * `<name>/package.json` is tried first because it works for every package that
+ * publishes its manifest. Packages that block that subpath (`exports` without
+ * `./package.json`) fall back to resolving the entry point and walking up until a
+ * manifest with a matching name is found — which is the only way to answer for a
+ * package that hides its manifest and still be correct.
+ */
+export const nodeCopyProbe: ICopyProbe = {
+  async resolve(packageName, dir): Promise<ResolvedCopy | null> {
+    const from = isAbsolute(dir) ? dir : resolvePath(dir);
+    const require = createRequire(join(from, '__novadb_copy_probe__.cjs'));
+
+    try {
+      const manifestPath = require.resolve(`${packageName}/package.json`);
+      const manifest = await readManifest(manifestPath);
+      return { path: dirname(manifestPath), version: versionOf(manifest) };
+    } catch {
+      // Fall through: the package may exist while refusing to answer for its manifest.
+    }
+
+    let entry: string;
+    try {
+      entry = require.resolve(packageName);
+    } catch {
+      return null;
+    }
+    const found = await nearestManifest(dirname(entry), packageName);
+    if (found === null) return { path: dirname(entry), version: '' };
+    return { path: dirname(found.path), version: versionOf(found.manifest) };
+  },
+
+  async declaredRange(packageName, dir): Promise<string> {
+    const found = await nearestManifest(isAbsolute(dir) ? dir : resolvePath(dir));
+    if (found === null) return '';
+    const { dependencies, peerDependencies, optionalDependencies } = found.manifest;
+    for (const group of [dependencies, peerDependencies, optionalDependencies]) {
+      const range = group?.[packageName];
+      if (typeof range === 'string') return range;
+    }
+    return '';
+  },
+};
+
+export interface CollectCopyEvidenceOptions {
+  /** Who is depending, and from where. One entry per package that can see a copy. */
+  readonly subjects: readonly CopySubject[];
+  /** The package names whose copies matter — the ones that declare state. */
+  readonly packages: readonly string[];
+  /** The resolver. Node's own when omitted. */
+  readonly probe?: ICopyProbe;
+}
+
+/**
+ * Resolve every package from every subject, and return the evidence in a stable order.
+ *
+ * The order is subject-major, then package name as given, because that is the order
+ * an operator reads a boot log in: "what the host sees, then what each extension
+ * sees". Duplicate rows — two subjects that resolve the same copy — are kept, since
+ * two declarants on one copy is exactly the pinned layout, and collapsing them here
+ * would hide the difference between "two copies" and "two dependencies, one copy".
+ */
+export async function collectCopyEvidence(options: CollectCopyEvidenceOptions): Promise<CopyEvidence[]> {
+  const probe = options.probe ?? nodeCopyProbe;
+  const evidence: CopyEvidence[] = [];
+  const seen = new Set<string>();
+
+  for (const subject of options.subjects) {
+    for (const packageName of options.packages) {
+      const copy = await probe.resolve(packageName, subject.dir);
+      if (copy === null) continue;
+      const key = `${subject.declaredBy}\u0000${packageName}\u0000${copy.path}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      evidence.push({
+        packageName,
+        version: copy.version,
+        path: copy.path,
+        declaredBy: subject.declaredBy,
+        declaredRange: await probe.declaredRange(packageName, subject.dir),
+      });
+    }
+  }
+
+  return evidence;
+}
+
+export interface InstalledCopiesOptions extends CollectCopyEvidenceOptions, DiagnoseCopiesOptions {
+  /** What each package declares about itself, keyed by package name. */
+  readonly declarations?: Readonly<Record<string, SharedDeclaration>>;
+}
+
+/** Collect, then report. The one call a host makes on the boot path. */
+export async function diagnoseInstalledCopies(options: InstalledCopiesOptions): Promise<CopyDiagnosis> {
+  const evidence = await collectCopyEvidence(options);
+  return diagnoseCopies(evidence, options.declarations ?? {}, { failOnAnySplit: options.failOnAnySplit });
+}
+
+/** Collect, then refuse to start if a package that declares state is installed twice. */
+export async function assertInstalledCopies(options: InstalledCopiesOptions): Promise<CopyDiagnosis> {
+  const evidence = await collectCopyEvidence(options);
+  return assertSingleCopies(evidence, options.declarations ?? {}, { failOnAnySplit: options.failOnAnySplit });
+}

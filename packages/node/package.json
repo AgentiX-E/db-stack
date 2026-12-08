@@ -208,5 +208,8 @@
     "audit",
     "metrics",
     "observability"
-  ]
+  ],
+  "dependencies": {
+    "@agentix-e/db-extension": "workspace:*"
+  }
 }

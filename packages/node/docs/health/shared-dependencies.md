@@ -3,7 +3,7 @@
 **Why a second copy of a package is legal, silent, and expensive — and what this module does about it.**
 
 An extension declares a dependency range. Another extension declares a different one. The ranges do not
-intersect, which is the *definition* of two releases being needed, so the installer nests a second copy
+intersect, which is the _definition_ of two releases being needed, so the installer nests a second copy
 under the first consumer. Nothing fails. Nothing warns. The deployment now has two pools, two loggers, two
 maps, and one number that is wrong.
 
@@ -11,31 +11,37 @@ maps, and one number that is wrong.
 `overrides` changes which version an extension actually runs. What the package can do is make the layout
 visible, at the moment the process starts, with the paths and the ranges in the message.
 
-
 ## Exports at a glance
 
-| Export | Kind | Purpose |
-| --- | --- | --- |
-| `CopyEvidence` | type | One declaration→resolved-copy row, as the host observed it |
-| `InstalledCopy` | type | One copy, with every dependency that resolved to it |
-| `DuplicatePackage` | type | A package installed more than once, with the risk its declaration names |
-| `CopyDiagnosis` | type | `ok`, the code, the operator-facing message, and the duplicates |
-| `SharedDeclaration` | type | The `novadb` block a package publishes in its manifest |
-| `DiagnoseCopiesOptions` | type | `failOnAnySplit` and whatever the next caller needs |
-| `diagnoseCopies` | function | Report, never perform |
-| `assertSingleCopies` | function | The same check, failing the boot |
-| `SharedDependencyCopiesError` | class | Carries `code` and the whole `diagnosis` |
-| `MULTIPLE_COPIES` | constant | `E_SHARED_DEP_MULTIPLE_COPIES`, for alert rules |
+| Export                        | Kind     | Purpose                                                                 |
+| ----------------------------- | -------- | ----------------------------------------------------------------------- |
+| `CopyEvidence`                | type     | One declaration→resolved-copy row, as the host observed it              |
+| `InstalledCopy`               | type     | One copy, with every dependency that resolved to it                     |
+| `DuplicatePackage`            | type     | A package installed more than once, with the risk its declaration names |
+| `CopyDiagnosis`               | type     | `ok`, the code, the operator-facing message, and the duplicates         |
+| `SharedDeclaration`           | type     | The `novadb` block a package publishes in its manifest                  |
+| `DiagnoseCopiesOptions`       | type     | `failOnAnySplit` and whatever the next caller needs                     |
+| `diagnoseCopies`              | function | Report, never perform                                                   |
+| `assertSingleCopies`          | function | The same check, failing the boot                                        |
+| `SharedDependencyCopiesError` | class    | Carries `code` and the whole `diagnosis`                                |
+| `MULTIPLE_COPIES`             | constant | `E_SHARED_DEP_MULTIPLE_COPIES`, for alert rules                         |
+| `ICopyProbe`                  | type     | The two questions a diagnosis needs answered, as ports                  |
+| `CopySubject`                 | type     | Who is depending, and from which directory                              |
+| `ResolvedCopy`                | type     | One copy as Node resolves it: path and version                          |
+| `nodeCopyProbe`               | constant | Node's own resolver, asked from a directory                             |
+| `collectCopyEvidence`         | function | Turns subjects and package names into evidence                          |
+| `diagnoseInstalledCopies`     | function | Collect, then report — one call on the boot path                        |
+| `assertInstalledCopies`       | function | Collect, then refuse to start                                           |
 
 ---
 
 ## The three pieces
 
-| Export | What it is |
-| --- | --- |
-| `CopyEvidence` | One resolved copy as the host observed it: package name, version, absolute path, the dependency that declares it, and the range it declares |
-| `diagnoseCopies(evidence, declarations, options?)` | Groups the evidence by resolved path and reports the packages installed more than once |
-| `assertSingleCopies(...)` | The same check, throwing `SharedDependencyCopiesError` — for a host that would rather not serve from a split layout |
+| Export                                             | What it is                                                                                                                                  |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CopyEvidence`                                     | One resolved copy as the host observed it: package name, version, absolute path, the dependency that declares it, and the range it declares |
+| `diagnoseCopies(evidence, declarations, options?)` | Groups the evidence by resolved path and reports the packages installed more than once                                                      |
+| `assertSingleCopies(...)`                          | The same check, throwing `SharedDependencyCopiesError` — for a host that would rather not serve from a split layout                         |
 
 `MULTIPLE_COPIES` is the code (`E_SHARED_DEP_MULTIPLE_COPIES`), so a deployment's alert rule can match the
 string instead of the prose around it.
@@ -44,22 +50,36 @@ string instead of the prose around it.
 
 ## Collecting the evidence
 
-The framework cannot know how many copies exist; the process can, because each copy has a distinct
-resolved path. Two ways to collect it, both honest:
+`diagnoseCopies` compares evidence it is handed, and for a long time nothing produced any. Answering "which
+copy does this dependency see" means resolving from the depending directory with the algorithm Node uses, and
+"with which range did it ask" means reading the manifest above that directory. Both are mechanical, so both
+are here:
 
 ```typescript
-import { createRequire } from 'node:module';
+import { collectCopyEvidence, diagnoseInstalledCopies } from '@agentix-e/db-node/health';
 
-// Per declarant: what this extension actually gets.
-const require = createRequire('/app/node_modules/@acme/ext-reader/index.js');
-const resolved = require.resolve('@acme/kit/package.json');
+const evidence = await collectCopyEvidence({
+  subjects: [
+    { declaredBy: '@acme/host', dir: '/srv/db' },
+    { declaredBy: '@acme/ext-writer', dir: '/srv/db/ext/writer' },
+  ],
+  packages: ['@acme/kit'],
+});
+
+const diagnosis = await diagnoseInstalledCopies({
+  subjects: [{ declaredBy: '@acme/host', dir: '/srv/db' }],
+  packages: ['@acme/kit'],
+  declarations: { '@acme/kit': { singleton: true } },
+});
 ```
 
-```typescript
-// Per layout: every `node_modules/@acme/kit` under the app directory.
-// Enough to count copies; the per-declarant walk above is what tells you which
-// range produced which copy.
-```
+`nodeCopyProbe` is the default probe, and it is Node's own resolver: the answer it gives is the answer the
+process will get. It tries `<name>/package.json` first; for a package that blocks that subpath it resolves the
+entry point and walks up to the manifest whose `name` matches — the only way to answer for a package that
+hides its manifest and still be correct. The range is read from the nearest manifest above the directory, so
+an extension loaded from `dist/` reports the range its own `package.json` declared.
+
+Every decision is behind `ICopyProbe`: a test substitutes a probe, a host substitutes nothing.
 
 ---
 

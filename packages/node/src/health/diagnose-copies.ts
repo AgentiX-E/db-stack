@@ -72,10 +72,11 @@ export interface DiagnoseCopiesOptions {
 
 export const MULTIPLE_COPIES = 'E_SHARED_DEP_MULTIPLE_COPIES';
 
-const byVersionThenPath = (a: InstalledCopy, b: InstalledCopy): number => {
-  if (a.version !== b.version) return a.version < b.version ? -1 : 1;
-  return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
-};
+// Version first, then path: two copies of one version are ordered by where they
+// are, which is the only thing that tells them apart. `localeCompare` returns zero
+// for equal strings, so the fallback needs no conditional of its own.
+const byVersionThenPath = (a: InstalledCopy, b: InstalledCopy): number =>
+  a.version.localeCompare(b.version) || a.path.localeCompare(b.path);
 
 function riskOf(declaration: SharedDeclaration | undefined): string[] {
   if (declaration === undefined) return [];
@@ -93,7 +94,11 @@ function render(duplicates: readonly DuplicatePackage[]): string {
     for (const copy of duplicate.copies) {
       lines.push(`    ${duplicate.packageName} ${copy.version}  ${copy.path}`);
       for (const declaration of copy.declarations) {
-        lines.push(`      declared by ${declaration.declaredBy} ${declaration.declaredRange}`);
+        lines.push(
+          declaration.declaredRange === ''
+            ? `      declared by ${declaration.declaredBy} (no range declared)`
+            : `      declared by ${declaration.declaredBy} ${declaration.declaredRange}`,
+        );
       }
     }
     lines.push(
