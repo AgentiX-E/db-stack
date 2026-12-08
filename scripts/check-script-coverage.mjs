@@ -280,6 +280,68 @@ export function isEntryPoint(entry, moduleUrl = import.meta.url) {
 }
 
 /**
+ * The failures out of the runner's output, each with the reason it gave.
+ *
+ * A failing suite is the one verdict whose explanation is not a number, and the
+ * gate used to answer it by reproducing the whole run. On CI job 48007321813 that
+ * was 200 KB of tap, of which the assertion message kept the last 6000 characters
+ * — the coverage table of a run that had not failed on coverage. The failing case
+ * was in the part nobody could read, so the report said "the suite did not pass"
+ * about 655 cases and named none of them.
+ *
+ * So the report is built here instead: the runner's own `not ok` line, then the
+ * literal it printed under `error: |-`. Everything else in the block —
+ * `duration_ms`, `location`, `failureType`, `code`, `...` — is the frame around
+ * the picture. A case that failed with nothing to add is repeated as it stands:
+ * the line is the only evidence there is, and inventing a reason for it would be
+ * the same mistake in a smaller font.
+ */
+export function failureLines(output) {
+  const lines = output.split("\n");
+  const report = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    if (!/^\s*not ok \d+ - /.test(lines[index])) continue;
+    report.push(lines[index].trimEnd());
+    report.push(...reasonAfter(lines, index));
+  }
+  return report;
+}
+
+/** The indentation of a line, which is how tap nests one case inside another. */
+function indentOf(line) {
+  return line.length - line.trimStart().length;
+}
+
+/**
+ * What a failing case said, from the literal it printed.
+ *
+ * The payload is read by indentation rather than by keyword: tap has no schema,
+ * and a block that ends where the next metadata key begins is the only rule the
+ * format actually guarantees. Blank lines stay, because an assertion message uses
+ * them for paragraphs and a stack trace does not.
+ */
+function reasonAfter(lines, header) {
+  for (let at = header + 1; at < lines.length; at += 1) {
+    if (/^\s*(?:not )?ok \d+ - /.test(lines[at])) return [];
+    const opened = /^(\s*)error: \|-/.exec(lines[at]);
+    if (!opened) continue;
+
+    const base = opened[1].length;
+    const payload = [];
+    for (let index = at + 1; index < lines.length; index += 1) {
+      const line = lines[index];
+      if (/^\s*(?:not )?ok \d+ - /.test(line)) break;
+      if (line !== "" && indentOf(line) <= base) break;
+      payload.push(line.slice(Math.min(base, indentOf(line))));
+    }
+    while (payload.length > 0 && payload[payload.length - 1] === "")
+      payload.pop();
+    return payload;
+  }
+  return [];
+}
+
+/**
  * The coverage table out of the runner's output, verbatim.
  *
  * Verbatim because the column that matters when a file is under the floor is the
@@ -332,7 +394,15 @@ export function run(options) {
 
   const output = options.output ?? measure(root, options);
   if (output.includes("__TESTS_FAILED__")) {
-    error(output.replace("__TESTS_FAILED__", "").trimEnd());
+    const failures = failureLines(output);
+    if (failures.length === 0) {
+      // A suite can fail without printing a case — a module that throws while it
+      // loads, a runner killed by its own timeout. Then the output *is* the
+      // evidence, and dropping it would trade one silent failure for another.
+      error(output.replace("__TESTS_FAILED__", "").trimEnd());
+    } else {
+      for (const line of failures) error(line);
+    }
     error(
       "\n✗ script-coverage: the suite did not pass, so there is nothing to measure.",
     );

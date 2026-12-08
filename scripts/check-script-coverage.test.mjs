@@ -26,6 +26,7 @@ import {
   UNMEASURED,
   check,
   coverageBlock,
+  failureLines,
   isEntryPoint,
   measure,
   parseTable,
@@ -507,18 +508,137 @@ test("run measures when no output is handed to it, and the measurement is isolat
   }
 });
 
-test("a suite that did not pass is reported with its output and fails the gate", () => {
+test("a suite that did not pass names the case that failed, not its last page", () => {
+  // The reason this case exists: CI job 48007321813 ran the whole suite and then
+  // reproduced 200 KB of runner output into a message, of which GitHub kept the
+  // tail — the coverage table of a run that had not failed on coverage. The failing
+  // case was in the part nobody could read. A report that costs 200 KB and names no
+  // case is a report somebody has to reproduce by hand.
   const errors = [];
+  const output = [
+    "# Subtest: a case nobody needs to reread",
+    "ok 1 - a case nobody needs to reread",
+    "  ---",
+    "  duration_ms: 1.2",
+    "  ...",
+    "# Subtest: the one that broke",
+    "not ok 2 - the one that broke",
+    "  ---",
+    "  duration_ms: 3.4",
+    "  failureType: 'testCodeFailure'",
+    "  error: |-",
+    "    Expected values to be strictly equal:",
+    "",
+    "    1 !== 0",
+    "  code: 'ERR_ASSERTION'",
+    "  ...",
+    "# tests 2",
+    "# pass 1",
+    "# fail 1",
+    "__TESTS_FAILED__",
+  ].join("\n");
+
   const code = run({
-    output: "# fail 2\nnot ok 7 - something\n__TESTS_FAILED__\n",
+    output,
     error: (line) => errors.push(line),
     log: () => {},
   });
+  const report = errors.join("\n");
 
   assert.equal(code, 1);
-  assert.match(errors.join("\n"), /not ok 7 - something/);
+  assert.match(report, /not ok 2 - the one that broke/);
+  assert.match(report, /1 !== 0/);
+  assert.doesNotMatch(report, /a case nobody needs to reread/);
   assert.match(
-    errors.join("\n"),
+    report,
+    /the suite did not pass, so there is nothing to measure/,
+  );
+});
+
+test("a failing case is read with the reason it gave, and nothing else", () => {
+  // The runner prints the case, then a metadata block, then the assertion's own
+  // message as an indented literal. Only the last of the three explains anything;
+  // `duration_ms`, `location` and `code` are the frame around the picture.
+  const output = [
+    "# Subtest: a gate that passed",
+    "ok 1 - a gate that passed",
+    "  ---",
+    "  duration_ms: 1.2",
+    "  ...",
+    "# Subtest: the case that broke",
+    "not ok 2 - the case that broke",
+    "  ---",
+    "  duration_ms: 3.4",
+    "  failureType: 'testCodeFailure'",
+    "  error: |-",
+    "    Expected values to be strictly equal:",
+    "",
+    "    1 !== 0",
+    "  code: 'ERR_ASSERTION'",
+    "  ...",
+  ].join("\n");
+
+  assert.deepEqual(failureLines(output), [
+    "not ok 2 - the case that broke",
+    "  Expected values to be strictly equal:",
+    "",
+    "  1 !== 0",
+  ]);
+});
+
+test("a failure with nothing to add is reported as the runner printed it", () => {
+  assert.deepEqual(failureLines("not ok 7 - something\n# fail 1\n"), [
+    "not ok 7 - something",
+  ]);
+});
+
+test("a run in which every case passed has no failures to report", () => {
+  assert.deepEqual(failureLines("ok 1 - fine\n# pass 1\n"), []);
+});
+
+test("each failing case is reported once, with its message and no trailing blank", () => {
+  // A case that fails without printing a message has nothing after its header, and
+  // the scan must not walk into the next case looking for one to borrow. The blank
+  // line before the closing metadata belongs to the assertion's text, not to the
+  // report: tap prints one, and a reader that keeps it prints a ragged message.
+  const output = [
+    "not ok 1 - the first one",
+    "  ---",
+    "  duration_ms: 1",
+    "  ...",
+    "not ok 2 - the second one",
+    "  ---",
+    "  error: |-",
+    "    the second one's reason",
+    "",
+    "  code: 'ERR_ASSERTION'",
+  ].join("\n");
+
+  assert.deepEqual(failureLines(output), [
+    "not ok 1 - the first one",
+    "not ok 2 - the second one",
+    "  the second one's reason",
+  ]);
+});
+
+test("a run that failed before printing a case keeps its output, because it is the evidence", () => {
+  // A module that throws while it loads, or a runner killed by its own timeout,
+  // fails without a `not ok` line to name. Then the output is the only account of
+  // what happened, and dropping it would trade one silent failure for another.
+  const errors = [];
+  const code = run({
+    output:
+      "# fail 1\nError: cannot find module './nope.mjs'\n__TESTS_FAILED__\n",
+    error: (line) => errors.push(line),
+    log: () => {},
+  });
+  const report = errors.join("\n");
+
+  assert.equal(code, 1);
+  assert.match(report, /cannot find module/);
+  assert.doesNotMatch(report, /__TESTS_FAILED__/);
+  assert.match(
+    report,
     /the suite did not pass, so there is nothing to measure/,
   );
 });
@@ -616,10 +736,23 @@ test(
     // different ones: the gate logs its table to stdout and its findings to
     // stderr, and a message that shows only the second is a message that says
     // "94.12 %" without saying of what.
+    //
+    // The failures come first, and by name. On CI job 48007321813 the gate this
+    // case starts returned "the suite did not pass" with 653 of 655 cases green,
+    // and the three streams available here — stdout, stderr, and the 6000-character
+    // tail this message used to consist of — named the count but never the case.
+    // The gate now reports its failures by case (see `failureLines`), and the case
+    // that reads them has to print them where a reader will look first.
+    const failures = failureLines(child.stdout);
     assert.equal(
       child.status,
       0,
-      `${child.stdout.slice(-6000)}\n${child.stderr.slice(-3000)}`,
+      [
+        ...failures,
+        failures.length > 0 ? "" : "(the runner named no failing case)",
+        child.stdout.slice(-4000),
+        child.stderr.slice(-2000),
+      ].join("\n"),
     );
     assert.match(child.stdout, /✓ script-coverage: \d+ scripts accounted for/);
   },

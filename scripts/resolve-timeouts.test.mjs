@@ -732,17 +732,41 @@ test("runSuite kills the whole process group, not just the parent", async () => 
   // not used when the group kill succeeds.
   const calls = [];
   const realKill = process.kill;
+  let onKill;
+  const killed = new Promise((done) => {
+    onKill = done;
+  });
   process.kill = (pid, signal) => {
     calls.push([pid, signal]);
+    onKill();
   };
   let child;
+  let deadline;
   try {
     const promise = runSuite(targetStub(), [], "", 15, () => {
       child = fakeChild(4_242);
       child.kill = (signal) => child.signals.push(signal);
       return child;
     });
-    await new Promise((done) => setTimeout(done, 60));
+    // The wait is for the kill, not for a number of milliseconds. This case used
+    // to sleep 60 ms and then assert the cap had fired, which is a claim about the
+    // machine rather than about the code: the cap is 15 ms, and a runner under
+    // coverage instrumentation can spend that long between two ticks. CI job
+    // 48007321813 failed one case out of 655 in this suite, and the sleep was the
+    // only timing claim in it. Awaiting the event keeps the assertion exact and
+    // gives the load a bound instead of an assumption.
+    const expired = new Promise((_, fail) => {
+      deadline = setTimeout(
+        () =>
+          fail(
+            new Error(
+              `no group kill within 5000ms; calls so far: ${JSON.stringify(calls)}`,
+            ),
+          ),
+        5_000,
+      );
+    });
+    await Promise.race([killed, expired]);
     assert.deepEqual(calls, [[-4_242, "SIGKILL"]]);
     assert.deepEqual(
       child.signals,
@@ -753,6 +777,7 @@ test("runSuite kills the whole process group, not just the parent", async () => 
     const result = await promise;
     assert.equal(result.killed, true);
   } finally {
+    clearTimeout(deadline);
     process.kill = realKill;
   }
 });

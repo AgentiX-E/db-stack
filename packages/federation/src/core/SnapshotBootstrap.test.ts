@@ -13,14 +13,19 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { InProcessTransport } from '../transport/InProcessTransport';
 import { HLC } from '../hlc/HLC';
 import { AntiEntropy, type DataEntry, type DataProvider } from '../replication/AntiEntropy';
 import { SnapshotBootstrap, type BootstrapSource } from './SnapshotBootstrap';
-import { BOOTSTRAP_CHUNK_TYPE, HANDOFF_TYPE } from '../replication/bootstrapFrames';
+import {
+  BOOTSTRAP_CHUNK_TYPE,
+  BOOTSTRAP_DONE_TYPE,
+  HANDOFF_END_TYPE,
+  HANDOFF_TYPE,
+} from '../replication/bootstrapFrames';
 
 // ── Fixtures ──
 
@@ -158,6 +163,8 @@ interface PeerOptions {
    */
   resumeAcrossRestarts?: boolean;
   latencyMs?: number;
+  /** Changes per handoff read. Default 200, which is one batch for every case here. */
+  handoffBatchSize?: number;
 }
 
 function peer(id: string, registryKey: string, source: BootstrapSource, options: PeerOptions = {}): Peer {
@@ -167,6 +174,7 @@ function peer(id: string, registryKey: string, source: BootstrapSource, options:
   const bootstrap = new SnapshotBootstrap(transport, new HLC(id), antiEntropy, source, {
     nodeId: id,
     ...(options.defaultChunkSize ? {} : { chunkSize: options.chunkSize ?? 2 }),
+    handoffBatchSize: options.handoffBatchSize,
     resumeStatePath: options.resumeStatePath,
     resumeAcrossRestarts: options.resumeAcrossRestarts,
   });
@@ -404,6 +412,10 @@ describe('SnapshotBootstrap — resuming an interrupted transfer', () => {
 
     expect(transferId).not.toBe('other-process');
     expect(receiver.bootstrap.getStatus().lastError).toMatch(/written by another process/);
+    // And why it is being ignored. Without the second half, the operator reads a
+    // refusal with no remedy; the remedy is that only the store can vouch for a
+    // cursor, and this one did not outlive the process that wrote it.
+    expect(receiver.bootstrap.getStatus().lastError).toContain('because this one cannot vouch for the chunks it skips');
     // All three, not just the one after the stranger's cursor.
     expect(receiver.provider.data.size).toBe(3);
     expect(receiver.bootstrap.getStatus().chunksReceived).toBe(3);
@@ -594,6 +606,12 @@ describe('SnapshotBootstrap — gaps and duplicates', () => {
     );
 
     expect(receiver.bootstrap.getStatus().unknownTransfers).toBe(1);
+    // Which entry, and for which transfer: a status page that said "1 unknown
+    // transfer" without the lsn leaves an operator unable to tell a stale sender
+    // from one working against the wrong id.
+    expect(receiver.bootstrap.getStatus().lastError).toBe(
+      'handoff entry 4 arrived for an unknown transfer never-started',
+    );
   });
 
   it('counts a handoff end for a transfer it has no record of', async () => {
@@ -685,6 +703,18 @@ describe('SnapshotBootstrap — refusals', () => {
     expect(receiver.bootstrap.getStatus().lastError).toMatch(/incomplete|past the requested position/);
     expect(receiver.bootstrap.getStatus().completed).toHaveLength(0);
     expect(receiver.bootstrap.getStatus().transfers.inbound).toHaveLength(0);
+
+    // The whole sentence, because the half that says what to do next is the half a
+    // reader needs: "incomplete" alone says the transfer failed, not that only
+    // another snapshot can fix it.
+    expect(receiver.bootstrap.getStatus().lastError).toContain(
+      'the peer could not reach the requested position (another snapshot is required)',
+    );
+
+    // Dropped from the *file*, not only from memory. The next `begin()` reads the
+    // file, so a cursor left here is a resume into the hole the sender just
+    // reported — and the transfer that follows it finishes and reports complete.
+    expect(JSON.parse(readFileSync(resumePath, 'utf8'))).not.toHaveProperty('dc-a');
 
     rmSync(dir, { recursive: true, force: true });
   });
@@ -927,6 +957,9 @@ describe('SnapshotBootstrap — positions, and the snapshot they are positions i
     const reset = receiver.bootstrap.getStatus();
     expect(reset.snapshotMoved).toBe(1);
     expect(reset.lastError).toMatch(/restarting from chunk 0/);
+    // Both positions and the transfer they belong to. "restarting from chunk 0"
+    // alone leaves an operator unable to tell which of two snapshots was abandoned.
+    expect(reset.lastError).toContain('resumed against snapshot 9 but started on 5');
     expect(reset.chunksReceived).toBe(2);
     expect(reset.transfers.inbound[0]?.expected).toBe(0);
     // The chunk of the other snapshot was never applied: half of a dataset with a
@@ -983,5 +1016,315 @@ describe('SnapshotBootstrap — the floor belongs to the sender', () => {
     // dropping the one change the snapshot did not cover.
     expect(receiver.bootstrap.getStatus().handoffApplied).toBe(1);
     expect(receiver.provider.data.get('after')?.value).toBe('v2');
+  });
+});
+
+// ── What each side counted ──
+
+/**
+ * The numbers a status page is made of.
+ *
+ * Every case here asserts an exact value rather than a direction, because the
+ * report these cases answer is the one thing a direction cannot distinguish: a
+ * counter that is incremented by the wrong amount, or by the right amount in the
+ * wrong variable, moves in the same direction as the correct one. A status page
+ * whose "chunks sent" is really "chunks received" is not a page with a rounding
+ * problem; it describes a different process.
+ */
+describe('SnapshotBootstrap — what each side counted', () => {
+  const spares: InProcessTransport[] = [];
+  const peers: Peer[] = [];
+
+  afterEach(() => {
+    for (const opened of peers) opened.unsubscribe();
+    peers.length = 0;
+    for (const transport of spares) transport.destroy();
+    spares.length = 0;
+  });
+
+  const keep = (p: Peer): Peer => {
+    peers.push(p);
+    return p;
+  };
+
+  it('reports the sender’s own transfer, with the work it did', async () => {
+    const key = `bs-out-${Math.random().toString(36).slice(2)}`;
+    // One entry in the snapshot, two changes behind it, one per batch: the three
+    // counts are 1, 1 and 2, so a counter reading another counter's value cannot
+    // land on the right number by accident.
+    const source = keep(
+      peer('dc-a', key, new ScriptedLog(1, [record(2, 'after-1', 'v2'), record(3, 'after-2', 'v3')]), {
+        chunkSize: 1,
+        handoffBatchSize: 1,
+      }),
+    );
+    source.provider.put('k0', 'v0');
+    const receiver = keep(peer('dc-b', key, new MemoryLog(), { chunkSize: 1 }));
+
+    const transferId = await receiver.bootstrap.begin('dc-a');
+    await waitFor(() => receiver.bootstrap.getStatus().completed.length === 1, 3_000, 'the transfer');
+
+    const outbound = source.bootstrap.getStatus().transfers.outbound;
+    expect(outbound).toHaveLength(1);
+    expect(outbound[0]).toMatchObject({
+      transferId,
+      peerId: 'dc-b',
+      shardId: 'default',
+      chunksSent: 1,
+      entriesSent: 1,
+      snapshotLsn: 1,
+      handoffEntries: 2,
+    });
+    // The aggregate is the sum of the transfers, and on the sender it is the
+    // sender's. A receiver that reported these would be reporting frames it never
+    // sent.
+    expect(source.bootstrap.getStatus().chunksSent).toBe(1);
+    expect(source.bootstrap.getStatus().handoffApplied).toBe(0);
+  });
+
+  it('sends the whole log when the batch size is below one', async () => {
+    const key = `bs-batch-${Math.random().toString(36).slice(2)}`;
+    // A batch size a caller computed rather than chose. Zero would be an infinite
+    // loop — `entriesAfter(cursor, 0)` returns nothing and nothing is shorter than
+    // nothing — so the floor of one is what keeps a configuration mistake from
+    // becoming a transfer that never ends.
+    const source = keep(
+      peer('dc-a', key, new ScriptedLog(0, [record(1, 'a', 'v1'), record(2, 'b', 'v2'), record(3, 'c', 'v3')]), {
+        chunkSize: 10,
+        handoffBatchSize: 0.5,
+      }),
+    );
+    const receiver = keep(peer('dc-b', key, new MemoryLog(), { chunkSize: 10 }));
+
+    await receiver.bootstrap.begin('dc-a');
+    await waitFor(() => receiver.bootstrap.getStatus().completed.length === 1, 3_000, 'the transfer');
+
+    expect(receiver.bootstrap.getStatus().handoffApplied).toBe(3);
+    expect([...receiver.provider.data.keys()].sort()).toEqual(['a', 'b', 'c']);
+    expect(source.bootstrap.getStatus().transfers.outbound[0]?.handoffEntries).toBe(3);
+  });
+
+  it('reads a batch that is exactly full, then reads again', async () => {
+    const key = `bs-exact-${Math.random().toString(36).slice(2)}`;
+    // Four changes in batches of two. Stopping when a batch is full rather than
+    // when it is short delivers two of them and reports a complete handoff, which
+    // is the failure mode a cursor cannot detect: the receiver was told the floor
+    // was reached, and the two changes above it are simply absent.
+    const source = keep(
+      peer(
+        'dc-a',
+        key,
+        new ScriptedLog(0, [record(1, 'a', 'v1'), record(2, 'b', 'v2'), record(3, 'c', 'v3'), record(4, 'd', 'v4')]),
+        { chunkSize: 10, handoffBatchSize: 2 },
+      ),
+    );
+    const receiver = keep(peer('dc-b', key, new MemoryLog(), { chunkSize: 10 }));
+
+    await receiver.bootstrap.begin('dc-a');
+    await waitFor(() => receiver.bootstrap.getStatus().completed.length === 1, 3_000, 'the transfer');
+
+    expect(receiver.bootstrap.getStatus().handoffApplied).toBe(4);
+    expect([...receiver.provider.data.keys()].sort()).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  it('sends one completion per transfer, not one per chunk', async () => {
+    const key = `bs-done-${Math.random().toString(36).slice(2)}`;
+    // Three chunks and one change behind the snapshot. A `bootstrap_done` after
+    // every chunk hands off the same change three times: the receiver applies it
+    // once and counts two skips, so the work is invisible in the data and visible
+    // only in the counters — which is why the counters are asserted.
+    const source = keep(
+      peer('dc-a', key, new ScriptedLog(1, [record(2, 'after', 'v2')]), { chunkSize: 1, handoffBatchSize: 10 }),
+    );
+    for (let index = 0; index < 3; index += 1) source.provider.put(`k${index}`, `v${index}`);
+    const receiver = keep(peer('dc-b', key, new MemoryLog(), { chunkSize: 1 }));
+
+    await receiver.bootstrap.begin('dc-a');
+    await waitFor(() => receiver.bootstrap.getStatus().completed.length === 1, 3_000, 'the transfer');
+
+    const status = receiver.bootstrap.getStatus();
+    expect(status.chunksReceived).toBe(3);
+    expect(status.handoffApplied).toBe(1);
+    expect(status.handoffSkipped).toBe(0);
+    expect(source.bootstrap.getStatus().transfers.outbound[0]?.handoffEntries).toBe(1);
+  });
+
+  it('hands off for a transfer this side never recorded', async () => {
+    const key = `bs-stranger-${Math.random().toString(36).slice(2)}`;
+    // A sender that was restarted, or one still working on a transfer the peer has
+    // forgotten. It cannot count the entries against a transfer it does not have,
+    // and it must not stop sending because of that: the peer counts them as frames
+    // for an unknown transfer, which is the signal an operator acts on.
+    const source = keep(
+      peer('dc-a', key, new ScriptedLog(0, [record(1, 'a', 'v1'), record(2, 'b', 'v2'), record(3, 'c', 'v3')]), {
+        chunkSize: 10,
+        handoffBatchSize: 2,
+      }),
+    );
+    const receiver = keep(peer('dc-b', key, new MemoryLog(), { chunkSize: 10 }));
+
+    await source.bootstrap.handle(
+      frame(BOOTSTRAP_DONE_TYPE, 'dc-b', 'dc-a', { transferId: 'stranger', shardId: 'default', highWaterMark: 0 }),
+    );
+    await waitFor(() => receiver.bootstrap.getStatus().unknownTransfers >= 4, 3_000, 'the three entries and the end');
+
+    // Three entries and the end frame, every one of them counted by the peer.
+    expect(receiver.bootstrap.getStatus().unknownTransfers).toBe(4);
+    expect(source.bootstrap.getStatus().lastError).toBeNull();
+  });
+
+  it('counts a chunk’s entries by what the store did with them', async () => {
+    const key = `bs-store-${Math.random().toString(36).slice(2)}`;
+    // Nobody answers this receiver's requests, so the chunk below is the suite's
+    // rather than a sender's, and its three entries land in three different ways:
+    // one new key, one key whose value already matches, and one key whose value
+    // differs with the peer holding the later clock.
+    const silent = new InProcessTransport({ nodeId: 'dc-a', registryKey: key });
+    spares.push(silent);
+    const receiver = peer('dc-b', key, new MemoryLog(), { chunkSize: 10 });
+    receiver.provider.put('same', 'v', 1);
+    receiver.provider.put('old', 'local', 1);
+
+    const transferId = await receiver.bootstrap.begin('dc-a');
+    await receiver.bootstrap.handle(
+      frame(BOOTSTRAP_CHUNK_TYPE, 'dc-a', 'dc-b', {
+        transferId,
+        shardId: 'default',
+        chunkIndex: 0,
+        totalChunks: 1,
+        snapshotLsn: 5,
+        entries: [record(6, 'fresh', 'new').entry, record(7, 'same', 'v').entry, record(9, 'old', 'remote').entry],
+      }),
+    );
+    await waitFor(() => receiver.bootstrap.getStatus().chunksReceived === 1, 3_000, 'the chunk');
+
+    const status = receiver.bootstrap.getStatus();
+    expect(status.entriesApplied).toBe(1);
+    // Skipped is the store's opinion of the whole chunk: the key that agreed, and
+    // the key the peer won. Counting only the first understates how much of the
+    // snapshot was already here.
+    expect(status.entriesSkipped).toBe(2);
+    expect(receiver.provider.data.get('old')?.value).toBe('remote');
+  });
+
+  it('walks a transfer through its three phases and records it once it is done', async () => {
+    const key = `bs-phase-${Math.random().toString(36).slice(2)}`;
+    const dir = mkdtempSync(join(tmpdir(), 'dbstack-bootstrap-'));
+    const resumePath = join(dir, 'bootstrap.json');
+    const silent = new InProcessTransport({ nodeId: 'dc-a', registryKey: key });
+    spares.push(silent);
+    const receiver = peer('dc-b', key, new MemoryLog(), { chunkSize: 10, resumeStatePath: resumePath });
+
+    const transferId = await receiver.bootstrap.begin('dc-a');
+    expect(receiver.bootstrap.getInboundTransfer(transferId)?.phase).toBe('snapshot');
+
+    await receiver.bootstrap.handle(
+      frame(BOOTSTRAP_CHUNK_TYPE, 'dc-a', 'dc-b', {
+        transferId,
+        shardId: 'default',
+        chunkIndex: 0,
+        totalChunks: 1,
+        snapshotLsn: 5,
+        entries: [record(6, 'fresh', 'new').entry],
+      }),
+    );
+    await waitFor(() => receiver.bootstrap.getStatus().chunksReceived === 1, 3_000, 'the chunk');
+
+    await receiver.bootstrap.handle(
+      frame(HANDOFF_TYPE, 'dc-a', 'dc-b', {
+        transferId,
+        shardId: 'default',
+        lsn: 7,
+        entry: record(7, 'later', 'v7').entry,
+      }),
+    );
+    await waitFor(() => receiver.bootstrap.getStatus().handoffApplied === 1, 3_000, 'the handoff entry');
+    expect(receiver.bootstrap.getInboundTransfer(transferId)?.phase).toBe('handoff');
+
+    // The sender's end names a position *below* the floor this side has already
+    // applied — a batch boundary, not a fact about how far the peer got. The floor
+    // is a high-water mark: taking the smaller of the two would move this side's
+    // floor backwards and make the next duplicate look like a change.
+    await receiver.bootstrap.handle(
+      frame(HANDOFF_END_TYPE, 'dc-a', 'dc-b', { transferId, shardId: 'default', lastLsn: 3, complete: true }),
+    );
+    await waitFor(() => receiver.bootstrap.getStatus().completed.length === 1, 3_000, 'the completion');
+
+    expect(receiver.bootstrap.getStatus().completed[0]).toMatchObject({
+      transferId,
+      peerId: 'dc-a',
+      role: 'receiver',
+      chunks: 1,
+      entriesApplied: 1,
+      handoffApplied: 1,
+      highWaterMark: 7,
+    });
+    // Finished means forgotten: the transfer is out of `inbound`, and the cursor on
+    // disk no longer names the peer, so the next `begin()` starts a new transfer
+    // rather than resuming a finished one.
+    expect(receiver.bootstrap.getInboundTransfer(transferId)).toBeNull();
+    expect(JSON.parse(readFileSync(resumePath, 'utf8'))).not.toHaveProperty('dc-a');
+
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('does not resume from a cursor with no transfer id, even when the store is durable', async () => {
+    const key = `bs-noid-${Math.random().toString(36).slice(2)}`;
+    const dir = mkdtempSync(join(tmpdir(), 'dbstack-bootstrap-'));
+    const resumePath = join(dir, 'bootstrap.json');
+    // A cursor that names a chunk but no transfer. The chunk index is a position
+    // in *that* transfer's snapshot, and with the id gone there is nothing to say
+    // which snapshot this is — so resuming at two would skip two chunks of a
+    // snapshot nobody can identify. `resumeAcrossRestarts` is the caller saying its
+    // store is durable, which is the only reason the next guard lets it through.
+    writeFileSync(resumePath, JSON.stringify({ 'dc-a': { nextChunk: 2 } }));
+
+    const source = keep(peer('dc-a', key, new MemoryLog(), { chunkSize: 1 }));
+    for (let index = 0; index < 3; index += 1) source.provider.put(`k${index}`, `v${index}`);
+    const receiver = keep(
+      peer('dc-b', key, new MemoryLog(), { chunkSize: 1, resumeStatePath: resumePath, resumeAcrossRestarts: true }),
+    );
+
+    await receiver.bootstrap.begin('dc-a');
+    await waitFor(() => receiver.bootstrap.getStatus().completed.length === 1, 3_000, 'the transfer');
+
+    expect(receiver.bootstrap.getStatus().chunksReceived).toBe(3);
+    expect(receiver.provider.data.size).toBe(3);
+
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('replaces a cursor file holding something that is not a peer map', async () => {
+    const key = `bs-junk-${Math.random().toString(36).slice(2)}`;
+    const dir = mkdtempSync(join(tmpdir(), 'dbstack-bootstrap-'));
+    // Two things JSON.parse returns that are not a peer map, and that spreading
+    // anyway would turn into keys: a string spreads into its characters, and an
+    // array into its indices. The next read would then see peers named `0` and `1`
+    // — cursors for datacenters that do not exist — and the real cursor would be
+    // written beside them.
+    for (const [label, contents] of [
+      ['a string', '"hello"'],
+      ['an array', '["x","y"]'],
+    ] as const) {
+      const resumePath = join(dir, `${label.replace(/\s+/g, '-')}.json`);
+      writeFileSync(resumePath, contents);
+
+      const shapeKey = `${key}-${label.replace(/\s+/g, '-')}`;
+      const source = keep(peer('dc-a', shapeKey, new MemoryLog(), { chunkSize: 1 }));
+      source.provider.put('k0', 'v0');
+      const receiver = keep(peer('dc-b', shapeKey, new MemoryLog(), { chunkSize: 1, resumeStatePath: resumePath }));
+
+      await receiver.bootstrap.begin('dc-a');
+      await waitFor(() => receiver.bootstrap.getStatus().completed.length === 1, 3_000, `the transfer over ${label}`);
+
+      // Empty, because the transfer finished and a finished transfer clears its
+      // cursor. What must not be here is the spread: `{...'hello'}` writes keys
+      // `0`–`4` and `{...['x','y']}` writes `0` and `1`, and a clear only deletes
+      // the peer it knows about — so a file that read as junk comes back holding
+      // cursors for datacenters that have never existed.
+      expect(Object.keys(JSON.parse(readFileSync(resumePath, 'utf8'))), label).toEqual([]);
+    }
+
+    rmSync(dir, { recursive: true, force: true });
   });
 });
