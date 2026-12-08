@@ -52,6 +52,13 @@ export default defineConfig({
       // as a survivor — a survivor is a claim that nothing objected, and here the
       // objection was in a file the run never loaded.
       'src/replication/AntiEntropy.order.test.ts',
+      // IT-219: the cases written against this file's survivors. What a node
+      // publishes (range, depth), the order the file imposes on a store that has
+      // none, and the three things its digest promises the wire. Without this
+      // file the standing fixture sorts its own answers, so every `sort` in the
+      // implementation is unobservable and every `lowest`/`highest` argument is
+      // unfalsifiable.
+      'src/replication/IT219-antientropy-mutants.test.ts',
       'src/__tests__/replication/i21-crdt-convergence.test.ts',
       'src/replication/antientropyFrames.test.ts',
       'src/replication/__tests__/IT157-empty-digest.test.ts',
@@ -64,6 +71,13 @@ export default defineConfig({
       // the file was scored at 41 % for a reason that had nothing to do with its
       // tests. No coverage is not a weak verdict; it is the absence of one.
       'src/core/IT191-antientropy-reads.test.ts',
+      // IT-220: the protocol's own survivors. Its defaults (a shard name, a
+      // five-second budget applied as `&&` and therefore as one millisecond), its
+      // schedule (two starts, a stop, an interval of zero, a handle with no
+      // `unref`), its status page (every count a `+=` whose mutant subtracts) and
+      // its page boundaries. The unit suite drives the sweep; these cases drive
+      // the promises the sweep makes to the process around it.
+      'src/core/IT220-antientropy-protocol-mutants.test.ts',
       'src/core/HeartbeatProtocol.test.ts',
       'src/core/IT165-out-of-order-sentat.test.ts',
       'src/core/SnapshotBootstrap.test.ts',

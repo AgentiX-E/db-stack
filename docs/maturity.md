@@ -856,6 +856,88 @@ Two of them are not dressed up as anything else:
   `"null.tmp"`, which is a stray file rather than a wrong cursor — the residue of a guard whose
   absence is invisible to every reader of the status page.
 
+### IT-219 — the tree published numbers nobody read, and imposed an order nobody could see
+
+`AntiEntropy.ts` stood at 82.75 % with 50 survivors. Read one at a time they were three questions, and
+none of them was "is this mutant equivalent":
+
+| What the report said                             | The question it was asking                                                         |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| `lowest(left.rangeStart, right.rangeStart)`      | is a node's published range ever compared with the keys it is supposed to contain? |
+| `if (a === '') return b` (in `highest`)          | does an empty subtree lose a maximum, or win one?                                  |
+| `leftDepth: remaining - 1`                       | does anything read the depth a node publishes?                                     |
+| `hasher.update(entry.key)`                       | is a value that moved between two keys the same dataset?                           |
+| `entries.sort((a, b) => a.key.localeCompare(b))` | does the store answer in key order, or did the fixture make the sort invisible?    |
+| `prefix: ''` on the empty tree                   | what does an empty dataset say its range is?                                       |
+| `shardId = 'default'`                            | does a digest name the shard it describes?                                         |
+| `result.durationMs = Date.now() - startTime`     | is a duration a difference, or the sum of two clocks?                              |
+| `if (delivered) result.pushed += …`              | is "pushed" a claim about the peer's store or about this side's intent?            |
+
+The ordering question was the structural one. The standing fixture sorts its own answers, so **every
+`sort` in the file was unobservable**: a store that answers newest-first — which is what `buildDigest`'s
+own comment says providers do — had never been simulated. A store with no opinion about order was added,
+and the file's promise ("the digest does not depend on which order the store returns") became a case
+rather than a sentence.
+
+| Step                                                   |       Score | Cases |
+| ------------------------------------------------------ | ----------: | ----: |
+| before                                                 |     82.75 % |     — |
+| what a node publishes: ranges, depths, empty leaves    |     88.97 % |     9 |
+| order independence, bucket order, snapshot order       |     92.10 % |    14 |
+| the digest as a wire format: constants, shard, timing  |     93.61 % |    21 |
+| the unreachable sweep's clock, the bucket that emptied |     94.89 % |    24 |
+| two key sets holding the same values                   | **95.21 %** |    25 |
+
+**Fifteen mutants remain undetected — twelve survived and three no test reaches — and each is
+argued.** They fall into five shapes:
+
+| Shape                                         | Survivors                                       | Why nothing distinguishes them                                                                                                                                                                                         |
+| --------------------------------------------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A comparison whose two sides are equal        | `175`, `182`                                    | `<= 0` and `< 0` differ only when the keys are equal, and then both branches return one of two equal strings                                                                                                           |
+| A guard the comparator already implies        | `180` (2), `181` (2)                            | in `highest`, `''` sorts below every key, so the empty side can neither win a maximum nor need rescuing from one — the guards are kept for symmetry with `lowest`, where they are load-bearing and killed              |
+| A hash input the rest of the input determines | `376`                                           | an entry's key decides its bucket, so no two distinct buckets can hold the same entries; the prefix is domain separation for a future bucket function that is not a function of the key alone                          |
+| A strategy the resolver treats the same       | `543`                                           | `ConflictResolver.resolve` falls through to LWW for any strategy it does not recognise, so `''` and `'lww'` are the same rule                                                                                          |
+| Unreachable, and kept as a guard              | `161`, `242`, `243`, `251`, `650`, `654`, `655` | a 64-character hex at depth ≤ 8 never falls through `?? '0'`; `syncAll` catches every per-peer failure and cannot reject; `clearInterval(null)` is a no-op; the tree is full, so every internal node has both children |
+
+### IT-220 — a five-second budget applied as one millisecond
+
+`AntiEntropyProtocol.ts` stood at 82.11 % with 48 survivors, and the first one read was the one that
+mattered:
+
+```
+exchangeTimeoutMs: config.exchangeTimeoutMs ?? 5_000      →  config.exchangeTimeoutMs && 5_000
+```
+
+A caller that omits the field got `undefined`, `setTimeout(…, undefined)` is one millisecond, and every
+live peer was reported as a dead one. Nothing caught it because no case ever read the default.
+
+The rest were the promises a running process depends on and a test that only drives the happy path
+never sees: two `start()`s installing two intervals and one `stop()` clearing one of them; an interval
+of zero read as "very fast" rather than "I will drive it"; a handle with no `unref` throwing inside the
+promise executor; an unanswered round trip left to expire after `stop()` resolved; a fetch abandoned
+half-read; `pushesSent`, `pushEntriesSent`, `entriesApplied`, `entriesSkipped`, `conflicts`,
+`repliesReceived` — every one of them a `+=` whose mutant subtracts, which moves in the opposite
+direction and is invisible to "something happened"; and the page boundary that says "more" on its last
+page.
+
+| Step                                                          |       Score | Cases |
+| ------------------------------------------------------------- | ----------: | ----: |
+| before                                                        |     82.11 % |     — |
+| defaults, the schedule, the status page, the page boundary    |     93.26 % |    14 |
+| abandoned waits, frame ownership, skips and conflicts, shards |     97.65 % |    22 |
+| a decodable push, a settled wait's bookkeeping                | **99.12 %** |    25 |
+
+**Three survivors and one runner error remain.** `224` (`if (this.timer)`) and `718` (two mutants) are
+argued: `clearInterval(null)` is a no-op, and `sendPush` with an empty list runs a loop whose body never
+executes — the guard saves a call, not a frame. `734` is a **runner error**, not a verdict: the mutant
+makes `settle` throw on an absent waiter, which crashes the instrument instead of failing a case; the
+guard's absence is a `TypeError` inside a promise rather than a wrong number.
+
+The protocol's own suite was not wrong, it was **narrow**: it drove the convergence path and never
+looked at the machinery the path runs inside. The frame decoders it already used are what made these
+cases cheap — a push is built with `buildPushFrame` and handed to `handle`, and what the protocol does
+with it is read back from the store.
+
 ### The two product targets, read the same way
 
 `SqliteStorage.ts` and `TcpSecureTransport.ts` carried 215 unread verdicts between them at 74.02 %
