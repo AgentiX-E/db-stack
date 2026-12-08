@@ -183,6 +183,37 @@ export class SqliteStorage {
   }
 
   /**
+   * Run `work` as one durable unit: either every write it makes lands, or none do.
+   *
+   * `setKv` commits *and* fsyncs each call on its own, which is right for a single
+   * row and wrong for a set of rows that only mean something together. A snapshot
+   * is exactly that set — its index, its term, its payload and its configuration
+   * describe one state — and a crash between two of those writes leaves a database
+   * that claims a position its payload does not cover. That is not hypothetical:
+   * a node killed with `SIGKILL` during a snapshot save came back with metadata at
+   * index 24 wrapped around a payload that stopped at 16, and the log entries in
+   * between were already compacted away, so the node could neither serve nor
+   * recover. SQLite gives the all-or-nothing part; this method adds the single
+   * fsync that makes the unit durable before the caller is told it is.
+   *
+   * Nested calls join the outer unit and leave the fsync to it.
+   */
+  runAtomically<T>(work: () => T): T {
+    if (!this.db) throw new Error('Database not open');
+    const previous = this._batchMode;
+    this._batchMode = true;
+    try {
+      const result = this.db.transaction(work)();
+      // One flush for the whole unit. `fsync` does not look at `_batchMode`, so
+      // it runs here — before the flag is restored — without a second commit.
+      if (!previous) this.fsync();
+      return result;
+    } finally {
+      this._batchMode = previous;
+    }
+  }
+
+  /**
    * Register a callback to be invoked before any log truncation or compaction.
    * Used by PITR to ensure WAL is flushed before entries are removed.
    */

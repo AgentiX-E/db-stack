@@ -431,6 +431,96 @@ describe('SqliteSnapshotStorage', () => {
     expect(meta!.lastIncludedIndex).toBe(15);
     expect(meta!.lastIncludedTerm).toBe(5);
   });
+
+  it('AC-D1 — a save that fails part-way leaves the previous snapshot whole', async () => {
+    await snap.save({
+      lastIncludedIndex: 5,
+      lastIncludedTerm: 2,
+      data: Buffer.from('old'),
+      config: { voters: [], learners: [] },
+    });
+
+    // The failure is forced on the *last* of the four writes: the index, the term
+    // and the payload have already been handed to SQLite when the configuration
+    // encoder throws. Written as four independent commits — which is what this
+    // used to do — the database is left claiming index 24 around a payload that
+    // stops at 5, and a restart installs state from 5 while Raft discards the log
+    // up to 24. A real `SIGKILL` during the save produced exactly that.
+    const unserialisable = {
+      voters: [{ id: '1', address: 1n as unknown as string }],
+      learners: [],
+    };
+    await expect(
+      snap.save({
+        lastIncludedIndex: 24,
+        lastIncludedTerm: 4,
+        data: Buffer.from('new'),
+        config: unserialisable,
+      }),
+    ).rejects.toThrow(/BigInt/);
+
+    const meta = await snap.readMetadata();
+    const loaded = await snap.load();
+    // Either the whole snapshot is new or the whole snapshot is old. What must
+    // never hold is the pair disagreeing: that is the tear.
+    expect(meta!.lastIncludedIndex).toBe(loaded!.lastIncludedIndex);
+    expect(loaded!.lastIncludedIndex).toBe(5);
+    expect(loaded!.data.toString()).toBe('old');
+    expect(loaded!.lastIncludedTerm).toBe(2);
+  });
+});
+
+describe('SqliteStorage.runAtomically', () => {
+  let sqlite: SqliteStorage;
+  let dbPath: string;
+
+  beforeEach(() => {
+    dbPath = tempDbPath('atomic');
+    sqlite = new SqliteStorage({ file: dbPath, maxLogSize: 0 });
+    sqlite.open();
+  });
+
+  afterEach(() => {
+    sqlite.close();
+    try {
+      fs.rmSync(path.dirname(dbPath), { recursive: true, force: true });
+    } catch {
+      /* ignore */
+    }
+  });
+
+  it('refuses to run against a closed database', () => {
+    const closed = new SqliteStorage({ file: path.join(path.dirname(dbPath), 'closed.db'), maxLogSize: 0 });
+    expect(() => closed.runAtomically(() => 1)).toThrow('Database not open');
+  });
+
+  it('rolls back every write in the unit when one of them fails', () => {
+    expect(() =>
+      sqlite.runAtomically(() => {
+        sqlite.setKv('first', Buffer.from('1'));
+        sqlite.setKv('second', Buffer.from('2'));
+        throw new Error('boom');
+      }),
+    ).toThrow('boom');
+
+    expect(sqlite.getKv('first')).toBeNull();
+    expect(sqlite.getKv('second')).toBeNull();
+  });
+
+  it('joins an enclosing batch and leaves the flush to its owner', () => {
+    sqlite.beginBatch();
+    expect(
+      sqlite.runAtomically(() => {
+        sqlite.setKv('inner', Buffer.from('value'));
+        return 'done';
+      }),
+    ).toBe('done');
+    // The row is readable immediately — same handle, same transaction — and the
+    // batch owner's `endBatch` is what makes it durable.
+    expect(sqlite.getKv('inner')!.toString()).toBe('value');
+    sqlite.endBatch();
+    expect(sqlite.getKv('inner')!.toString()).toBe('value');
+  });
 });
 
 describe('SqliteConfigStorage', () => {

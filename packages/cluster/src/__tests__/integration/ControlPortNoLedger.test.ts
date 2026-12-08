@@ -52,6 +52,34 @@ async function findLeader(): Promise<Node> {
   throw new Error('no leader was elected with quorum checking off');
 }
 
+/**
+ * The leader both nodes name, once they agree on one that says it holds the role.
+ *
+ * A follower learns a leader from the first AppendEntries it hears, not from the
+ * election it did not run; with quorum checking off there is no watchdog to ask
+ * either. So the honest answer to "who leads" right after an election is `null`,
+ * and a test that demanded a name in that window would be asserting a latency
+ * rather than the contract. What the contract does say is that both nodes
+ * converge on *the* leader — so this polls for agreement, then makes sure the
+ * agreed name is a node that currently claims the role. That second check is what
+ * separates "converged" from "both still naming a leader that has already lost
+ * an election", which is the one way agreement alone could be true and wrong.
+ */
+async function agreedLeader(timeoutMs = 30_000): Promise<Node> {
+  const deadline = Date.now() + timeoutMs;
+  let seen: string[] = [];
+  while (Date.now() < deadline) {
+    const answers = await Promise.all(nodes.map((node) => node.port.leader!(String(SHARD_ID))));
+    seen = answers.map((answer) => answer?.leaderId ?? 'null');
+    if (seen[0] !== 'null' && seen[0] === seen[1]) {
+      const holder = nodes.find((node) => `node-${node.id}` === seen[0]);
+      if (holder && (await holder.manager.isLeader(String(SHARD_ID)))) return holder;
+    }
+    await sleep(50);
+  }
+  throw new Error(`the nodes never agreed on a leader; their last answers were ${seen.join(' and ')}`);
+}
+
 beforeAll(async () => {
   NodeTransport.clearAllShared();
   const certs = generateClusterCerts(NODE_COUNT);
@@ -99,7 +127,7 @@ afterAll(async () => {
 
 describe('a cluster with no acknowledgment ledger', () => {
   it('AC-L1: still elects a leader, which both nodes name', async () => {
-    const leader = await findLeader();
+    const leader = await agreedLeader();
     for (const node of nodes) {
       const answer = await node.port.leader!(String(SHARD_ID));
       expect(answer).not.toBeNull();

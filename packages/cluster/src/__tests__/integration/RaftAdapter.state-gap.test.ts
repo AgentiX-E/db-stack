@@ -48,6 +48,8 @@
  *   AC 72.4  an application that publishes no position reports `null`, never 0
  *   AC 72.5  a provider that answers with something that is not an index is refused
  *            as a wiring error rather than read as "caught up"
+ *   AC 72.6  a snapshot whose payload stops short of its metadata index is refused,
+ *            naming both positions and the tear as the cause
  *   AC 72.10 a provider that fails during a status read costs the status one field,
  *            not the reading
  */
@@ -57,6 +59,8 @@ import { join } from 'node:path';
 import { RaftAdapter, type RaftConfig } from '../../consensus/core/RaftAdapter';
 import { EngineBackedReplica } from '../../engines/EngineBackedReplica';
 import { MemoryStorageEngine } from '../../engines/MemoryStorageEngine';
+import { SqliteStorage } from '../../consensus/storage/SqliteStorage';
+import { SqliteSnapshotStorage } from '../../consensus/storage/SqliteNodeStorage';
 import { SqlVecError, SqlVecErrorCode } from '../../interfaces/types';
 import { generateClusterCerts } from '../../testing/test-certs';
 import { cleanupTempDir, createTempDir, getFreePorts } from '../../testing/test-utils';
@@ -363,6 +367,57 @@ describe('a restart whose engine is behind the log', () => {
     // Nothing was applied twice: every index reached the engine exactly once.
     expect(appliedAgain).toHaveLength(2);
     expect(secondReplica.skippedReplays).toBe(0);
+  });
+
+  it('AC 72.6: a snapshot whose payload stops short of its metadata index is refused, not served', async () => {
+    const { storagePath, boundary } = await seedSnapshot();
+
+    // The on-disk state a crash used to be able to produce: the four snapshot rows
+    // (index, term, payload, configuration) were separate commits, so a `SIGKILL`
+    // between the first and the third left metadata at `boundary` wrapped around a
+    // payload that describes an earlier index. The log above the boundary had
+    // already been compacted away, so the node came back claiming a position whose
+    // state it did not have. This rewrites only the payload row, which is exactly
+    // that shape, and then restarts on it.
+    const shortIndex = boundary - 2;
+    const shortPayload = await new EngineBackedReplica({
+      shardId: 0,
+      engine: new MemoryStorageEngine(),
+    }).snapshot(shortIndex);
+    const sqlite = new SqliteStorage({ file: storagePath, maxLogSize: 0 });
+    sqlite.open();
+    try {
+      const snapshots = new SqliteSnapshotStorage(sqlite);
+      const honest = await snapshots.load();
+      expect(honest!.lastIncludedIndex).toBe(boundary);
+      await snapshots.save({ ...honest!, data: shortPayload });
+    } finally {
+      sqlite.close();
+    }
+
+    const replica = new EngineBackedReplica({ shardId: 0, engine: new MemoryStorageEngine() });
+    const failure = await startNode({
+      storagePath,
+      handlers: {
+        takeSnapshot: (boundaryIndex) => replica.snapshot(boundaryIndex),
+        installSnapshot: (data) => replica.restore(data),
+        appliedIndex: () => replica.lastAppliedIndex(),
+      },
+    }).then(
+      () => null,
+      (err: unknown) => err,
+    );
+
+    expect(failure).toBeInstanceOf(SqlVecError);
+    const error = failure as SqlVecError;
+    expect(error.code).toBe(SqlVecErrorCode.FAILED_PRECONDITION);
+    // Both positions, and the tear named as a cause: an operator reading this must
+    // not be told the node "applied entries without telling the application" when
+    // what actually happened is that the snapshot never carried them.
+    expect(error.message).toContain(`applied to index ${boundary}`);
+    expect(error.message).toContain(`the application reports ${shortIndex}`);
+    expect(error.message).toContain('stops short of the index its metadata names');
+    expect(error.message).toContain('resync this node from a leader');
   });
 
   it('AC 72.4: an application that publishes no position reports null, not zero', async () => {

@@ -296,18 +296,27 @@ export class SqliteSnapshotStorage implements SnapshotStorage {
   }
 
   async save(snapshot: Snapshot): Promise<void> {
-    this.sqlite.setKv(KV_SNAP_INDEX, Buffer.from(String(snapshot.lastIncludedIndex)));
-    this.sqlite.setKv(KV_SNAP_TERM, Buffer.from(String(snapshot.lastIncludedTerm)));
-    this.sqlite.setKv(KV_SNAP_DATA, snapshot.data);
-    this.sqlite.setKv(
-      KV_SNAP_CONFIG,
-      Buffer.from(
-        JSON.stringify({
-          voters: snapshot.config.voters,
-          learners: snapshot.config.learners,
-        }),
-      ),
-    );
+    // One unit, not four independent commits. These rows only mean something
+    // together: index and term say *where* the state is, data says *what* it is,
+    // and config says who was in the cluster at that point. Written separately,
+    // a crash between any two of them produces a snapshot whose metadata promises
+    // an index the payload does not contain — the node then installs state from
+    // 16 while raft believes it is at 24, and the entries in between have already
+    // been discarded from the log.
+    this.sqlite.runAtomically(() => {
+      this.sqlite.setKv(KV_SNAP_INDEX, Buffer.from(String(snapshot.lastIncludedIndex)));
+      this.sqlite.setKv(KV_SNAP_TERM, Buffer.from(String(snapshot.lastIncludedTerm)));
+      this.sqlite.setKv(KV_SNAP_DATA, snapshot.data);
+      this.sqlite.setKv(
+        KV_SNAP_CONFIG,
+        Buffer.from(
+          JSON.stringify({
+            voters: snapshot.config.voters,
+            learners: snapshot.config.learners,
+          }),
+        ),
+      );
+    });
   }
 
   async load(): Promise<Snapshot | null> {

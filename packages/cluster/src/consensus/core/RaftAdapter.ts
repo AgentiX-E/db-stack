@@ -882,9 +882,11 @@ export class RaftAdapter {
         throw new SqlVecError(
           `application state is behind the Raft position: this node's log is applied to index ${raftApplied} ` +
             `(snapshot ${snapshotIndex === 0 ? 'none' : snapshotIndex}) but the application reports ${applicationApplied}. ` +
-            `The ${raftApplied - applicationApplied} entries in between were applied without reaching the application ` +
-            'and are no longer in the log, so serving this node would answer reads with a hole in them. ' +
-            'Restore the application from a snapshot at or above index ' +
+            `The ${raftApplied - applicationApplied} entries in between are not in the application: either they were ` +
+            'applied without reaching it, or the snapshot was loaded from a payload that stops short of the index its ' +
+            'metadata names — the two rows used to be written as separate commits, so a crash between them tears the ' +
+            'snapshot. Either way they are no longer in the log, so serving this node would answer reads with a hole ' +
+            'in them. Restore the application from a snapshot at or above index ' +
             `${snapshotIndex} or resync this node from a leader.`,
           SqlVecErrorCode.FAILED_PRECONDITION,
         );
