@@ -226,7 +226,7 @@ function fullHost(observed: Observed): ControlHostPorts {
       ],
       checkpoint: (groupId) =>
         groupId === undefined || groupId === 'g1'
-          ? { taken: true, bytes: 4_096, term: 3, appliedIndex: groupId === undefined ? 19 : 18 }
+          ? { taken: true, bytes: 4_096, term: 3, appliedIndex: groupId === undefined ? 19 : 18, boundaryGroupId: 'g1' }
           : null,
       positions: () => ({ g1: 19, g2: 7 }),
       injectPartition: (request) => {
@@ -423,7 +423,7 @@ const EXPECTED: Readonly<Record<string, unknown>> = {
   'C-12': expect.objectContaining({ groupId: 'g1', replicas: [expect.objectContaining({ replicaId: 'n1' })] }),
   'C-13': { leaderId: 'n1', leaderPort: 7_101, term: 4, partitioned: false },
   'C-14': [expect.objectContaining({ nodeId: 'n1', role: 'leader' })],
-  'C-15': { taken: true, bytes: 4_096, term: 3, appliedIndex: 18 },
+  'C-15': { taken: true, bytes: 4_096, term: 3, appliedIndex: 18, boundaryGroupId: 'g1' },
   'C-16': { g1: 19, g2: 7 },
   'C-17': { partitionId: 'p1', applied: true, detail: 'cut 1 link on group g1' },
   'C-18': { removed: true },
@@ -540,7 +540,7 @@ describe('every endpoint, answered through the listener', () => {
     expect(observed.drainTimeout).toBeUndefined();
 
     const checkpoint = await call(server.port!, { method: 'POST', path: '/control/cluster/checkpoint' });
-    expect(checkpoint.json).toEqual({ taken: true, bytes: 4_096, term: 3, appliedIndex: 19 });
+    expect(checkpoint.json).toEqual({ taken: true, bytes: 4_096, term: 3, appliedIndex: 19, boundaryGroupId: 'g1' });
 
     const partition = await call(server.port!, {
       method: 'POST',

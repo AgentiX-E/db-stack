@@ -221,6 +221,17 @@ export interface CheckpointReport {
   readonly appliedIndex: number;
   readonly term: number;
   readonly bytes: number | null;
+  /**
+   * Which group the position describes, or `null` when this node owns none.
+   *
+   * An aggregate checkpoint has to be *one* position, so it is the lowest
+   * boundary across the groups the request covered — and its term belongs to the
+   * group that holds that boundary. Without this field the caller cannot tell
+   * whose term it just read, and two groups at the same index with different
+   * terms would produce a report that mixes one group's index with another's
+   * term.
+   */
+  readonly boundaryGroupId: string | null;
 }
 
 /** A partition injection request. */

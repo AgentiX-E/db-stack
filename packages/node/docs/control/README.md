@@ -106,7 +106,7 @@ requires, a one-line summary and the fields its response guarantees.
 | C-12 | GET    | `/control/cluster/groups/{groupId}`         |    yes     | read  | group detail, replica progress[] (null where unobservable), applyFailure (null when nothing was refused) |
 | C-13 | GET    | `/control/cluster/groups/{groupId}/leader`  |    yes     | read  | leaderId, leaderPort, term, partitioned (null when unobservable)                                         |
 | C-14 | GET    | `/control/cluster/replicas`                 |    yes     | read  | groupId, nodeId, pid, role, term, appliedIndex, restore                                                  |
-| C-15 | POST   | `/control/cluster/checkpoint`               |    yes     | admin | taken, appliedIndex, term, bytes                                                                         |
+| C-15 | POST   | `/control/cluster/checkpoint`               |    yes     | admin | taken, appliedIndex, term, bytes, boundaryGroupId                                                        |
 | C-16 | GET    | `/control/cluster/positions`                |    yes     | read  | groupId -> lsn map                                                                                       |
 | C-17 | POST   | `/control/cluster/partitions`               |    yes     | admin | partitionId, applied, detail                                                                             |
 | C-18 | DELETE | `/control/cluster/partitions/{partitionId}` |    yes     | admin | removed                                                                                                  |

@@ -311,7 +311,10 @@ export function clusterControlPort(options: ClusterControlOptions): ClusterPort 
     let boundary = Number.POSITIVE_INFINITY;
     let term = 0;
     let bytes: number | null = null;
-    let reported: string | null = null;
+    // Empty rather than `null` so the tie-break below can compare against it
+    // without a special case: no group id sorts after the empty string, so the
+    // first group that sets a boundary always wins it.
+    let reported = '';
 
     for (const [shardId, live] of shards) {
       const id = String(shardId);
@@ -326,7 +329,12 @@ export function clusterControlPort(options: ClusterControlOptions): ClusterPort 
       taken = taken || fired;
 
       const held = after?.lastIncludedIndex ?? (await progressOf(live)).applied;
-      if (held < boundary) {
+      // Lowest boundary wins, so the report is a position every covered group has
+      // reached. On a tie the lowest group id wins as well, because otherwise the
+      // term and the byte count would be whichever group the map happened to
+      // yield last — and two nodes answering the same request would disagree
+      // about a number neither of them can explain.
+      if (held < boundary || (held === boundary && id < reported)) {
         boundary = held;
         // The term at the boundary, not the group's current one: a checkpoint's
         // index and term are a pair, and mixing them would report a position the
@@ -339,13 +347,14 @@ export function clusterControlPort(options: ClusterControlOptions): ClusterPort 
 
     // A named group that this node does not own is absent, not an empty report:
     // the endpoint answers 404 from this `null`.
-    if (groupId !== undefined && reported === null) return null;
+    if (groupId !== undefined && reported === '') return null;
 
     return {
       taken,
       appliedIndex: Number.isFinite(boundary) ? boundary : 0,
       term,
       bytes,
+      boundaryGroupId: reported === '' ? null : reported,
     };
   };
 

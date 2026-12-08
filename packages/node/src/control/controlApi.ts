@@ -180,7 +180,7 @@ export const CONTROL_ROUTES: readonly ControlRoute[] = [
     idempotent: true,
     scope: 'admin',
     summary: 'Take an envelope snapshot now instead of waiting for the threshold.',
-    response: 'taken, appliedIndex, term, bytes',
+    response: 'taken, appliedIndex, term, bytes, boundaryGroupId',
   },
   {
     id: 'C-16',

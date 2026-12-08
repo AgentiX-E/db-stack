@@ -19,7 +19,9 @@
  *   AC-C5  a checkpoint after a write reports `taken: true`; a second one with
  *          nothing new applied reports `taken: false`
  *   AC-C6  an aggregate checkpoint reports the lowest boundary of the groups
- *          it covered
+ *          it covered, and names the group whose term it reports
+ *   AC-C6b two groups at the same boundary produce the same answer whichever
+ *          order the manager yields them in
  *   AC-C7  `positions()` is the commit index per group, and grows with a write
  *   AC-C8  the host's `members`, `pid`, `restoreState` and `snapshotBytes`
  *          callbacks are used where they are supplied, and only there
@@ -98,6 +100,36 @@ function followerManager(options: {
       options.peerPort === null
         ? new Map<number, { host: string; port: number }>()
         : new Map([[options.leader, { host: '127.0.0.1', port: options.peerPort }]]),
+  } as never;
+}
+
+/**
+ * Two groups that have reached the same snapshot boundary at different terms.
+ *
+ * A real two-shard cluster cannot be made to sit in this state on demand: the
+ * terms come from elections. The port's subject is what it *reports* when the
+ * tie exists, so the collaborators here are interface implementations of the
+ * three calls the checkpoint path makes — the same reason `followerManager`
+ * exists a few hundred lines up. `order` decides what the manager yields first,
+ * which is the whole point: the answer must not depend on it.
+ */
+function tiedGroups(order: readonly number[], terms: Readonly<Record<number, number>>) {
+  const groupOf = (shardId: number) => ({
+    readSnapshotMeta: () => ({ lastIncludedIndex: 24, lastIncludedTerm: terms[shardId] ?? 0 }),
+    trySnapshot: async () => undefined,
+    getProgress: async () => ({ commit: 24, applied: 24, lastLog: 24 }),
+    getTerm: async () => terms[shardId] ?? 0,
+    isLeader: async () => true,
+    getRaftAdapter: () => ({
+      getNodeId: () => 1,
+      getMembership: async () => ({ voters: [1], learners: [] }),
+      getPeerProgress: async () => ({}),
+    }),
+  });
+  return {
+    getLocalShardIds: () => order,
+    getGroup: (shardId: number) => (order.includes(shardId) ? groupOf(shardId) : undefined),
+    getLocalPgPort: () => 6_500,
   } as never;
 }
 
@@ -307,6 +339,25 @@ describe('the cluster control port over a live node', () => {
     expect(report).not.toBeNull();
     expect(report!.appliedIndex).toBe(Math.min(...boundaries));
     expect(report!.taken).toBe(true);
+    // The position is one group's, and the report says which: an aggregate that
+    // paired a shared index with an unnamed term would be a number an operator
+    // could read and not act on.
+    expect(SHARDS.map(String)).toContain(report!.boundaryGroupId);
+  });
+
+  it('AC-C6b: two groups at one boundary answer with the lowest id, in either order', async () => {
+    // Terms differ so that the two answers are distinguishable; the boundaries
+    // are equal so the only thing that can break the tie is the rule under test.
+    const terms = { 1: 3, 2: 5 };
+
+    const forwards = await clusterControlPort({ manager: tiedGroups([1, 2], terms) }).checkpoint!();
+    const backwards = await clusterControlPort({ manager: tiedGroups([2, 1], terms) }).checkpoint!();
+
+    // Driven by iteration order, this would report term 5 one way and term 3 the
+    // other, and two nodes asked the same question would disagree about a number
+    // neither of them explains.
+    expect(forwards).toMatchObject({ appliedIndex: 24, term: 3, boundaryGroupId: '1' });
+    expect(backwards).toEqual(forwards);
   });
 
   it('AC-C7: positions are the commit index per group and move with a write', async () => {
@@ -482,7 +533,16 @@ describe('the cluster control port over a live node', () => {
         restore: 'unknown',
       },
     ]);
-    expect(await port.checkpoint!()).toEqual({ taken: false, appliedIndex: 0, term: 0, bytes: null });
+    // The group exists and has applied nothing, so its boundary is zero — and
+    // the report names it, because "index 0, term 0" is that group's position
+    // rather than a position no group holds.
+    expect(await port.checkpoint!()).toEqual({
+      taken: false,
+      appliedIndex: 0,
+      term: 0,
+      bytes: null,
+      boundaryGroupId: '1',
+    });
     expect(await port.positions!()).toEqual({ '1': 0 });
   });
 
@@ -495,7 +555,13 @@ describe('the cluster control port over a live node', () => {
     expect(await port.positions!()).toEqual({});
     // Nothing to checkpoint: `taken: false` and no boundary, which is what a
     // host that has not registered a shard should report.
-    expect(await port.checkpoint!()).toEqual({ taken: false, appliedIndex: 0, term: 0, bytes: null });
+    expect(await port.checkpoint!()).toEqual({
+      taken: false,
+      appliedIndex: 0,
+      term: 0,
+      bytes: null,
+      boundaryGroupId: null,
+    });
     // A named group on a node with none is absence, not an empty report.
     expect(await port.checkpoint!('1')).toBeNull();
   });
