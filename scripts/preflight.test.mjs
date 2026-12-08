@@ -172,16 +172,30 @@ test("--list prints the steps in order and runs none of them", () => {
 test("a clean run says so, and says what it is not", () => {
   const printed = [];
   const { git } = fakeGit();
-  const code = main(
-    [],
-    () => true,
-    (line) => printed.push(line),
-    {
-      git,
-      record: captureReceipt().record,
-      now: () => "2026-11-27T10:00:00.000Z",
-    },
-  );
+  // The clock is frozen, not read. Every step in this case returns instantly, so on
+  // an idle machine all of them measure 0 ms and the "slowest" is the first one
+  // declared — but a step that happens to straddle a millisecond takes the title,
+  // and then this case asserts the load average of the machine that ran it. CI job
+  // 48024737088 is exactly that: `typecheck` here, `test:scripts` there, from the
+  // same commit. What the summary does with a real clock is the next case's subject,
+  // and it drives one.
+  const real = Date.now;
+  Date.now = () => 1_000;
+  let code;
+  try {
+    code = main(
+      [],
+      () => true,
+      (line) => printed.push(line),
+      {
+        git,
+        record: captureReceipt().record,
+        now: () => "2026-11-27T10:00:00.000Z",
+      },
+    );
+  } finally {
+    Date.now = real;
+  }
 
   assert.equal(code, 0);
   // Steps, then the receipt, then the summary, then the sentence that keeps a passing

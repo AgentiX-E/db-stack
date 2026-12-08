@@ -788,6 +788,74 @@ reproduce locally (`655 cases, 654 pass, 1 skipped, 0 fail`), and a flake that r
 load is exactly the kind that a report naming the case can find next time and a report naming a page
 cannot find at all.
 
+**The run that followed named the case, and it was the clock.** Run `48024737088` failed the same
+gate, and this time the report said:
+
+```
+not ok 472 - a clean run says so, and says what it is not
+  + actual - expected
+  + 'preflight: 18 steps passed (slowest: test:scripts).'
+  - 'preflight: 18 steps passed (slowest: typecheck).'
+```
+
+`scripts/preflight.test.mjs` asserted that a clean run names `typecheck` as its slowest step, in a case
+whose executor returns instantly for all eighteen steps. On an idle machine every step measures 0 ms
+and the `reduce` keeps the first; on a loaded runner one step straddles a millisecond and takes the
+title. The case was asserting the load average of the machine it ran on, and the fix is the clock the
+neighbouring case had already driven: frozen at 1 000, so the name is a property of the code. The case
+that is _about_ the measurement keeps its own driven clock.
+
+### IT-218 — the numbers nothing asserted
+
+`SnapshotBootstrap.ts` stood at 74.28 % with 79 survivors, and reading them one at a time said the
+gate was not reporting equivalent mutants. It was reporting **numbers that nothing read**. The
+outbound transfer a sender keeps — its chunks, its entries, the position it started from, the handoff
+entries it counted — was never examined by any case, so a counter incremented by the wrong amount, or
+incremented into the wrong variable, moved in the same direction as the correct one. A status page is
+made of exactly those numbers.
+
+| What the report said                                         | The question it was asking                                                               |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| `outbound: [...this.outbound.values()].map(…)`               | is the sender's transfer ever read, or is `[]` indistinguishable from it?                |
+| `outbound.chunksSent += 1`                                   | 1, or -1? Nothing said which.                                                            |
+| `Math.max(1, this.config.handoffBatchSize)`                  | what does a batch size of 0.5 do — one change per read, or a handoff that sends nothing? |
+| `if (batch.length < batchSize) break`                        | does a batch that is exactly full get read again, or is the log truncated at the seam?   |
+| `if (transfer.expected >= body.totalChunks)`                 | one completion per transfer, or one per chunk?                                           |
+| `this.entriesSkipped += outcome.skipped + outcome.conflicts` | does "skipped" count the key that was already here and the key the peer won?             |
+| `this.persistResume(transfer)` after a reset                 | a restart reads the _file_: does it resume the abandoned snapshot?                       |
+| `record.nextChunk < 0`                                       | is a negative chunk index a position, and does the transfer walk up through it?          |
+| `record.instanceId !== this.instanceId`                      | can a cursor this process wrote be honoured without a promise about the store?           |
+
+Fifteen cases and four strengthened ones took the file from **74.28 % to 91.64 %** (275 killed of 300
+judged, 25 survivors, 10 timeouts, 1 unreachable):
+
+| Step                                        |       Score | Cases |
+| ------------------------------------------- | ----------: | ----: |
+| before                                      |     74.28 % |     — |
+| the outbound transfer, batches, phases      |     89.71 % |     9 |
+| the reset writes its cursor, the gap counts |     91.00 % |    13 |
+| a negative cursor, a durable foreign cursor |     91.32 % |    15 |
+| a cursor this process wrote                 | **91.64 %** |    16 |
+
+**Twenty-five survivors remain, and each is an argued equivalent.** They fall into three shapes, and
+naming the shape is the argument:
+
+| Shape                                 | Survivors                                               | Why nothing distinguishes them                                                                                                         |
+| ------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| A guard the next line already makes   | `690` (4), `692` (4), `695` (3)                         | the `entry` guard rejects every value — `null`, a number, a string — that the `parsed` guard would have rejected, two lines earlier    |
+| A default that two spellings agree on | `689`, `751` (`'utf8'` → `''`), `713`, `754`, `686`     | `JSON.parse` stringifies a Buffer; a `catch` that returns `undefined` and one that returns `null` are both falsy to `resumed?.id ?? …` |
+| A field assigned and never read again | `532`, `630` (phase literals), `289` (`msg.type ?? ''`) | the record is deleted or replaced before the field is read; the `??` right side is unreachable for a `type: string`                    |
+
+Two of them are not dressed up as anything else:
+
+- **`665`/`666`** — the per-transfer promise chain is removed from its map when it settles. Nothing
+  observes the map, and the key is a transfer id that is never reused, so what the mutant changes is
+  memory and not behaviour. A leak is still a defect; it is not a verdict this instrument can reach.
+- **`737`** — `if (!(peerId in current)) return` in `clearResume`. Without it, `delete` of an absent
+  key is a no-op and the same object is written back. With no `resumeStatePath` the write targets
+  `"null.tmp"`, which is a stray file rather than a wrong cursor — the residue of a guard whose
+  absence is invisible to every reader of the status page.
+
 ### The two product targets, read the same way
 
 `SqliteStorage.ts` and `TcpSecureTransport.ts` carried 215 unread verdicts between them at 74.02 %

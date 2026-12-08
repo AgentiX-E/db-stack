@@ -1294,6 +1294,209 @@ describe('SnapshotBootstrap — what each side counted', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it('resumes from a cursor that stops at chunk zero', async () => {
+    const key = `bs-zero-${Math.random().toString(36).slice(2)}`;
+    const dir = mkdtempSync(join(tmpdir(), 'dbstack-bootstrap-'));
+    const resumePath = join(dir, 'bootstrap.json');
+    // A cursor at chunk zero is what a reset writes: the transfer exists, its
+    // snapshot was replaced, and it has applied nothing of the new one. Discarding
+    // it because the index is not positive starts a *second* transfer for the same
+    // peer, and the first one is still in this node's inbound map with the same
+    // chunks to apply.
+    writeFileSync(resumePath, JSON.stringify({ 'dc-a': { transferId: 'reset-transfer', nextChunk: 0 } }));
+
+    const source = keep(peer('dc-a', key, new MemoryLog(), { chunkSize: 1 }));
+    source.provider.put('k0', 'v0');
+    const receiver = keep(
+      peer('dc-b', key, new MemoryLog(), { chunkSize: 1, resumeStatePath: resumePath, resumeAcrossRestarts: true }),
+    );
+
+    const transferId = await receiver.bootstrap.begin('dc-a');
+    await waitFor(() => receiver.bootstrap.getStatus().completed.length === 1, 3_000, 'the transfer');
+
+    expect(transferId).toBe('reset-transfer');
+    expect(receiver.provider.data.size).toBe(1);
+
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('discards a cursor that names a negative chunk', async () => {
+    const key = `bs-negative-${Math.random().toString(36).slice(2)}`;
+    const dir = mkdtempSync(join(tmpdir(), 'dbstack-bootstrap-'));
+    const resumePath = join(dir, 'bootstrap.json');
+    // Not a position. The sender would serve "chunks" at negative indices, whose
+    // slices of the entry list are empty, and the transfer would walk up through
+    // them to zero: a correct dataset assembled from four frames where one would
+    // do, under a cursor nobody should have written.
+    writeFileSync(resumePath, JSON.stringify({ 'dc-a': { transferId: 'negative', nextChunk: -3 } }));
+
+    const source = keep(peer('dc-a', key, new MemoryLog(), { chunkSize: 1 }));
+    source.provider.put('k0', 'v0');
+    const receiver = keep(
+      peer('dc-b', key, new MemoryLog(), { chunkSize: 1, resumeStatePath: resumePath, resumeAcrossRestarts: true }),
+    );
+
+    const transferId = await receiver.bootstrap.begin('dc-a');
+    await waitFor(() => receiver.bootstrap.getStatus().completed.length === 1, 3_000, 'the transfer');
+
+    expect(transferId).not.toBe('negative');
+    expect(receiver.bootstrap.getStatus().chunksReceived).toBe(1);
+    expect(receiver.provider.data.size).toBe(1);
+
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('honours a cursor another process wrote when the caller says the store outlives it', async () => {
+    const key = `bs-durable-${Math.random().toString(36).slice(2)}`;
+    const dir = mkdtempSync(join(tmpdir(), 'dbstack-bootstrap-'));
+    const resumePath = join(dir, 'bootstrap.json');
+    // The same cursor the refusal case rejects, with the one thing that changes the
+    // answer: `resumeAcrossRestarts`. The instance id belongs to the process that
+    // died, and the store it counted chunks into is the reason the index can still
+    // be believed. Refusing this one makes the option a no-op — a durable engine
+    // that restarts would re-send a whole dataset it already holds.
+    writeFileSync(
+      resumePath,
+      JSON.stringify({ 'dc-a': { transferId: 'durable', nextChunk: 2, instanceId: 'process-that-died' } }),
+    );
+
+    const source = keep(peer('dc-a', key, new MemoryLog(), { chunkSize: 1 }));
+    for (let index = 0; index < 4; index += 1) source.provider.put(`k${index}`, `v${index}`);
+    const receiver = keep(
+      peer('dc-b', key, new MemoryLog(), { chunkSize: 1, resumeStatePath: resumePath, resumeAcrossRestarts: true }),
+    );
+
+    const transferId = await receiver.bootstrap.begin('dc-a');
+    await waitFor(() => receiver.bootstrap.getStatus().completed.length === 1, 3_000, 'the transfer');
+
+    expect(transferId).toBe('durable');
+    expect(receiver.bootstrap.getStatus().chunksReceived).toBe(2);
+    expect(receiver.bootstrap.getStatus().lastError).toBeNull();
+
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('honours a cursor this very process wrote, without being told the store is durable', async () => {
+    const key = `bs-own-${Math.random().toString(36).slice(2)}`;
+    const dir = mkdtempSync(join(tmpdir(), 'dbstack-bootstrap-'));
+    const resumePath = join(dir, 'bootstrap.json');
+    // The cursor is written by the instance that then reads it, which is the one
+    // case where the index can be believed without a promise about the store: the
+    // chunks it skips are in this process's own inbound transfer. A transfer that
+    // was interrupted by a transport failure resumes here, and `begin()` is the
+    // only way back in.
+    const silent = new InProcessTransport({ nodeId: 'dc-a', registryKey: key });
+    spares.push(silent);
+    const receiver = peer('dc-b', key, new MemoryLog(), { chunkSize: 10, resumeStatePath: resumePath });
+
+    const first = await receiver.bootstrap.begin('dc-a');
+    await receiver.bootstrap.handle(
+      frame(BOOTSTRAP_CHUNK_TYPE, 'dc-a', 'dc-b', {
+        transferId: first,
+        shardId: 'default',
+        chunkIndex: 0,
+        totalChunks: 3,
+        snapshotLsn: 5,
+        entries: [record(1, 'a', 'v').entry],
+      }),
+    );
+    await waitFor(() => receiver.bootstrap.getStatus().chunksReceived === 1, 3_000, 'the first chunk');
+
+    const second = await receiver.bootstrap.begin('dc-a');
+
+    expect(second).toBe(first);
+    expect(receiver.bootstrap.getInboundTransfer(first)?.expected).toBe(1);
+    // And nothing refused it: the status page of a resume that worked is silent.
+    expect(receiver.bootstrap.getStatus().lastError).toBeNull();
+
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('counts the request a gap provokes, on top of the one it began with', async () => {
+    const key = `bs-gap-${Math.random().toString(36).slice(2)}`;
+    const silent = new InProcessTransport({ nodeId: 'dc-a', registryKey: key });
+    spares.push(silent);
+    const receiver = peer('dc-b', key, new MemoryLog(), { chunkSize: 10 });
+
+    const transferId = await receiver.bootstrap.begin('dc-a');
+    expect(receiver.bootstrap.getStatus().requestsSent).toBe(1);
+
+    // Chunk two of a transfer that has applied none: the recovery is a request for
+    // chunk zero, and a page that counts requests has to count it. A count that is
+    // decremented instead reports zero after two requests, which reads as a node
+    // that never asked for anything and therefore cannot be behind.
+    await receiver.bootstrap.handle(
+      frame(BOOTSTRAP_CHUNK_TYPE, 'dc-a', 'dc-b', {
+        transferId,
+        shardId: 'default',
+        chunkIndex: 2,
+        totalChunks: 4,
+        snapshotLsn: 5,
+        entries: [record(3, 'a', 'v').entry],
+      }),
+    );
+    await waitFor(() => receiver.bootstrap.getStatus().gapRequests === 1, 3_000, 'the gap request');
+
+    expect(receiver.bootstrap.getStatus().requestsSent).toBe(2);
+    expect(receiver.bootstrap.getStatus().chunksReceived).toBe(0);
+  });
+
+  it('writes the reset to the cursor, so a restart does not resume the abandoned snapshot', async () => {
+    const key = `bs-reset-${Math.random().toString(36).slice(2)}`;
+    const dir = mkdtempSync(join(tmpdir(), 'dbstack-bootstrap-'));
+    const resumePath = join(dir, 'bootstrap.json');
+    const silent = new InProcessTransport({ nodeId: 'dc-a', registryKey: key });
+    spares.push(silent);
+    const receiver = peer('dc-b', key, new MemoryLog(), { chunkSize: 10, resumeStatePath: resumePath });
+
+    const transferId = await receiver.bootstrap.begin('dc-a');
+    const chunk = (chunkIndex: number, snapshotLsn: number) =>
+      frame(BOOTSTRAP_CHUNK_TYPE, 'dc-a', 'dc-b', {
+        transferId,
+        shardId: 'default',
+        chunkIndex,
+        totalChunks: 4,
+        snapshotLsn,
+        entries: [record(chunkIndex + 1, `k${chunkIndex}`, `v${chunkIndex}`).entry],
+      });
+
+    await receiver.bootstrap.handle(chunk(0, 5));
+    await waitFor(() => receiver.bootstrap.getStatus().chunksReceived === 1, 3_000, 'the first chunk');
+    expect(JSON.parse(readFileSync(resumePath, 'utf8'))['dc-a']).toMatchObject({ nextChunk: 1 });
+
+    // The sender's snapshot was replaced under the transfer. The receiver forgets
+    // what it applied and starts again — and the file has to say so, because a
+    // restart reads the file, not this process's memory. A cursor left at chunk one
+    // makes the restarted process resume at one of a snapshot that no longer exists.
+    await receiver.bootstrap.handle(chunk(1, 9));
+    await waitFor(() => receiver.bootstrap.getStatus().snapshotMoved === 1, 3_000, 'the reset');
+
+    expect(JSON.parse(readFileSync(resumePath, 'utf8'))['dc-a']).toMatchObject({
+      transferId,
+      nextChunk: 0,
+    });
+    expect(Object.keys(JSON.parse(readFileSync(resumePath, 'utf8'))['dc-a'])).toContain('instanceId');
+
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('completes without a cursor file and without complaining about one', async () => {
+    const key = `bs-nofile-${Math.random().toString(36).slice(2)}`;
+    // No `resumeStatePath`: there is nothing to clear, and clearing nothing is not
+    // an error. The mistake this case rules out is a `clearResume` that carries on
+    // without a path and reports the resulting exception on the status page of every
+    // transfer a caller has not configured for resumption — which is the default.
+    const source = keep(peer('dc-a', key, new MemoryLog(), { chunkSize: 1 }));
+    source.provider.put('k0', 'v0');
+    const receiver = keep(peer('dc-b', key, new MemoryLog(), { chunkSize: 1 }));
+
+    await receiver.bootstrap.begin('dc-a');
+    await waitFor(() => receiver.bootstrap.getStatus().completed.length === 1, 3_000, 'the transfer');
+
+    expect(receiver.bootstrap.getStatus().lastError).toBeNull();
+    expect(receiver.bootstrap.getStatus().completed).toHaveLength(1);
+  });
+
   it('replaces a cursor file holding something that is not a peer map', async () => {
     const key = `bs-junk-${Math.random().toString(36).slice(2)}`;
     const dir = mkdtempSync(join(tmpdir(), 'dbstack-bootstrap-'));
