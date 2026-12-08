@@ -121,6 +121,19 @@ export interface ClusterControlOptions {
   readonly settleTimeoutMs?: number;
 }
 
+/**
+ * How often the persistence drill re-reads progress while waiting for the apply side.
+ *
+ * Two numbers decide this, and the larger one wins. The budget is divided by it to
+ * get the attempt count, so a smaller poll is a finer wait; and the test runner
+ * treats a loop that runs more than a hundred times its dry-run count as
+ * non-terminating, so a loop whose full run is a thousand iterations is recorded as
+ * `Hit limit reached` rather than as a failing test. At 50 ms a 5 s budget is a
+ * hundred attempts — under that heuristic — and a healthy node still waits zero
+ * polls, because the first read finds nothing behind.
+ */
+const SETTLE_POLL_MS = 50;
+
 /** A group's membership, as the adapter needs it. */
 interface GroupMembers {
   readonly self: number | null;
@@ -376,9 +389,14 @@ export function clusterControlPort(options: ClusterControlOptions): ClusterPort 
  * them, and every checkpoint would report `taken: false` for a host that is working
  * correctly.
  *
- * The wait has a deadline, and the deadline is not a nicety: the drill's own timeout
- * bounds how long the *caller* waits, but a loop that kept polling after that would
- * outlive the request and run forever on a node whose apply side never catches up.
+ * The wait has a deadline, and the deadline is written as a **count**, not as a
+ * clock: `settleTimeoutMs / SETTLE_POLL_MS` attempts, each one sleep and one read.
+ * The first version polled `while (Date.now() < deadline)`, and a mutation of that
+ * loop — an emptied body, a widened comparison, an unconditional retry — produced
+ * not a wrong report but a loop no timer could interrupt, so the case that would
+ * have objected never returned and the runner recorded `timeout`. A counted loop
+ * cannot fail that way: any mutation of it either finishes the attempts early or
+ * runs all of them and returns, and both answers reach an assertion.
  */
 function drillMembers(
   manager: ClusterControlManager,
@@ -388,10 +406,12 @@ function drillMembers(
   },
   settleTimeoutMs: number,
 ): Pick<ClusterPort, 'verifyBurst' | 'verifyPersistence'> {
+  /** How many polls the budget buys; at least one, so a zero budget still looks once. */
+  const attempts = Math.max(1, Math.ceil(settleTimeoutMs / SETTLE_POLL_MS));
+
   /** Wait until every local group has applied what it committed, or give up. */
   const settle = async (): Promise<void> => {
-    const deadline = Date.now() + settleTimeoutMs;
-    while (Date.now() < deadline) {
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
       const behind = await Promise.all(
         manager.getLocalShardIds().map(async (shardId) => {
           const live = manager.getGroup(shardId)!;
@@ -400,7 +420,7 @@ function drillMembers(
         }),
       );
       if (!behind.includes(true)) return;
-      await new Promise((resolve) => setTimeout(resolve, 2));
+      await new Promise((resolve) => setTimeout(resolve, SETTLE_POLL_MS));
     }
   };
 

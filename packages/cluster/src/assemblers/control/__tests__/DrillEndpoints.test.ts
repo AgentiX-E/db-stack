@@ -151,7 +151,16 @@ describe('C-22 over a supplied write seam', () => {
 
   it('runs the endpoint default drill when the caller names no options', async () => {
     const write = indexSeam();
-    const port = clusterControlPort({ manager: managerOf(snapshotGroup(true)), writes: write });
+    // The defaults under test are the drill's (200 commits, 5 boundaries), not the
+    // settle budget. That budget is set small here so a settle loop which never
+    // exits early costs 50 ms per boundary instead of 5 s: the cases that judge the
+    // early exit assert on elapsed time, and this one must not be the case that
+    // makes a broken exit look like a timed-out run.
+    const port = clusterControlPort({
+      manager: managerOf(snapshotGroup(true)),
+      writes: write,
+      settleTimeoutMs: 50,
+    });
 
     const report = await port.verifyPersistence!({});
 
