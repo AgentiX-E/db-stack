@@ -100,6 +100,21 @@ describe('SqliteMetaStorage', () => {
     sqlite.close();
     expect(meta.isOpen()).toBe(false);
   });
+
+  it('AC-D2 — a write whose vote cannot be encoded leaves the term it was written with', async () => {
+    await meta.write(7, 'node-1');
+
+    // The second of the two writes is refused: the term has already been handed to
+    // SQLite when the vote fails to encode (`Buffer.from` takes a string, not the
+    // object a caller passed by mistake). Written as two commits, the database is
+    // left at term 8 with the vote of term 7 — a vote that belongs to a term the
+    // node never held, which is the one thing Raft's persistence rules forbid.
+    const unencodable = { note: 'not a node id' } as unknown as string;
+    await expect(meta.write(8, unencodable)).rejects.toThrow(TypeError);
+
+    const data = await meta.read();
+    expect(data).toEqual({ term: 7, votedFor: 'node-1' });
+  });
 });
 
 describe('SqliteLogStorage', () => {
@@ -264,6 +279,55 @@ describe('SqliteLogStorage', () => {
     const meta = await log.readMeta();
     expect(meta.snapshotIndex).toBe(5);
     expect(meta.snapshotTerm).toBe(3);
+  });
+
+  it('AC-D4 — a reset that cannot encode its term leaves the log and the old boundary intact', async () => {
+    await log.append([
+      { index: 1, term: 1, type: LogEntryType.COMMAND, command: { type: 'cmd', payload: 'a' } },
+      { index: 2, term: 1, type: LogEntryType.COMMAND, command: { type: 'cmd', payload: 'b' } },
+    ]);
+
+    // The second of the two metadata writes fails. `reset` used to truncate the log
+    // *first* and write metadata afterwards, so this same failure left a node with
+    // no entries and no boundary: every acknowledged write gone, and nothing on
+    // disk saying where the node had been. The metadata now lands before anything
+    // is removed, and as one unit, so the failure leaves both untouched.
+    const unencodable = {
+      toString() {
+        throw new Error('the term cannot be written');
+      },
+    } as unknown as number;
+    await expect(log.reset(9, unencodable)).rejects.toThrow('the term cannot be written');
+
+    expect(await log.getEntry(1)).not.toBeNull();
+    expect(await log.getEntry(2)).not.toBeNull();
+    const meta = await log.readMeta();
+    expect(meta.snapshotIndex).toBe(0);
+    expect(meta.snapshotTerm).toBe(0);
+  });
+
+  it('AC-D5 — a compaction that cannot encode its term leaves the snapshot boundary unchanged', async () => {
+    await log.append([
+      { index: 1, term: 1, type: LogEntryType.COMMAND, command: { type: 'cmd', payload: 'a' } },
+      { index: 2, term: 1, type: LogEntryType.COMMAND, command: { type: 'cmd', payload: 'b' } },
+      { index: 3, term: 2, type: LogEntryType.COMMAND, command: { type: 'cmd', payload: 'c' } },
+    ]);
+
+    // Index and term name one boundary. The term was written first and the index
+    // second, so a failure between them left a boundary whose term belonged to a
+    // position the index did not name — and nothing removed, which only made the
+    // mismatch harder to see.
+    const unencodable = {
+      toString() {
+        throw new Error('the index cannot be written');
+      },
+    } as unknown as number;
+    await expect(log.compact(unencodable, 2)).rejects.toThrow('the index cannot be written');
+
+    const meta = await log.readMeta();
+    expect(meta.snapshotIndex).toBe(0);
+    expect(meta.snapshotTerm).toBe(0);
+    expect(meta.lastIndex).toBe(3);
   });
 
   it('should write NOOP and CONFIG entry types', async () => {
@@ -564,6 +628,23 @@ describe('SqliteConfigStorage', () => {
     expect(data!.learners).toHaveLength(1);
     expect(data!.voters[0]!.id).toBe('1');
     expect(data!.learners[0]!.id).toBe('3');
+  });
+
+  it('AC-D3 — a configuration that fails on the learner row leaves the previous membership whole', async () => {
+    await config.write([{ id: '1', address: 'node1:5001' }], [{ id: '2', address: 'node2:5002' }]);
+
+    // The voter row lands, then the learner row cannot be encoded. Two commits
+    // would leave a membership that never existed — the old learners beside new
+    // voters — and a node restarting on it would either count a quorum that was
+    // never agreed or refuse the one that was.
+    const unencodable = [{ id: '3', address: 1n as unknown as string }];
+    await expect(config.write([{ id: '9', address: 'node9:5009' }], unencodable)).rejects.toThrow(/BigInt/);
+
+    const data = await config.read();
+    expect(data).toEqual({
+      voters: [{ id: '1', address: 'node1:5001' }],
+      learners: [{ id: '2', address: 'node2:5002' }],
+    });
   });
 
   it('should overwrite previously stored config', async () => {

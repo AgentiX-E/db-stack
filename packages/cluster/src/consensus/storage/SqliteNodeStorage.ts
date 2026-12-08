@@ -79,24 +79,15 @@ export class SqliteMetaStorage implements MetaStorage {
   }
 
   async write(term: number, votedFor: string | null): Promise<void> {
-    const db = this.sqlite.getDb();
-    if (!db) throw new Error('Database not open');
-    // Term and vote are one durable decision: a crash between the two writes
-    // must not leave a vote that disagrees with its term. Wrap both in a single
-    // transaction and defer fsync until it commits (batch mode), restoring the
-    // batch flag even if a write throws.
-    const persist = db.transaction(() => {
+    // Term and vote are one durable decision: a crash between the two writes must
+    // not leave a vote that disagrees with its term. This file already said so and
+    // paid for it with a hand-rolled transaction; the primitive that states it once
+    // took the same shape, so the two now say exactly the same thing. The closed
+    // database is refused by the primitive itself.
+    this.sqlite.runAtomically(() => {
       this.sqlite.setKv(KV_META_TERM, Buffer.from(String(term)));
       this.sqlite.setKv(KV_META_VOTEDFOR, Buffer.from(votedFor ?? ''));
     });
-    this.sqlite.beginBatch();
-    try {
-      persist();
-    } finally {
-      // Commit's fsync happens here on success; on failure the transaction has
-      // already rolled back, and this still restores the batch flag.
-      this.sqlite.endBatch();
-    }
   }
 }
 
@@ -193,15 +184,29 @@ export class SqliteLogStorage implements LogStorage {
   }
 
   async compact(upToIndex: number, term: number): Promise<void> {
-    // Store snapshot term
-    this.sqlite.setKv(KV_SNAP_TERM, Buffer.from(String(term)));
+    // Term and index name the same boundary, so they are written as one unit before
+    // anything is removed. A term that lands without its index describes a snapshot
+    // at one position carried by a boundary at another, and `getTermAtIndex` then
+    // answers about the wrong entry for every read above it.
+    this.sqlite.runAtomically(() => {
+      this.sqlite.setKv(KV_SNAP_TERM, Buffer.from(String(term)));
+      this.sqlite.setKv(KV_SNAP_INDEX, Buffer.from(String(upToIndex)));
+    });
     await this.sqlite.compactLogs(upToIndex);
   }
 
   async reset(snapshotIndex: number, snapshotTerm: number): Promise<void> {
+    // Metadata first, and as one unit, then the truncation. The order used to be
+    // the other way round: the whole log was deleted and only then were the index
+    // and term written, so a crash in between left a node with no log and no
+    // boundary to explain it — every acknowledged entry gone, and nothing on disk
+    // saying where the node had been. Written this way, the same crash leaves a
+    // log that is longer than the snapshot, which raft replays.
+    this.sqlite.runAtomically(() => {
+      this.sqlite.setKv(KV_SNAP_INDEX, Buffer.from(String(snapshotIndex)));
+      this.sqlite.setKv(KV_SNAP_TERM, Buffer.from(String(snapshotTerm)));
+    });
     await this.sqlite.truncateAllLogs();
-    this.sqlite.setKv(KV_SNAP_INDEX, Buffer.from(String(snapshotIndex)));
-    this.sqlite.setKv(KV_SNAP_TERM, Buffer.from(String(snapshotTerm)));
   }
 
   // ── Helpers ──
@@ -392,8 +397,15 @@ export class SqliteConfigStorage implements ConfigStorage {
   }
 
   async write(voters: any[], learners: any[]): Promise<void> {
-    this.sqlite.setKv(KV_CONFIG_VOTERS, Buffer.from(JSON.stringify(voters)));
-    this.sqlite.setKv(KV_CONFIG_LEARNERS, Buffer.from(JSON.stringify(learners)));
+    // One membership, two rows. Voters decide quorum and learners decide who is
+    // being caught up, so a crash between the two writes would leave a cluster
+    // whose voter set was never committed alongside the learner set it was written
+    // with — a configuration that never existed. Same hazard as the snapshot's
+    // four rows, same primitive.
+    this.sqlite.runAtomically(() => {
+      this.sqlite.setKv(KV_CONFIG_VOTERS, Buffer.from(JSON.stringify(voters)));
+      this.sqlite.setKv(KV_CONFIG_LEARNERS, Buffer.from(JSON.stringify(learners)));
+    });
   }
 }
 
