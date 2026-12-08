@@ -984,7 +984,89 @@ a handoff with no entry, a clock whose `wallTime` is not finite. **88.27 % → 9
 Sixteen mutants remain — the five constants, evaluated at import time, and the same family of guards the
 next check already makes.
 
-### The two product targets, read the same way
+### IT-223 — the beat that reached every counter and no decision
+
+`HeartbeatProtocol.ts` stood at 77.91 % (67 of 86) with 19 survivors — the lowest file in the package,
+and the file whose whole reason for existing is one line:
+
+```
+this.detector.receiveHeartbeat(toDetectorHeartbeat(body));      →      ;
+```
+
+That mutant is a heartbeat that updates a status page and never reaches the detector. Every counter
+says the peer is alive; a datacenter that goes silent is never declared silent; and nothing in the unit
+suite noticed, because the suite asked whether `handle()` returned `true`, not what it handed on. The
+case that kills it feeds three beats from each of two datacenters through `handle()` and then asks the
+*detector* whether it sees the divergence — which is the only thing a heartbeat is for.
+
+The rest read as a list of promises a running process depends on and a happy-path suite never checks:
+
+| What the report said                                  | The question it was asking                                                              |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `sentAt = Date.now()` on the refused path             | does a beat the transport threw away still count as a datacenter that spoke?             |
+| `intervalMs: config.intervalMs ?? 1_000`              | is a caller that omits the interval beating once a second, or on a one-millisecond timer? |
+| `if (this.started) return`                            | do two `start()`s install two intervals, and does one `stop()` clear both?               |
+| `if (this.config.intervalMs > 0)`                     | does `0` mean "I will drive the beat myself" or "as fast as possible"?                   |
+| `this.timer.unref?.()`                                | does `start()` throw under a timer seam that has no `unref`?                             |
+| `if (this.timer)` in `stop()`                         | is a timer this object never set something it may clear?                                 |
+| `body.seq <= previous.seq`                            | is a repeated interval a duplicate, or a second interval?                                |
+| `body.sentAt < previous.sentAt`                       | is a clock that stepped backwards a reason to freeze the peer's liveness?                 |
+| `return true` on the rejected path                    | is a frame this family dropped still this family's frame?                                |
+| `this.peerState.clear()` in `stop()`                  | does a stopped protocol keep reporting peers it heard before the stop?                    |
+
+| Step                                                        |        Score | Cases |
+| ----------------------------------------------------------- | -----------: | ----: |
+| before                                                      |      77.91 % |     — |
+| the body on the wire, the schedule, the frames it takes, the beat reaching the detector | 97.67 % | 11 |
+| the duplicate answers `true`; a timer this object never set is not cleared | **100.00 %** | 12 |
+
+Both of the last two kills came from reading the replacement rather than the line. `if (this.timer)`
+mutated to `if (true)` calls `clearInterval(null)`, which Node ignores and a timer seam that keeps books
+does not — the case records `clearInterval` through that seam and asserts it was never called. And
+`return true` on the duplicate path is only observable to a caller: the router in `FederationManager`
+treats `false` as "not mine" and hands the frame to the next protocol, so a dropped duplicate would be
+counted twice one layer up. The case asserts the return value, not the counter.
+
+One correction is worth recording because it cost four red cases and was not the protocol's fault: the
+fixture built `DCSplitBrainDetector` without an `hlc`, and `generateHeartbeat()` reads that clock, so
+every `beat()` threw a `TypeError` before it reached the transport. Four cases looked like protocol
+failures and were a fixture that had never supplied the thing production supplies.
+
+### IT-224 — the infinity JSON text can carry and `JSON.stringify` cannot write
+
+`heartbeatFrame.ts` stood at 87.23 % (82 of 94). All twelve survivors sat in `decodeHeartbeat`, and nine
+of them are equivalent, for one reason that is worth stating once:
+
+| Shape                                     | Survivors                     | Why nothing distinguishes them                                                                                                                                                                                         |
+| ----------------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A `typeof` clause the next check subsumes | `44`, `54`, `61`, `76`, `83`  | `Number.isFinite` and `Number.isInteger` do not coerce: `Number.isFinite('now')` is `false`. Every value that fails `typeof x !== 'number'` also fails the clause after it, so the first clause is documentation, not a decision |
+| A structural check the field checks subsume | `20`, `70`                   | a JSON array is refused by `Array.isArray`, and a string, number or boolean reaches `body.dcId` as `undefined`, which the first field check refuses                                                                        |
+| A cheap path to an answer another path reaches | `9`, `12`                 | `JSON.parse('')` throws into the `catch` that returns `null`; and a `catch` with an empty body leaves `parsed` as `undefined`, which the object check refuses                                                            |
+
+The other three were not equivalent, and the suite could not have killed them as written: they are the
+`||` → `&&` mutants of the sentences `typeof x !== 'number' || !Number.isFinite(x)`. For every value
+`JSON.stringify` can write the two operators agree — `Infinity` is written as `null`, and `null` fails
+the first clause either way. JSON *text*, however, can carry an overflow that `JSON.parse` returns as
+`Infinity`:
+
+```
+{"dcId":"dc-a","nodeId":"node-1","seq":7,"sentAt":1e999,"appliedCount":42,"hlc":{…}}
+```
+
+With the clauses joined by `&&` that frame decodes, and a send time of `Infinity` is not cosmetic: the
+detector's expiry scan is `now - lastSeen > interval × threshold`, `now - Infinity` is `-Infinity`, and no
+timeout is smaller than that — so the peer is never declared silent. A datacenter that splits its brain
+and sends one such frame becomes undetectable until it restarts, which is the failure mode the heartbeat
+exists to rule out. Eight rows write the overflow as text — two signs for each of the four numeric fields
+— and one row accepts `1.7976931348623157e308`, so the guard cannot be rewritten as a magnitude bound
+instead. **87.23 % → 90.43 %** (85 of 94).
+
+The nine were then tested for equivalence rather than asserted: each mutant was hand-injected and the
+four suites that judge the codec were run against it, and not one case failed. The three `&&` mutants were
+injected the same way, and the new file fails on all three — which is the difference between a survivor
+that is argued and a survivor that is merely quiet.
+
+
 
 `SqliteStorage.ts` and `TcpSecureTransport.ts` carried 215 unread verdicts between them at 74.02 %
 and 77.12 % — survivors, timeouts, runner errors and mutants no test reached. All 215 were replayed

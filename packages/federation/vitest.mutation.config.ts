@@ -77,6 +77,15 @@ export default defineConfig({
       // loop no counter would report as an error.
       'src/replication/IT222-bootstrap-frame-refusals.test.ts',
       'src/core/heartbeatFrame.test.ts',
+      // IT-224: the one infinity JSON *text* can carry and `JSON.stringify`
+      // cannot write. The unit file builds its broken frames with
+      // `JSON.stringify`, which turns `Infinity` into `null` — an input the
+      // `typeof` clause refuses by itself, so the finiteness clause was never
+      // the thing being asked. `{"sentAt":1e999}` parses to `Infinity`; with the
+      // two clauses joined by `&&` that frame decodes, and a send time of
+      // `Infinity` makes `now - lastSeen > timeout` false for ever, so the peer
+      // can never be declared silent.
+      'src/core/IT224-heartbeat-frame-finitude.test.ts',
       'src/core/AntiEntropyProtocol.test.ts',
       // The read half of the protocol: 163 mutants in `AntiEntropyProtocol.ts`
       // were reported with no coverage at all while this suite exercised them, so
@@ -92,6 +101,13 @@ export default defineConfig({
       'src/core/IT220-antientropy-protocol-mutants.test.ts',
       'src/core/HeartbeatProtocol.test.ts',
       'src/core/IT165-out-of-order-sentat.test.ts',
+      // IT-223: the protocol's own survivors. Its unit suite asserts that a beat
+      // happened; these cases ask what the beat carries (one body, one sequence,
+      // this node in it), what a refused send does to the status page, what two
+      // starts and a stop do to the schedule, and — the one the file exists for —
+      // whether the detector ever hears an accepted frame. `receiveHeartbeat` as
+      // a no-op is a liveness signal that reaches every counter and no decision.
+      'src/core/IT223-heartbeat-protocol-mutants.test.ts',
       'src/core/SnapshotBootstrap.test.ts',
       'src/core/__tests__/IT154-per-transfer-handoff.test.ts',
       'src/core/DCSplitBrainDetector.branches.test.ts',
