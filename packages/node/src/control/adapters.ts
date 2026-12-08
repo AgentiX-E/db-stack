@@ -14,7 +14,22 @@
 
 import type { IAuditStore } from '../audit/interfaces/index.js';
 import type { IConfigWatcherV2, ReloadResult } from '../configwatcher/index.js';
-import type { AuditEventView, AuditPage, AuditPort, AuditQuery, ConfigApply, ConfigPort, JsonRecord } from './ports.js';
+import type { IExperimentRunner } from '../experiment/interfaces/index.js';
+import { ExperimentError } from '../experiment/errors.js';
+import type { IQuotaTree, IViewPolicyRegistry } from '../governance/interfaces/index.js';
+import { GovernanceError } from '../governance/errors.js';
+import type {
+  AuditEventView,
+  AuditPage,
+  AuditPort,
+  AuditQuery,
+  ConfigApply,
+  ConfigPort,
+  ExperimentsPort,
+  JsonRecord,
+  PoliciesPort,
+  QuotasPort,
+} from './ports.js';
 import { PortRejectionError } from './server/PortRejection.js';
 
 /** Rows the audit endpoint returns when the caller does not say. */
@@ -245,4 +260,59 @@ export function errorCataloguePort(additional: readonly { code: string; meaning:
     seen.add(document.code);
   }
   return { catalogue: () => all };
+}
+
+/**
+ * The registered views, answered from the registry that enforces them.
+ *
+ * The `viewId` argument wins over the one inside `view`. They cannot differ when
+ * the request came through `PUT /control/policies/views/{viewId}` — the surface
+ * builds the document from the path — but a host that called the port directly
+ * could pass a mismatched pair, and silently registering the body's id would
+ * leave the addressed resource untouched while answering `applied`. The path is
+ * the address; the body describes it.
+ */
+export function viewPoliciesPort(registry: IViewPolicyRegistry): PoliciesPort {
+  return {
+    list: () => registry.list(),
+    put: (viewId, view) => blameCaller(() => registry.put({ viewId, columns: view.columns, policy: view.policy })),
+  };
+}
+
+/** The quota tree, answered from the tree the data path admits through. */
+export function quotaScopesPort(tree: IQuotaTree): QuotasPort {
+  return {
+    list: () => tree.list(),
+    put: (scope, limits) => blameCaller(() => tree.set(scope, limits)),
+  };
+}
+
+/** Experiment runs, answered from the runner that also serves other suites. */
+export function experimentRunsPort(runner: IExperimentRunner): ExperimentsPort {
+  return {
+    start: (request) => blameCaller(() => runner.start(request)),
+    get: (runId) => runner.get(runId),
+  };
+}
+
+/**
+ * Re-throw a refusal that blames the caller as a `PortRejectionError`.
+ *
+ * `GovernanceError` and `ExperimentError` are the two vocabularies that mean
+ * "the request was not one this node can honour": a view with no columns, a
+ * scope with an empty segment, a suite name this node does not register. The
+ * listener turns `PortRejectionError` into `400 E_PROTOCOL`, which is the answer
+ * a client can act on. Anything else — a full disk, a denied file, a bug — is
+ * left alone so it becomes a `500` and pages somebody, which is the whole reason
+ * the two error types were separated in the first place.
+ */
+async function blameCaller<T>(work: () => Promise<T> | T): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (error instanceof GovernanceError || error instanceof ExperimentError) {
+      throw new PortRejectionError(error.message);
+    }
+    throw error;
+  }
 }

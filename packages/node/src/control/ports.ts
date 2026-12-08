@@ -33,6 +33,17 @@ export type Awaitable<T> = T | Promise<T>;
 /** A JSON object as it appears on the wire. */
 export type JsonRecord = Readonly<Record<string, unknown>>;
 
+// The declarative governance plane owns the vocabulary for view policies and
+// quota limits; the experiment module owns the vocabulary for a run. They are
+// re-exported here because an endpoint signature is written in terms of them,
+// and because a host that imports from `control` should not have to depend on a
+// second subpath to name the argument it is passing.
+import type { QuotaLimits, ViewPolicy } from '../governance/interfaces/index.js';
+import type { ExperimentAssertion, ExperimentReport, ExperimentRequest } from '../experiment/interfaces/index.js';
+
+export type { QuotaLimits, ViewPolicy };
+export type { ExperimentAssertion, ExperimentReport, ExperimentRequest };
+
 // ── Faces ──────────────────────────────────────────────────
 
 /** One access face, as `/control/faces` reports it. */
@@ -544,44 +555,6 @@ export interface AuditQuery {
 export interface AuditPage {
   readonly events: readonly AuditEventView[];
   readonly nextCursor: string | null;
-}
-
-/** One registered view and the policy attached to it. */
-export interface ViewPolicy {
-  readonly viewId: string;
-  readonly columns: readonly string[];
-  /** Host-defined policy document; opaque to the control plane. */
-  readonly policy: JsonRecord;
-}
-
-/** Limits of one quota scope. */
-export interface QuotaLimits {
-  readonly concurrency: number;
-  readonly rows: number;
-  readonly bytes: number;
-}
-
-/** One assertion of an experiment run. */
-export interface ExperimentAssertion {
-  readonly name: string;
-  readonly passed: boolean;
-  readonly detail: string;
-}
-
-/** The report of one experiment run. */
-export interface ExperimentReport {
-  readonly runId: string;
-  readonly assertions: readonly ExperimentAssertion[];
-  readonly passed: number;
-  readonly failed: number;
-  readonly allGreen: boolean;
-  readonly metrics: Readonly<Record<string, number>>;
-}
-
-/** An experiment suite request. */
-export interface ExperimentRequest {
-  readonly suite?: string;
-  readonly seed?: number;
 }
 
 // ── The ports ──────────────────────────────────────────────

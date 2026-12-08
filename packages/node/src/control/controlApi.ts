@@ -359,8 +359,8 @@ export const CONTROL_ROUTES: readonly ControlRoute[] = [
     path: '/control/verify/experiments/{runId}',
     idempotent: true,
     scope: 'read',
-    summary: 'Assertions and metrics of one experiment run.',
-    response: 'assertions, passed, failed, allGreen, metrics',
+    summary: 'Status, assertions and metrics of one experiment run.',
+    response: 'status, assertions, passed, failed, allGreen, metrics',
   },
   {
     id: 'C-36',

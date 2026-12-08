@@ -20,6 +20,8 @@ four lines of work: one dependency, one import prefix, once.
 | `@agentix-e/db-operations-circuitbreaker` | `@agentix-e/db-node/circuitbreaker`                                                       |
 | `@agentix-e/db-operations-configwatcher`  | `@agentix-e/db-node/configwatcher`                                                        |
 | `@agentix-e/db-operations-control`        | `@agentix-e/db-node/control`                                                              |
+| `@agentix-e/db-operations-experiment`     | `@agentix-e/db-node/experiment`                                                           |
+| `@agentix-e/db-operations-governance`     | `@agentix-e/db-node/governance`                                                           |
 | `@agentix-e/db-operations-health`         | `@agentix-e/db-node/health`                                                               |
 | `@agentix-e/db-operations-logger`         | `@agentix-e/db-node/logger`                                                               |
 | `@agentix-e/db-operations-maintenance`    | `@agentix-e/db-node/maintenance`                                                          |

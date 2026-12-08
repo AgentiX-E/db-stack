@@ -115,5 +115,13 @@ export type {
   ViewPolicy,
 } from './ports.js';
 
-export { CONTROL_ERROR_DOCUMENTS, auditStorePort, configWatcherPort, errorCataloguePort } from './adapters.js';
+export {
+  CONTROL_ERROR_DOCUMENTS,
+  auditStorePort,
+  configWatcherPort,
+  errorCataloguePort,
+  experimentRunsPort,
+  quotaScopesPort,
+  viewPoliciesPort,
+} from './adapters.js';
 export type { ConfigWatcherAdapterOptions } from './adapters.js';

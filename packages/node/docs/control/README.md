@@ -126,7 +126,7 @@ requires, a one-line summary and the fields its response guarantees.
 | C-32 | GET    | `/control/quotas`                           |    yes     | read  | scope -> limits                                                                                          |
 | C-33 | PUT    | `/control/quotas/{scope}`                   |    yes     | admin | applied                                                                                                  |
 | C-34 | POST   | `/control/verify/experiments`               |   **no**   | admin | runId                                                                                                    |
-| C-35 | GET    | `/control/verify/experiments/{runId}`       |    yes     | read  | assertions, passed, failed, allGreen, metrics                                                            |
+| C-35 | GET    | `/control/verify/experiments/{runId}`       |    yes     | read  | status, assertions, passed, failed, allGreen, metrics                                                    |
 | C-36 | GET    | `/control/dependencies`                     |    yes     | read  | name, kind, required, purpose                                                                            |
 
 **Totals:** 36 endpoints — 32 idempotent, 4 not (`C-09`, `C-21`, `C-22`, `C-34`);

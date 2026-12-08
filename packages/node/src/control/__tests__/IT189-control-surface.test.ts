@@ -355,6 +355,7 @@ function fullHost(observed: Observed): ControlHostPorts {
         runId === 'run-1'
           ? {
               runId,
+              status: 'complete',
               assertions: [{ name: 'linearizable', passed: true, detail: '' }],
               passed: 1,
               failed: 0,
@@ -467,6 +468,7 @@ const EXPECTED: Readonly<Record<string, unknown>> = {
   'C-34': { runId: 'run-1' },
   'C-35': {
     runId: 'run-1',
+    status: 'complete',
     assertions: [{ name: 'linearizable', passed: true, detail: '' }],
     passed: 1,
     failed: 0,
