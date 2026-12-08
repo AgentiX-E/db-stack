@@ -1112,6 +1112,89 @@ both the repository root and the package directory. The instrument does not cred
 per-test attribution limitation recorded for `AntiEntropy.ts` in IT-219 — so the score above is one kill
 lower than the suite's actual reach.
 
+### IT-226 — the transport's seventeen, and what a socket cannot be asked
+
+`TcpSecureTransport.ts` stands at 93.86 % (260 killed of 277 judged) with 17 survivors. Unlike every file
+before it, there was nothing to write: each mutant was injected and the four suites that judge the file
+were run against it, and **all seventeen survived**. The question this iteration answers is not "which test
+is missing" but "what would have to exist to ask".
+
+| Shape                                          | Survivors          | Why nothing distinguishes them                                                                                                                                                                             |
+| ---------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A map entry that is memory                   | `36`, `40`, `64`   | a cleared retry timer left in `_retryTimers` (or a stale entry deleted) is cleared again on the next reconnect; `clearTimeout` of a fired handle is a no-op, and nothing reads the map for liveness    |
+| A guard whose other operand already refuses  | `93`, `94`, `96`   | `reachable` is only consulted when `this.transport.canReach` is truthy, and the branch that builds `reachable` from `getStatus()` runs only when it is not — so `?? true` and `?? false` reach the same verdict, and `getStatus?.()` cannot be absent on the path that reads its answer |
+| A short-circuit over an empty collection     | `127`, `136`       | `broadcast` with no peers maps over an empty array and filters it; a rejected `Promise.allSettled` result carries no `value`, so `r.status === 'fulfilled'` as `true` filters it out anyway                |
+| A guard the next parse already refuses       | `165`, `166`, `255`, `280` | `Number('a7')` is `NaN` and `logicalByNumeric` has no `NaN` key, so a lenient digit regex maps the id to itself; `parseInt('')` is `NaN`, so `?? ''` and a longer string both fall through to `7000` |
+| A test that is true of every string          | `272`, `273`, `274` | `extractHost`'s `host && host.length > 0` and `host.length >= 0` and plain `host` all agree, because the empty string is falsy — the only value `length > 0` excludes is the one `host &&` already excluded |
+| A field assigned from a peer's frame         | `205`              | `sourceEpoch: typeof epoch === 'number' ? epoch : undefined` — a peer that stamps a string epoch is the only input that tells the two apart, and no frame that crosses a real socket carries one    |
+| A list cleared after the channel is closed   | `185`              | `destroy()` clears `messageHandlers` after `stop()`; a handler that is never called again and an unsubscribed one are the same object graph with one reference fewer                                   |
+
+Five of the seventeen (`185`, `205`, and the `93`/`94`/`96` triple) are reachable in principle — through a
+socket pool that has no `getStatus()`, or one that hands a hand-built frame to the bridge. This package
+does not have one, and adding it would be a fixture written to kill five mutants rather than to describe a
+peer: every transport the suite uses is a real mTLS pair, which is the property the file exists to have.
+They are recorded as **argued, not killed**, and the score stays where the instrument puts it.
+
+What the iteration did produce is the evidence: seventeen injections, four suites, zero failures. A
+survivor with that behind it is a claim about the code, not a test that was never written.
+
+### IT-227 — the refusal the suite read as a sentence
+
+`createCDCPipeline.ts` stood at 85.11 % (40 of 47) with seven survivors, and six of them were killed by the
+same discovery: **the assertions were satisfied by text that is not the field under test.**
+
+```
+expect(() => createCDCPipeline(baseConfig(dir))).toThrow(/ExactlyOnceCDCPipeline/);
+expect(() => createCDCPipeline(baseConfig(dir))).toThrow(/CDCEngine/);
+```
+
+`/ExactlyOnceCDCPipeline/` matches the copy hard-coded inside the message template — the same word twice, so
+`component` could be `''`. `/CDCEngine/` matches the word `ICDCEngine` in the advice sentence — so
+`nameOf(undefined)` could return `''` and the regex still passed. And `name = 'SimulatedEngineError'` was
+never read at all.
+
+A refusal is not a sentence. It is an object four callers read differently: `name` groups errors in a log,
+`component` tells an operator which subsystem refused, `engineName` tells them what to replace, and `message`
+is what a human reads last. Five cases read each field exactly — the message with `toBe`, not `toContain` —
+and the file is at **100.00 %** (47 of 47).
+
+The remaining shape was the predicate the refusal rests on:
+
+```
+if (engine === null || (typeof engine !== 'object' && typeof engine !== 'function')) return false;
+```
+
+A **function** that carries `appendChange` is a simulator by the only definition this guard has, and nothing
+passed one. Turning the second `typeof` into `''` makes the condition true for every value, so the predicate
+returns `false` for everything — including the real engine it exists to let through. Two cases: a callable
+with the hook is refused (and named `Function`, which is the honest answer for a source that never named
+itself), and a callable without it is admitted.
+
+### IT-228 — what a stop must not touch
+
+`DCSplitBrainDetector.ts` stood at 94.31 % (198 of 210) with twelve survivors, and one of them was the guard
+this package has now killed twice:
+
+```
+if (this.heartbeatTimer) { clearInterval(this.heartbeatTimer); this.heartbeatTimer = null; }
+```
+
+`clearInterval(null)` is invisible in Node and visible to a timer seam that keeps books — the same case that
+killed `HeartbeatProtocol.ts`'s copy in IT-223. The detector is the other class here that owns an interval,
+and it is handed its clock by every host that injects one. **94.31 % → 94.79 %** (199 of 210).
+
+The eleven that remain are argued:
+
+| Shape                                          | Survivors          | Why nothing distinguishes them                                                                                                                                                            |
+| ---------------------------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A guard the heuristic already implies          | `313`              | `dcIds.length < 2` and the `divergedList.length >= 2` test below refuse the same inputs: the local datacenter alone cannot diverge from itself                                            |
+| A collection overwritten before it is read     | `180`              | the new chain is pushed to before anything reads it, and the splice that trims it removes the phantom element first                                                                       |
+| A splice that removes nothing at the boundary  | `188` (2)          | `splice(0, chain.length - 100)` with a length at or under 100 deletes zero elements, so `>` and `>=` and `true` all trim the same way                                                    |
+| A loop bound whose extra iteration ends immediately | `318`         | `i === dcIds.length` starts an inner loop at `length + 1`, which runs zero times — the outer bound cannot be observed                                                                     |
+| An empty chain that cannot exist               | `346` (2)          | a chain is created by `receiveHeartbeat` with one entry in it and is never emptied, so `chain.length > 0` is true whenever the chain exists                                              |
+| A tie that cannot happen                       | `350`              | `compareHLC` breaks ties by `nodeId`, and the two chains being compared belong to different datacenters — the comparison is never zero                                                     |
+| A state that is already correct                | `372` (2), `139`   | re-setting the winner's entry with the same event is idempotent, and `expiredDcs` is cleared by the next heartbeat from that datacenter before any scan can read it                       |
+
 ### The two product targets, read the same way
 
 `SqliteStorage.ts` and `TcpSecureTransport.ts` carried 215 unread verdicts between them at 74.02 %

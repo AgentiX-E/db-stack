@@ -134,9 +134,21 @@ export default defineConfig({
       // deletes, what `stop()` forgets) live here, because a killer the run does
       // not load is a killer only in its author's opinion.
       'src/core/IT216-dcsplitbrain-mutants.test.ts',
+      // IT-228: `stop()` and the timer it may not own. The detector and the
+      // heartbeat protocol are the two classes here that hold an interval, and
+      // `clearInterval(null)` is invisible in Node and visible to a timer seam
+      // that keeps books — the same ask that killed the guard in IT-223.
+      'src/core/IT228-detector-timer.test.ts',
       'src/core/FederationManager.protocols.test.ts',
       // Judges the IT-103 composition-root guard.
       'src/composition/createCDCPipeline.test.ts',
+      // IT-227: the refusal as an object rather than as a sentence. `/CDCEngine/`
+      // is satisfied by the word `ICDCEngine` in the advice, and
+      // `/ExactlyOnceCDCPipeline/` by the copy hard-coded inside the message
+      // template, so the component, the class name and the engine name were each
+      // free to be empty. And a *function* that carries the simulator hook is a
+      // simulator, which is the half of the predicate nothing asked about.
+      'src/composition/IT227-composition-refusal-identity.test.ts',
       // IT-119: judges the clamp itself, not only its consumers.
       'src/core/MonotonicClock.test.ts',
     ],
