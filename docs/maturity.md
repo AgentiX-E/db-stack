@@ -1066,7 +1066,53 @@ four suites that judge the codec were run against it, and not one case failed. T
 injected the same way, and the new file fails on all three — which is the difference between a survivor
 that is argued and a survivor that is merely quiet.
 
+### IT-225 — a cursor's number is not a position either
 
+`SnapshotBootstrap.ts` stood at 91.64 % (275 killed, 25 survived, 10 timeouts, 1 no-coverage). Its suite was
+already strong about what a resume cursor may **say** — a negative index is not a position, a cursor at zero
+is a cursor, another process's cursor needs the caller's promise — and silent about the **type** of the
+number, and about one guard that has nothing to do with cursors at all.
+
+| What the report said                         | The question it was asking                                                                                    |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `record.nextChunk` guard → `false`           | what does a host that stringified its integer do to a transfer?                                                |
+| the same guard, `\|\|` → `&&`                | is `{"nextChunk":1e999}` a position?                                                                           |
+| `transfer.phase = 'snapshot'` on the restart | after a restart against a new snapshot, what does the status page say the transfer is doing?                   |
+| `if (!path) return` in `persistResume`       | what does a node that keeps no cursor file do when it applies a chunk?                                         |
+
+The two cursor rows are one failure told twice. A cursor of `"2"` passes a check that only asks whether the
+value is a number; the string then travels into the request frame, where the **sender** refuses the frame —
+so the receiver waits for chunks nobody will send and the transfer never completes. A cursor of `1e999` is
+valid JSON text that `JSON.parse` returns as `Infinity`; the request then names chunk infinity, and a sender
+slicing entries by that index serves nothing, for ever. Both are refused now, with `resumeAcrossRestarts`
+set so the *type* of the number is the only thing left that can refuse them.
+
+The phase row is a status-page claim: a transfer reset to chunk zero of a new snapshot is in `snapshot`, and
+a case that only checks `expected` leaves the phase at whatever the abandoned snapshot left it. The
+`persistResume` row is an operator's first impression — a node with no cursor file tries to write one, fails,
+and reports `could not persist the bootstrap cursor` beside a transfer that completed: an error message
+about the operation that worked.
+
+**91.64 % → 92.60 %** (275 → 278 killed). Twenty-two survivors and one uncovered statement remain:
+
+| Shape                                          | Survivors                       | Why nothing distinguishes them                                                                                                                                              |
+| ---------------------------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A guard the next check already makes           | `690` (4), `692` (5), `695` (1) | every `parsed` or `entry` the rule refuses is refused again by its own field checks, and `Number.isInteger` refuses the same non-numbers `typeof !== 'number'` does         |
+| A cheap path to an answer another path reaches | `686`, `713`                    | `readFileSync(undefined)` throws into the `catch` that returns `null`, and that `catch` with an empty body returns `undefined` — `begin()` reads both as "no cursor"        |
+| An encoding `JSON.parse` does not see          | `689`, `751`                    | `readFileSync(path, '')` returns a `Buffer` whose `toString()` is the file, and `JSON.parse` calls `ToString` on its argument; the encoding is unobservable through it       |
+| A field assigned and never read                | `630`                           | `phase = 'done'` is set and the transfer is deleted from `inbound` in the same breath, so no status page can show it                                                        |
+| Memory rather than behaviour                   | `665`, `666` (4)                | the per-transfer promise is dropped from `serial` when it settles; keeping it changes how much is held, not what happens next                                               |
+| A rewrite that writes the same bytes           | `737`                           | clearing a peer that is not in the file rewrites the file with identical content                                                                                            |
+| Unreachable, kept as a guard                   | `289` (no coverage)             | `msg.type ?? ''`: `isBootstrapFrame` has already refused an absent type, so the default is dead — reaching it would take a frame this family never sees                       |
+
+One survivor is **killed by hand and reported as survived**: `735` (`if (!path) return` in `persistResume`).
+The case that catches it asserts `lastError` is `null` after a node with no cursor path completes a
+transfer; injecting `if (false)` makes it fail with `could not persist the bootstrap cursor`, reproduced from
+both the repository root and the package directory. The instrument does not credit the case — the same
+per-test attribution limitation recorded for `AntiEntropy.ts` in IT-219 — so the score above is one kill
+lower than the suite's actual reach.
+
+### The two product targets, read the same way
 
 `SqliteStorage.ts` and `TcpSecureTransport.ts` carried 215 unread verdicts between them at 74.02 %
 and 77.12 % — survivors, timeouts, runner errors and mutants no test reached. All 215 were replayed

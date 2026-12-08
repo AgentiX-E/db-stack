@@ -109,6 +109,16 @@ export default defineConfig({
       // a no-op is a liveness signal that reaches every counter and no decision.
       'src/core/IT223-heartbeat-protocol-mutants.test.ts',
       'src/core/SnapshotBootstrap.test.ts',
+      // IT-225: the two things a resume cursor can still do — a chunk index
+      // written as text and one that overflowed into `Infinity`. The suite that
+      // judged the file was strong about what a cursor may *say* and silent about
+      // the type of the number, so a string index travelled into the request frame
+      // (refused by the sender, so the transfer never starts) and `1e999` was
+      // accepted by the `||` that is not the same operator as `&&`. And one that
+      // is not about the cursor at all: `persistResume` on a node that keeps no
+      // cursor file must not write one, fail, and report the failure beside a
+      // transfer that succeeded.
+      'src/core/IT225-snapshot-bootstrap-cursor.test.ts',
       'src/core/__tests__/IT154-per-transfer-handoff.test.ts',
       'src/core/DCSplitBrainDetector.branches.test.ts',
       // The detector's remaining three suites. `branches` alone left 100 of its

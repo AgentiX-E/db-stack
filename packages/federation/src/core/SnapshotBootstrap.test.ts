@@ -962,6 +962,11 @@ describe('SnapshotBootstrap — positions, and the snapshot they are positions i
     expect(reset.lastError).toContain('resumed against snapshot 9 but started on 5');
     expect(reset.chunksReceived).toBe(2);
     expect(reset.transfers.inbound[0]?.expected).toBe(0);
+    // And the phase it was reset to. The transfer is back at the start of a
+    // snapshot and no longer handing off the previous one's tail; a phase left
+    // unset reads, on the status page, as a transfer that has applied chunks of
+    // the new snapshot while still describing the abandoned one.
+    expect(reset.transfers.inbound[0]?.phase).toBe('snapshot');
     // The chunk of the other snapshot was never applied: half of a dataset with a
     // hole in it is worse than none of it.
     expect(receiver.provider.data.has('c')).toBe(false);
