@@ -80,6 +80,22 @@ export const TARGETS = {
       "packages/node/src/security/impl/KeyManager.ts",
       "packages/node/src/security/impl/EnvelopeEncryptionProvider.ts",
       "packages/node/src/security/impl/AES256GCMEncryptionProvider.ts",
+      // IT-216: the three governance/experiment services shipped in IT-214 and
+      // IT-215 arrived with 100 % line and branch coverage and no mutation gate,
+      // which is the one combination this repository does not accept: a branch
+      // that is *executed* is not a branch that is *judged*. Each of these files
+      // decides something an operator would notice — whether a view policy applies
+      // to a column, whether a quota refuses a write, whether a run is retained
+      // after a newer one finishes — and every one of those decisions is a
+      // comparison a mutant can invert without moving a coverage number.
+      "packages/node/src/governance/impl/ViewPolicyRegistry.ts",
+      "packages/node/src/governance/impl/QuotaTree.ts",
+      "packages/node/src/governance/impl/JsonFileStore.ts",
+      "packages/node/src/experiment/impl/ExperimentRunner.ts",
+      // The ports are the seam an engine plugs into; `blameCaller` is the one
+      // function that decides whether a refusal is the caller's fault (400) or the
+      // node's (500). A mutant there turns a client mistake into an incident.
+      "packages/node/src/control/adapters.ts",
     ],
     testConfig: "packages/node/vitest.mutation.config.ts",
     concurrency: 4,

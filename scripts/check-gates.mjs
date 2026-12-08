@@ -50,6 +50,78 @@ const ROOT = resolve(import.meta.dirname, "..");
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
 const readText = (path) => readFileSync(path, "utf8");
 
+/**
+ * The quoted strings of a config's `include: [...]`, read from code.
+ *
+ * The first version ran `/'([^']+)'|"([^"]+)"/g` over everything between the first
+ * `[` and the first `]`. That is a regex over prose, and prose is where it broke:
+ * a comment inside the array saying "the detector's remaining suites" opened a
+ * string at the apostrophe and closed it at the next one, and the words between
+ * them were reported as a test pattern matching no file. The check then failed a
+ * config that was correct — a gate that punishes documentation teaches its reader
+ * to stop writing it.
+ *
+ * This walks the array the way the parser does: a quote opens a string, `//` and
+ * block comments outside a string are skipped, and the array ends at the bracket
+ * that closes the one `include:` opened. Returns `null` when there is no array at
+ * all, which is a different failure from an array with nothing in it.
+ */
+export function readIncludePatterns(text) {
+  const open = /include:\s*\[/.exec(text);
+  if (!open) return null;
+
+  const patterns = [];
+  let index = open.index + open[0].length;
+  let brackets = 1;
+
+  while (index < text.length) {
+    const char = text[index];
+
+    if (char === "'" || char === '"') {
+      // The value is what the module would see, not the bytes between the quotes:
+      // an escaped quote is one character of the pattern, not the end of it and
+      // not a backslash the test path would then have to contain.
+      let cursor = index + 1;
+      let value = "";
+      while (cursor < text.length) {
+        const current = text[cursor];
+        if (current === "\\") {
+          value += text[cursor + 1] ?? "";
+          cursor += 2;
+          continue;
+        }
+        if (current === char) break;
+        value += current;
+        cursor += 1;
+      }
+      patterns.push(value);
+      index = cursor + 1;
+      continue;
+    }
+
+    if (char === "/" && text[index + 1] === "/") {
+      const newline = text.indexOf("\n", index);
+      index = newline === -1 ? text.length : newline;
+      continue;
+    }
+
+    if (char === "/" && text[index + 1] === "*") {
+      const end = text.indexOf("*/", index + 2);
+      index = end === -1 ? text.length : end + 2;
+      continue;
+    }
+
+    if (char === "[") brackets += 1;
+    if (char === "]") {
+      brackets -= 1;
+      if (brackets === 0) return patterns;
+    }
+    index += 1;
+  }
+
+  return patterns;
+}
+
 function walk(dir, predicate) {
   /** @type {string[]} */
   const found = [];
@@ -560,12 +632,8 @@ export async function audit(root, options = {}) {
         );
       } else {
         const text = readText(testConfigPath);
-        const includeMatch = text.match(/include:\s*\[([\s\S]*?)\]/);
-        const includePatterns = includeMatch
-          ? [...includeMatch[1].matchAll(/'([^']+)'|"([^"]+)"/g)].map(
-              (m) => m[1] ?? m[2],
-            )
-          : [];
+        const parsedIncludes = readIncludePatterns(text);
+        const includePatterns = parsedIncludes ?? [];
         if (includePatterns.length === 0) {
           failures.push(
             `mutation target "${target}": ${testConfig} declares no include list — the verdict would come from the whole suite`,

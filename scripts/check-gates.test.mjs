@@ -21,6 +21,7 @@ import { dirname, join, resolve } from "node:path";
 import {
   audit,
   isEntryPoint,
+  readIncludePatterns,
   report,
   run,
   vitestFilterPaths,
@@ -493,6 +494,74 @@ test("a mutate pattern that matches no file names the pattern", async () => {
   assert.deepEqual(failures, [
     'mutation target "one": mutate pattern "one/src/**/*.gone" matches no file',
   ]);
+});
+
+test("the include list is read from code, not from prose", async () => {
+  // IT-216: the first parser ran a quoted-string regex over everything between
+  // the first `[` and the first `]`. A comment inside the array that said "the
+  // detector's remaining suites" opened a string at the apostrophe and closed it
+  // at the next one, and the words between them were reported as a pattern that
+  // matched no file. This is that config, plus the two other shapes comments
+  // take: a bracket in a comment, and a quote in a block comment.
+  const source =
+    "export default {\n  test: {\n    include: [\n" +
+    "      // the detector's remaining suites\n" +
+    "      'src/a.test.ts',\n" +
+    "      /* a pattern that ends in ] is still a comment */\n" +
+    '      "src/b.test.ts",\n' +
+    '      // and one that says "no quotes" too\n' +
+    "      'src/c.test.ts',\n" +
+    "    ],\n" +
+    "    testTimeout: 1_000,\n    hookTimeout: 1_000,\n  },\n};\n";
+
+  assert.deepEqual(readIncludePatterns(source), [
+    "src/a.test.ts",
+    "src/b.test.ts",
+    "src/c.test.ts",
+  ]);
+
+  assert.equal(readIncludePatterns("export default { test: {} };"), null);
+  assert.deepEqual(
+    readIncludePatterns("export default { test: { include: [] } };"),
+    [],
+  );
+
+  // An escaped quote belongs to the string rather than ending it, and an array
+  // that is never closed still yields what it declared: the gate then reports
+  // "this file names no test", which is a better answer than a crash inside the
+  // checker that was supposed to explain the mistake.
+  assert.deepEqual(
+    readIncludePatterns("export default { include: ['src/a\\'b.test.ts'] };"),
+    ["src/a'b.test.ts"],
+  );
+  assert.deepEqual(
+    readIncludePatterns("export default { include: ['src/a.test.ts'"),
+    ["src/a.test.ts"],
+  );
+
+  // A slash that does not open a comment, and a nested bracket: the reader has
+  // to keep walking instead of treating either as the end of the array.
+  assert.deepEqual(
+    readIncludePatterns(
+      "export default { include: [ /x, ['src/a.test.ts'], 'src/b.test.ts' ] }",
+    ),
+    ["src/a.test.ts", "src/b.test.ts"],
+  );
+
+  // Three ways the text can end early, each a branch the reader has to take
+  // without a closing token to take it on: an escape as the last character, a
+  // line comment with no newline after it, and a block comment that never ends.
+  assert.deepEqual(readIncludePatterns("export default { include: ['src/a\\"), [
+    "src/a",
+  ]);
+  assert.deepEqual(
+    readIncludePatterns("export default { include: ['src/a.test.ts'] // tail"),
+    ["src/a.test.ts"],
+  );
+  assert.deepEqual(
+    readIncludePatterns("export default { include: ['src/a.test.ts'] /* tail"),
+    ["src/a.test.ts"],
+  );
 });
 
 test("a test config that does not exist, declares no include, or covers nothing", async () => {

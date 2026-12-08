@@ -127,6 +127,14 @@ export class DCSplitBrainDetector {
     }
 
     this.remoteHeartbeats.clear();
+    // The chains are evidence, and a stopped detector was told to forget it. They
+    // were the one thing this method left behind: a restart followed by a single
+    // heartbeat from the local datacenter compared that new frame against chains
+    // gathered before the stop, found both sides advancing, and fenced a peer on
+    // the strength of history the caller had already discarded. Every other piece
+    // of state here is cleared for the same reason, and this one is the piece that
+    // decides the verdict.
+    this.dcHlcChains.clear();
     this.activeSplitBrains.clear();
     this.expiredDcs.clear();
     this.emitter.removeAllListeners();

@@ -664,6 +664,87 @@ start at 00:03 UTC for that reason. The case now freezes `Date` (and only `Date`
 through `setImmediate`, which a faked timer would hold open), so the day it asserts about is the day
 it runs.
 
+### IT-216 — the gate that asked one suite out of five
+
+Every number above is a score. A score is only as honest as the test set behind it, and for the
+federation target that set had been shrinking quietly: `vitest.mutation.config.ts` named
+`DCSplitBrainDetector.branches.test.ts` for the detector, and by the time IT-216 read it the detector
+had five suites. Four of them — the pairwise divergence walk, the injected clock, the winner
+tie-break and the out-of-order sender — were not loaded by the run at all. The report called that
+"survived", which is the same word it uses for a test that looked and did not object.
+
+| File                      | Before IT-216 | After the suite was widened | After the cases | What the gap was                          |
+| ------------------------- | ------------: | --------------------------: | --------------: | ----------------------------------------- |
+| `DCSplitBrainDetector.ts` |        50.48 % |                      68.10 % |     **94.31 %** | four suites the config never named        |
+| `AntiEntropyProtocol.ts`  |        41.23 % |                      82.11 % |           82.11 % | 163 mutants reached by a suite it omitted |
+| `AntiEntropy.ts`          |        79.43 % |                      82.43 % |           82.43 % | `order` and `i21-crdt` omitted            |
+| `SnapshotBootstrap.ts`    |        73.95 % |                      74.28 % |           74.28 % | one handoff suite omitted                 |
+
+`AntiEntropyProtocol.ts` is the clearest case of what *no coverage* means. Its own 805-line suite was
+in the run, and 163 of its mutants were still reported as reached by nothing — because the lines they
+sit on are exercised by the read-half suite and the federation-manager protocols, neither of which the
+config named. A mutant with no coverage is not a weak verdict; it is the absence of one, and a score
+computed over it is a percentage of the wrong denominator.
+
+The same reading applied to the node target found a whole subsystem outside the gate: `governance/`
+and `experiment/` shipped in IT-214 and IT-215 with 100 % line and branch coverage and no mutation
+gate at all — the one combination this repository does not accept, because a branch that is executed
+is not a branch that is judged. The six files went in at **87.03 %** with 114 survivors and came out
+at **98.56 %** with 12, by 83 cases (`AC-G92`–`AC-G173`):
+
+| File                    |  Before |   After | The survivors that were real gaps                                                                        |
+| ----------------------- | ------: | ------: | -------------------------------------------------------------------------------------------------------- |
+| `ViewPolicyRegistry.ts` |  91.25 % | 100.00 % | a stored row of the wrong type, a duplicate column, a policy that would not survive the restart          |
+| `QuotaTree.ts`          |  88.28 % | 100.00 % | a non-object row, a reload that merged instead of replacing, the cost messages of `admit`                |
+| `support.ts`            |  81.22 % |  98.90 % | depth counted through objects but not arrays; an anonymous class named `a  instance`                     |
+| `ExperimentRunner.ts`   |  85.96 % |  97.45 % | every malformed assertion shape, a metric that is not finite, the deadline that must not outlive the run |
+| `JsonFileStore.ts`      |  85.37 % |  90.24 % | an empty path, a non-string path                                                                          |
+| `adapters.ts`           |  92.26 % | 100.00 % | the tenant on an entry without details, a page that ends exactly at the limit, `properties: null`         |
+
+**The widening found a defect, which is the point of doing it.** `stop()` cleared the heartbeats, the
+active events, the reported silences and the listeners — and left `dcHlcChains` in place. A restart
+followed by a single heartbeat from the local datacenter therefore compared that one new frame against
+chains gathered before the stop, found both sides advancing, and fenced a peer on evidence the caller
+had already discarded. `AC-G178c` reproduces it in five lines; the fix is one `clear()`, and the field
+is the only one in that method whose contents decide a verdict.
+
+**Twelve survivors remain, and each has an argument rather than a test.** They are the same shape as
+the ones above: a guard that a later check already makes redundant, and a default whose two spellings
+agree on every input the type admits.
+
+| Survivor                                         | Why nothing distinguishes it                                                                                                                                     |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `typeof value !== 'number'` in `assertLimit`     | `Number.isSafeInteger` already answers false for every non-number, so the two conditions never disagree                                                          |
+| `value === undefined` in `describe`              | the fallback returns `typeof value`, which is `'undefined'` — the same string the branch returns                                                                 |
+| `typeof suite !== 'object'` in `define`          | every primitive fails the next test (`typeof suite.name !== 'string'`), and objects fall through it anyway                                                       |
+| `status === 'complete'` in `allGreen`            | a `failed` run always carries a failed assertion, so `failed === 0` already excludes it                                                                          |
+| `typeof outcome !== 'object'`, same for assertion | `Array.isArray(outcome.assertions)` throws on `null` and answers false on anything else, after the null check has done its work                                  |
+| `typeof value !== 'number'` for a metric         | `Number.isFinite` answers false for a string, and `String(value)` prints the same text in the message                                                            |
+| `[]` → `["Stryker was here"]` in `finished`      | the entry is shifted out by the first retention sweep and `delete` of an absent key is a no-op                                                                    |
+| `'utf8'` → `''` in `readFile`/`writeFile`        | both default to UTF-8; `JSON.parse` of a buffer decodes it the same way                                                                                          |
+| `{ force: true }` → `{}` in `discard`            | the call is `.catch(() => undefined)`: a missing temporary file and a removed one are the same outcome                                                           |
+| `chain.length > 0` → `true` / `>= 0`             | a chain is never empty — every push is followed by a trim that keeps the last hundred                                                                            |
+| `this.heartbeatTimer` → `true` in `stop`         | `clearInterval(null)` does nothing and the next line assigns `null` regardless                                                                                   |
+| `dcIds.length < 2` → `false`                     | with one chain the pair loop runs zero times and `divergedList` stays at one entry, which the next guard refuses                                                 |
+| `i < dcIds.length` → `<=`                        | the extra outer iteration has no inner one, because the inner loop starts at `i + 1`                                                                             |
+| `expiredDcs.clear()` in `stop`                   | a peer that speaks again deletes its own entry, and a peer that does not speak has no heartbeat left to expire after `stop` cleared the map                       |
+| `> 0` → `>= 0` on `compareHLC`                   | the comparison returns zero only when wall time, logical and node id are equal, and the node id is the datacenter's own name — one chain per datacenter           |
+| `divergedList.filter(d => d !== winningDc)`      | the winner's key is set by the line above; setting it again to the same object is the same map                                                                    |
+| `chain.length >= max` (trim)                     | `splice(0, negative)` removes nothing, so trimming at exactly a hundred and at ninety-nine are the same operation                                                 |
+
+**One survivor is a hang, and it is recorded as one.** `j < dcIds.length` → `j >= dcIds.length` makes
+the inner pair loop run forever; JavaScript cannot interrupt a synchronous `while`, so the honest
+verdict is the runner's `Timeout`, and the score counts it as killed because the suite cannot pass it.
+
+**The gate itself was reading prose.** `check-gates` parsed each mutation config's `include` array with
+a quoted-string regex over everything between the first `[` and the first `]`. A comment inside the
+array — "the detector's remaining three suites" — opened a string at the apostrophe and closed it at
+the next one, and the words between them were reported as a pattern matching no file. The check failed
+a config that was correct, which teaches its reader to stop documenting. It now walks the array the
+way a parser does: quotes open strings, `//` and block comments are skipped, and the array ends at the
+bracket that closes the one `include:` opened. `readIncludePatterns` has its own case, with an
+apostrophe, a bracket and a quote inside comments.
+
 ### The two product targets, read the same way
 
 `SqliteStorage.ts` and `TcpSecureTransport.ts` carried 215 unread verdicts between them at 74.02 %

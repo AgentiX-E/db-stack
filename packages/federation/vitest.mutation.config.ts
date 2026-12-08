@@ -26,6 +26,7 @@ export default defineConfig({
       'src/transport/TcpSecureTransport.test.ts',
       'src/transport/TcpSecureTransport.lifecycle.test.ts',
       'src/transport/TcpSecureTransport.delivery.test.ts',
+      'src/transport/__tests__/IT161-tls-verify-passthrough.test.ts',
       'src/__tests__/chaos/tls-fault-injection.test.ts',
       'src/replication/ExactlyOnceCDCPipeline.ack.test.ts',
       // Two suites for the epoch ledger: the unit file judges the comparisons and
@@ -44,13 +45,43 @@ export default defineConfig({
       // one of them is reported with no coverage at all.
       'src/replication/AntiEntropy.test.ts',
       'src/replication/AntiEntropy.branches.test.ts',
+      // Two more suites judge the same file, and before IT-216 neither one was
+      // asked: `order.test.ts` drives the frame ordering a mutant can reverse,
+      // and `i21-crdt-convergence.test.ts` is the only case that runs a merge far
+      // enough to reach the conflict path. A mutant they kill was being reported
+      // as a survivor — a survivor is a claim that nothing objected, and here the
+      // objection was in a file the run never loaded.
+      'src/replication/AntiEntropy.order.test.ts',
+      'src/__tests__/replication/i21-crdt-convergence.test.ts',
       'src/replication/antientropyFrames.test.ts',
+      'src/replication/__tests__/IT157-empty-digest.test.ts',
+      'src/replication/__tests__/IT160-ae-frame-wire-types.test.ts',
       'src/replication/bootstrapFrames.test.ts',
       'src/core/heartbeatFrame.test.ts',
       'src/core/AntiEntropyProtocol.test.ts',
+      // The read half of the protocol: 163 mutants in `AntiEntropyProtocol.ts`
+      // were reported with no coverage at all while this suite exercised them, so
+      // the file was scored at 41 % for a reason that had nothing to do with its
+      // tests. No coverage is not a weak verdict; it is the absence of one.
+      'src/core/IT191-antientropy-reads.test.ts',
       'src/core/HeartbeatProtocol.test.ts',
+      'src/core/IT165-out-of-order-sentat.test.ts',
       'src/core/SnapshotBootstrap.test.ts',
+      'src/core/__tests__/IT154-per-transfer-handoff.test.ts',
       'src/core/DCSplitBrainDetector.branches.test.ts',
+      // The detector's remaining three suites. `branches` alone left 100 of its
+      // 210 mutants alive; `divergence` drives the pairwise chain comparison,
+      // `monotonic` the injected clock, and the two IT cases the winner tie-break
+      // — every one of them a decision the file is only as good as.
+      'src/core/DCSplitBrainDetector.divergence.test.ts',
+      'src/core/DCSplitBrainDetector.monotonic.test.ts',
+      'src/core/IT150-dcsplitbrain-tiebreak.test.ts',
+      'src/core/IT164-split-brain-injected-clock.test.ts',
+      // IT-216: the cases written against this file's survivors. The detector's
+      // other twenty-two verdicts (which datacenter wins, what a resolution
+      // deletes, what `stop()` forgets) live here, because a killer the run does
+      // not load is a killer only in its author's opinion.
+      'src/core/IT216-dcsplitbrain-mutants.test.ts',
       'src/core/FederationManager.protocols.test.ts',
       // Judges the IT-103 composition-root guard.
       'src/composition/createCDCPipeline.test.ts',

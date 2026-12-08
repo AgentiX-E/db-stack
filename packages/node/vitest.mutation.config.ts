@@ -91,6 +91,30 @@ export default defineConfig({
       'src/security/__tests__/AuditLogManagerMutationKillers.test.ts',
       // IT-119: judges the clamp itself, not only its consumers.
       'src/core/MonotonicClock.test.ts',
+      // IT-216: the suites that judge the governance, experiment and port files
+      // added to the target the same iteration. Each is named for the decisions it
+      // exercises rather than for the directory it sits in: `QuotaTree.test.ts`
+      // walks the ancestor chain a mutant can stop walking, `ViewPolicyRegistry`
+      // drives the JSON round-trip and the override precedence, and
+      // `ExperimentRunner.test.ts` the retention order that a creation-order
+      // filter gets wrong in exactly the case the unit suite was written for.
+      'src/governance/__tests__/ViewPolicyRegistry.test.ts',
+      'src/governance/__tests__/QuotaTree.test.ts',
+      'src/governance/__tests__/JsonFileStore.test.ts',
+      'src/experiment/__tests__/ExperimentRunner.test.ts',
+      // The ports' refusals: which fault is the caller's and which is the node's,
+      // and the one translation (GovernanceError → 400) that a widening mutant
+      // turns into a 500 nobody can act on.
+      'src/control/__tests__/IT214-governance-ports.test.ts',
+      'src/control/__tests__/IT189-adapters.test.ts',
+      // IT-216: the cases written against the survivors. They are listed here
+      // because a killer that the mutation run does not load is a killer only in
+      // the author's opinion — the number below is produced by this list, so the
+      // list has to contain every suite that objects.
+      'src/governance/__tests__/IT216-validators.test.ts',
+      'src/governance/__tests__/IT216-registries.test.ts',
+      'src/experiment/__tests__/IT216-runner-refusals.test.ts',
+      'src/control/__tests__/IT216-adapter-edges.test.ts',
     ],
     exclude: [],
     pool: 'forks',
