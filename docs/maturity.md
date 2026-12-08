@@ -938,6 +938,52 @@ looked at the machinery the path runs inside. The frame decoders it already used
 cases cheap — a push is built with `buildPushFrame` and handed to `handle`, and what the protocol does
 with it is read back from the store.
 
+### IT-221 — a codec is mostly refusals, and none of them was asked
+
+`antientropyFrames.ts` stood at 89.40 % with 37 survivors, every one the same shape:
+`if (typeof parsed.x !== 'string') return null` mutated to `if (false)`. The decoder is almost entirely
+refusals, and the suite that judged it only ever decoded frames **this build produced**.
+
+That matters more in a codec than anywhere else in this package. These bytes come off a wire from a peer
+that may be older, newer, or wrong, and the refusal is what keeps a malformed frame from becoming a
+divergence report — or worse, an `undefined` written into the store as a value. A decoder that accepts a
+digest with no `root` does not fail loudly; it compares against `undefined` and reports every bucket as
+different, for ever.
+
+Seventy-seven rows, **one broken field per row**, named in the title: a payload that is not JSON, not an
+object, a JSON array; a fetch whose cursor is neither null nor a string; a page limit that is not a
+positive integer; a reply whose keys are out of order or repeated; a page that says "more" without naming
+its last key; a digest with fewer leaves than its depth promises; a leaf whose prefix is the wrong length
+for that depth; an entry whose clock is not a clock. **89.40 % → 92.26 %**.
+
+Twenty-seven mutants remain, and they split into two arguments:
+
+| Shape                                | Survivors                                                          | Why nothing distinguishes them                                                                                                                                                                                                                      |
+| ------------------------------------ | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A constant evaluated at import time  | `44`, `47`, `64` (the three names)                                 | a module-level initialiser runs before any test, so a per-test verdict is not obtainable in this configuration. Hand-mutating `AE_SUMMARY_TYPE` to `''` **does** fail the case that asserts it — the limitation is the instrument's, not the code's |
+| A guard the next check already makes | `382` (6), `390`, `405`/`406`, `426`, `394`/`395` (4), `433`/`434` | `parseObject` returning `null`, an array or a scalar is refused again by the `kind` test two lines later; a digest leaf that is not an object is refused again by its first field check                                                             |
+
+One of them is worth naming rather than filing: **`379`** (`payload.byteLength === 0`) and **`384`**
+(`catch {}`) are interchangeable with each other, because `JSON.parse('')` throws into the same `catch`
+that returns `null`. The guard is the cheap path, not the only one.
+
+### IT-222 — the field whose absence means "finished"
+
+`bootstrapFrames.ts` stood at 88.27 % with 23 survivors: the same shape as IT-221, plus the two fields
+that are deliberately optional and are the reason this file is not just another codec.
+
+- `complete` **absent** means `true`, because a build that predates the field always finished. A decoder
+  that reads absence as `false` makes every older peer trigger a full re-bootstrap on every handoff — a
+  loop that looks like a slow link and reports no error;
+- `complete: false` means an incomplete handoff, and it must not be the same value as absence.
+
+Fifty-seven rows: the five wire names and the family predicate, a payload that is not an object, a frame
+with no transfer id or no shard, `chunkIndex` past `totalChunks`, a `snapshotLsn` that is not a position,
+a handoff with no entry, a clock whose `wallTime` is not finite. **88.27 % → 91.84 %**.
+
+Sixteen mutants remain — the five constants, evaluated at import time, and the same family of guards the
+next check already makes.
+
 ### The two product targets, read the same way
 
 `SqliteStorage.ts` and `TcpSecureTransport.ts` carried 215 unread verdicts between them at 74.02 %

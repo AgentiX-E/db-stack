@@ -61,9 +61,21 @@ export default defineConfig({
       'src/replication/IT219-antientropy-mutants.test.ts',
       'src/__tests__/replication/i21-crdt-convergence.test.ts',
       'src/replication/antientropyFrames.test.ts',
+      // IT-221: the codec is mostly refusals, and a suite that only decodes frames
+      // this build produced asks none of them. Every row here breaks one field of
+      // one frame — a digest with no root, a page that says "more" without naming
+      // its last key — because that is what arrives from a peer that is older,
+      // newer or wrong.
+      'src/replication/IT221-antientropy-frame-refusals.test.ts',
       'src/replication/__tests__/IT157-empty-digest.test.ts',
       'src/replication/__tests__/IT160-ae-frame-wire-types.test.ts',
       'src/replication/bootstrapFrames.test.ts',
+      // IT-222: the bootstrap codec's refusals, one broken field per row — a
+      // chunk past the last chunk, a log position that is not a position, a
+      // handoff with no entry. And the one field whose absence means "finished",
+      // which a decoder that reads it the other way turns into a re-bootstrap
+      // loop no counter would report as an error.
+      'src/replication/IT222-bootstrap-frame-refusals.test.ts',
       'src/core/heartbeatFrame.test.ts',
       'src/core/AntiEntropyProtocol.test.ts',
       // The read half of the protocol: 163 mutants in `AntiEntropyProtocol.ts`
