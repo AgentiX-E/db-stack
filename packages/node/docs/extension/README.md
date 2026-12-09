@@ -68,22 +68,33 @@ try {
 } catch (error) {
   if (error instanceof ExtensionLoadError) {
     // error.code is one of:
-    //   E_EXTENSION_UNREADABLE        the entry could not be read
-    //   E_EXTENSION_IMPORTS_CORE      it imports @agentix-e/db-node (or a subpath)
-    //   E_EXTENSION_NO_ACTIVATE       it exports no activate(context)
-    //   E_EXTENSION_ACTIVATE_FAILED   activate threw; error.cause is the throw
+    //   E_EXTENSION_UNREADABLE          the entry could not be read
+    //   E_EXTENSION_IMPORTS_CORE        it imports @agentix-e/db-node, directly or one module down
+    //   E_EXTENSION_GRAPH_TOO_LARGE     its own import graph is too large or too deep to check
+    //   E_EXTENSION_NO_ACTIVATE         it exports no activate(context)
+    //   E_EXTENSION_ACTIVATE_FAILED     activate threw; error.cause is the throw
   }
 }
 ```
 
-`scanModuleSpecifiers(source)` is the reader that decides the second code. It walks the text, skips
-comments and template literals, and reads a string only when the token before it is `from`, `import`, or the
-`(` of `require(` / `import(`. That is the difference between a guard and a grep: a comment that mentions
-the core package is not an import, and a dependency named `@agentix-e/db-node-compat` is a different
-package.
+`scanModuleSpecifiers(source)` is the reader. It walks the text, skips comments, and reads a string — or a
+template literal with no `${` — only when the token before it is `from`, `import`, or the `(` of `require(` /
+`import(`. That is the difference between a guard and a grep: a comment that mentions the core package is
+not an import, and a dependency named `@agentix-e/db-node-compat` is a different package.
 
-The scan runs **before** the module is evaluated, so a refused extension never reaches its first side
-effect.
+`findCoreImport(entry, readSource)` is what the loader runs on the **graph**, not on one file. An extension
+whose entry requires `./bridge.js`, where the bridge reaches the core package, used to load successfully —
+and build a second registry, which is the exact outcome the refusal exists to prevent. The walk follows
+relative specifiers from the entry, up to 256 modules and 16 levels, and stops at two boundaries:
+
+| Boundary                       | Why                                                                                                                              |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| a bare specifier (`@acme/kit`) | a dependency's imports are that dependency's business, and it cannot hand the extension a registry the extension does not import |
+| a path inside `node_modules`   | the same rule, one level down: the directory is the boundary, not the specifier's shape                                          |
+
+Exceeding the bound is a refusal (`E_EXTENSION_GRAPH_TOO_LARGE`), never a partial approval: "we checked what
+we had time for" is not a guarantee. The walk runs **before** the module is evaluated, so a refused
+extension never reaches its first side effect.
 
 ---
 

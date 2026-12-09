@@ -13,10 +13,12 @@ export {
   CORE_PACKAGE,
   ExtensionLoadError,
   createExtensionContext,
+  findCoreImport,
   loadExtension,
   scanModuleSpecifiers,
 } from './ExtensionContext.js';
 export type {
+  CoreImport,
   ExtensionContext,
   ExtensionContextOptions,
   ExtensionIdentity,

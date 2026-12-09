@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The import guard was one file deep, and one file is not the shape of an extension.** `loadExtension`
+  read the entry's source and scanned its specifiers, so an entry that required `./bridge.js` — where the
+  bridge reached `@agentix-e/db-node` — loaded successfully and built its own `ProviderRegistry`:
+  `loaded, distinct=true`, and its registrations landed in a table nobody reads. `findCoreImport()` follows
+  the extension's relative imports (256 modules, 16 levels) and refuses at the first core specifier, naming
+  the file that made it. A bare specifier and a path into `node_modules` are boundaries rather than holes:
+  a dependency's imports are that dependency's business. A graph too large to read is
+  `E_EXTENSION_GRAPH_TOO_LARGE`, not a partial approval.
+- **A template literal walked past the scanner.** `import(\`@agentix-e/db-node/core\`)`is a static
+specifier wearing backticks and it loaded; the scanner skipped every template literal, which is right for
+interpolation and wrong for the static case. A literal with no`${` is now read as a string literal, and a
+  literal that interpolates is still out of scope — a specifier computed at runtime is out of scope for
+  every scanner.
 - **Two writers of one key converged on each other's value.** In a multi-leader topology — which is exactly
   what federation is — two datacenters each accepted a write for one key, each then applied the other's row,
   and each ended up holding the _other's_ value: `dc1="dc2" dc2="dc1"`, both `set` calls returned the store,

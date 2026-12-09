@@ -1396,9 +1396,115 @@ test("a declared module-scope export imported from another package is a finding"
   );
 
   assert.deepEqual(failures, [
-    'one/src/one.ts imports "createLogger" from @scope/two, which declares it in novadb.moduleScopeState — ' +
-      "a second copy of that package would give this caller a second set of that state, and nothing would report it",
+    'one/src/one.ts imports "createLogger" from @scope/two, which declares module-scope state in ' +
+      "novadb.moduleScopeState (createLogger) — a second copy of that package would give this caller a " +
+      "second set of that state, and nothing would report it",
   ]);
+});
+
+test("a namespace import reaches the declared export without naming it", async () => {
+  const { failures } = await withTree(
+    DECLARING_TREE(
+      "import * as two from '@scope/two';\n\nexport const one = two.createLogger(1);\n",
+    ),
+    (dir) => audit(dir),
+  );
+
+  assert.equal(failures.length, 1, failures.join("\n"));
+  assert.ok(
+    failures[0].includes("imports the whole of @scope/two as `two`"),
+    failures[0],
+  );
+});
+
+test("a namespace import is refused even when the declared export is not the one used", async () => {
+  const { failures } = await withTree(
+    DECLARING_TREE(
+      "import * as two from '@scope/two';\n\nexport const one = two.other;\n",
+    ),
+    (dir) => audit(dir),
+  );
+
+  // The namespace is the import: which member a line touches today says nothing about
+  // what the next line will reach, and the declaration is about the package.
+  assert.equal(failures.length, 1, failures.join("\n"));
+});
+
+test("a require of a declaring package is caught in both of its shapes", async () => {
+  const named = await withTree(
+    DECLARING_TREE(
+      "const { createLogger } = require('@scope/two');\n\nmodule.exports = createLogger(1);\n",
+    ),
+    (dir) => audit(dir),
+  );
+  assert.equal(named.failures.length, 1, named.failures.join("\n"));
+  assert.ok(
+    named.failures[0].includes('imports "createLogger" from @scope/two'),
+    named.failures[0],
+  );
+
+  const namespace = await withTree(
+    DECLARING_TREE(
+      "const two = require('@scope/two');\n\nmodule.exports = two.createLogger(1);\n",
+    ),
+    (dir) => audit(dir),
+  );
+  assert.equal(namespace.failures.length, 1, namespace.failures.join("\n"));
+  assert.ok(
+    namespace.failures[0].includes("imports the whole of @scope/two as `two`"),
+    namespace.failures[0],
+  );
+});
+
+test("a require whose binding is never used imports nothing to share", async () => {
+  const { failures } = await withTree(
+    DECLARING_TREE("require('@scope/two');\n\nexport const one = 1;\n"),
+    (dir) => audit(dir),
+  );
+
+  assert.deepEqual(failures, []);
+});
+
+test("a namespace import of a package that declares nothing is not a finding", async () => {
+  const { failures } = await withTree(
+    {
+      ...DECLARING_TREE("export const one = 1;\n"),
+      "two/package.json": JSON.stringify({
+        name: "@scope/two",
+        scripts: {
+          build: "tsc -p tsconfig.json",
+          lint: "eslint .",
+          test: "vitest run",
+        },
+      }),
+    },
+    (dir) => audit(dir),
+  );
+
+  assert.deepEqual(failures, []);
+});
+
+test("the rule reads .mjs and .js as well as .ts", async () => {
+  const { failures } = await withTree(
+    {
+      ...DECLARING_TREE("export const one = 1;\n"),
+      "one/src/companion.mjs":
+        "import { createLogger } from '@scope/two';\n\nexport const one = createLogger(1);\n",
+      "one/src/legacy.js":
+        "const { createLogger } = require('@scope/two');\n\nmodule.exports = createLogger(1);\n",
+    },
+    (dir) => audit(dir),
+  );
+
+  assert.equal(failures.length, 2, failures.join("\n"));
+  assert.ok(
+    failures.some((failure) => failure.startsWith("one/src/companion.mjs")),
+    failures.join("\n"),
+  );
+  assert.ok(
+    failures.some((failure) => failure.startsWith("one/src/legacy.js")),
+    failures.join("\n"),
+  );
 });
 
 test("a re-export of a declared export is the same import", async () => {

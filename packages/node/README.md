@@ -1,6 +1,6 @@
 # @agentix-e/db-node
 
-**Everything a single database node needs — 24 modules, 4 026 test cases in 244 files, every
+**Everything a single database node needs — 24 modules, 4 039 test cases in 245 files, every
 coverage dimension at or above 95 %.**
 
 Twenty modules that operate on **one node**, in one package. A probe probes its own
@@ -22,46 +22,46 @@ node.health.HealthOrchestrator;
 
 ## Modules
 
-| Module                                    | What it is                                                                                                  | Cases |
-| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ----- |
-| [`core`](./src/core/)                     | The shared base: 40+ types, the provider registry and a monotonic clock.                                    | 575   |
-| [`audit`](./src/audit/)                   | Append-only audit log: crash-safe segments, a hash chain per writer, rotation, export, query, verification. | 313   |
-| [`auth`](./src/auth/)                     | Auth interfaces plus opt-in identity decision primitives (bootstrap, catalog, decision engine, gate).        | 94    |
-| [`autoscaler`](./src/autoscaler/)         | Scaling decisions from multi-dimensional metrics.                                                           | 180   |
-| [`autotuner`](./src/autotuner/)           | Tuning recommendations for engine parameters.                                                               | 36    |
-| [`backup`](./src/backup/)                 | Real capture, digests, bucket confirmation, a durable inventory, chains, PITR.                              | 352   |
-| [`chaosengine`](./src/chaosengine/)       | Fault definitions and the scenario runner.                                                                  | 142   |
-| [`circuitbreaker`](./src/circuitbreaker/) | Breaker state per call site.                                                                                | 23    |
-| [`configwatcher`](./src/configwatcher/)   | Configuration watching and change notification.                                                             | 132   |
+| Module                                    | What it is                                                                                                        | Cases |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ----- |
+| [`core`](./src/core/)                     | The shared base: 40+ types, the provider registry and a monotonic clock.                                          | 575   |
+| [`audit`](./src/audit/)                   | Append-only audit log: crash-safe segments, a hash chain per writer, rotation, export, query, verification.       | 313   |
+| [`auth`](./src/auth/)                     | Auth interfaces plus opt-in identity decision primitives (bootstrap, catalog, decision engine, gate).             | 94    |
+| [`autoscaler`](./src/autoscaler/)         | Scaling decisions from multi-dimensional metrics.                                                                 | 180   |
+| [`autotuner`](./src/autotuner/)           | Tuning recommendations for engine parameters.                                                                     | 36    |
+| [`backup`](./src/backup/)                 | Real capture, digests, bucket confirmation, a durable inventory, chains, PITR.                                    | 352   |
+| [`chaosengine`](./src/chaosengine/)       | Fault definitions and the scenario runner.                                                                        | 142   |
+| [`circuitbreaker`](./src/circuitbreaker/) | Breaker state per call site.                                                                                      | 23    |
+| [`configwatcher`](./src/configwatcher/)   | Configuration watching and change notification.                                                                   | 132   |
 | [`control`](./src/control/)               | Thirty-six declared endpoints, thirty-three host-port handlers, a derived OpenAPI document, and an mTLS listener. | 189   |
-| [`extension`](./src/extension/)           | Engine-agnostic extension registry: slot resolution, two-version lease, hot reload via callback ports.      | 141    |
-| [`experiment`](./src/experiment/)         | Verification suites: start a run, bound it, poll it, read what it asserted.                                 | 43    |
-| [`governance`](./src/governance/)         | Operator declarations: view policies and quota scopes, durable through one atomic file write.               | 95    |
-| [`health`](./src/health/)                 | Liveness, readiness and startup probes, awaited, with a bounded deadline.                                   | 146   |
-| [`logger`](./src/logger/)                 | The `ILogger` port and an in-memory implementation.                                                         | 59    |
-| [`maintenance`](./src/maintenance/)       | VACUUM / ANALYZE / REINDEX scheduling.                                                                      | 401   |
-| [`memoryguard`](./src/memoryguard/)       | Heap-pressure guard.                                                                                        | 13    |
-| [`metrics`](./src/metrics/)               | Counters, gauges and histograms.                                                                            | 52    |
-| [`monitor`](./src/monitor/)               | Slow-query, connection-pool and deadlock detection.                                                         | 143   |
-| [`observability`](./src/observability/)   | W3C trace context and spans.                                                                                | 52    |
-| [`otel`](./src/otel/)                     | The OpenTelemetry bridge.                                                                                   | 18    |
-| [`rollingupgrade`](./src/rollingupgrade/) | Upgrade plans, batching, version verification and health gating.                                            | 158   |
-| [`security`](./src/security/)             | TLS, RBAC and encryption at rest — the implementation of `auth`.                                            | 656   |
-| [`slacollector`](./src/slacollector/)     | SLA event collection.                                                                                       | 13    |
+| [`extension`](./src/extension/)           | Engine-agnostic extension registry: slot resolution, two-version lease, hot reload via callback ports.            | 154   |
+| [`experiment`](./src/experiment/)         | Verification suites: start a run, bound it, poll it, read what it asserted.                                       | 43    |
+| [`governance`](./src/governance/)         | Operator declarations: view policies and quota scopes, durable through one atomic file write.                     | 95    |
+| [`health`](./src/health/)                 | Liveness, readiness and startup probes, awaited, with a bounded deadline.                                         | 146   |
+| [`logger`](./src/logger/)                 | The `ILogger` port and an in-memory implementation.                                                               | 59    |
+| [`maintenance`](./src/maintenance/)       | VACUUM / ANALYZE / REINDEX scheduling.                                                                            | 401   |
+| [`memoryguard`](./src/memoryguard/)       | Heap-pressure guard.                                                                                              | 13    |
+| [`metrics`](./src/metrics/)               | Counters, gauges and histograms.                                                                                  | 52    |
+| [`monitor`](./src/monitor/)               | Slow-query, connection-pool and deadlock detection.                                                               | 143   |
+| [`observability`](./src/observability/)   | W3C trace context and spans.                                                                                      | 52    |
+| [`otel`](./src/otel/)                     | The OpenTelemetry bridge.                                                                                         | 18    |
+| [`rollingupgrade`](./src/rollingupgrade/) | Upgrade plans, batching, version verification and health gating.                                                  | 158   |
+| [`security`](./src/security/)             | TLS, RBAC and encryption at rest — the implementation of `auth`.                                                  | 656   |
+| [`slacollector`](./src/slacollector/)     | SLA event collection.                                                                                             | 13    |
 
-**Total: `pnpm coverage` reports 244 files and 4 026 tests, 0 failures** (`test:unit`: 225 files /
-3 694; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
+**Total: `pnpm coverage` reports 245 files and 4 039 tests, 0 failures** (`test:unit`: 226 files /
+3 707; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
 column adds up to the total. `pnpm check:test-counts` reads the runner's JSON report and fails when
 any of these numbers disagrees with it — a number in prose has no compiler, so this gate is that
 compiler.
 
 ## Quality
 
-| Measure                                               | Result                                                                                                                                                |
-| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Coverage — lines / statements / functions / branches  | 99.66 % / 99.66 % / 99.88 % / 98.82 %, every file gated at 95 %                                                                                       |
+| Measure                                               | Result                                                                                                                                                   |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Coverage — lines / statements / functions / branches  | 99.66 % / 99.66 % / 99.88 % / 98.82 %, every file gated at 95 %                                                                                          |
 | Mutation — eighteen files in five modules, gate at 86 | each mutant read against the tests the report attributes to it; the score and the survivor arguments are in [`docs/maturity.md`](../../docs/maturity.md) |
-| Published surface                                     | 22 entry points, 405 exports, 69 documents, and `pnpm check:docs-api` fails if a documented symbol is not exported                                    |
+| Published surface                                     | 22 entry points, 405 exports, 69 documents, and `pnpm check:docs-api` fails if a documented symbol is not exported                                       |
 
 The eighteen mutated files — in `backup`, `audit`, `security`, `maintenance` and `core` — are the
 ones that decide what gets deleted, whether a backup can be restored, which key material survives
@@ -102,7 +102,7 @@ the one to read first: it states what the module decides and what it deliberatel
 does not.
 
 ```bash
-npm test              # 244 files, 4 026 tests
+npm test              # 245 files, 4 039 tests
 npm run coverage      # writes coverage/test-report.json, the file check:test-counts reads
 ```
 

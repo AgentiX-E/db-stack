@@ -23,6 +23,7 @@
  */
 
 import { readFile } from 'node:fs/promises';
+import { dirname, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import type { ExtensionHostIdentity } from '@agentix-e/db-extension';
@@ -87,7 +88,11 @@ export function createExtensionContext(options: ExtensionContextOptions): Extens
 // ══════════════════════════════════════════════════════════════════════
 
 export type ExtensionLoadErrorCode =
-  'E_EXTENSION_IMPORTS_CORE' | 'E_EXTENSION_UNREADABLE' | 'E_EXTENSION_NO_ACTIVATE' | 'E_EXTENSION_ACTIVATE_FAILED';
+  | 'E_EXTENSION_IMPORTS_CORE'
+  | 'E_EXTENSION_UNREADABLE'
+  | 'E_EXTENSION_GRAPH_TOO_LARGE'
+  | 'E_EXTENSION_NO_ACTIVATE'
+  | 'E_EXTENSION_ACTIVATE_FAILED';
 
 /** A load that was refused, with the code an operator greps for. */
 export class ExtensionLoadError extends Error {
@@ -129,14 +134,18 @@ const isCoreSpecifier = (specifier: string): boolean =>
  *
  * Deliberately not a parser: an import statement is one line and its specifier is a
  * string literal in a handful of fixed positions, so the scanner walks the text,
- * skips comments and template literals, and reads a string only when the token
- * before it is `from`, `import`, or the `(` of `require(`/`import(`.
+ * skips comments, and reads a string only when the token before it is `from`,
+ * `import`, or the `(` of `require(`/`import(`.
  *
- * Two consequences are worth stating. A specifier inside a template literal
- * interpolation is not seen; that shape cannot be a static import, and a dynamic
- * one built at runtime is out of scope for every scanner. And a string that merely
- * looks like an import, in a comment or a variable, is not a specifier — which is
- * the difference between a guard and a grep.
+ * A template literal is a string literal when it has no `${`. The first version of this
+ * scanner skipped every backtick, which is right for interpolation and wrong for the
+ * static case: ``import(`@acme/core`)`` names a module as plainly as quotes do, and it
+ * loaded — one character of syntax was the whole guard. A literal that *does*
+ * interpolate is still out of scope, because a specifier computed at runtime is out of
+ * scope for every scanner, and pretending otherwise would be a claim this cannot keep.
+ *
+ * A string that merely looks like an import, in a comment or a variable, is not a
+ * specifier — which is the difference between a guard and a grep.
  */
 export function scanModuleSpecifiers(source: string): string[] {
   const found: string[] = [];
@@ -167,6 +176,7 @@ export function scanModuleSpecifiers(source: string): string[] {
     if (char === '"' || char === "'" || char === '`') {
       let cursor = index + 1;
       let value = '';
+      let interpolated = false;
       while (cursor < source.length) {
         const current = source[cursor]!;
         if (current === '\\') {
@@ -175,10 +185,13 @@ export function scanModuleSpecifiers(source: string): string[] {
           continue;
         }
         if (current === char) break;
+        // A template literal with an expression in it is not a static specifier, and
+        // the scanner cannot resolve one: it is skipped, and the skip is recorded.
+        if (char === '`' && current === '$' && source[cursor + 1] === '{') interpolated = true;
         value += current;
         cursor += 1;
       }
-      if (char !== '`') {
+      if (char !== '`' || !interpolated) {
         const afterFrom = prev === 'from' || prev === 'import';
         const afterCall = prev === '(' && (prevPrev === 'require' || prevPrev === 'import');
         if (afterFrom || afterCall) found.push(value);
@@ -202,6 +215,111 @@ export function scanModuleSpecifiers(source: string): string[] {
   }
 
   return found;
+}
+
+/**
+ * How far the guard follows an extension's own modules.
+ *
+ * The numbers are a bound on work, not a statement about extensions: 256 files and 16
+ * levels of relative imports is far past what a plugin needs, and a graph larger than
+ * that is refused rather than scanned partially — a guard that gives up quietly is a
+ * guard that reports green about the half it read.
+ */
+const MAX_GRAPH_FILES = 256;
+const MAX_GRAPH_DEPTH = 16;
+
+/**
+ * The suffixes a relative specifier is tried with.
+ *
+ * The empty string comes first: a specifier that already names a file is used as it is,
+ * and one that does not is tried the way Node's ESM resolver would. Only a specifier the
+ * extension itself wrote is followed — a bare package name is that package's business,
+ * and its own imports are not this guard's to police.
+ */
+const RELATIVE_SUFFIXES = ['', '.js', '.mjs', '.cjs', '/index.js', '/index.mjs', '/index.cjs'];
+
+/** The module that reached the core package, and the specifier it used. */
+export interface CoreImport {
+  readonly file: string;
+  readonly specifier: string;
+}
+
+/**
+ * Walk the extension's own module graph and return the first import of the core package.
+ *
+ * The guard used to read one file, and one file is not the shape of an extension: an
+ * entry that requires `./bridge.js` and lets *that* module reach the core package loaded
+ * successfully and built its own registry, which is precisely what
+ * `E_EXTENSION_IMPORTS_CORE` exists to prevent. Following the relative imports is what
+ * makes the refusal about the program rather than about its first line.
+ *
+ * Three boundaries are deliberate. A **bare specifier** is not followed: a dependency
+ * that imports the core package is that dependency's business, and it cannot hand the
+ * extension a registry the extension does not import. A path inside **node_modules** is
+ * not followed, for the same reason one level down. And a module that **cannot be read**
+ * is skipped rather than refused: an extension whose own files are missing fails at
+ * evaluation with a message from Node that is better than anything invented here.
+ *
+ * Exceeding the bound is a refusal, not a truncation: `E_EXTENSION_GRAPH_TOO_LARGE` names
+ * the file it stopped at, because "we checked what we had time for" is not a guarantee.
+ */
+export async function findCoreImport(
+  entry: string,
+  readSource: (file: string) => Promise<string | null>,
+): Promise<CoreImport | null> {
+  const visited = new Set<string>();
+  const queue: { readonly file: string; readonly depth: number }[] = [{ file: entry, depth: 0 }];
+
+  while (queue.length > 0) {
+    const { file, depth } = queue.shift()!;
+    if (visited.has(file)) continue;
+    if (visited.size >= MAX_GRAPH_FILES) {
+      throw new ExtensionLoadError(
+        'E_EXTENSION_GRAPH_TOO_LARGE',
+        entry,
+        `${entry} reaches more than ${MAX_GRAPH_FILES} modules through its own relative imports ` +
+          `(stopped at ${file}), so the import guard cannot vouch for all of it`,
+      );
+    }
+    visited.add(file);
+
+    const source = await readSource(file);
+    if (source === null) continue;
+
+    for (const specifier of scanModuleSpecifiers(source)) {
+      if (isCoreSpecifier(specifier)) return { file, specifier };
+      if (!specifier.startsWith('.')) continue;
+      if (depth >= MAX_GRAPH_DEPTH) {
+        throw new ExtensionLoadError(
+          'E_EXTENSION_GRAPH_TOO_LARGE',
+          entry,
+          `${entry} nests relative imports more than ${MAX_GRAPH_DEPTH} levels deep (at ${file}), ` +
+            'so the import guard cannot vouch for the bottom of the graph',
+        );
+      }
+      const next = await resolveRelative(specifier, file, readSource);
+      if (next !== null) queue.push({ file: next, depth: depth + 1 });
+    }
+  }
+
+  return null;
+}
+
+/** The file a relative specifier names, or `null` when it names nothing readable here. */
+async function resolveRelative(
+  specifier: string,
+  fromFile: string,
+  readSource: (file: string) => Promise<string | null>,
+): Promise<string | null> {
+  const base = resolve(dirname(fromFile), specifier);
+  // A relative path that climbs into an install is a dependency's module, not the
+  // extension's: the boundary is the directory, not the specifier's shape.
+  if (base.split(sep).includes('node_modules')) return null;
+  for (const suffix of RELATIVE_SUFFIXES) {
+    const candidate = `${base}${suffix}`;
+    if ((await readSource(candidate)) !== null) return candidate;
+  }
+  return null;
 }
 
 export interface LoadedExtension {
@@ -235,14 +353,24 @@ export async function loadExtension(
     );
   }
 
-  for (const specifier of scanModuleSpecifiers(source)) {
-    if (!isCoreSpecifier(specifier)) continue;
+  // The entry is read once: it was read above to answer "is this file there at all", and
+  // the graph walk starts from the same bytes.
+  const sources = new Map<string, string | null>([[entry, source]]);
+  const readOnce = async (file: string): Promise<string | null> => {
+    const known = sources.get(file);
+    if (known !== undefined) return known;
+    const text = await readSource(file);
+    sources.set(file, text);
+    return text;
+  };
+  const reach = await findCoreImport(entry, readOnce);
+  if (reach !== null) {
     throw new ExtensionLoadError(
       'E_EXTENSION_IMPORTS_CORE',
       entry,
-      `${entry} imports '${specifier}' — an extension takes its registries and its shared store from the ` +
-        'context it is given; constructing its own gives it a second registry that shares nothing with the ' +
-        "host's, and nothing reports the difference",
+      `${reach.file} imports '${reach.specifier}' — an extension takes its registries and its shared store ` +
+        'from the context it is given; constructing its own gives it a second registry that shares nothing ' +
+        "with the host's, and nothing reports the difference",
     );
   }
 

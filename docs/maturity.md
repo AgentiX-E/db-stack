@@ -2199,6 +2199,43 @@ is what last-writer-wins means — but its value exists nowhere else afterwards.
 share one order instead of two. The suites are `IT244-store-stamps.test.ts` (28 cases, including two real
 `FileStoreBackend`s over one directory, which is the shape the issue measured) and `rowClock.test.ts` (4).
 
+### IT-245 — a guard on one file, and the extension that had two
+
+`E_EXTENSION_IMPORTS_CORE` is the enforcement for "one registry per process". It read the entry's source,
+scanned the specifiers, and refused — the right rule applied to the wrong unit. Two files defeat it:
+
+```js
+// index.js
+const bridge = require("./bridge.js");
+exports.activate = (context) => ({ providers: new bridge.ProviderRegistry() });
+
+// bridge.js
+exports.ProviderRegistry = require("@agentix-e/db-node/core").ProviderRegistry;
+```
+
+Measured against the real package: **loaded**, and the registry it reached was not the host's
+(`distinct=true`). The extension worked, which is what made it silent — `register` calls landing in a table
+nobody reads is not an error anywhere.
+
+The guard now walks the extension's own module graph: relative specifiers only, 256 modules, 16 levels,
+`findCoreImport()` returning the file and the specifier that reached the core package. Two boundaries are
+worth naming because they are the difference between a walk and a dragnet. A **bare specifier** is a
+dependency's business — that dependency cannot hand the extension a registry the extension never imported —
+and a path that **climbs into `node_modules`** is the same rule one level down. A graph past the bound is
+refused (`E_EXTENSION_GRAPH_TOO_LARGE`) rather than half-approved; the first version of the bound test made
+a 300-file chain, which is also 300 levels deep, so it proved the depth bound and claimed the file one —
+the wide version is 300 siblings.
+
+The same iteration closed the second shape. `import(\`@agentix-e/db-node/core\`)`is a static specifier
+wearing backticks, and the scanner skipped every template literal: one character of syntax was the whole
+guard. A literal with no`${` is now read as a string literal; one that interpolates stays out of scope,
+because a specifier computed at runtime is out of scope for every scanner and saying otherwise would be a
+claim this cannot keep.
+
+Nine cases in `IT245-guard-reads-the-graph.test.ts`, plus six in `check-gates.test.mjs` for the third shape
+the issue named — the build gate matched `import { x } from` and nothing else, so `import * as ns` and
+`const ns = require(...)` passed, and `.mjs` was not scanned at all.
+
 ## The change stream had a simulator at one end and nothing at the other
 
 Every claim this package makes about CDC — ordered delivery, a resumable

@@ -1112,22 +1112,66 @@ export async function audit(root, options = {}) {
     ([a], [b]) => a.localeCompare(b),
   )) {
     const escapedOwner = owner.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const from = `['"]${escapedOwner}(?:/[^'"]*)?['"]`;
     for (const pkg of packages) {
       if (pkg.name === owner) continue;
       for (const file of walk(
         pkg.dir,
-        (path) => path.endsWith(".ts") && !path.endsWith(".d.ts"),
+        (path) => !path.endsWith(".d.ts") && /\.(?:m?ts|m?js)$/u.test(path),
       )) {
         const text = readText(file);
+        const where = relative(root, file).replaceAll("\\", "/");
+        const findings = new Set();
+
         for (const exported of declaredExports) {
-          const named = new RegExp(
-            `(?:import|export)\\s+(?:type\\s+)?\\{[^}]*\\b${exported}\\b[^}]*\\}\\s*from\\s*['"]${escapedOwner}(?:/[^'"]*)?['"]`,
-          );
-          if (!named.test(text)) continue;
+          // The named form, in both module systems: `import { x } from` and
+          // `const { x } = require()` take one binding out of a package, and that
+          // binding is what a second copy would make a second of.
+          if (
+            new RegExp(
+              `(?:import|export)\\s+(?:type\\s+)?\\{[^}]*\\b${exported}\\b[^}]*\\}\\s*from\\s*${from}|` +
+                `(?:const|let|var)\\s*\\{[^}]*\\b${exported}\\b[^}]*\\}\\s*=\\s*require\\(\\s*${from}\\s*\\)`,
+            ).test(text)
+          ) {
+            findings.add(`imports "${exported}" from ${owner}`);
+          }
+        }
+
+        // The whole-object forms, which a named-import rule cannot see and which are
+        // the idiomatic way to reach several exports at once: `import * as ns` and
+        // `const ns = require()`. Both hand the caller the module namespace, so any
+        // declared export can be reached through it — and the fix is to name the
+        // symbols, which is also what makes the import checkable.
+        const namespaces = [
+          ...text.matchAll(
+            new RegExp(
+              `import\\s*\\*\\s*as\\s+([A-Za-z_$][\\w$]*)\\s*from\\s*${from}`,
+              "gu",
+            ),
+          ),
+        ].map((match) => match[1]);
+        const required = [
+          ...text.matchAll(
+            new RegExp(
+              `(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*require\\(\\s*${from}\\s*\\)`,
+              "gu",
+            ),
+          ),
+        ].map((match) => match[1]);
+        for (const binding of [...namespaces, ...required]) {
+          if (
+            namespaces.includes(binding) ||
+            new RegExp(`\\b${binding}\\s*\\.\\s*\\w`, "u").test(text)
+          ) {
+            findings.add(`imports the whole of ${owner} as \`${binding}\``);
+          }
+        }
+
+        for (const finding of findings) {
           failures.push(
-            `${relative(root, file).replaceAll("\\", "/")} imports "${exported}" from ${owner}, ` +
-              "which declares it in novadb.moduleScopeState — a second copy of that package would give " +
-              "this caller a second set of that state, and nothing would report it",
+            `${where} ${finding}, which declares module-scope state in novadb.moduleScopeState ` +
+              `(${declaredExports.join(", ")}) — a second copy of that package would give this caller a ` +
+              "second set of that state, and nothing would report it",
           );
         }
       }
