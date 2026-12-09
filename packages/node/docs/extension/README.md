@@ -19,8 +19,9 @@ anywhere reports the difference.
 | `ExtensionLoadError`      | class    | `code` plus the entry it is about                                    |
 | `CORE_PACKAGE`            | constant | `@agentix-e/db-node`, in one place                                   |
 | `SharedStore`             | class    | Rows shared by every copy in the process                             |
-| `sharedStore`             | function | The process-wide store                                               |
+| `sharedStore`             | function | A process-scoped store, keyed by an identity                         |
 | `SHARED_STORE_KEY`        | constant | The `Symbol.for` key both copies compute                             |
+| `storeKeyFor`             | function | The default key for a host: one cell per host name, no version       |
 | `ExtensionRegistry`       | class    | Two live versions per slot: one active, one retiring                 |
 | `IExtensionStore`         | type     | The store port; `ExtensionStorePort` from `@agentix-e/db-extension`  |
 | `IStoreBackend`           | type     | The host-supplied half of a store that crosses a process             |
@@ -38,7 +39,9 @@ anywhere reports the difference.
 | `StoreBackendError`       | class    | `code` (`E_STORE_UNREADABLE`, `E_STORE_UNENCODABLE`) and its subject |
 | `StoreBackendErrorCode`   | type     | The two things a file backend can refuse                             |
 | `startExtensionHost`      | function | Diagnose the layout, build the context, load in order                |
-| `ExtensionHost`           | type     | The context, what started, and the boot diagnosis                    |
+| `PROCESS_LOCAL_STORE`     | constant | `W_SHARED_STORE_PROCESS_LOCAL`: a member's store cannot leave it     |
+| `ExtensionHost`           | type     | The context, what started, the boot diagnosis, scope, warnings       |
+| `StoreMembership`         | type     | `{ kind: 'cluster' \| 'federation', name }` — what the host belongs to |
 
 ---
 
@@ -116,8 +119,14 @@ on `globalThis`.
 
 Three consequences worth stating:
 
-- The store is **per process** by default. A store that survives a process boundary is the host's job, and
-  `MirroredStore` below is how the host does it.
+- The store is **per process** by default, and `scope` says so: `sharedStore().scope === 'process'`. A store
+  that survives a process boundary is the host's job, and `MirroredStore` below is how the host does it —
+  it reports `scope: 'shared'`, so a caller can tell the two apart without knowing the class.
+- The default key belongs to the **host**, not to the process: `createExtensionContext` derives it with
+  `storeKeyFor(host)`, so two hosts in one process — a gateway serving two tenants — do not read each
+  other's rows. Two copies of one host still share a cell, which is the point, and the version is not part
+  of the key, so a hot upgrade keeps its rows. `sharedStore()` with no argument is still the one cell
+  `SHARED_STORE_KEY` names; pass a key, or let the context derive one.
 - `markWriter(version)` is for handovers: two live versions are normal, and the interesting question is which
   versions actually reached a row.
 - `ExtensionRegistry` is the other half of the same surface: it keeps at most two live versions of a slot,
@@ -276,17 +285,33 @@ const host = await startExtensionHost({
   extensions: [{ name: 'billing', entry: '/srv/db/ext/billing/index.mjs' }],
   sharedPackages: ['@agentix-e/db-node'],
   declarations: { '@agentix-e/db-node': { singleton: true, moduleScopeState: ['sharedStore'] } },
+  memberOf: { kind: 'cluster', name: 'orders' },
 });
 
 host.copies?.ok; // false would have thrown before the first extension ran
 host.started[0]?.name; // 'billing'
 host.context; // the one context every extension was handed
+host.storeScope; // 'process' — what the rows the extensions see are shared across
+host.warnings; // ['W_SHARED_STORE_PROCESS_LOCAL: ...']
 ```
 
 The subjects it resolves from are the host's working directory and each extension's own directory: the host
 sees the hoisted copy, the extension sees the one the installer nested for it, and the split is the
 difference. Pass `subjects` to resolve somewhere else, and `failOnAnySplit` to treat a split of a package
 that declares nothing as fatal too.
+
+Declarations are read from the **installed copies**, not supplied by the caller: `readCopyDeclarations`
+merges each package's `novadb` block across its copies, because the risk of a split is the union of what its
+copies declare. `declarations` therefore **overrides** rather than replaces — an entry for one package
+leaves every other package's reading intact, and it is how a host states something the manifest cannot (a
+tarball whose `novadb` block was stripped). A copy whose manifest cannot be read is refused rather than
+counted as declaring nothing: unknown is not a reassurance.
+
+`memberOf` is what makes `storeScope` worth printing. Nothing here knows about Raft or datacenters — it is
+two strings in the host's own vocabulary — but a budget of 60 kept in a process-scoped store is 60 **per
+member**, so a member that hands one out gets `W_SHARED_STORE_PROCESS_LOCAL` instead of a green diagnosis.
+Pass a `MirroredStore` and the warning disappears, because the store now crosses the boundary it was asked
+to.
 
 ---
 

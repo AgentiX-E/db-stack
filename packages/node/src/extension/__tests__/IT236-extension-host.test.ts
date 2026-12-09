@@ -159,14 +159,18 @@ describe('startExtensionHost', () => {
     expect(imported).toEqual([]);
   });
 
-  it('diagnoses with no declarations, and reports any split without failing it', async () => {
+  it('refuses a split it cannot vouch for, with no declaration argument at all', async () => {
     const probe = new TableProbe(splitTable('/srv/db'));
     const io = {
       readSource: async () => 'export const activate = () => 1;',
       importModule: async () => ({ activate: () => 1 }),
     };
 
-    const started = await startExtensionHost({
+    // The boot path used to take a declaration argument that defaulted to `{}`, so a
+    // split install booted green with the message "1 split package(s) declare none" about
+    // a package it had never looked at. These paths do not exist on disk, so the copies
+    // declare nothing that can be read — which is a refusal, not a reassurance.
+    const attempt = startExtensionHost({
       host,
       extensions: [],
       sharedPackages: ['@acme/kit'],
@@ -178,8 +182,9 @@ describe('startExtensionHost', () => {
       io,
     });
 
-    expect(started.copies?.ok).toBe(true);
-    expect(started.copies?.duplicates[0]?.atRisk).toEqual([]);
+    await expect(attempt).rejects.toBeInstanceOf(SharedDependencyCopiesError);
+    const failure = (await attempt.catch((error: unknown) => error)) as SharedDependencyCopiesError;
+    expect(failure.message).toContain('its manifest could not be read');
   });
 
   it('loads a real module from disk when no module I/O is injected', async () => {
@@ -260,7 +265,7 @@ describe('startExtensionHost', () => {
     expect(started.context.host).toEqual({ name: '@acme/host', version: '2.0.0' });
   });
 
-  it('uses the process store when none is given, which is what two copies agree on', async () => {
+  it('hands out a process store under the host’s own key, which two copies of it agree on', async () => {
     const io = {
       readSource: async () => 'export const activate = () => 1;',
       importModule: async () => ({ activate: () => 1 }),
@@ -269,8 +274,15 @@ describe('startExtensionHost', () => {
     const started = await startExtensionHost({ host, extensions: [], io });
     started.context.store.set('IT236.shared', 7);
 
-    expect(sharedStore().get('IT236.shared')).toBe(7);
+    expect(started.storeScope).toBe('process');
+    // The same host identity reaches the same cell, which is what two copies of the
+    // package agree on.
     expect(createExtensionContext({ host }).store.get('IT236.shared')).toBe(7);
+    // A different host in the same process does not, which is the tenant boundary the
+    // single `Symbol.for` could not draw.
+    expect(
+      createExtensionContext({ host: { name: 'other-host', version: '2.0.0' } }).store.get('IT236.shared'),
+    ).toBeUndefined();
   });
 
   it('aborts the boot on the first extension that cannot be loaded, naming it', async () => {

@@ -62,6 +62,7 @@ const MAX_MANIFEST_DEPTH = 32;
 interface Manifest {
   readonly name?: unknown;
   readonly version?: unknown;
+  readonly novadb?: unknown;
   readonly dependencies?: Record<string, unknown>;
   readonly peerDependencies?: Record<string, unknown>;
   readonly optionalDependencies?: Record<string, unknown>;
@@ -186,19 +187,106 @@ export async function collectCopyEvidence(options: CollectCopyEvidenceOptions): 
   return evidence;
 }
 
+/**
+ * What the copies themselves say, read from their manifests.
+ *
+ * The declaration a package publishes and the declaration the runtime trusts used to be
+ * two different sources with nothing reconciling them: `check-gates` read `novadb` from
+ * the manifest, and `startExtensionHost` took an argument that defaulted to `{}` — so a
+ * split install booted **green**, with the message "1 split package(s) declare none"
+ * about a package that had declared four exports and `singleton`. Reading the manifest
+ * at the resolved copy is what makes the boot path trust the same bytes the gate does.
+ *
+ * `unknown` is the other half of that honesty. A copy whose manifest cannot be read is
+ * not a copy that declares nothing; it is a copy about which nothing is known, and the
+ * diagnosis says so instead of answering with a reassurance.
+ */
+export interface CopyDeclarations {
+  /** What each package declares, merged across the copies that were read. */
+  readonly declarations: Readonly<Record<string, SharedDeclaration>>;
+  /** Packages with at least one copy whose manifest could not be read. */
+  readonly unknown: readonly string[];
+}
+
+/**
+ * Read every copy's `novadb` block, merged per package.
+ *
+ * Merging across copies rather than per copy is deliberate: a split install is exactly
+ * the layout where two copies may declare different things, and the risk is the union —
+ * if one copy says `singleton`, the package needs one copy.
+ */
+export async function readCopyDeclarations(evidence: readonly CopyEvidence[]): Promise<CopyDeclarations> {
+  const merged = new Map<string, { singleton: boolean; state: Set<string> }>();
+  const unknown = new Set<string>();
+  /** A copy's declaration, once read: `null` when the manifest names none. */
+  const read = new Map<string, SharedDeclaration | null>();
+
+  for (const copy of evidence) {
+    if (!read.has(copy.path)) {
+      const manifest = await readManifest(join(copy.path, 'package.json'));
+      if (manifest === null) unknown.add(copy.packageName);
+      read.set(copy.path, isDeclaration(manifest?.novadb) ? manifest.novadb : null);
+    }
+    const declared = read.get(copy.path) ?? null;
+    if (declared === null) continue;
+    const entry = merged.get(copy.packageName) ?? { singleton: false, state: new Set<string>() };
+    if (declared.singleton === true) entry.singleton = true;
+    for (const name of declared.moduleScopeState ?? []) entry.state.add(name);
+    merged.set(copy.packageName, entry);
+  }
+
+  const declarations: Record<string, SharedDeclaration> = {};
+  for (const [packageName, entry] of merged) {
+    declarations[packageName] = {
+      ...(entry.singleton ? { singleton: true } : {}),
+      ...(entry.state.size > 0 ? { moduleScopeState: [...entry.state].sort() } : {}),
+    };
+  }
+  return { declarations, unknown: [...unknown].sort() };
+}
+
+const isDeclaration = (value: unknown): value is SharedDeclaration =>
+  typeof value === 'object' &&
+  value !== null &&
+  (typeof (value as SharedDeclaration).singleton === 'boolean' ||
+    Array.isArray((value as SharedDeclaration).moduleScopeState));
+
 export interface InstalledCopiesOptions extends CollectCopyEvidenceOptions, DiagnoseCopiesOptions {
-  /** What each package declares about itself, keyed by package name. */
+  /**
+   * Declarations that override what the manifests say, keyed by package name.
+   *
+   * Override rather than replace: a host may know something the manifest does not — a
+   * package installed from a tarball whose `novadb` block was stripped, say — and an
+   * entry for a package the manifests describe replaces that package's entry, leaving
+   * every other package's reading intact.
+   */
   readonly declarations?: Readonly<Record<string, SharedDeclaration>>;
 }
 
-/** Collect, then report. The one call a host makes on the boot path. */
+/** Collect, read the declarations, then report. The one call a host makes on boot. */
 export async function diagnoseInstalledCopies(options: InstalledCopiesOptions): Promise<CopyDiagnosis> {
   const evidence = await collectCopyEvidence(options);
-  return diagnoseCopies(evidence, options.declarations ?? {}, { failOnAnySplit: options.failOnAnySplit });
+  const inferred = await readCopyDeclarations(evidence);
+  return diagnoseCopies(
+    evidence,
+    { ...inferred.declarations, ...options.declarations },
+    {
+      failOnAnySplit: options.failOnAnySplit,
+      unknown: inferred.unknown,
+    },
+  );
 }
 
-/** Collect, then refuse to start if a package that declares state is installed twice. */
+/** Collect, read the declarations, then refuse to start on a split that matters. */
 export async function assertInstalledCopies(options: InstalledCopiesOptions): Promise<CopyDiagnosis> {
   const evidence = await collectCopyEvidence(options);
-  return assertSingleCopies(evidence, options.declarations ?? {}, { failOnAnySplit: options.failOnAnySplit });
+  const inferred = await readCopyDeclarations(evidence);
+  return assertSingleCopies(
+    evidence,
+    { ...inferred.declarations, ...options.declarations },
+    {
+      failOnAnySplit: options.failOnAnySplit,
+      unknown: inferred.unknown,
+    },
+  );
 }

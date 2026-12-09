@@ -53,6 +53,13 @@ export interface DuplicatePackage {
   readonly copies: readonly InstalledCopy[];
   /** What the declaration says is at risk. Empty when the package declared nothing. */
   readonly atRisk: readonly string[];
+  /**
+   * Whether a copy's manifest could not be read.
+   *
+   * A split of a package nobody can read is not a split that is safe: the risk is
+   * unknown, and this framework treats unknown as a refusal rather than as a silence.
+   */
+  readonly unreadable: boolean;
 }
 
 export interface CopyDiagnosis {
@@ -68,6 +75,8 @@ export interface CopyDiagnosis {
 export interface DiagnoseCopiesOptions {
   /** Treat any split as a failure, even for a package that declared nothing. */
   readonly failOnAnySplit?: boolean;
+  /** Packages with a copy whose manifest could not be read, so nothing is known of them. */
+  readonly unknown?: readonly string[];
 }
 
 export const MULTIPLE_COPIES = 'E_SHARED_DEP_MULTIPLE_COPIES';
@@ -78,9 +87,10 @@ export const MULTIPLE_COPIES = 'E_SHARED_DEP_MULTIPLE_COPIES';
 const byVersionThenPath = (a: InstalledCopy, b: InstalledCopy): number =>
   a.version.localeCompare(b.version) || a.path.localeCompare(b.path);
 
-function riskOf(declaration: SharedDeclaration | undefined): string[] {
-  if (declaration === undefined) return [];
+function riskOf(declaration: SharedDeclaration | undefined, unreadable: boolean): string[] {
   const risk: string[] = [];
+  if (unreadable) risk.push('its manifest could not be read, so what it declares is unknown');
+  if (declaration === undefined) return risk;
   if (declaration.singleton === true) risk.push('process-unique identity');
   const state = declaration.moduleScopeState ?? [];
   if (state.length > 0) risk.push(`shared state (${state.join(', ')})`);
@@ -128,6 +138,7 @@ export function diagnoseCopies(
     else list.push(copy);
   }
 
+  const unknown = new Set(options.unknown ?? []);
   const duplicates: DuplicatePackage[] = [];
   for (const [packageName, rows] of [...grouped].sort(([a], [b]) => a.localeCompare(b))) {
     // Copies are counted by resolved path, not by row: two dependencies that resolve
@@ -151,7 +162,8 @@ export function diagnoseCopies(
             .sort((a, b) => a.declaredBy.localeCompare(b.declaredBy)),
         }))
         .sort(byVersionThenPath),
-      atRisk: riskOf(declarations[packageName]),
+      atRisk: riskOf(declarations[packageName], unknown.has(packageName)),
+      unreadable: unknown.has(packageName),
     });
   }
 
@@ -159,13 +171,16 @@ export function diagnoseCopies(
   const failing = options.failOnAnySplit === true ? duplicates : atRisk;
 
   if (failing.length === 0) {
+    // "declare none" is counted rather than assumed: a package whose manifest could not
+    // be read is in `failing` by then, because unknown is not a reassurance.
+    const declaredNothing = duplicates.filter((duplicate) => duplicate.atRisk.length === 0).length;
     return {
       ok: true,
       message:
         duplicates.length === 0
           ? `no shared dependency is installed twice (${grouped.size} package(s) observed)`
           : `no shared dependency that declares state is installed twice ` +
-            `(${duplicates.length} split package(s) declare none)`,
+            `(${declaredNothing} split package(s) declare none)`,
       duplicates,
     };
   }

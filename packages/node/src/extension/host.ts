@@ -32,6 +32,19 @@ import { createExtensionContext, loadExtension } from './ExtensionContext.js';
 import type { ExtensionRegistry } from './ExtensionRegistry.js';
 import type { IExtensionStore } from './shared-store.js';
 
+/**
+ * What the host is a member of, if anything.
+ *
+ * Deliberately two strings: this module knows nothing about Raft, quorums or
+ * datacenters, and a host that is a member of a cluster or a federation says so in its
+ * own vocabulary. The only thing the boot path does with it is decide whether a
+ * process-scoped store is a promise it can keep.
+ */
+export interface StoreMembership {
+  readonly kind: 'cluster' | 'federation';
+  readonly name: string;
+}
+
 /** One extension the host will load, in the order it should activate. */
 export interface ExtensionToLoad {
   readonly name: string;
@@ -64,6 +77,14 @@ export interface ExtensionHostOptions {
   readonly registry?: ExtensionRegistry;
   /** The store to hand out, or the process store. */
   readonly store?: IExtensionStore;
+  /**
+   * The cluster or federation this host belongs to, when it belongs to one.
+   *
+   * Presence is what makes the store's scope a question worth answering: a budget kept
+   * in a process-scoped store is one budget per member, and every member's boot
+   * diagnosis is green while that is true.
+   */
+  readonly memberOf?: StoreMembership;
 }
 
 /** A loaded extension, named as the host named it rather than by its path. */
@@ -80,7 +101,22 @@ export interface ExtensionHost {
   readonly started: readonly StartedExtension[];
   /** The boot diagnosis, or `null` when no shared packages were declared. */
   readonly copies: CopyDiagnosis | null;
+  /** `process` or `shared` — what the rows the extensions see are shared across. */
+  readonly storeScope: 'process' | 'shared';
+  /**
+   * Refusals that did not stop the boot.
+   *
+   * `W_SHARED_STORE_PROCESS_LOCAL` is the one this version produces: the host says it is
+   * a member of a cluster or a federation, and the store it hands out is per process. The
+   * row is not wrong — it is per member, exactly as documented — but a deployment
+   * configured for 60 grants one 60 per member, and nothing else on the boot path says
+   * so.
+   */
+  readonly warnings: readonly string[];
 }
+
+/** The warning a member of a cluster gets when its store cannot leave the process. */
+export const PROCESS_LOCAL_STORE = 'W_SHARED_STORE_PROCESS_LOCAL';
 
 /**
  * Diagnose the layout, then load.
@@ -122,7 +158,16 @@ export async function startExtensionHost(options: ExtensionHostOptions): Promise
     });
   }
 
-  return { context, started, copies };
+  const warnings: string[] = [];
+  if (options.memberOf !== undefined && context.store.scope === 'process') {
+    warnings.push(
+      `${PROCESS_LOCAL_STORE}: ${options.host.name} is a member of ${options.memberOf.kind} ` +
+        `'${options.memberOf.name}', and the store it hands out is process-scoped — every member counts ` +
+        'its own copy of every row, so a budget of 60 is 60 per member; pass a MirroredStore to share one',
+    );
+  }
+
+  return { context, started, copies, storeScope: context.store.scope, warnings };
 }
 
 /**

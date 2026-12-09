@@ -2236,6 +2236,53 @@ Nine cases in `IT245-guard-reads-the-graph.test.ts`, plus six in `check-gates.te
 the issue named — the build gate matched `import { x } from` and nothing else, so `import * as ns` and
 `const ns = require(...)` passed, and `.mjs` was not scanned at all.
 
+### IT-246 — the declaration nobody read, the scope nobody printed, the key everybody shared
+
+Three gaps left in issue #2, one shape: the runtime knew less than the documentation claimed, and what it
+did not know it answered with a silence.
+
+**The declaration came from a default.** `check-gates` read `novadb` from a package's manifest;
+`startExtensionHost` took a `declarations` argument that defaulted to `{}`. A split install of a package
+that had declared `singleton` and four exports therefore booted **green**, printing "1 split package(s)
+declare none" — a sentence produced by a default rather than by the package. Two copies were installed, the
+state was module-scope, and the one component whose job was to say so said the opposite.
+
+The boot path now reads the manifests at the resolved copies (`readCopyDeclarations`), so the bytes the
+gate reads and the bytes the host trusts are the same bytes. Merging is per package across copies rather
+than per copy, because a split install is exactly the layout where the two copies may declare different
+things and the risk is the union. An explicit `declarations` entry still wins — a host may know something
+the manifest does not, such as a tarball whose `novadb` block was stripped — and it wins **for that
+package**: the first version of the case that pins it pointed both packages at one shared copy, so it
+passed without ever exercising the override. Both packages are now split, `kit` is declared safe by hand
+and `other` keeps its `singleton`, and only `other` is refused.
+
+The other half is that a manifest which cannot be read is not a manifest that declares nothing.
+`CopyDeclarations.unknown` carries the packages whose copy refused to answer, `DuplicatePackage.unreadable`
+marks them in the report, and they are refused rather than counted as "declare none" — unknown is not a
+reassurance, and the count in the green message is now counted rather than assumed.
+
+**The scope was a fact nobody printed.** A budget of 60 kept in the process store is 60 per member of a
+cluster, so a three-member cluster grants 180, and every member's boot diagnosis is green while that is
+true. The store port now says what its rows are shared across (`scope: 'process' | 'shared'`), the host
+reports the scope it handed out (`storeScope`), and a host that declares membership
+(`memberOf: { kind, name }`) of a cluster or federation while handing out a process store gets
+`W_SHARED_STORE_PROCESS_LOCAL` in `warnings` — the number is not wrong, it is per member, and now the boot
+path says which. The port carries it rather than the concrete class, because a caller that cannot see the
+distinction will read a total that is too large and never learn why.
+
+**The key was one symbol for the process.** `sharedStore()` returned one `Symbol.for('db-node/shared-store')`
+cell, so two hosts in one process — a gateway serving two tenants, a test running two hosts in one worker —
+read each other's rows: `tenant-a` wrote `row:1`, `tenant-b` read it. `sharedStore(key)` could already
+isolate them, which is exactly the problem: a boundary that depends on remembering an argument is not a
+boundary, and the context is already given the identity it needs. `storeKeyFor(host)` derives the key from
+the host name, keeping `Symbol.for` so two copies of the package in one process still reach the same cell —
+the property the store exists for — and deliberately leaving the version out: a hot upgrade replaces the
+code, not the process, and a store that changed cell halfway through a deploy would lose its rows to it.
+
+Fourteen cases in `IT246-the-runtime-reads-the-declaration.test.ts`; `IT236-extension-host.test.ts` was
+updated where it asserted the old behaviour — a split install is now refused with no declaration argument,
+and the two-host case asserts that each host's cell is its own.
+
 ## The change stream had a simulator at one end and nothing at the other
 
 Every claim this package makes about CDC — ordered delivery, a resumable

@@ -66,8 +66,11 @@ type it hands over; an author names it here.
 its own is running, and an `await` on every access would turn a cache lookup into a
 scheduling decision. Synchronous does not mean _per process_ — a host that needs rows
 to agree across nodes backs this port with a transport, and the extension's code does
-not change. `writers` exists for handovers: two live versions of an extension are
-normal, and the interesting question is which versions actually reached a row.
+not change. `scope` is how the extension tells the two apart: `'process'` is one cell
+per process, so a budget of 60 kept in it is 60 per member of a cluster, and
+`'shared'` is a store whose rows the other members read. `writers` exists for
+handovers: two live versions of an extension are normal, and the interesting question
+is which versions actually reached a row.
 
 ## Installing
 

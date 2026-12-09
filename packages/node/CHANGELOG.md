@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A split install booted green because a declaration defaulted to `{}`.** `check-gates` read `novadb` from
+  a package's manifest; `startExtensionHost` took a `declarations` argument that defaulted to empty, so two
+  copies of a package that had declared `singleton` and four exports booted with "1 split package(s) declare
+  none" — a sentence produced by a default rather than by the package. `readCopyDeclarations()` reads the
+  manifests at the resolved copies and merges each package's declaration across them, because the risk of a
+  split is the union; an explicit `declarations` entry overrides that package's reading and leaves every
+  other package's alone. A copy whose manifest cannot be read is now reported as unknown and refused rather
+  than counted as declaring nothing.
+- **The store never said what it was shared across.** A budget of 60 kept in the process store is 60 per
+  member of a cluster, so a three-member cluster grants 180 and every member's boot diagnosis is green while
+  that is true. `ExtensionStorePort.scope` is `'process'` or `'shared'`, `startExtensionHost` reports the
+  scope it handed out (`storeScope`), and a host that declares `memberOf` — `{ kind: 'cluster' |
+  'federation', name }` — while handing out a process store gets `W_SHARED_STORE_PROCESS_LOCAL` in
+  `warnings`.
+- **Two hosts in one process read each other's rows.** `sharedStore()` returned one `Symbol.for` cell, so a
+  gateway serving two tenants had `tenant-a` write `row:1` and `tenant-b` read it. `createExtensionContext`
+  now derives the key from the host's identity with `storeKeyFor(host)`: one cell per host name, still
+  `Symbol.for` so two copies of the package agree, and no version in the key so a hot upgrade keeps its rows.
+
 - **The import guard was one file deep, and one file is not the shape of an extension.** `loadExtension`
   read the entry's source and scanned its specifiers, so an entry that required `./bridge.js` — where the
   bridge reached `@agentix-e/db-node` — loaded successfully and built its own `ProviderRegistry`:
@@ -51,6 +70,17 @@ interpolation and wrong for the static case. A literal with no`${` is now read a
 
 ### Added
 
+- **`readCopyDeclarations` and `CopyDeclarations`** — the declarations the installed copies actually publish,
+  merged per package, plus the packages whose manifest could not be read. `diagnoseInstalledCopies` and
+  `assertInstalledCopies` call it, so the boot path trusts the same bytes the build gate reads;
+  `DuplicatePackage.unreadable` marks a split nobody can read, and `DiagnoseCopiesOptions.unknown` is how it
+  gets there.
+- **`storeKeyFor(host)`** — the default store key for a host, derived from its name.
+- **`PROCESS_LOCAL_STORE`** — the code for `W_SHARED_STORE_PROCESS_LOCAL`, the warning a member of a cluster
+  or federation gets when the store it hands out cannot leave the process.
+- **`ExtensionHost.storeScope` and `ExtensionHost.warnings`**, `ExtensionHostOptions.memberOf`, and
+  `StoreMembership` — what the store is shared across, what the boot path refused to stay quiet about, and
+  the membership that makes the question worth asking.
 - **`RowStamp`, `RowClock`, `rowStamp`, `compareRowStamps`, `stampClock`** — the ordering a mirrored store
   needs, as values. `stampClock(writer, now?)` is a hybrid logical clock over the wall clock and is the
   default; a host that already has one passes its own, and `hlcRowClock()` in `@agentix-e/db-federation`

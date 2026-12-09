@@ -71,7 +71,9 @@ author never wrote.
 
 Synchronous does not mean per-process. A host that needs rows to agree across nodes backs this port with a
 transport — `MirroredStore` in `@agentix-e/db-node` is that implementation — and the extension's code does not
-change.
+change. `scope` says which one it got: `'process'` means the rows live in this process only, so a counter kept
+in it is one counter per member of a cluster, and `'shared'` means the other members read what this one
+writes.
 
 ## What the tarball contains
 

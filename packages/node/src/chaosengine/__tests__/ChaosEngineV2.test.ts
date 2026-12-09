@@ -908,7 +908,7 @@ describe('Coverage: uncovered fault types & edges', () => {
     expect(steps).toHaveLength(0);
   });
 
-  it('unknown fault type throws via internal path', () => {
+  it('unknown fault type throws via internal path', async () => {
     // TypeScript prevents unknown types at compile time, but runtime
     // default branch in applyFault must be exercised for coverage.
     const injector = async () => {
@@ -923,6 +923,6 @@ describe('Coverage: uncovered fault types & edges', () => {
       });
     };
     // The engine's inject delegates to applyFault which has a default throw
-    expect(injector()).rejects.toThrow();
+    await expect(injector()).rejects.toThrow();
   });
 });

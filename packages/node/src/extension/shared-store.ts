@@ -155,6 +155,8 @@ function cellFor(key: symbol): StoreCell {
  * arbiter of what an extension may share.
  */
 export class SharedStore implements IExtensionStore {
+  /** Rows shared by every copy of this package in this process, and by nothing else. */
+  readonly scope = 'process' as const;
   private readonly cell: StoreCell;
 
   constructor(key: symbol = SHARED_STORE_KEY) {
@@ -440,6 +442,8 @@ const DEFAULT_MAX_CONFLICTS = 64;
  * is the stamp, so "who is newer" is answered rather than assumed.
  */
 export class MirroredStore implements IExtensionStore {
+  /** Rows the host replicated: a write by one member is a row the others read. */
+  readonly scope = 'shared' as const;
   readonly #local: SharedStore;
   readonly #backend: IStoreBackend;
   readonly #clock: RowClock;

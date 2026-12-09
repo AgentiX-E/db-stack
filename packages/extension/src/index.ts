@@ -59,6 +59,17 @@ export interface ExtensionHostIdentity {
  * the store holds what other copies put in it.
  */
 export interface ExtensionStorePort {
+  /**
+   * What the rows are shared across: this process, or the hosts that use it.
+   *
+   * `process` is the default store: two copies of a package inside one process reach the
+   * same cell, and nothing crosses a process boundary — so a budget of 60 kept in it is
+   * 60 per member of a cluster, not 60 for the cluster. `shared` is a store a host backed
+   * with a transport, where a row written by one member is a row the others read. The
+   * distinction is on the port because a caller that cannot see it will read a number
+   * that is too large and never learn why.
+   */
+  readonly scope: "process" | "shared";
   /** Number of rows currently held. */
   readonly size: number;
   /** The package versions that have written through this store, in stable order. */

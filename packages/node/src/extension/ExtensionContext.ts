@@ -32,7 +32,7 @@ import type { ProviderRegistry } from '../core/provider.js';
 import { ProviderRegistry as Registry } from '../core/provider.js';
 import { ExtensionRegistry } from './ExtensionRegistry.js';
 import type { IExtensionStore } from './shared-store.js';
-import { sharedStore } from './shared-store.js';
+import { SHARED_STORE_KEY, sharedStore } from './shared-store.js';
 
 /** The package an extension may not import to construct its own registries. */
 export const CORE_PACKAGE = '@agentix-e/db-node';
@@ -79,8 +79,29 @@ export function createExtensionContext(options: ExtensionContextOptions): Extens
     host: { name: options.host.name, version: options.host.version },
     providers: options.providers ?? new Registry(),
     extensions: options.extensions ?? new ExtensionRegistry(),
-    store: options.store ?? sharedStore(),
+    store: options.store ?? sharedStore(storeKeyFor(options.host)),
   };
+}
+
+/**
+ * The key the process store is held under, derived from the host's identity.
+ *
+ * The default store used to be one symbol for the whole process, so two hosts in it — a
+ * gateway serving two tenants, a test running two hosts in one worker — read each
+ * other's rows: `tenant-a` writes `row:1`, `tenant-b` reads it. `sharedStore(key)` could
+ * already isolate them, but a boundary that depends on remembering an argument is not a
+ * boundary, and the context is already given the identity it needs.
+ *
+ * `Symbol.for` keeps the cross-copy property that is the point of the store: two copies
+ * of this package compute the same symbol for the same host and reach the same cell.
+ *
+ * The version is deliberately not part of the key: a hot upgrade replaces the code but
+ * not the process, and a store that changed cell halfway through an upgrade would be a
+ * store that lost its rows to a deploy. A host that wants separate cells per version
+ * passes its own store.
+ */
+export function storeKeyFor(host: ExtensionIdentity): symbol {
+  return Symbol.for(`${SHARED_STORE_KEY.description ?? 'db-node/shared-store'}/${host.name}`);
 }
 
 // ══════════════════════════════════════════════════════════════════════

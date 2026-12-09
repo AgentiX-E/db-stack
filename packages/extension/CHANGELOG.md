@@ -5,6 +5,15 @@ All notable changes to `@agentix-e/db-extension` are recorded here. The format f
 semantic versioning: this is a contract, so a type that changes shape is a major
 release even when nothing runs.
 
+## [Unreleased]
+
+### Changed
+
+- **`ExtensionStorePort.scope` is required: `'process'` or `'shared'`.** A store backed by the process is 60
+  rows per process, so a budget of 60 kept in one is 60 per member of a cluster — and an extension had no way
+  to see which kind it had been handed. An implementation of this port gains one property; an extension that
+  only reads the port gains a question it can finally ask. Type change, so a major release at publish time.
+
 ## 2.0.0
 
 First published release. The package was private, type-only and re-exported twenty

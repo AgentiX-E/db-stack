@@ -16,6 +16,7 @@ export {
   findCoreImport,
   loadExtension,
   scanModuleSpecifiers,
+  storeKeyFor,
 } from './ExtensionContext.js';
 export type {
   CoreImport,
@@ -49,8 +50,14 @@ export type {
 export { FileStoreBackend, StoreBackendError } from './file-store-backend.js';
 export type { FileStoreBackendOptions, StoreBackendErrorCode } from './file-store-backend.js';
 
-export { startExtensionHost } from './host.js';
-export type { ExtensionHost, ExtensionHostOptions, ExtensionToLoad, StartedExtension } from './host.js';
+export { PROCESS_LOCAL_STORE, startExtensionHost } from './host.js';
+export type {
+  ExtensionHost,
+  ExtensionHostOptions,
+  ExtensionToLoad,
+  StartedExtension,
+  StoreMembership,
+} from './host.js';
 
 export { ExtensionRegistry } from './ExtensionRegistry.js';
 export type {
