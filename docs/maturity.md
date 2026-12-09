@@ -2011,10 +2011,10 @@ a store that reads damage as empty is a store that empties itself on the next wr
 
 Three defects were found by writing the cases, and each one is the reason a decision below exists.
 
-| Case | What it found | Fix |
-| --- | --- | --- |
-| two backends, one directory | both used `.tmp-<pid>-1`; one renamed the other's file and the loser's rename failed `ENOENT` | a per-instance nonce in the temporary name |
-| deletion is not reported | `fs.watch` emits `rename` for create and unlink, and only `change` was listened to | both event names, same debounce |
+| Case                                           | What it found                                                                                    | Fix                                                                       |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| two backends, one directory                    | both used `.tmp-<pid>-1`; one renamed the other's file and the loser's rename failed `ENOENT`    | a per-instance nonce in the temporary name                                |
+| deletion is not reported                       | `fs.watch` emits `rename` for create and unlink, and only `change` was listened to               | both event names, same debounce                                           |
 | a write between `load()` and `watch()` is lost | a feed seeded by its own second read puts that write in its baseline, where it is never a change | `watch(onChange, baseline)`, and `hydrate()` passes the rows it just read |
 
 The third is the one that changed the port. `IStoreBackend.watch` takes an optional `baseline` — the rows
@@ -2026,6 +2026,34 @@ Measured: `file-store-backend.ts` at **100 / 100 / 100 / 100** (35 cases, real f
 `shared-store.ts` still 100 across four dimensions, and the e2e suite at **12 cases**: S3b now hydrates
 through the shipped backend, and S3c is the live half — two hosts up, one following, the row arriving
 without a restart, read by `FileStoreBackend`, applied to the local cell, and answered over mutual TLS.
+
+### IT-241 — the first run of the scanner found two
+
+CodeQL's first analysis of this repository (workflow run 48216432486, commit `3442d9f`) produced **87 rules
+evaluated, 2 results**, and both were real:
+
+| Alert                               | Where                                        | What it was                                                 |
+| ----------------------------------- | -------------------------------------------- | ----------------------------------------------------------- |
+| `js/incomplete-sanitization` (high) | `security/impl/RBACEngine.ts:487`            | `scope.replace('*', '.*')` converts only the first wildcard |
+| `js/polynomial-redos` (high)        | `metrics/impl/PrometheusPushExporter.ts:138` | `/\/+$/` over a configuration string                        |
+
+**The RBAC one was a permission defect, not a style finding.** A scope is a glob; the code built a regular
+expression out of it by replacing the _first_ `*` and interpolating the rest verbatim. Two consequences:
+`sales.*.o*` became one wildcard and one literal asterisk, so a scope written with two wildcards matched
+nothing; and every other character was regex syntax, so `table.([a-z` threw — which is why the function
+carried a `catch`, and why a `.` in a scope matched any character. The pattern is built segment by segment
+now: split on `*`, escape each segment, join with `.*`. Every wildcard is a wildcard, nothing else is
+syntax, and the `catch` is gone because the expression can no longer be malformed.
+
+The two cases that hold it are about the two halves: `sales.*.o*` matches `sales.eu.orders` and not
+`sales.eu.returns`, and `table.(x)` matches itself and not `table.x` — the assertion the old code passed
+by falling back to exact match rather than by reading the scope.
+
+**The ReDoS one is about the shape of a fix.** `/\/+$/` on a configuration string is exactly the pattern a
+scanner cannot know is bounded, and the honest answer is not to argue about V8's backtracking: stripping a
+suffix does not need a regular expression. `stripTrailingSlashes` is one pass over the string, cannot be
+made super-linear by anything a caller passes, and the cases assert the URL a gateway receives
+(`http://pushgateway:9091/////` → `http://pushgateway:9091/metrics/…`).
 
 ## The change stream had a simulator at one end and nothing at the other
 

@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A scope in RBAC is a glob, and it was being read as a regular expression.** `_matchPermission` built
+  its pattern with `granted.scope.replace('*', '.*')`, which converts only the **first** wildcard — so
+  `sales.*.o*` became one wildcard plus a literal asterisk, a pattern that matches nothing — and
+  interpolated every other character into `RegExp` as syntax, which is why a `try`/`catch` was needed to
+  survive a scope like `table.([a-z` and why a `.` in a scope matched any character. The pattern is now
+  built segment by segment: what is not `*` is escaped, every `*` is a wildcard, and the `catch` is gone
+  because the expression can no longer be malformed.
+- **The push gateway's trailing slashes are stripped without a regular expression.**
+  `pushGatewayUrl.replace(/\/+$/, '')` was flagged by the first CodeQL run as polynomial on uncontrolled
+  input; a configuration string that reaches a regular expression is a string that can be made to run
+  slowly, and stripping a suffix does not need one.
+
 ### Added
 
 - **`FileStoreBackend` — the store port ships with the implementation it was missing.** `IStoreBackend`

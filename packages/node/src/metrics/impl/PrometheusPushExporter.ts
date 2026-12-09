@@ -120,6 +120,22 @@ function escapeLabelValue(v: string): string {
 //  PrometheusPushExporter
 // ══════════════════════════════════════════════════════════════════
 
+/**
+ * Remove every trailing `/` from a base URL, one character at a time.
+ *
+ * The pattern this replaces was `/\/+$/`, which CodeQL's first run on this repository
+ * flagged as polynomial on uncontrolled input — a slow regex on a string of slashes.
+ * Whether that particular engine backtracks quadratically or not, a configuration
+ * string that reaches a regular expression is a string that can be made to run slowly,
+ * and stripping a suffix does not need one: this is one pass, and it cannot be made
+ * super-linear by anything a caller passes.
+ */
+function stripTrailingSlashes(url: string): string {
+  let end = url.length;
+  while (end > 0 && url.charCodeAt(end - 1) === 0x2f) end -= 1;
+  return url.slice(0, end);
+}
+
 export class PrometheusPushExporter {
   readonly name = 'prometheus-push';
 
@@ -135,7 +151,7 @@ export class PrometheusPushExporter {
   }
 
   private buildBaseUrl(config: PrometheusPushExporterConfig): string {
-    const base = config.pushGatewayUrl.replace(/\/+$/, '');
+    const base = stripTrailingSlashes(config.pushGatewayUrl);
     const labels: Record<string, string> = {
       job: config.job,
       instance: config.instance,

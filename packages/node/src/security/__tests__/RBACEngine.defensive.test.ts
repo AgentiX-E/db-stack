@@ -367,16 +367,33 @@ describe('RBACEngine — scope matching', () => {
     expect(decision.allowed).toBe(true);
   });
 
-  it('falls back to exact matching for an invalid scope pattern', async () => {
-    // An unbalanced group would make `new RegExp` throw; the engine must not
-    // propagate that failure to the caller.
-    engine.registerRole(role('broken', { permissions: [perm('table.a', 'read', 'table.([a-z')] }));
+  it('treats every asterisk in a scope as a wildcard', async () => {
+    // `replace('*', '.*')` converted only the first one, so this scope used to be one
+    // wildcard and one literal asterisk — a pattern that matches nothing.
+    engine.registerRole(role('multi', { permissions: [perm('sales.eu.orders', 'read', 'sales.*.o*')] }));
 
-    const exact = await engine.checkPermission(identity('s2', ['broken']), perm('table.a', 'read'));
-    const other = await engine.checkPermission(identity('s3', ['broken']), perm('table.b', 'read'));
+    const match = await engine.checkPermission(identity('m1', ['multi']), perm('sales.eu.orders', 'read'));
+    const other = await engine.checkPermission(identity('m2', ['multi']), perm('sales.eu.returns', 'read'));
 
-    expect(exact.allowed).toBe(true);
+    expect(match.allowed).toBe(true);
     expect(other.allowed).toBe(false);
+  });
+
+  it('reads a scope as a glob, not as a regular expression', async () => {
+    // A scope used to be interpolated into `RegExp`, so these metacharacters were
+    // syntax: `table.([a-z` threw (and fell back), and `.` matched any character.
+    engine.registerRole(role('literal', { permissions: [perm('table.(x)', 'read', 'table.(x)')] }));
+    engine.registerRole(role('dotted', { permissions: [perm('sales.orders', 'read', 'sales.orders')] }));
+
+    const literal = await engine.checkPermission(identity('l1', ['literal']), perm('table.(x)', 'read'));
+    const notLiteral = await engine.checkPermission(identity('l2', ['literal']), perm('table.x', 'read'));
+    const dotted = await engine.checkPermission(identity('d1', ['dotted']), perm('sales.orders', 'read'));
+    const notDotted = await engine.checkPermission(identity('d2', ['dotted']), perm('salesxorders', 'read'));
+
+    expect(literal.allowed).toBe(true);
+    expect(notLiteral.allowed).toBe(false);
+    expect(dotted.allowed).toBe(true);
+    expect(notDotted.allowed).toBe(false);
   });
 });
 

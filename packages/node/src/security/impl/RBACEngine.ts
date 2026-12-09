@@ -30,6 +30,11 @@ const DENY_PREFIX = 'deny:';
 
 // ── RBACEngine ──────────────────────────────────────────────
 
+/** Escape every character a regular expression would read as syntax. */
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+}
+
 export class RBACEngine implements IRBACEngine {
   private roles = new Map<string, RBACRole>();
   private constraints: RBACConstraint[] = [];
@@ -482,16 +487,19 @@ export class RBACEngine implements IRBACEngine {
     if (granted.resource === requested.resource && granted.action === '*') return true;
     if (granted.resource === '*' && granted.action === requested.action) return true;
 
-    // Scope match: "sales.*" matches "sales.orders" and "sales.customers"
+    // Scope match: "sales.*" matches "sales.orders" and "sales.customers".
+    //
+    // A scope is a glob, not a regular expression, and the difference is a defect this
+    // code had: `replace('*', '.*')` converts only the *first* wildcard, so
+    // `sales.*.v*` became `sales.*.v*` with one live wildcard and a literal `*`, and
+    // every other character was interpolated into `RegExp` as syntax — which is why a
+    // `try`/`catch` was needed to survive a scope like `table.([a-z`. Building the
+    // pattern segment by segment escapes what is literal and makes every `*` a
+    // wildcard, so what a caller writes is what a caller gets.
     if (granted.scope) {
-      const scopePattern = granted.scope.replace('*', '.*');
-      try {
-        const regex = new RegExp(`^${scopePattern}$`);
-        if (regex.test(requested.resource) && granted.action === requested.action) {
-          return true;
-        }
-      } catch {
-        // Invalid regex scope — fall through to exact match
+      const pattern = `^${granted.scope.split('*').map(escapeRegExp).join('.*')}$`;
+      if (new RegExp(pattern).test(requested.resource) && granted.action === requested.action) {
+        return true;
       }
     }
 

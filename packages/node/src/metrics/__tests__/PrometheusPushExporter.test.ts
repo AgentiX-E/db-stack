@@ -40,6 +40,36 @@ describe('PrometheusPushExporter — AC 51.x: Prometheus Push Exporter', () => {
     globalThis.fetch = originalFetch;
   });
 
+  // AC 51.5b: the gateway URL's trailing slashes
+  it('AC 51.5b: strips every trailing slash from the gateway URL', async () => {
+    // The pattern this replaced was `/\\/+$/`, which CodeQL's first run flagged as
+    // polynomial on uncontrolled input. The property that matters is the resulting
+    // path, not the mechanism, so the case asserts the URL a gateway receives.
+    const exporter = new PrometheusPushExporter(registry, {
+      ...config,
+      pushGatewayUrl: 'http://pushgateway:9091/////',
+    });
+    const mockFetch = globalThis.fetch as ReturnType<typeof vi.fn>;
+    mockFetch.mockResolvedValueOnce({ ok: true });
+
+    await exporter.push();
+
+    const [url] = mockFetch.mock.calls[0]!;
+    expect(url).toBe('http://pushgateway:9091/metrics/job/sqlvec-db/instance/node-1');
+  });
+
+  // AC 51.5c: a URL that is nothing but slashes still produces a path
+  it('AC 51.5c: a gateway URL with no host still yields a path', async () => {
+    const exporter = new PrometheusPushExporter(registry, { ...config, pushGatewayUrl: '////' });
+    const mockFetch = globalThis.fetch as ReturnType<typeof vi.fn>;
+    mockFetch.mockResolvedValueOnce({ ok: true });
+
+    await exporter.push();
+
+    const [url] = mockFetch.mock.calls[0]!;
+    expect(url).toBe('/metrics/job/sqlvec-db/instance/node-1');
+  });
+
   // AC 51.1: Counter format
   it('AC 51.1: should format counter metric', async () => {
     const exporter = new PrometheusPushExporter(registry, config);
