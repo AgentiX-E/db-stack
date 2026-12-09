@@ -90,5 +90,14 @@
     "typescript-eslint": "^8.72.2",
     "vitest": "3.2.6",
     "@agentix-e/db-specs": "workspace:*"
+  },
+  "novadb": {
+    "contract": {
+      "contractId": "db-federation.cross-dc@2.0.0",
+      "contractVersion": "2.0.0",
+      "compatibilityLevel": "exact",
+      "scope": "shared",
+      "ownedBy": "@agentix-e/db-federation"
+    }
   }
 }

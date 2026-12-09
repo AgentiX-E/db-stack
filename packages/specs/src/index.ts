@@ -62,6 +62,17 @@ export interface SlotClaim {
 export interface SharedPackageContract {
   readonly moduleScopeState?: readonly string[];
   readonly singleton?: boolean;
+  /** What this package implements, read by the gate before anything runs. */
+  readonly contract?: ContractDecl;
+  /**
+   * True for a package that ships nothing but declarations.
+   *
+   * The field exists so rule 12 can ask "does every package that ships code
+   * declare the contract it implements" without having to guess from a build
+   * artefact — a type-only package that declared a contract would be describing
+   * behaviour it does not have.
+   */
+  readonly typeOnly?: boolean;
 }
 
 export interface ExtensionDescriptor {
@@ -89,4 +100,114 @@ export interface Watermark {
 export interface ContractIds {
   readonly resource: ResourceId;
   readonly slot: SlotId;
+}
+
+/**
+ * The contract identity a package publishes in its own manifest.
+ *
+ * `contractVersion` is the version of the *contract*, not of the package that
+ * implements it: a package may ship a patch release that implements the same
+ * contract, and a package may implement a new contract without a new name. The two
+ * versions are separate fields for that reason, and the only code allowed to
+ * compare either of them is the host adjudicator (`scripts/check-gates.mjs`,
+ * rule 13).
+ *
+ * `scope` is the same distinction `ExtensionStorePort.scope` makes for the store:
+ * a claim that holds inside one process is not a claim that holds across a
+ * cluster, and a host that aggregates per-process answers has to be able to say
+ * which one it is holding.
+ */
+export type ContractId = string & { readonly __brand: "ContractId" };
+export type CompatibilityLevel = "exact" | "backward" | "forward" | "none";
+export type ContractScope = "process" | "shared";
+
+/**
+ * The state an implementation is in, in the order it earns them.
+ *
+ * `QUARANTINED` is not a failure of the host: an implementation whose capabilities
+ * have not passed their conformance suite is loaded, visible and refused, which is
+ * how an operator can ask why it is not serving without reading a log.
+ */
+export type ImplementationState =
+  "DISCOVERED" | "VERIFIED" | "ACTIVE" | "QUARANTINED" | "RETIRED" | "REJECTED";
+
+/** Where an implementation's effective priority came from. */
+export type PrioritySource = "host-policy" | "config" | "declared-clamped";
+
+/**
+ * The key that decided an adjudication.
+ *
+ * `only-candidate` exists so that "it won because nothing else ran" is not
+ * reported as `effectivePriority`: a single candidate never proved it outranks
+ * anything, and a decision trace that says otherwise is a small lie an operator
+ * will one day act on.
+ */
+export type DecisionReason =
+  | "effectivePriority"
+  | "configEpoch"
+  | "globalEpoch"
+  | "implId"
+  | "only-candidate"
+  | "E_TIE_BROKEN"
+  | "E_CONTRACT_MISMATCH"
+  | "E_NO_IMPLEMENTATION";
+
+export interface ContractDecl {
+  readonly contractId: ContractId;
+  readonly contractVersion: string;
+  readonly compatibilityLevel: CompatibilityLevel;
+  readonly scope: ContractScope;
+  /** The package that owns the contract; never the consumer that merely calls it. */
+  readonly ownedBy: string;
+  readonly requiredCapabilities?: readonly string[];
+  /** Contracts this implementation explicitly does not honour, e.g. `trino.plugin.spi`. */
+  readonly notImplemented?: readonly string[];
+  /** True when the host supplied the declaration because the manifest named none. */
+  readonly legacyDescriptor?: boolean;
+}
+
+export interface CapabilityDecl {
+  /** `owner.scope.name@version` — the owner and version are part of the identity. */
+  readonly id: string;
+  readonly owner: string;
+  readonly version: string;
+  readonly tck: "PASSED" | "FAILED" | "DECLARED_UNVERIFIED";
+  readonly evidenceRef?: string;
+}
+
+export interface DecisionCandidate {
+  readonly implId: string;
+  readonly effectivePriority: number;
+  readonly prioritySource: PrioritySource;
+  readonly configEpoch: number;
+  readonly globalEpoch: number;
+  readonly contractVersion: string;
+  readonly contractEpoch: number;
+}
+
+export interface Decision {
+  /** Deterministic: the same inputs produce this string on every process, forever. */
+  readonly decisionId: string;
+  readonly catalog: string;
+  readonly contractId: ContractId;
+  readonly contractEpoch: number;
+  /** Sorted, so a trace of the same decision is byte-identical on two hosts. */
+  readonly candidates: readonly DecisionCandidate[];
+  readonly selected: string | null;
+  readonly reason: DecisionReason;
+  /** True when the winner was admitted below the priority it declared. */
+  readonly degraded: boolean;
+}
+
+/**
+ * What the host does when the evidence is missing. Every value is a literal, so
+ * changing one is a contract break rather than a configuration choice.
+ */
+export interface FailClosedPolicy {
+  readonly onMissingManifest: "REJECTED";
+  readonly onUnknownDeclaration: "REJECTED";
+  readonly onContractMismatch: "E_CONTRACT_MISMATCH";
+  readonly onTie: "E_TIE_BROKEN";
+  readonly onTckUnverified: "QUARANTINED";
+  readonly onMissingWatermark: "REJECTED";
 }

@@ -14,6 +14,7 @@ const MODULES = [
   'chaosengine',
   'circuitbreaker',
   'configwatcher',
+  'contract',
   'core',
   'health',
   'logger',

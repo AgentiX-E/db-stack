@@ -30,6 +30,8 @@
     "test:extension": "vitest run tests/extension-shared-deps.test.ts",
     "test:extension-cluster": "vitest run tests/extension-cluster.test.ts",
     "test:extension-federation": "vitest run tests/extension-federation.test.ts",
+    "test:contract-cluster": "vitest run tests/contract-cluster.test.ts",
+    "test:contract-federation": "vitest run tests/contract-federation.test.ts",
     "lint": "eslint .",
     "format:check": "prettier --check \"harness/**/*.{ts,mjs}\" \"tests/**/*.ts\" \"bench/**/*.ts\" \"*.ts\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",

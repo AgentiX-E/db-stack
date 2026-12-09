@@ -44,5 +44,8 @@
     "build": "rm -rf dist && tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "format:check": "prettier --check \"src/**/*.ts\""
+  },
+  "novadb": {
+    "typeOnly": true
   }
 }

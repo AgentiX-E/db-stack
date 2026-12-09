@@ -96,6 +96,13 @@ export const TARGETS = {
       // function that decides whether a refusal is the caller's fault (400) or the
       // node's (500). A mutant there turns a client mistake into an incident.
       "packages/node/src/control/adapters.ts",
+      // IT-249: the one file allowed to compare contract identity. Its mutants are the
+      // reason "a tie is refused" is a measurement rather than a comment: invert a key,
+      // drop the epoch check, or sort by nothing and the suite has to notice. The rest
+      // of the contract surface — `host.ts`, `ExtensionContext.ts` — is the next target,
+      // not this one: it needs killer suites written against survivors, not thresholds
+      // lowered to accommodate them.
+      "packages/node/src/contract/adjudicator.ts",
     ],
     testConfig: "packages/node/vitest.mutation.config.ts",
     concurrency: 4,

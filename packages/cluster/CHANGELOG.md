@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The manifest declares the contract this package implements.** `novadb.contract` names
+  `db-cluster.raft@2.1.0` with `compatibilityLevel: exact` and `scope: shared` — shared because the claim
+  the package makes is about a group, not about one process. `check-gates` rule 12 refuses a publishable
+  package that ships code and declares nothing, because a host that defaults a contract calls the default
+  compatibility.
+
 ### Fixed
 
 - **`RaftGroupManager.propose(shardId, value)` answers the entry's position, not the
@@ -36,7 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `adapterLogSource(adapter)` binds the view to three reads any `RaftAdapter` (or
   anything shaped like one) already answers, and the snapshot boundary is re-read per
   call so a stream never replays entries compaction took away. The five writes refuse
-  by name — *consensus decides every index* — and `length()` answers the retained
+  by name — _consensus decides every index_ — and `length()` answers the retained
   width, not the last index: a log compacted to 40 001 is one entry long.
   `AC-C28`–`AC-C30` drive it against three real processes over mTLS and kill one of
   them: every index a writer was acknowledged at is still readable after the restart,

@@ -20,6 +20,11 @@
       "import": "./dist/core/index.js",
       "default": "./dist/core/index.js"
     },
+    "./contract": {
+      "types": "./dist/contract/index.d.ts",
+      "import": "./dist/contract/index.js",
+      "default": "./dist/contract/index.js"
+    },
     "./core/types": {
       "types": "./dist/core/types.d.ts",
       "import": "./dist/core/types.js",
@@ -211,5 +216,14 @@
   ],
   "dependencies": {
     "@agentix-e/db-extension": "workspace:*"
+  },
+  "novadb": {
+    "contract": {
+      "contractId": "db-node.host@2.0.0",
+      "contractVersion": "2.0.0",
+      "compatibilityLevel": "exact",
+      "scope": "process",
+      "ownedBy": "@agentix-e/db-node"
+    }
   }
 }

@@ -41,6 +41,14 @@
  *      another workspace package. Two copies of a package are a legal install and
  *      two module scopes, so importing such an export hands the caller a second set
  *      of state the host believes is single — and says nothing about it.
+ *  11. every `test:*` script is named by a workflow step that runs it, because a
+ *      suite nobody runs is a green that proves nothing.
+ *  12. every package that ships code declares the contract it implements, with a
+ *      semver version, a closed compatibility level, an owner and a scope. A
+ *      manifest the gate cannot read is a failure, not "declares none".
+ *  13. contract comparison has exactly one owner. Outside the adjudicator no file
+ *      compares `contractVersion` or `contractEpoch`, because a second owner is how
+ *      two engines end up with two tie-breaks and one of them wins in production.
  *
  * Usage: node scripts/check-gates.mjs [--verbose]
  */
@@ -48,6 +56,8 @@
 import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { resolve, dirname, join, relative } from "node:path";
+
+import { findContractComparisons } from "./lib/contract-owner.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
@@ -1241,6 +1251,120 @@ export async function audit(root, options = {}) {
         `${pkg.name} defines "${name}" but no workflow step runs it — a suite nobody runs is a green that proves nothing`,
       );
     }
+  }
+
+  // ── 12. a published package declares the contract it implements ─────
+  //
+  // The same defect as rule 10's, one layer out. Rule 10 catches an import that
+  // gives the caller a second copy of state; this catches a package that ships code
+  // and says nothing about what a host is loading. A host can default that answer,
+  // and a default is indistinguishable from a declaration until the day two versions
+  // disagree — which is exactly how a split install booted green while printing
+  // "declare none" about a package that had declared `singleton`.
+  //
+  // The shape is closed on purpose: four compatibility levels, two scopes, an owner
+  // that must be the declaring package. A self-reported contract with an owner
+  // somewhere else is a package describing behaviour it will not be held to.
+  const SEMVER =
+    /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:[-+][0-9A-Za-z.-]+)?$/;
+  const COMPATIBILITY_LEVELS = new Set([
+    "exact",
+    "backward",
+    "forward",
+    "none",
+  ]);
+  const CONTRACT_SCOPES = new Set(["process", "shared"]);
+  for (const pkg of packages) {
+    const novadb = pkg.manifest.novadb ?? {};
+    const contract = novadb.contract;
+    if (novadb.typeOnly === true) {
+      if (contract !== undefined)
+        failures.push(
+          `${pkg.name}: novadb.typeOnly says it ships no code, and novadb.contract says it implements one`,
+        );
+      continue;
+    }
+    if (contract === undefined) {
+      // `version` is the publishability signal rather than a second field to keep in
+      // sync: npm refuses to publish a manifest without one, so a package that has no
+      // version cannot reach a host through the registry, and a gate that demanded a
+      // contract from it would be asking a fixture to describe behaviour it does not
+      // ship.
+      const publishable =
+        pkg.manifest.private !== true &&
+        typeof pkg.manifest.version === "string";
+      if (publishable)
+        failures.push(
+          `${pkg.name}: ships code and declares no novadb.contract — a host that defaults the contract calls that compatibility`,
+        );
+      continue;
+    }
+    if (
+      typeof contract.contractId !== "string" ||
+      contract.contractId.trim() === ""
+    )
+      failures.push(`${pkg.name}: novadb.contract.contractId is empty`);
+    if (!SEMVER.test(String(contract.contractVersion ?? "")))
+      failures.push(
+        `${pkg.name}: novadb.contract.contractVersion is not semver (${String(contract.contractVersion)})`,
+      );
+    if (!COMPATIBILITY_LEVELS.has(contract.compatibilityLevel))
+      failures.push(
+        `${pkg.name}: novadb.contract.compatibilityLevel must be one of ${[...COMPATIBILITY_LEVELS].join("/")}`,
+      );
+    if (!CONTRACT_SCOPES.has(contract.scope))
+      failures.push(
+        `${pkg.name}: novadb.contract.scope must be one of ${[...CONTRACT_SCOPES].join("/")}`,
+      );
+    if (contract.ownedBy !== pkg.name)
+      failures.push(
+        `${pkg.name}: novadb.contract.ownedBy is ${String(contract.ownedBy)} — a contract has to be owned by the package that declares it`,
+      );
+  }
+
+  // ── 13. contract comparison has exactly one owner ───────────────────
+  //
+  // `ProviderRegistry.get()` returns `entries[0]` after sorting by priority, which
+  // resolves a tie by registration order — a property of the process, not of the
+  // deployment. Two hosts then serve two implementations and neither can tell. The
+  // fix is one adjudicator (`packages/node/src/contract/adjudicator.ts`), and a
+  // fix with one owner is only a fix while nothing else compares the same fields.
+  //
+  // The rule reads `packages/*/src` and `scripts/`, skipping tests (a negative case
+  // has to be allowed to write the defect it refuses) and declaration files. Its
+  // blind spots are documented in `scripts/lib/contract-owner.mjs`; the answer to
+  // them is the same as rule 10's — one exported comparison, imported by name.
+  const CONTRACT_EXEMPT = new Set([
+    "packages/node/src/contract/adjudicator.ts",
+    "scripts/lib/contract-owner.mjs",
+  ]);
+  const toPosix = (file) => relative(root, file).replaceAll("\\", "/");
+  const contractFiles = [
+    ...packages.flatMap((pkg) => {
+      const src = join(pkg.dir, "src");
+      if (!existsSync(src)) return [];
+      return walk(src, (file) => {
+        if (!/\.(?:ts|mts|js|mjs)$/.test(file) || file.endsWith(".d.ts"))
+          return false;
+        return !toPosix(file).includes("/__tests__/");
+      });
+    }),
+    // A gate's own self-test writes the defect it refuses, exactly as a unit test
+    // does; `__tests__` is skipped for that reason and this is the same reason one
+    // directory up. A non-test script is code, and code is what the rule is about.
+    ...walk(
+      resolve(root, "scripts"),
+      (file) => file.endsWith(".mjs") && !file.endsWith(".test.mjs"),
+    ),
+  ];
+  for (const finding of findContractComparisons({
+    files: contractFiles,
+    readText,
+    isExempt: (file) => CONTRACT_EXEMPT.has(toPosix(file)),
+  })) {
+    failures.push(
+      `${toPosix(finding.file)}:${finding.line}: compares contract identity — move it into packages/node/src/contract/adjudicator.ts; a second comparison is a second tie-break`,
+    );
   }
 
   return { failures, notes, packages, turboTasks };

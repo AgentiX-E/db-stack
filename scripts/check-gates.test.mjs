@@ -79,6 +79,15 @@ const FILES = {
     "      - run: pnpm -w run test:mutation:one\n",
   "one/package.json": JSON.stringify({
     name: "@scope/one",
+    novadb: {
+      contract: {
+        contractId: "one@1.0.0",
+        contractVersion: "1.0.0",
+        compatibilityLevel: "exact",
+        scope: "process",
+        ownedBy: "@scope/one",
+      },
+    },
     scripts: {
       build: "tsc -p tsconfig.json",
       lint: "eslint .",
@@ -1804,4 +1813,202 @@ test("this repository's mutation job expands into the three scripts it runs", ()
     );
   }
   assert.doesNotMatch(expanded, /test:mutation:\$/);
+});
+
+/**
+ * Rule 12 and rule 13.
+ *
+ * Both are about the same question asked at two moments: *what does this package
+ * claim to implement*, and *who is allowed to decide that two claims are the same*.
+ * The fixture below is the smallest workspace that can answer either, and each case
+ * breaks exactly one part of the answer.
+ */
+const CONTRACT_BLOCK = {
+  contractId: "one@1.0.0",
+  contractVersion: "1.0.0",
+  compatibilityLevel: "exact",
+  scope: "process",
+  ownedBy: "@scope/one",
+};
+
+/** The clean tree with `one`'s manifest replaced by a publishable one carrying `novadb`. */
+const treeWith = (novadb) =>
+  withTree(
+    {
+      ...FILES,
+      "one/package.json": JSON.stringify({
+        ...JSON.parse(FILES["one/package.json"]),
+        version: "1.0.0",
+        novadb,
+      }),
+    },
+    (dir) => audit(dir),
+  );
+
+const contractFailures = (result) =>
+  result.failures.filter(
+    (failure) =>
+      failure.includes("novadb.contract") ||
+      failure.includes("contract identity"),
+  );
+
+test("a publishable package ships its contract declaration, or the gate says what a default would mean", async () => {
+  const { failures } = await treeWith({});
+  assert.equal(contractFailures({ failures }).length, 1);
+  assert.match(
+    failures.join("\n"),
+    /@scope\/one: ships code and declares no novadb\.contract/,
+  );
+});
+
+test("a contract version that is not semver is reported with the value it saw", async () => {
+  const { failures } = await treeWith({
+    contract: { ...CONTRACT_BLOCK, contractVersion: "1" },
+  });
+  assert.match(failures.join("\n"), /contractVersion is not semver \(1\)/);
+});
+
+test("a compatibility level outside the closed set is a finding", async () => {
+  const { failures } = await treeWith({
+    contract: { ...CONTRACT_BLOCK, compatibilityLevel: "compatible-ish" },
+  });
+  assert.match(
+    failures.join("\n"),
+    /compatibilityLevel must be one of exact\/backward\/forward\/none/,
+  );
+});
+
+test("a contract owned by another package is a self-description nobody is held to", async () => {
+  const { failures } = await treeWith({
+    contract: { ...CONTRACT_BLOCK, ownedBy: "@scope/someone-else" },
+  });
+  assert.match(failures.join("\n"), /ownedBy is @scope\/someone-else/);
+});
+
+test("a scope outside process and shared is a claim with no meaning", async () => {
+  const { failures } = await treeWith({
+    contract: { ...CONTRACT_BLOCK, scope: "cluster-ish" },
+  });
+  assert.match(failures.join("\n"), /scope must be one of process\/shared/);
+});
+
+test("a type-only package may not declare a contract it does not implement", async () => {
+  const { failures } = await treeWith({
+    typeOnly: true,
+    contract: CONTRACT_BLOCK,
+  });
+  assert.match(failures.join("\n"), /novadb\.typeOnly says it ships no code/);
+});
+
+test("a type-only package with no contract is exactly what the rule expects", async () => {
+  const { failures } = await treeWith({ typeOnly: true });
+  assert.deepEqual(contractFailures({ failures }), []);
+});
+
+test("a comparison of contract identity outside the adjudicator is a finding with a line", async () => {
+  const { failures } = await withTree(
+    {
+      ...FILES,
+      "one/src/compare.ts":
+        "const a = { contractEpoch: 1 };\nconst b = { contractEpoch: 2 };\nexport const same = a.contractEpoch === b.contractEpoch;\n",
+    },
+    (dir) => audit(dir),
+  );
+  assert.match(
+    failures.join("\n"),
+    /one\/src\/compare\.ts:3: compares contract identity/,
+  );
+});
+
+test("the reversed operand order is the same defect written by another person", async () => {
+  const { failures } = await withTree(
+    {
+      ...FILES,
+      "one/src/compare.ts":
+        "export const older = 3 > 4;\nexport const stale = 7 > 4;\n",
+    },
+    (dir) => audit(dir),
+  );
+  assert.deepEqual(
+    failures.filter((failure) => failure.includes("contract identity")),
+    [],
+  );
+  const reversed = await withTree(
+    {
+      ...FILES,
+      "one/src/compare.ts":
+        "const impl = { contractVersion: '1.0.0' };\nexport const newer = '1.1.0' < impl.contractVersion;\n",
+    },
+    (dir) => audit(dir),
+  );
+  assert.match(reversed.failures.join("\n"), /compares contract identity/);
+});
+
+test("a switch over the contract epoch is a comparison with more branches", async () => {
+  const { failures } = await withTree(
+    {
+      ...FILES,
+      "one/src/compare.ts":
+        "export function pick(impl: { contractEpoch: number }) {\n  switch (impl.contractEpoch) {\n    case 1: return 'a';\n    default: return 'b';\n  }\n}\n",
+    },
+    (dir) => audit(dir),
+  );
+  assert.match(failures.join("\n"), /compares contract identity/);
+});
+
+test("the adjudicator is the one file allowed to compare, and the exemption is by path", async () => {
+  const { failures } = await withTree(
+    {
+      ...FILES,
+      "packages/node/src/contract/adjudicator.ts":
+        "export const same = (a: { contractEpoch: number }, b: { contractEpoch: number }) => a.contractEpoch === b.contractEpoch;\n",
+    },
+    (dir) => audit(dir),
+  );
+  assert.deepEqual(
+    failures.filter((failure) => failure.includes("contract identity")),
+    [],
+  );
+});
+
+test("a negative case in a test may write the comparison it refuses", async () => {
+  const { failures } = await withTree(
+    {
+      ...FILES,
+      "one/src/__tests__/compare.test.ts":
+        "export const same = (a: { contractEpoch: number }) => a.contractEpoch === 1;\n",
+    },
+    (dir) => audit(dir),
+  );
+  assert.deepEqual(
+    failures.filter((failure) => failure.includes("contract identity")),
+    [],
+  );
+});
+
+test("a script that compares contract identity is a second owner like any other", async () => {
+  const { failures } = await withTree(
+    {
+      ...FILES,
+      "scripts/compare.mjs":
+        "const epoch = 2;\nexport const current = epoch === 2;\n",
+    },
+    (dir) => audit(dir),
+  );
+  assert.deepEqual(
+    failures.filter((failure) => failure.includes("contract identity")),
+    [],
+  );
+  const comparing = await withTree(
+    {
+      ...FILES,
+      "scripts/compare.mjs":
+        "export const same = (a, b) => a.contractVersion === b.contractVersion;\n",
+    },
+    (dir) => audit(dir),
+  );
+  assert.match(
+    comparing.failures.join("\n"),
+    /scripts\/compare\.mjs:1: compares contract identity/,
+  );
 });

@@ -29,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   member of a cluster, so a three-member cluster grants 180 and every member's boot diagnosis is green while
   that is true. `ExtensionStorePort.scope` is `'process'` or `'shared'`, `startExtensionHost` reports the
   scope it handed out (`storeScope`), and a host that declares `memberOf` — `{ kind: 'cluster' |
-  'federation', name }` — while handing out a process store gets `W_SHARED_STORE_PROCESS_LOCAL` in
+'federation', name }` — while handing out a process store gets `W_SHARED_STORE_PROCESS_LOCAL` in
   `warnings`.
 - **Two hosts in one process read each other's rows.** `sharedStore()` returned one `Symbol.for` cell, so a
   gateway serving two tenants had `tenant-a` write `row:1` and `tenant-b` read it. `createExtensionContext`
@@ -78,6 +78,24 @@ interpolation and wrong for the static case. A literal with no`${` is now read a
 
 ### Added
 
+- **`@agentix-e/db-node/contract` — the one owner of the question "which implementation serves this
+  name".** `adjudicate()` replaces "sort by priority and take `entries[0]`", which resolved a tie by
+  registration order — a property of the process, not of the deployment, so two hosts could serve
+  different implementations and both report success. It answers with ordered keys (contract epoch as a
+  refusal, then effective priority, config epoch, global epoch, and the implementation id only when the
+  caller opted in) and refuses a remaining tie with `E_TIE_BROKEN` and `selected: null`. Three refusals
+  are distinguished — `E_NO_IMPLEMENTATION`, `E_TIE_BROKEN`, `E_CONTRACT_MISMATCH` — because an
+  operator acts on them differently, and a lone candidate is reported as `only-candidate` rather than as
+  a winner on priority. `decisionIdFor()` derives a 16-character id from an explicit fingerprint, field
+  by field, so replay is a property of the signature rather than a promise about the code: a caller
+  passing a timestamp has no field to put it in. `effectivePriority()` clamps a self-reported priority to
+  the host's ceiling and says that it did (`declared-clamped`), because a silent clamp is a deployment
+  where two people believe two numbers. `FAIL_CLOSED` is the frozen six-value policy for missing
+  evidence.
+- **`novadb.contract` in the manifest**, with a semver contract version, a closed compatibility level, a
+  scope and an owner that must be the declaring package. `scripts/check-gates.mjs` rule 12 reads it and
+  rule 13 refuses a contract comparison outside the adjudicator — a second comparison is a second
+  tie-break.
 - **`readCopyDeclarations` and `CopyDeclarations`** — the declarations the installed copies actually publish,
   merged per package, plus the packages whose manifest could not be read. `diagnoseInstalledCopies` and
   `assertInstalledCopies` call it, so the boot path trusts the same bytes the build gate reads;

@@ -9,6 +9,9 @@ release even when nothing runs.
 
 ### Changed
 
+- **The manifest says the package is type-only.** `novadb.typeOnly: true` is the declaration rule 12 reads
+  to know that this package ships no behaviour: a type package that declared a contract would be describing
+  something it cannot implement, and a gate that demanded one would be forcing it to.
 - **`ExtensionStorePort.scope` is required: `'process'` or `'shared'`.** A store backed by the process is 60
   rows per process, so a budget of 60 kept in one is 60 per member of a cluster — and an extension had no way
   to see which kind it had been handed. An implementation of this port gains one property; an extension that

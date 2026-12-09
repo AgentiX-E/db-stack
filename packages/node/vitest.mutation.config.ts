@@ -115,6 +115,10 @@ export default defineConfig({
       'src/governance/__tests__/IT216-registries.test.ts',
       'src/experiment/__tests__/IT216-runner-refusals.test.ts',
       'src/control/__tests__/IT216-adapter-edges.test.ts',
+      // IT-249: the suite that judges the adjudicator. A mutant in a pure function is
+      // cheap to kill and cheap to run, which is why this file joins the target before
+      // the asynchronous loaders do.
+      'src/contract/__tests__/IT249-one-owner-for-the-decision.test.ts',
       // IT-242: derived, not curated — every unit-level suite that imports a file in
       // `mutation/targets.mjs`, minus the four declared in
       // `mutation/exclusions.json` (two spawn a child process per case, two are a

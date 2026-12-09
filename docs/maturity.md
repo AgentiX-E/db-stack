@@ -158,28 +158,29 @@ the nine edges between former packages that disappeared took their version const
 `node` publishes 405 exports across its twenty-two entry points, and every one is named somewhere
 under `packages/node/docs/`.
 
-| Module           | Capability                                                           | Verification  |
-| ---------------- | -------------------------------------------------------------------- | ------------- |
-| `core`           | Base types, provider registry, error hierarchy                       | U · I         |
-| `health`         | Awaited liveness/readiness/startup probes, dependency graph          | U · I         |
-| `logger`         | Structured logging, levels, child loggers, backends                  | U · I         |
-| `metrics`        | Counters, gauges, histograms, sink fan-out                           | U · I         |
-| `monitor`        | Alert rules, thresholds, de-duplication                              | U · I         |
-| `backup`         | Capture, digests, bucket confirmation, durable inventory, PITR       | U · I · M · P |
-| `maintenance`    | Maintenance windows, occurrence projection                           | U · I · M     |
-| `auth`           | Authentication providers and credentials (interfaces only)           | U · I         |
-| `security`       | Key rotation, envelope encryption, tamper-evident audit chain        | U · I · M     |
-| `audit`          | Append-only storage, per-writer hash chain, verify, read/write ports | U · I · M · P |
-| `observability`  | W3C trace context, OpenTelemetry export                              | U · I         |
-| `otel`           | OpenTelemetry bridge for metrics and traces                          | U · I         |
-| `autotuner`      | Parameter tuning from workload analysis                              | U · I         |
-| `autoscaler`     | Scaling recommendations from multi-dimensional metrics               | U · I         |
-| `chaosengine`    | Fault definitions and the experiment runner                          | U · I         |
-| `circuitbreaker` | Per-dependency breakers                                              | U · I · B     |
-| `configwatcher`  | Config watching, hot reload, validation                              | U · I         |
-| `memoryguard`    | Heap pressure, eviction, OOM avoidance                               | U · I         |
-| `rollingupgrade` | Upgrade plans, batching and health gating                            | U · I         |
-| `slacollector`   | SLA recording, compliance, violation log, uptime                     | U · I         |
+| Module           | Capability                                                                       | Verification  |
+| ---------------- | -------------------------------------------------------------------------------- | ------------- |
+| `core`           | Base types, provider registry, error hierarchy                                   | U · I         |
+| `health`         | Awaited liveness/readiness/startup probes, dependency graph                      | U · I         |
+| `logger`         | Structured logging, levels, child loggers, backends                              | U · I         |
+| `metrics`        | Counters, gauges, histograms, sink fan-out                                       | U · I         |
+| `monitor`        | Alert rules, thresholds, de-duplication                                          | U · I         |
+| `backup`         | Capture, digests, bucket confirmation, durable inventory, PITR                   | U · I · M · P |
+| `maintenance`    | Maintenance windows, occurrence projection                                       | U · I · M     |
+| `auth`           | Authentication providers and credentials (interfaces only)                       | U · I         |
+| `security`       | Key rotation, envelope encryption, tamper-evident audit chain                    | U · I · M     |
+| `audit`          | Append-only storage, per-writer hash chain, verify, read/write ports             | U · I · M · P |
+| `observability`  | W3C trace context, OpenTelemetry export                                          | U · I         |
+| `otel`           | OpenTelemetry bridge for metrics and traces                                      | U · I         |
+| `autotuner`      | Parameter tuning from workload analysis                                          | U · I         |
+| `autoscaler`     | Scaling recommendations from multi-dimensional metrics                           | U · I         |
+| `chaosengine`    | Fault definitions and the experiment runner                                      | U · I         |
+| `circuitbreaker` | Per-dependency breakers                                                          | U · I · B     |
+| `configwatcher`  | Config watching, hot reload, validation                                          | U · I         |
+| `contract`       | One owner for implementation choice: ordered keys, refused ties, a replayable id | U · I · E · M |
+| `memoryguard`    | Heap pressure, eviction, OOM avoidance                                           | U · I         |
+| `rollingupgrade` | Upgrade plans, batching and health gating                                        | U · I         |
+| `slacollector`   | SLA recording, compliance, violation log, uptime                                 | U · I         |
 
 `autoscaler` and `rollingupgrade` are the cases that show where the line was drawn: both returned
 a `string[]` of node ids and did no IO at all, so both stayed in `node`. Turning
@@ -225,7 +226,7 @@ All four rows are from the runs that accepted iterations 87, 88, 89 and 90, meas
 they ship: `cluster` with the assemblers in it (99.47/98.34/99.72/99.47 over 147 files and 2 388 cases),
 `federation` with the query and schema modules it absorbed and the reconciliation fixes iteration 90b
 paid for (99.74/98.55/100/99.74 over 93 files and 1 549 cases) and the harness
-(99.21/97.29/100/99.21 over 90 acceptance cases). The `node` row is 99.75/98.84/99.87/99.75 over 3 240 cases in 160 files,
+(99.21/97.29/100/99.21 over 90 acceptance cases). The `node` row is 99.75/98.95/99.91/99.75 over 4 106 cases in 248 files,
 from `pnpm --filter @agentix-e/db-node run coverage` on the same tree the `Coverage (node)` job
 builds — because a change has to be measured on the tree it ships, and a row is reported as measured
 rather than as remembered. The previous four rows were from CI run `45339974392`, which accepted
@@ -241,7 +242,7 @@ code, and the row is reported as measured rather than as remembered.
 | --------------- | ---------- | -------- | --------- | ------ |
 | `cluster`       | 99.47%     | 98.34%   | 99.72%    | 99.47% |
 | `federation`    | 99.74%     | 98.55%   | 100%      | 99.74% |
-| `node`          | 99.75%     | 98.84%   | 99.87%    | 99.75% |
+| `node`          | 99.75%     | 98.95%   | 99.91%    | 99.75% |
 | `e2e` (harness) | 99.21%     | 97.29%   | 100%      | 99.21% |
 
 The rows are in the order the tool prints them — statements, branches, functions, lines. The first
@@ -2391,6 +2392,89 @@ certificates on the control plane, and real bytes on a real filesystem.
 
 The two new `test:*` scripts are named by two new workflow jobs (`e2e-extension-federation`,
 `e2e-extension-cluster`), so rule 11 holds without an exception, and both are in the root `e2e` chain.
+
+### IT-249 — the contract had no owner, so a tie was an ordering
+
+`ProviderRegistry.get()` sorts by priority and returns `entries[0]`. That is a correct answer for a
+lookup table and the wrong one for a decision: a tie is resolved by **registration order**, which is a
+property of the process rather than of the deployment. Two hosts that discovered the same two
+implementations in a different order serve different ones, each reports success, and nothing in either
+log says the deployment is split. It is the same shape as the three-member budget that granted 180
+against a ceiling of 60: no component is lying, the lie is in the aggregate.
+
+There was a second half. A package that ships code and says nothing about what a host is loading gets
+its contract defaulted by that host, and a default is indistinguishable from a declaration until two
+versions disagree. This iteration gives both halves an owner and a gate.
+
+**The decision.** `packages/node/src/contract/adjudicator.ts` is now the only code in the repository
+that compares contract identity. It answers with six ordered keys — `contractEpoch` first, as a
+refusal rather than a tie-break, then `effectivePriority`, `configEpoch`, `globalEpoch`, and `implId`
+only when the caller opted in — and it answers a remaining tie with `E_TIE_BROKEN` and
+`selected: null`. Three refusals are distinguished because an operator acts on them differently:
+`E_NO_IMPLEMENTATION` (nothing registered), `E_TIE_BROKEN` (two equals), and `E_CONTRACT_MISMATCH`
+(a candidate the host cannot reason about). A single candidate is reported as `only-candidate`, not as
+a winner on priority, because it never outranked anything.
+
+`decisionIdFor` derives the id from an explicit fingerprint, field by field, never by spreading the
+caller's object. Replay is therefore a property of the signature: a caller passing `at: new Date()`
+has no field to put it in, which is a stronger guarantee than a test that checks two ids differ.
+Candidates are sorted by id before hashing, so two hosts that discovered them in a different order
+compute the same id — the id is what a cross-process comparison is made of.
+
+**The declaration.** Every publishable package now carries `novadb.contract` in its own manifest:
+node, cluster and federation, each with a semver contract version, a compatibility level from a
+closed set, a scope (`process` for the single-node host, `shared` for the two middlewares) and an
+owner that must be the declaring package. `db-extension` declares `novadb.typeOnly`, because it ships
+declarations and no behaviour; rule 12 refuses a type-only package that claims a contract it does not
+implement.
+
+**The gates.** Rule 12 checks the manifests; rule 13 refuses a `contractVersion` or `contractEpoch`
+comparison anywhere outside the adjudicator, in `packages/*/src` and in `scripts/`. The scanner lives
+in `scripts/lib/contract-owner.mjs` so the rule does not have to exempt its own file, and its blind
+spots — an alias, a comparison split across lines, a generic helper — are written down there rather
+than implied. 13 new self-tests cover both rules: a missing contract, a non-semver version, a
+compatibility level outside the set, an owner that is somebody else's package, a type-only package
+claiming behaviour, a comparison in a source file, the reversed operand order, a `switch`, the
+adjudicator's exemption, a negative case in a test, and a comparison in a script.
+
+**The proof across processes.** `S15`–`S20` run three hosts, each a real `node` process with its own
+candidate set and its own configured epoch, over TLS 1.3 with required client certificates. Three
+processes reach one decision id; a host proves agreement by recomputing, and records what it compared;
+a tie is refused identically by all three; a host configured to break ties by id diverges from the
+hosts that refuse, and the divergence is reported with **both selections** rather than resolved by
+whichever answer arrived last; a candidate at another epoch refuses the set; and two hosts at
+different epochs are told which epochs. `F1`–`F4` do the same across two datacenters, including the
+rolling-upgrade shape — one side a step behind, named, then converged once it restarts at the current
+epoch. All ten cases carry `E` on the legend, for separate OS processes over mutual TLS.
+
+The adjudicator joined the node mutation target the same iteration, thresholds unchanged
+(92/88/86): **148 mutants, 140 killed, 8 survived — 94.59 %**, which is above the file's own 92 high
+water mark and well above the target's break of 86. The eight survivors are recorded here rather than
+tuned away: five are in the comparator's operand-order branches (a sort that keeps the first
+arrangement it was given still passes the two-element case) and three are string literals in messages
+no test asserts.
+
+**Three things were wrong before the code was, and each was found by running it.**
+
+1. **Rule 12 demanded a contract from fixtures.** The first version required every non-private package
+   to declare one, which failed thirteen rule-10 fixtures in `check-gates.test.mjs`. The fix was not an
+   exemption list: publishability is `version`, because npm refuses to publish a manifest without one,
+   so a package with no version cannot reach a host through the registry and asking it to describe
+   behaviour is asking a fixture to lie.
+2. **Rule 13 read the gate's own self-tests.** `scripts/*.test.mjs` write the comparison the rule
+   refuses, exactly as a unit test writes a negative case, and five failures were the fixture strings.
+   Tests are now excluded for the same reason `__tests__` is — a negative case has to be allowed to
+   write the defect.
+3. **The documented example did not compile.** `contractId: 'db-node.host@2.0.0'` is a string, and a
+   `ContractId` is branded. `check:doc-examples` reported `TS2322` on the first run; the example now
+   casts and imports the type, which also shows a reader that the brand exists and why.
+
+**What this iteration deliberately does not do.** The adjudicator is not yet wired into
+`ProviderRegistry.get()`, the load path does not yet refuse a mismatched contract before evaluation
+(`C1'`), and the control plane does not yet expose contracts, implementations, decisions or warnings
+(`C-37`–`C-42`). Those are the next three steps and they are ordered by blast radius: wiring the
+registry changes behaviour for every existing caller, so it needs the adjudicator proven first, which
+is what this iteration bought. The roadmap carries the order and the estimates.
 
 ## The change stream had a simulator at one end and nothing at the other
 

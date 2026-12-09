@@ -913,6 +913,51 @@ jobs:
       - name: Three members, one budget (S14)
         run: pnpm --filter @agentix-e/db-e2e run test:extension-cluster
 
+  # ── The contract's one owner, measured across processes ────────────────────
+  #
+  # The adjudicator is a pure function and `IT-249` measures it in milliseconds. What
+  # these two jobs measure is the thing a pure function cannot prove about itself: three
+  # independent processes, sharing no memory and talking only over TLS 1.3 with client
+  # certificates, reaching the same decision id — and, when their configuration differs,
+  # naming the divergence instead of resolving it by arrival order.
+  #
+  # The cluster job is one group (three members). The federation job is two datacenters
+  # with their own configured epochs, which is the shape a rolling upgrade has while one
+  # side is still a step behind.
+  e2e-contract-cluster:
+    name: E2E — one decision across three processes (S15–S20)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build workspace packages (the harness imports the published dist)
+        run: pnpm build
+      - name: Three members, one decision (S15–S20)
+        run: pnpm --filter @agentix-e/db-e2e run test:contract-cluster
+
+  e2e-contract-federation:
+    name: E2E — one decision across two datacenters (F1–F4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build workspace packages (the harness imports the published dist)
+        run: pnpm build
+      - name: Two datacenters, one decision (F1–F4)
+        run: pnpm --filter @agentix-e/db-e2e run test:contract-federation
+
   ci-summary:
     name: CI summary
     if: always()
@@ -932,6 +977,8 @@ jobs:
         e2e-extension,
         e2e-extension-federation,
         e2e-extension-cluster,
+        e2e-contract-cluster,
+        e2e-contract-federation,
         e2e-operations,
         e2e-host-infra,
         load,
@@ -960,6 +1007,8 @@ jobs:
           echo "| e2e-extension | ${{ needs.e2e-extension.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-extension-federation | ${{ needs.e2e-extension-federation.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-extension-cluster | ${{ needs.e2e-extension-cluster.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| e2e-contract-cluster | ${{ needs.e2e-contract-cluster.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| e2e-contract-federation | ${{ needs.e2e-contract-federation.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-operations | ${{ needs.e2e-operations.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-host-infra | ${{ needs.e2e-host-infra.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| load | ${{ needs.load.result }} |" >> $GITHUB_STEP_SUMMARY
@@ -975,6 +1024,8 @@ jobs:
                    "${{ needs.e2e-extension.result }}" \
                    "${{ needs.e2e-extension-federation.result }}" \
                    "${{ needs.e2e-extension-cluster.result }}" \
+                   "${{ needs.e2e-contract-cluster.result }}" \
+                   "${{ needs.e2e-contract-federation.result }}" \
                    "${{ needs.e2e-operations.result }}" "${{ needs.e2e-host-infra.result }}" \
                    "${{ needs.load.result }}" \
                    "${{ needs.benchmark.result }}" "${{ needs.mutation.result }}" \

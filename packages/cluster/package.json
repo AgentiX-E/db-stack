@@ -9,7 +9,14 @@
       "createLogger",
       "traceContext"
     ],
-    "singleton": true
+    "singleton": true,
+    "contract": {
+      "contractId": "db-cluster.raft@2.1.0",
+      "contractVersion": "2.1.0",
+      "compatibilityLevel": "exact",
+      "scope": "shared",
+      "ownedBy": "@agentix-e/db-cluster"
+    }
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
