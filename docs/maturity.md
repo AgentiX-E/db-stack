@@ -2323,6 +2323,17 @@ readable anywhere the root falls back to the entry's directory. Four e2e cases w
 (`S9`–`S12`), and the fixtures now publish a real `novadb` block so `S11` boots with **no** declaration
 argument and is still refused.
 
+**The same CI run failed one case in `IT244`, and it was the case's fault rather than the runner's.**
+`converges when two hosts share a directory and write one key at once` asserted, after a single hydration
+round, that both stores held the greater stamp. A directory holds one cell per key, so after two
+unconditional writes the cell holds whichever rename landed last — and when the *lesser* stamp landed last,
+the store holding the greater one keeps it and writes it back while the other still reads its own row. The
+case was measuring the filesystem's ordering, not the store's: locally the writes happened to land in the
+order that hid it. It now flushes the repair and reads again, asserts that neither store lost a backend
+call (`failures` empty, which is what a silent divergence would look like), and a second case writes the
+greater stamp first and the lesser one second, so the ordering that used to fail is the ordering the suite
+runs every time.
+
 ## The change stream had a simulator at one end and nothing at the other
 
 Every claim this package makes about CDC — ordered delivery, a resumable

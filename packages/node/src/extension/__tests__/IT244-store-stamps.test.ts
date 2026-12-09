@@ -625,18 +625,75 @@ describe('over a real directory', () => {
     await one.flush();
     await two.flush();
 
+    // A directory holds one cell per key, so the shared row is whichever rename landed
+    // last — and which one that is has nothing to do with which stamp is greater. One
+    // read is enough to *see* the disagreement: the store that already holds the greater
+    // stamp keeps it and writes it back, and the other one is still looking at its own
+    // row. That repair is a write, so it has to be flushed before it can be read.
+    await one.hydrate();
+    await two.hydrate();
+    await one.flush();
+    await two.flush();
     await one.hydrate();
     await two.hydrate();
 
     expect(one.get('row:9')).toBe('two');
     expect(two.get('row:9')).toBe('two');
-    // Both hosts saw the same disagreement, and both resolved it the same way.
-    expect(one.conflicts).toHaveLength(1);
+    // Neither store lost a backend call on the way: a failed write is reported in
+    // `failures`, and the convergence above would otherwise be a coincidence.
+    expect(one.failures).toEqual([]);
+    expect(two.failures).toEqual([]);
+    // One host saw the disagreement and resolved it the same way the other did.
+    expect(one.conflicts.length).toBeGreaterThanOrEqual(1);
     expect(one.conflicts[0]).toMatchObject({ resolution: 'remote', local: { value: 'one' } });
 
     one.close();
     two.close();
     oneBackend.close();
     twoBackend.close();
+  });
+
+  it('converges when the older row reaches the shared cell last', async () => {
+    // The ordering a scheduler is free to produce and the one that used to fail: the
+    // *greater* stamp is written first, and the slot is then clobbered by the lesser one.
+    // Nothing about the store's order may depend on which rename came second.
+    const directory = await temporaryDirectory();
+    const one = new MirroredStore(localStore(), await FileStoreBackend.open({ directory }), {
+      clock: stampClock('host-one', () => 1_000),
+      writer: 'host-one',
+    });
+    const two = new MirroredStore(localStore(), await FileStoreBackend.open({ directory }), {
+      clock: stampClock('host-two', () => 1_000),
+      writer: 'host-two',
+    });
+    await one.hydrate();
+    await two.hydrate();
+    one.close();
+    two.close();
+
+    two.set('row:9', 'two');
+    await two.flush();
+    one.set('row:9', 'one');
+    await one.flush();
+
+    // The cell now holds `one`, which is the lesser stamp. `one` reads its own row and
+    // has nothing to learn; `two` reads a row it has superseded and writes its own back.
+    await one.hydrate();
+    await two.hydrate();
+    expect(one.get('row:9')).toBe('one');
+    expect(two.get('row:9')).toBe('two');
+
+    await two.flush();
+    await one.hydrate();
+
+    expect(one.get('row:9')).toBe('two');
+    expect(two.get('row:9')).toBe('two');
+    expect(two.conflicts).toContainEqual(
+      expect.objectContaining({
+        key: 'row:9',
+        resolution: 'local',
+        local: expect.objectContaining({ value: 'two' }),
+      }),
+    );
   });
 });
