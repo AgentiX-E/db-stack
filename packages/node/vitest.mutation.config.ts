@@ -115,6 +115,23 @@ export default defineConfig({
       'src/governance/__tests__/IT216-registries.test.ts',
       'src/experiment/__tests__/IT216-runner-refusals.test.ts',
       'src/control/__tests__/IT216-adapter-edges.test.ts',
+      // IT-242: derived, not curated — every unit-level suite that imports a file in
+      // `mutation/targets.mjs`, minus the four declared in
+      // `mutation/exclusions.json` (two spawn a child process per case, two are a
+      // stress suite and an integration edge suite). `check:gates` computes the set
+      // and fails when a new suite is left out.
+      'src/audit/__tests__/AC91-file-identity.test.ts',
+      'src/audit/impl/FileAuditStore.monotonic.test.ts',
+      'src/backup/__tests__/IT160-upload-timeout-rollback.test.ts',
+      'src/backup/__tests__/MutationKillers.test.ts',
+      'src/backup/__tests__/i106-pitr-horizon.test.ts',
+      'src/backup/__tests__/i106-restore-drill.test.ts',
+      'src/backup/__tests__/i87-retention-windows.test.ts',
+      'src/control/__tests__/IT189-control-surface.test.ts',
+      'src/security/__tests__/IT147-cron-rotation.test.ts',
+      'src/security/__tests__/IT152-constructor-work-factor.test.ts',
+      'src/security/__tests__/IT157-salt-at-construction.test.ts',
+      'src/security/impl/KeyRotationManager.monotonic.test.ts',
     ],
     exclude: [],
     pool: 'forks',

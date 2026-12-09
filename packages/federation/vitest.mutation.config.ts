@@ -151,6 +151,26 @@ export default defineConfig({
       'src/composition/IT227-composition-refusal-identity.test.ts',
       // IT-119: judges the clamp itself, not only its consumers.
       'src/core/MonotonicClock.test.ts',
+      // IT-242: derived, not curated. Every unit-level suite in this package that
+      // imports a file in `mutation/targets.mjs` — `check:gates` computes this set
+      // and fails when a new one is left out, so a suite that objects cannot be
+      // missing from the run that reports the number.
+      'src/__tests__/unit/i18-multi-active.test.ts',
+      'src/assemblers/control/FederationControlPort.test.ts',
+      'src/core/CatastrophicFailoverManager.monotonic.test.ts',
+      'src/core/CatastrophicFailoverManager.recovery.test.ts',
+      'src/core/FederationManager.branches.test.ts',
+      'src/core/FederationManager.inbound-ack.test.ts',
+      'src/core/FederationOrchestrator.test.ts',
+      'src/core/__tests__/IT154-heartbeat-respects-recover.test.ts',
+      'src/replication/AckTracker.test.ts',
+      'src/replication/ConvergenceAudit.test.ts',
+      'src/replication/DedupRing.monotonic.test.ts',
+      'src/replication/ExactlyOnceCDCPipeline.monotonic.test.ts',
+      'src/replication/ExactlyOnceCDCPipeline.restart.test.ts',
+      'src/replication/MultiLeaderReplication.ack.test.ts',
+      'src/replication/MultiLeaderReplication.restart.test.ts',
+      'src/storage/OutboxStore.monotonic.test.ts',
     ],
     exclude: [],
     // Derived from this suite's own measurement (2026-11-18): 90 cases in four

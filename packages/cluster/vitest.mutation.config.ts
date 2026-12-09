@@ -83,6 +83,34 @@ export default defineConfig({
       // these suites are the only place those branches are reached.
       'src/assemblers/control/__tests__/PartitionEndpoints.test.ts',
       'src/assemblers/control/__tests__/DrillEndpoints.test.ts',
+      // IT-242: the suites that import a mutated module and were never asked.
+      //
+      // The list above was curated by hand and it drifted: `applyFilter` has a
+      // suite (`RaftTcpTransport.partition`) and `algorithm: 'none'` has one
+      // (`IT172`), yet neither was here, so every mutant in those methods scored
+      // `NoCoverage` — a verdict that is not "the test disagreed" but "no test was
+      // asked". 36 of them sat in `applyFilter` alone and pulled the file's score
+      // from ~94 % to 82.95 %. The entries below are every unit-level suite in this
+      // package that imports a file in `mutation/targets.mjs`; `check:gates` derives
+      // that set and fails when a new suite is left out.
+      'src/__tests__/unit/RaftTcpTransport.partition.test.ts',
+      'src/__tests__/unit/NodeTransport.partition.test.ts',
+      'src/__tests__/unit/IT172-compression-algorithm-none.test.ts',
+      'src/__tests__/unit/IT161-meta-write-atomic.test.ts',
+      'src/__tests__/unit/IT163-compaction-threshold.test.ts',
+      'src/__tests__/unit/CompactionConfig.test.ts',
+      'src/__tests__/unit/describeStorageFailure.test.ts',
+      'src/__tests__/unit/IT160-default-failover-timeout.test.ts',
+      'src/__tests__/unit/RaftGroup.propose-fencing.test.ts',
+      'src/assemblers/membership/__tests__/IT156-quorum-identity.test.ts',
+      'src/assemblers/chaos/__tests__/IT161-unknown-partition-group-target.test.ts',
+      'src/assemblers/control/__tests__/WriteDrillsLive.test.ts',
+      // The seven `*.monotonic` suites are not here. They import the clamp and judge
+      // their own module through it; the clamp itself is five mutants and its own
+      // suite kills all five. Measured: adding them took the leg from 18 min 01 s to
+      // ~37 min and moved no file's score, so they are declared in
+      // `mutation/exclusions.json` instead of paid for — the gate accepts either, and
+      // asks for the reason in writing.
     ],
     exclude: [],
     pool: 'forks',

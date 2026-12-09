@@ -2055,6 +2055,64 @@ suffix does not need a regular expression. `stripTrailingSlashes` is one pass ov
 made super-linear by anything a caller passes, and the cases assert the URL a gateway receives
 (`http://pushgateway:9091/////` → `http://pushgateway:9091/metrics/…`).
 
+### IT-242 — the mutation suite asked two suites, and a score is a quotient
+
+`RaftTcpTransport.ts` fell from 94.10 % (IT-226) to **82.95 %** between two runs in which no test
+changed. The drop was not a regression and not a new survivor: **36 of its 120 unkilled mutants were
+`NoCoverage`**, and every one of them sat in `applyFilter()` — the method that closes a cut peer's
+socket and re-arms the dial when the cut is lifted.
+
+That method has a suite. `RaftTcpTransport.partition.test.ts` exists, asserts five acceptance
+criteria about it, and was not in `packages/cluster/vitest.mutation.config.ts`. The same was true of
+`IT172-compression-algorithm-none.test.ts`, written for the `algorithm: 'none'` branch of the
+constructor — the other survivor cluster, 18 mutants.
+
+`NoCoverage` is not a weak verdict. It is the absence of one: the mutant was reached by no test in
+the run, the report files it beside mutants a test looked at and did not object to, and the score
+divides by the wrong denominator. The include list was curated by hand, and a hand-kept list drifts
+exactly this way — a suite is added next to the code it judges, and the list that decides whether
+anybody reads it lives in another file.
+
+**The measurement, before the fix.** Deriving the import graph found the same defect in all three
+targets: **51 unit-level suites** imported a file in `mutation/targets.mjs` and were not in the run
+that scores it — 16 in `node`, 19 in `cluster`, 16 in `federation`. `node`'s `BackupManager.ts`
+carried 83 `NoCoverage` mutants of its own for the same reason.
+
+**The fix is the derivation, not the entries.** `check:gates` now computes, per target, every test
+file under the package that imports a mutated module, and fails naming the file and the module when
+one is missing from the include list — with the sentence that explains what the number means:
+"its mutants are reported as NoCoverage ('no test was asked'), not as survivors". Suites that boot a
+real cluster or a child process are out by directory (`__tests__/integration/`,
+`__tests__/boundary/`, `__tests__/e2e/`), because the per-mutant budget is a unit-level budget.
+Everything else is either judged or declared in `mutation/exclusions.json` with a reason, and the
+declaration is checked in both directions: a file that no longer exists, one that imports nothing
+mutated, and one that is in the include list anyway all fail as stale. Four entries survive — the two
+suites that spawn a process per case, the stress suite and the integration edge suite, each saying
+why a process per mutant is not in the budget.
+
+**Cluster, measured after.** 18 min 01 s for the leg (18 min 20 s before it, so the twelve suites
+cost nothing measurable — the dry run reads them once and `related` keeps the per-mutant set).
+
+| File                       |  Before |    After | What the gap was                          |
+| -------------------------- | ------: | -------: | ----------------------------------------- |
+| `RaftTcpTransport.ts`      | 82.95 % |  87.10 % | `partition` and `IT172` never loaded      |
+| `SqliteStorage.ts`         | 90.11 % |  92.29 % | `IT161`, `IT163`, `CompactionConfig`      |
+| `MonotonicClock.ts`        | 71.43 % | 100.00 % | 7 consumer suites; the clock is 5 mutants |
+| **cluster target**         | 91.42 % |  93.35 % | 51 suites, three targets, one rule        |
+| `NoCoverage` in the target |      43 |        2 | the rest is a verdict somebody made       |
+
+**Seven of the nineteen were then taken back out, and the reason is a measurement.** The
+`*.monotonic` suites in other modules import the clamp to assert their own deadlines; adding them
+took the leg from 18 min 01 s to roughly 37 minutes and moved no file's score, because the clamp is
+five mutants and `MonotonicClock.test.ts` kills all five. They are declared in
+`mutation/exclusions.json` with that reason instead — which is the difference between a list that
+grows because a rule says so and a list that grows because someone checked.
+
+The two that remain are in `ClusterControlPort.ts` — a log literal and a `+1` on a counter — and
+they are the next iteration's, not this one's: 141 survivors across the target are real gaps, and one
+of them is a statement about what a score is worth. What this iteration changed is that the number
+now divides by the mutants a test could have disagreed with.
+
 ## The change stream had a simulator at one end and nothing at the other
 
 Every claim this package makes about CDC — ordered delivery, a resumable

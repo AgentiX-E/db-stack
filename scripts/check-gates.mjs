@@ -681,6 +681,21 @@ export async function audit(root, options = {}) {
       );
     }
 
+    // Suites that import a mutated file and are deliberately outside the per-mutant
+    // budget. Each entry carries its reason, because "we chose not to run it" is a
+    // decision and a bare list is a decision nobody can review.
+    const exclusionsPath = resolve(root, "mutation/exclusions.json");
+    let exclusions = {};
+    if (existsSync(exclusionsPath)) {
+      try {
+        exclusions = readJson(exclusionsPath).targets ?? {};
+      } catch (error) {
+        failures.push(
+          `mutation/exclusions.json cannot be read: ${error.message}`,
+        );
+      }
+    }
+
     const configText = readText(mutationConfigPath);
     if (!/IN_PLACE_FLAG/.test(configText)) {
       failures.push(
@@ -773,6 +788,92 @@ export async function audit(root, options = {}) {
           if (filesMatching(packageDir, pattern).length === 0) {
             failures.push(
               `mutation target "${target}": ${testConfig} includes "${pattern}", which matches no test file`,
+            );
+          }
+        }
+
+        // ── a suite that imports a mutated file judges it, or it is declared ──
+        //
+        // The include list was curated by hand, and it drifted exactly the way a
+        // hand-kept list does: `applyFilter` in `RaftTcpTransport` has a suite
+        // (`RaftTcpTransport.partition.test.ts`) and `algorithm: 'none'` has one
+        // (`IT172-compression-algorithm-none.test.ts`), and neither was in the list.
+        // Every mutant in those methods was therefore reported `NoCoverage` — which
+        // reads as "a test disagreed" and means "no test was asked" — and the file's
+        // score fell from ~94 % to 82.95 % without a single test changing.
+        //
+        // The relation is the import graph, not a judgement: a test file under the
+        // package that imports a mutated module is a file whose mutants it could
+        // notice. Suites that boot a real cluster or a child process are out by
+        // directory (`__tests__/integration/`, `__tests__/boundary/`, `__tests__/e2e/`),
+        // because the per-mutant budget is a unit-level budget. Everything else is
+        // either judged or declared in `mutation/exclusions.json`, in both directions:
+        // a stale declaration — one whose file no longer imports a mutated module, or
+        // that is in the include list anyway — fails too, so the table cannot rot into
+        // a pile of comments.
+        const judged = new Set(
+          includePatterns.flatMap((pattern) =>
+            filesMatching(packageDir, pattern),
+          ),
+        );
+        const declared = exclusions[target] ?? {};
+        const stems = [];
+        for (const pattern of mutate) {
+          for (const file of filesMatching(root, pattern)) {
+            const name = file.split("/").pop() ?? file;
+            stems.push(name.replace(/\.ts$/, ""));
+          }
+        }
+        const bootingDirectories = [
+          "__tests__/integration/",
+          "__tests__/boundary/",
+          "__tests__/e2e/",
+        ];
+        const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const judgedByImport = (file) => {
+          const source = readText(resolve(packageDir, file));
+          return stems.filter((stem) =>
+            new RegExp(`from\\s+['"][^'"]*${escaped(stem)}(?:\\.js)?['"]`).test(
+              source,
+            ),
+          );
+        };
+
+        for (const file of filesMatching(packageDir, "src/**/*.test.ts")) {
+          if (bootingDirectories.some((directory) => file.includes(directory)))
+            continue;
+          const imported = judgedByImport(file);
+          if (imported.length === 0) continue;
+          if (judged.has(file)) continue;
+          // Declared at all is a decision; whether it carries a usable reason is the
+          // other loop's finding. Reporting both would say the same thing twice.
+          if (Object.hasOwn(declared, file)) continue;
+          failures.push(
+            `mutation target "${target}": ${file} imports ${imported.join(", ")} and is not in ${testConfig} — its mutants are reported as NoCoverage ("no test was asked"), not as survivors; add it to the include list, or declare it in mutation/exclusions.json with a reason`,
+          );
+        }
+
+        for (const [file, reason] of Object.entries(declared)) {
+          const where = `mutation/exclusions.json: "${target}" declares "${file}"`;
+          if (!existsSync(resolve(packageDir, file))) {
+            failures.push(`${where}, which does not exist`);
+            continue;
+          }
+          if (judged.has(file)) {
+            failures.push(
+              `${where}, which is in ${testConfig} anyway — a stale exclusion`,
+            );
+            continue;
+          }
+          if (judgedByImport(file).length === 0) {
+            failures.push(
+              `${where}, which imports no mutated module — a stale exclusion`,
+            );
+            continue;
+          }
+          if (typeof reason !== "string" || reason.trim().length < 24) {
+            failures.push(
+              `${where} without a reason — an omission is a decision and has to say so`,
             );
           }
         }

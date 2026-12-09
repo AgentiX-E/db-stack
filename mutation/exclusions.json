@@ -1,0 +1,32 @@
+{
+  "why": [
+    "A suite that imports a mutated module and is not in the target's include list is",
+    "reported by Stryker as `NoCoverage` — a verdict that reads as 'a test disagreed'",
+    "and means 'no test was asked'. That is how `applyFilter` scored 36 such mutants",
+    "and how `RaftTcpTransport` fell from ~94 % to 82.95 % without a test changing.",
+    "`check:gates` therefore derives every unit-level importer of every mutated file and",
+    "requires each one to be in the include list or here, with a reason. Suites that",
+    "boot a real cluster or a child process are exempt by directory",
+    "(`__tests__/integration/`, `__tests__/boundary/`, `__tests__/e2e/`); everything else",
+    "that is left out has to say why, and the entry is checked in both directions — a",
+    "stale one (file gone, file no longer importing a mutated module, file in the",
+    "include list anyway) fails the gate."
+  ],
+  "targets": {
+    "node": {
+      "src/audit/__tests__/AC92-evidence-stays-home.test.ts": "Spawns a child process per case to prove the evidence file lands in the tenant directory. A process per mutant is outside the per-mutant budget: the suite is exercised by the audit chaos cases and the node e2e job, and the mutants it would judge are also reached by FileAuditStore.test.ts and FileAuditStore.chaos.test.ts.",
+      "src/backup/__tests__/AC97-out-of-process-backup.test.ts": "Spawns a second process to read a backup the first one wrote, which is the point of the suite. Paying a process start for each of the 651 mutants in BackupManager would cost more than the rest of the leg; the out-of-process path is covered by the backup e2e scenario.",
+      "src/core/__tests__/integration-edge.test.ts": "A cross-module integration suite: it wires a backup manager to a real filesystem and an audit store. Its subject is the wiring, and the two ends have their own suites in the include list; it is also the suite the integration job runs.",
+      "src/core/__tests__/stress-concurrency.test.ts": "A stress suite whose cost is the measurement: it runs thousands of concurrent writes to observe no corruption. That cost cannot be paid per mutant, and the safety property it asserts is not one a mutant of BackupManager can break silently."
+    },
+    "cluster": {
+      "src/consensus/core/RaftGroupManager.monotonic.test.ts": "Judges RaftGroupManager's deadlines through the clamp, not the clamp. The clock is five mutants and MonotonicClock.test.ts kills all five; adding this suite was measured against the leg's wall time and moved no file's score.",
+      "src/consensus/transport/BatchedRaftTransport.monotonic.test.ts": "Judges BatchedRaftTransport's retry deadline through the clamp. Measured with the six below: the leg went from 18 min 01 s to ~37 min and no score moved, because the clamp is five mutants and its own suite kills all five.",
+      "src/consensus/transport/BatchedRaftTransport.failed-chunk.test.ts": "Judges a failed chunk's retry schedule through the clamp; the schedule is BatchedRaftTransport's subject, and the clamp's five mutants are killed by its own suite.",
+      "src/consensus/transport/ConnectionPool.monotonic.test.ts": "Judges the pool's reconnect delay through the clamp. The pool is not mutated by this target, so the only mutants this suite could judge are the clock's five, which are already killed.",
+      "src/ha/HAFailoverDetector.monotonic.test.ts": "Judges the failover detector's timeout through the clamp; the detector is not in the mutate list, and the clamp's five mutants are killed by MonotonicClock.test.ts.",
+      "src/ha/RaftGroup.monotonic.test.ts": "Judges RaftGroup's election deadline through the clamp. Same measurement as the rest: no score moved, and the leg nearly doubled.",
+      "src/pitr/PITRManager.monotonic.test.ts": "Judges PITR's retention horizon through the clamp; PITRManager is not in the mutate list, so the only mutants in reach are the clock's five."
+    }
+  }
+}

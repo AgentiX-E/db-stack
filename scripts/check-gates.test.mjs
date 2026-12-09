@@ -662,6 +662,156 @@ test("a test timeout at or above the runner's cap would record a hang as an aban
   assert.deepEqual(quoted.failures, []);
 });
 
+test("a suite that imports a mutated file judges it, or says why it does not", async () => {
+  // The relation is the import graph. `RaftTcpTransport.partition.test.ts` imported
+  // the transport, was never added to the include list, and every mutant in
+  // `applyFilter` was reported `NoCoverage` — a verdict that reads as "a test
+  // disagreed" and means "no test was asked".
+  const TARGET = "mutation/targets.mjs";
+  const target = (mutate) =>
+    "export const TARGETS = {\n" +
+    "  one: {\n" +
+    `    mutate: [${mutate.map((file) => `'${file}'`).join(", ")}],\n` +
+    "    testConfig: 'one/vitest.config.ts',\n    thresholds: { break: 70 },\n  },\n};\n" +
+    "export const SHARED = { timeoutMS: 30000 };\n";
+  const config = (dir, include) =>
+    write(
+      dir,
+      "one/vitest.config.ts",
+      `export default { test: { include: ${JSON.stringify(include)}, testTimeout: 10000, hookTimeout: 10000 } };\n`,
+    );
+  const importsOne = (dir) =>
+    write(
+      dir,
+      "one/src/__tests__/two.test.ts",
+      "import { one } from '../one';\nexport const two = one;\n",
+    );
+
+  const forgotten = await auditWith((dir) => {
+    write(dir, TARGET, target(["one/src/one.ts"]));
+    config(dir, ["src/__tests__/one.test.ts"]);
+    importsOne(dir);
+  });
+  assert.deepEqual(forgotten.failures, [
+    'mutation target "one": src/__tests__/two.test.ts imports one and is not in one/vitest.config.ts — its mutants are reported as NoCoverage ("no test was asked"), not as survivors; add it to the include list, or declare it in mutation/exclusions.json with a reason',
+  ]);
+
+  const declared = (dir, entry) => {
+    write(dir, TARGET, target(["one/src/one.ts"]));
+    config(dir, ["src/__tests__/one.test.ts"]);
+    importsOne(dir);
+    write(
+      dir,
+      "mutation/exclusions.json",
+      JSON.stringify({ targets: { one: entry } }, null, 2),
+    );
+  };
+
+  const withReason = await auditWith((dir) =>
+    declared(dir, {
+      "src/__tests__/two.test.ts":
+        "a process per mutant is outside the per-mutant budget, and the path has its own e2e case",
+    }),
+  );
+  assert.deepEqual(withReason.failures, []);
+
+  const withoutReason = await auditWith((dir) =>
+    declared(dir, { "src/__tests__/two.test.ts": "because" }),
+  );
+  assert.deepEqual(withoutReason.failures, [
+    'mutation/exclusions.json: "one" declares "src/__tests__/two.test.ts" without a reason — an omission is a decision and has to say so',
+  ]);
+
+  const staleBecauseJudged = await auditWith((dir) => {
+    write(dir, TARGET, target(["one/src/one.ts"]));
+    config(dir, ["src/__tests__/one.test.ts", "src/__tests__/two.test.ts"]);
+    importsOne(dir);
+    write(
+      dir,
+      "mutation/exclusions.json",
+      JSON.stringify({
+        targets: {
+          one: {
+            "src/__tests__/two.test.ts":
+              "an exclusion that outlived its reason, kept here for review",
+          },
+        },
+      }),
+    );
+  });
+  assert.deepEqual(staleBecauseJudged.failures, [
+    'mutation/exclusions.json: "one" declares "src/__tests__/two.test.ts", which is in one/vitest.config.ts anyway — a stale exclusion',
+  ]);
+
+  const staleBecauseGone = await auditWith((dir) => {
+    write(dir, TARGET, target(["one/src/one.ts"]));
+    config(dir, ["src/__tests__/one.test.ts"]);
+    write(
+      dir,
+      "mutation/exclusions.json",
+      JSON.stringify({
+        targets: {
+          one: { "src/__tests__/gone.test.ts": "a file that no longer exists" },
+        },
+      }),
+    );
+  });
+  assert.deepEqual(staleBecauseGone.failures, [
+    'mutation/exclusions.json: "one" declares "src/__tests__/gone.test.ts", which does not exist',
+  ]);
+
+  const staleBecauseUnrelated = await auditWith((dir) => {
+    write(dir, TARGET, target(["one/src/one.ts"]));
+    config(dir, ["src/__tests__/one.test.ts"]);
+    // Outside the include list on purpose: the finding under test is the other one.
+    write(dir, "one/src/other/three.test.ts", "export const three = 3;\n");
+    write(
+      dir,
+      "mutation/exclusions.json",
+      JSON.stringify({
+        targets: {
+          one: {
+            "src/other/three.test.ts":
+              "declared, but it reads nothing that is mutated",
+          },
+        },
+      }),
+    );
+  });
+  assert.deepEqual(staleBecauseUnrelated.failures, [
+    'mutation/exclusions.json: "one" declares "src/other/three.test.ts", which imports no mutated module — a stale exclusion',
+  ]);
+
+  // A suite that boots a real cluster or a child process is out by directory: the
+  // per-mutant budget is a unit-level budget, and the rule says so once.
+  const integration = await auditWith((dir) => {
+    write(dir, TARGET, target(["one/src/one.ts"]));
+    config(dir, ["src/__tests__/one.test.ts"]);
+    write(
+      dir,
+      "one/src/__tests__/integration/wired.test.ts",
+      "import { one } from '../../one';\nexport const wired = one;\n",
+    );
+  });
+  assert.deepEqual(integration.failures, []);
+
+  // The mutated file's name is what the import is matched on, so a target that
+  // mutates a directory of files is matched file by file.
+  const several = await auditWith((dir) => {
+    write(dir, "one/src/other.ts", "export const other = 2;\n");
+    write(dir, TARGET, target(["one/src/one.ts", "one/src/other.ts"]));
+    config(dir, ["src/__tests__/one.test.ts"]);
+    write(
+      dir,
+      "one/src/__tests__/two.test.ts",
+      "import { one } from '../one';\nimport { other } from '../other';\nexport const two = one + other;\n",
+    );
+  });
+  assert.deepEqual(several.failures, [
+    'mutation target "one": src/__tests__/two.test.ts imports one, other and is not in one/vitest.config.ts — its mutants are reported as NoCoverage ("no test was asked"), not as survivors; add it to the include list, or declare it in mutation/exclusions.json with a reason',
+  ]);
+});
+
 test("a target whose package is missing, or whose test:mutation does not delegate", async () => {
   const ghost = await auditWith((dir) =>
     write(
