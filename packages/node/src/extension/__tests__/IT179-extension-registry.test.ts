@@ -101,6 +101,25 @@ describe('IT-179: ExtensionRegistry slot resolution', () => {
     expect(findSlot(registry, 'pool-a', 'v0')?.state).toBe('retiring');
   });
 
+  it('does not defer a first registration, because nothing was leased in this process', () => {
+    // The config source says v0 is configured and the guard says v0 is in use — but
+    // this registry never handed out a v0 lease, so there is nothing here to drain.
+    // Reporting a deferral would tell the host to wait for a reference it does not own.
+    const config = new MemoryConfigSource();
+    config.versions.set('pool-a', 'v0');
+    const guard = new MemoryGuard();
+    guard.mark('pool-a', 'v0');
+    const registry = new ExtensionRegistry(config, guard);
+
+    const result = registry.register('pool-a', 'v0');
+
+    expect(result.deferred).toBe(false);
+    // Nothing was retired, so there is no `fromVersion` — the release was activated,
+    // not handed over, and a host that reads `fromVersion` must not see a lie.
+    expect(result.fromVersion).toBeUndefined();
+    expect(registry.list()).toEqual([{ slotId: 'pool-a', version: 'v0', state: 'active' }]);
+  });
+
   it('promotes a new version and defers the old one when references are live', () => {
     const config = new MemoryConfigSource();
     const guard = new MemoryGuard();

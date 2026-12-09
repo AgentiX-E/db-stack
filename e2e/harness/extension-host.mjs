@@ -18,11 +18,19 @@
  *                    { type: 'error', data: { message } }
  */
 
+import { readFile, rename, writeFile } from 'node:fs/promises';
 import https from 'node:https';
 import { join } from 'node:path';
 
 import { token } from '@agentix-e/db-node/core';
-import { ExtensionLoadError, createExtensionContext, loadExtension } from '@agentix-e/db-node/extension';
+import {
+  ExtensionLoadError,
+  ExtensionRegistry,
+  MirroredStore,
+  createExtensionContext,
+  loadExtension,
+  sharedStore,
+} from '@agentix-e/db-node/extension';
 import { diagnoseCopies } from '@agentix-e/db-node/health';
 
 const RAW = process.env.EXTENSION_HOST_CONFIG;
@@ -34,7 +42,49 @@ const cfg = JSON.parse(RAW);
 
 const send = (message) => process.send?.(message);
 
-const context = createExtensionContext({ host: { name: 'e2e-host', version: '1.0.0' } });
+/**
+ * S3b — a store that crosses the process boundary, supplied by the host.
+ *
+ * The backend is a real file: two hosts pointed at the same path agree on the row
+ * because they read the same bytes, not because they share a module. The write is
+ * flushed before the reply so the second host, started afterwards, has something to
+ * hydrate. No `watch` — a file has no change feed, and a backend without one has to
+ * be a valid backend.
+ */
+function fileBackend(path) {
+  const readRows = async () => {
+    try {
+      return JSON.parse(await readFile(path, 'utf8'));
+    } catch {
+      return {};
+    }
+  };
+  const writeRows = async (rows) => {
+    await writeFile(`${path}.tmp`, JSON.stringify(rows));
+    await rename(`${path}.tmp`, path);
+  };
+  return {
+    load: readRows,
+    put: async (key, value) => {
+      const rows = await readRows();
+      rows[key] = value;
+      await writeRows(rows);
+    },
+    remove: async (key) => {
+      const rows = await readRows();
+      delete rows[key];
+      await writeRows(rows);
+    },
+  };
+}
+
+const mirrored = cfg.store?.kind === 'file' ? new MirroredStore(sharedStore(), fileBackend(cfg.store.path)) : null;
+if (mirrored) await mirrored.hydrate();
+
+const context = createExtensionContext({
+  host: { name: 'e2e-host', version: '1.0.0' },
+  ...(mirrored ? { store: mirrored } : {}),
+});
 const loaded = [];
 const refused = [];
 
@@ -98,7 +148,7 @@ const server = https.createServer(
     requestCert: true,
     rejectUnauthorized: true,
   },
-  (req, res) => {
+  async (req, res) => {
     const url = new URL(req.url ?? '/', `https://${req.headers.host}`);
     const index = Number(url.searchParams.get('i') ?? '0');
     const writer = byName(cfg.extensions?.[0]);
@@ -113,9 +163,14 @@ const server = https.createServer(
           rows: Object.fromEntries(context.store.keys().map((key) => [key, context.store.get(key)])),
         });
         return;
-      case '/write':
-        answer(res, 200, { version: writer.version, entries: writer.write(index) });
+      case '/write': {
+        // Flushed before the reply: the next host has to be able to hydrate from
+        // what this one claims to have written.
+        const entries = writer.write(index);
+        if (mirrored) await mirrored.flush();
+        answer(res, 200, { version: writer.version, entries });
         return;
+      }
       case '/read':
         answer(res, 200, { version: reader.version, row: reader.read(index) });
         return;
@@ -138,6 +193,39 @@ const server = https.createServer(
       case '/duplicate':
         answer(res, 200, { ...duplicate, summary });
         return;
+      case '/handover': {
+        // S7 — one slot, two live releases. The old one is activated first, the new
+        // one is registered over it while a reference is still held, the retire is
+        // refused for that reason, and it succeeds once the reference drains.
+        if (!cfg.hot) {
+          answer(res, 404, { error: 'not configured for a handover' });
+          return;
+        }
+        let live = true;
+        const registry = new ExtensionRegistry({ version: () => '1.0.0' }, { inUse: () => live });
+        const entryOf = (name) => join(cfg.app, 'node_modules', '@acme', name, 'index.js');
+
+        const first = registry.register(cfg.hot.slot, cfg.hot.old.version);
+        const oldModule = await loadExtension(entryOf(cfg.hot.old.name), context);
+        const second = registry.register(cfg.hot.slot, cfg.hot.new.version);
+        const newModule = await loadExtension(entryOf(cfg.hot.new.name), context);
+        const blocked = registry.retire(cfg.hot.slot);
+        live = false;
+        const retired = registry.retire(cfg.hot.slot);
+
+        answer(res, 200, {
+          first,
+          second,
+          blocked,
+          retired,
+          list: registry.list(),
+          resolved: registry.resolve(cfg.hot.slot),
+          writers: context.store.writers,
+          oldPing: oldModule.activation?.ping?.(),
+          newPing: newModule.activation?.ping?.(),
+        });
+        return;
+      }
       case '/pools':
         answer(res, 200, { writer: writer.open(), reader: reader.open() });
         return;

@@ -35,13 +35,17 @@ const privateKey = (): symbol => Symbol.for(`IT229.${Math.random().toString(36).
 
 describe('the store two copies agree on', () => {
   it('shows a row written through one store to the next one built from the same key', () => {
-    const first = sharedStore();
+    // A key of this case's own: the claim is about two stores built from one key, and
+    // asserting an absolute size on the process-wide store would make this case depend
+    // on which other file ran first in the worker.
+    const key = privateKey();
+    const first = sharedStore(key);
     first.set('row:1', { id: 1 });
 
     // A second copy of the file knows only the key. That is the whole mechanism:
     // `Symbol.for` is a process-global registry, so both copies compute the same
     // symbol and therefore reach the same cell on `globalThis`.
-    const second = sharedStore();
+    const second = sharedStore(key);
 
     expect(second.get('row:1')).toEqual({ id: 1 });
     expect(second.size).toBe(1);

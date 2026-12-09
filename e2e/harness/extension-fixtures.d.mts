@@ -12,6 +12,8 @@ export interface BuiltFixtures {
   readonly split: string;
   /** The same two extensions with one copy, produced by an `overrides` line. */
   readonly pinned: string;
+  /** Two releases of one hot-reloadable slot, installed side by side. */
+  readonly hot: string;
   readonly tar: string;
   readonly root: string;
 }

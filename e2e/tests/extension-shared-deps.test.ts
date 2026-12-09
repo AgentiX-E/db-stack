@@ -48,12 +48,22 @@ let certs: ReturnType<typeof makeCertificates>;
 let apps: ReturnType<typeof buildExtensionFixtures>;
 
 /** Spawn one host, wait for its `ready` line, and return both. */
-function startHost(app: string, options: { rogue?: string; extensions?: string[] } = {}): Promise<Host> {
+function startHost(
+  app: string,
+  options: {
+    rogue?: string;
+    extensions?: string[];
+    store?: { kind: 'file'; path: string };
+    hot?: { slot: string; old: { name: string; version: string }; new: { name: string; version: string } };
+  } = {},
+): Promise<Host> {
   const config = {
     port: 0,
     app,
     extensions: options.extensions ?? ['ext-writer', 'ext-reader'],
     rogue: options.rogue,
+    store: options.store,
+    hot: options.hot,
     cert: { key: certs.nodes[0]!.key, cert: certs.nodes[0]!.cert, ca: certs.caPem },
     evidence: declarationsOf(app),
     declarations: {
@@ -236,7 +246,73 @@ describe('Shared dependencies across real installs and real processes', () => {
     expect(reader?.version).toBe('2.0.0');
   });
 
-  it('S3 — the store does not cross a process boundary, and nothing pretends it does', async () => {
+  it('S3b — a host-supplied store carries a row between two processes', async () => {
+    // One file, two hosts, two mutual-TLS sockets. The first writes and flushes; the
+    // second hydrates from the same bytes at boot. Nothing is shared in module scope
+    // and nothing is mocked: the agreement is the file.
+    const path = join(dir, 'shared-store.json');
+    const first = await startHost(apps.pinned, { store: { kind: 'file', path } });
+
+    try {
+      const written = await call(first.ready.port, '/write?i=7');
+      expect(written.entries).toBe(1);
+
+      const second = await startHost(apps.pinned, { store: { kind: 'file', path } });
+      try {
+        const state = await call(second.ready.port, '/state');
+
+        expect(state.rows).toEqual({ 'row:7': { i: 7, by: '2.0.0' } });
+        expect(state.entries).toBe(1);
+      } finally {
+        if (second.child.exitCode === null) second.child.send?.({ cmd: 'stop' });
+      }
+    } finally {
+      if (first.child.exitCode === null) first.child.send?.({ cmd: 'stop' });
+    }
+  }, 120_000);
+
+  it('S7 — a slot hands over from one live release to the next, and refuses to drop a held one', async () => {
+    const host = await startHost(apps.hot, {
+      extensions: [],
+      hot: {
+        slot: 'hot',
+        old: { name: 'ext-hot-old', version: '1.0.0' },
+        new: { name: 'ext-hot-new', version: '2.0.0' },
+      },
+    });
+
+    try {
+      const handover = (await call(host.ready.port, '/handover')) as Record<string, any>;
+
+      // Both releases ran in this process: each marked the store with its version.
+      expect(handover.writers).toEqual(['1.0.0', '2.0.0']);
+      expect(handover.oldPing).toBe('1.0.0');
+      expect(handover.newPing).toBe('2.0.0');
+
+      expect(handover.first).toMatchObject({ toVersion: '1.0.0', state: 'active', deferred: false });
+      expect(handover.second).toMatchObject({
+        fromVersion: '1.0.0',
+        toVersion: '2.0.0',
+        state: 'active',
+        deferred: true,
+      });
+
+      // The old release still has a live reference, so the retire is refused…
+      expect(handover.blocked).toEqual({ slotId: 'hot', reloaded: false, reason: 'E_REFERENCES_LIVE' });
+      // …and succeeds once it drains.
+      expect(handover.retired).toEqual({ slotId: 'hot', reloaded: true });
+
+      expect(handover.list).toEqual([
+        { slotId: 'hot', version: '1.0.0', state: 'revoked' },
+        { slotId: 'hot', version: '2.0.0', state: 'active' },
+      ]);
+      expect(handover.resolved).toEqual({ slotId: 'hot', version: '2.0.0', state: 'active' });
+    } finally {
+      if (host.child.exitCode === null) host.child.send?.({ cmd: 'stop' });
+    }
+  }, 120_000);
+
+  it('S3 — the default store does not cross a process boundary, and nothing pretends it does', async () => {
     // Two hosts, two mutual-TLS sockets, one Symbol.for key — and two cells, because
     // `globalThis` is per-process. This is the boundary the host-supplied store has
     // to cross; the harness records it rather than implying otherwise.

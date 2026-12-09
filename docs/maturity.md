@@ -1326,12 +1326,12 @@ process-global registry. It agrees across two hosts only if the host supplies th
 remaining gap was that it had no way to. `MirroredStore` is that supply: a local cell plus an
 `IStoreBackend` the host implements — `load`, `put`, `remove`, and an optional `watch`.
 
-| Decision | Why it is the decision | Case that holds it |
-| --- | --- | --- |
-| A failed write is **kept**, not thrown | `set` is synchronous and returns the store; a remote failure cannot be raised from it without lying about the API | 3 cases: rejected put, rejected remove, a `watch` that throws |
-| Hydration does not overwrite a boot value | a row written before `hydrate` is this process's responsibility, so it is pushed to the backend instead of replaced | `keeps a boot value this process wrote` |
-| A remote change is not echoed back | writing it through `set` would grow the queue with the traffic it carries | `applies a remote write and a remote delete without echoing them back` |
-| `watch` is called through the backend | a detached method loses `this`, and a class-based backend then fails on its first change | the first run of the suite failed exactly this way |
+| Decision                                  | Why it is the decision                                                                                              | Case that holds it                                                     |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| A failed write is **kept**, not thrown    | `set` is synchronous and returns the store; a remote failure cannot be raised from it without lying about the API   | 3 cases: rejected put, rejected remove, a `watch` that throws          |
+| Hydration does not overwrite a boot value | a row written before `hydrate` is this process's responsibility, so it is pushed to the backend instead of replaced | `keeps a boot value this process wrote`                                |
+| A remote change is not echoed back        | writing it through `set` would grow the queue with the traffic it carries                                           | `applies a remote write and a remote delete without echoing them back` |
+| `watch` is called through the backend     | a detached method loses `this`, and a class-based backend then fails on its first change                            | the first run of the suite failed exactly this way                     |
 
 `ExtensionStorePort` in `@agentix-e/db-extension` is the same shape, so an extension types against the
 contract package and the host's `IExtensionStore` is an alias of it — one definition, no drift, and the
@@ -1344,15 +1344,15 @@ not another report; it was the collector. `ICopyProbe` asks two questions — wh
 resolve to from `dir`, and what range did the nearest manifest declare — and `nodeCopyProbe` answers both with
 Node's own resolver, so the answer the diagnosis prints is the answer the process will get.
 
-| Shape of a real install | Result |
-| --- | --- |
-| `node_modules/@acme/kit` hoisted at the host, `^2.0.0` nested under the extension | two rows, two paths, two ranges |
-| `overrides` pinning one copy for both declarants | two rows, **one** path — not reported as a split |
-| a package that blocks `./package.json` through `exports` | resolved by entry point, manifest found by walking up |
-| a manifest renamed by a patch script | the walk does not accept it; the copy is reported with an empty version |
-| 33 directories with no manifest above them | the walk stops after its bound instead of looping |
-| the filesystem root | `dirname('/') === '/'` ends the walk |
-| a dependency entry that is not a string | ignored, rather than stringified into a range |
+| Shape of a real install                                                           | Result                                                                  |
+| --------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `node_modules/@acme/kit` hoisted at the host, `^2.0.0` nested under the extension | two rows, two paths, two ranges                                         |
+| `overrides` pinning one copy for both declarants                                  | two rows, **one** path — not reported as a split                        |
+| a package that blocks `./package.json` through `exports`                          | resolved by entry point, manifest found by walking up                   |
+| a manifest renamed by a patch script                                              | the walk does not accept it; the copy is reported with an empty version |
+| 33 directories with no manifest above them                                        | the walk stops after its bound instead of looping                       |
+| the filesystem root                                                               | `dirname('/') === '/'` ends the walk                                    |
+| a dependency entry that is not a string                                           | ignored, rather than stringified into a range                           |
 
 ### IT-236 — the boot path, in the order a refusal has to happen
 
@@ -1365,6 +1365,35 @@ loader's `importModule` was never called after a refused diagnosis — not that 
 The default subjects are the host's working directory and each extension's directory. Both are needed: the
 host sees the hoisted copy, the extension sees the one the installer nested for it, and the split is the
 difference between them.
+
+### IT-237 — S7 and S3b, measured on two real processes
+
+Two scenarios the issue names and the suite did not cover.
+
+**S3b — a store that crosses a process.** Two hosts, one file, mutual TLS on both. The first writes and
+flushes; the second hydrates from the same bytes at boot and reads the row. The backend is a real file
+backend with no `watch` at all, which is the point: a backend without a change feed has to be a valid
+backend, and hydration is what makes it useful. `Symbol.for` still agrees across nothing; what crossed is
+the file the host chose.
+
+**S7 — one slot, two live releases.** Two extensions installed side by side into one app, both loaded by the
+loader under test into one host. The old release is activated, the new one is registered over it while a
+reference is still held, the retire is refused with `E_REFERENCES_LIVE`, and it succeeds once the reference
+drains. Both releases marked the store with their own version, so the transcript proves both really ran.
+
+| Assertion                    | Value                                                   |
+| ---------------------------- | ------------------------------------------------------- |
+| `writers` after the handover | `['1.0.0', '2.0.0']`                                    |
+| `second`                     | `fromVersion 1.0.0 → toVersion 2.0.0`, `deferred: true` |
+| `blocked`                    | `{ reloaded: false, reason: 'E_REFERENCES_LIVE' }`      |
+| `list()` after the retire    | `1.0.0 revoked`, `2.0.0 active`                         |
+
+**The scenario found a defect in the registry.** `deferred` was computed as "the guard says the previous
+version is in use", where "previous" came from the _config source_ when no lease existed in this process. So
+a first registration reported `deferred: true` for a reference this registry never handed out, and the same
+version registered twice produced both an `active` and a `retiring` entry for one release. Both are fixed:
+a deferral now requires a record, and `previousVersion === version` with no record is an activation rather
+than a handover. Two cases in `IT-179` hold it.
 
 ### The published contract, and why the refusal is reasonable
 

@@ -77,6 +77,18 @@ exports.activate = (context) => {
 };
 `;
 
+/**
+ * One release of a hot-reloadable slot. Two of these are installed into one app, and
+ * the host activates both — the old one stays live until its references drain, which
+ * is what the two-version lease is for.
+ */
+const HOT_INDEX = (version) => `'use strict';
+exports.activate = (context) => {
+  context.store.markWriter('${version}');
+  return { version: '${version}', ping: () => '${version}' };
+};
+`;
+
 /** An extension that tries to build its own registry. It must never be evaluated. */
 const ROGUE_INDEX = `'use strict';
 const { ProviderRegistry } = require('@agentix-e/db-node/core');
@@ -156,6 +168,16 @@ export function buildExtensionFixtures(root) {
     return join(tar, 'acme-ext-rogue-1.0.0.tgz');
   })();
 
+  const hot = (name, version) => {
+    const dir = join(root, name);
+    write(join(dir, 'package.json'), JSON.stringify({ name: `@acme/${name}`, version, main: 'index.js' }));
+    write(join(dir, 'index.js'), HOT_INDEX(version));
+    pack(dir, tar);
+    return join(tar, `acme-${name}-${version}.tgz`);
+  };
+  const hotOld = hot('ext-hot-old', '1.0.0');
+  const hotNew = hot('ext-hot-new', '2.0.0');
+
   const install = (dir, dependencies, overrides) => {
     write(
       join(dir, 'package.json'),
@@ -183,7 +205,12 @@ export function buildExtensionFixtures(root) {
     { '@acme/kit': `file:${kit['2.0.0']}` },
   );
 
-  return { split, pinned, tar, root };
+  const hotApp = install(join(root, 'app-hot'), {
+    '@acme/ext-hot-old': `file:${hotOld}`,
+    '@acme/ext-hot-new': `file:${hotNew}`,
+  });
+
+  return { split, pinned, hot: hotApp, tar, root };
 }
 
 /**

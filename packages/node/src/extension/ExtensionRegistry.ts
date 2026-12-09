@@ -82,7 +82,10 @@ export class ExtensionRegistry {
       return { slotId, toVersion: version, state: 'active', deferred: false };
     }
 
-    if (previousVersion === undefined) {
+    // No lease in this process, or the configured version is the one being
+    // registered: either way there is nothing to retire. Creating a retiring entry
+    // for the same version would list one release twice — once active, once retiring.
+    if (previousVersion === undefined || previousVersion === version) {
       this.slots.set(slotId, {
         active: { slotId, version, state: 'active' },
         revoked: [],
@@ -114,7 +117,11 @@ export class ExtensionRegistry {
       fromVersion: previousVersion,
       toVersion: version,
       state: 'active',
-      deferred: this.guard !== undefined && this.guard.inUse(slotId, previousVersion),
+      // Only a handover can be deferred. A first registration has no lease in this
+      // process, so a guard that says the configured version is in use is describing
+      // another process — and reporting `deferred: true` there would tell the host to
+      // wait for references that this registry never handed out.
+      deferred: record !== undefined && this.guard !== undefined && this.guard.inUse(slotId, previousVersion),
     };
   }
 
