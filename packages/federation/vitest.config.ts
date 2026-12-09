@@ -55,6 +55,10 @@ export default defineConfig({
         root,
         '../node/src/observability/index.ts',
       ),
+      // The store the HLC adapter hands to `MirroredStore`: a unit-level suite proves
+      // the adapter against the real store, and an alias to source is what lets it run
+      // without a build of the sibling package.
+      '@agentix-e/db-node/extension': path.resolve(root, '../node/src/extension/index.ts'),
       '@agentix-e/db-node/chaosengine': path.resolve(
         root,
         '../node/src/chaosengine/index.ts',
