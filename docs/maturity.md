@@ -2113,6 +2113,45 @@ they are the next iteration's, not this one's: 141 survivors across the target a
 of them is a statement about what a score is worth. What this iteration changed is that the number
 now divides by the mutants a test could have disagreed with.
 
+### IT-243 — what a reconciliation reports, and eight mutants it cost
+
+`applyFilter()` returns `{ dropped, rearmed }` so a caller can tell a no-op call from a cut. The
+partition suite pinned what the method does to sockets — a cut peer's link closed once, a lifted one
+dialled again — and never asserted the answer, which is the public half.
+
+Four mutants lived in that difference:
+
+| Mutant                                          | What it does                                        | Why it survived                                             |
+| ----------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------- |
+| the re-arm loop's `continue` → never continue   | re-registers every peer whose cut is still in force | `dropped` was asserted on a repeat apply; `rearmed` was not |
+| `setPeerBlocked(predicate)` → `() => undefined` | the pool never refuses a dial                       | nothing called the predicate the pool was handed            |
+| `peerList.length === 0` → always return         | `waitForConnections` dials nothing                  | no case asserted that it dials every peer                   |
+| `!this.pool` in the map → always early-return   | the same, for the null-pool branch                  | the same                                                    |
+
+`RaftTcpTransport.report.test.ts` is five cases: a repeat apply reports nothing moved and drops no
+socket twice; a peer that is still cut is not re-armed; `waitForConnections` dials every peer and a
+refused dial is not an exception; no peers means no socket; and the predicate handed to the pool
+reads the filter live — false, true after a block, false after the lift.
+
+**Each case was proved against the mutant it names**, by applying the edit and running the suite: the
+re-arm predicate fails two cases, the pool predicate one, the empty-peer return one and the null-pool
+branch one. A case that does not fail on its mutant is a comment.
+
+Measured on `4a59888` (CI run 48231843040, three legs green):
+
+| Quantity              | Before this iteration |       After |
+| --------------------- | --------------------: | ----------: |
+| cluster target        |               93.41 % | **93.73 %** |
+| `RaftTcpTransport.ts` |               87.10 % | **88.25 %** |
+| its survivors         |                    84 |      **76** |
+
+Five cases, eight mutants. The other 76 are the file's defensive half — the health-check path, the
+heartbeat classification, the flush bookkeeping, the compression fallback — and each one is either a
+behaviour nobody asserted or an equivalent mutant that has to be argued in writing. That argument is
+the next iteration's, and it starts with issue #2: a multi-leader pair of datacenters that both accept
+a write to one key and each end up holding the other's value is a correctness defect, and correctness
+comes before a score.
+
 ## The change stream had a simulator at one end and nothing at the other
 
 Every claim this package makes about CDC — ordered delivery, a resumable
