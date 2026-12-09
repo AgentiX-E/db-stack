@@ -13,6 +13,8 @@
  *
  *   S15  the same candidates produce the same decision id in all three;
  *   S16  each host can prove it by recomputing, not by reading back what it sent;
+ *   S16b a body that is not JSON is refused with a code chosen here, not with the
+ *        parser's sentence echoed back;
  *   S17  a tie is refused by all three, with the same id, because a refusal is a
  *        decision too;
  *   S18  a host configured to break ties by id disagrees with the hosts that refuse —
@@ -109,6 +111,25 @@ describe('Three hosts, one decision', () => {
     }
     const ids = new Set(views.map((view) => view.decision.decisionId));
     expect(ids.size).toBe(1);
+  });
+
+  it('S16b — a body that is not JSON is refused with a code, not with a stack trace', async () => {
+    // The refusal is the response's whole content: a code and a sentence chosen here.
+    // Echoing `error.message` would put the parser's words — and, on a real deployment,
+    // the shape of the code that produced them — on the wire; CodeQL flagged exactly
+    // that reflection in this harness (`js/stack-trace-exposure`).
+    const refused = await postContract<{ agree: boolean; code: string; detail: string }>(
+      certs,
+      members[0]!.port,
+      '/verify',
+      undefined,
+    );
+
+    expect(refused).toEqual({
+      agree: false,
+      code: 'E_MALFORMED_BODY',
+      detail: 'the body is not JSON',
+    });
   });
 
   it('S16 — each host agrees by recomputing, and the agreement is on the record', async () => {

@@ -72,7 +72,7 @@ function bodyOf(req) {
     req.on('data', (chunk) => {
       size += chunk.length;
       if (size > 64 * 1024) {
-        reject(new Error('body too large'));
+        reject(new RangeError('the body is larger than a decision needs'));
         req.destroy();
         return;
       }
@@ -112,7 +112,16 @@ const server = https.createServer(
       try {
         body = await bodyOf(req);
       } catch (error) {
-        answer(res, 400, { error: error instanceof Error ? error.message : String(error) });
+        // A refusal names a code, not the parser's sentence. Echoing an exception's
+        // message over a socket is how a stack trace reaches a caller — CodeQL flagged
+        // the reflection on this harness (`js/stack-trace-exposure`) — and the two
+        // cases here are already distinct: a body that is not JSON, and one too large
+        // to be a decision.
+        answer(res, 400, {
+          agree: false,
+          code: 'E_MALFORMED_BODY',
+          detail: error instanceof RangeError ? 'the body is larger than a decision needs' : 'the body is not JSON',
+        });
         return;
       }
       const local = decide();
