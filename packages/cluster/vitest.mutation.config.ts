@@ -94,6 +94,10 @@ export default defineConfig({
       // package that imports a file in `mutation/targets.mjs`; `check:gates` derives
       // that set and fails when a new suite is left out.
       'src/__tests__/unit/RaftTcpTransport.partition.test.ts',
+      // IT-243: the report a reconciliation returns, and the two guards around the
+      // pool. Added with the cases: the gate below refuses a suite that imports a
+      // mutated file and is not here, which is how this list stopped drifting.
+      'src/__tests__/unit/RaftTcpTransport.report.test.ts',
       'src/__tests__/unit/NodeTransport.partition.test.ts',
       'src/__tests__/unit/IT172-compression-algorithm-none.test.ts',
       'src/__tests__/unit/IT161-meta-write-atomic.test.ts',
