@@ -21,6 +21,7 @@ import { join, resolve } from "node:path";
 
 import {
   checkPublishedDocs,
+  checkPublishedManifests,
   isEntryPoint,
   labelOf,
   orphanOutputs,
@@ -67,12 +68,18 @@ function packageFiles({
 } = {}) {
   return {
     "pnpm-workspace.yaml": `packages:\n  - ${name}\n`,
+    "package.json": JSON.stringify({ name: "fixture-root", license: "MIT" }),
     [`${name}/src/index.ts`]: "export const RaftAdapter = 1;\n",
+    [`${name}/LICENSE`]: "MIT License\n",
+    [`${name}/README.md`]: `# @fixture/${name}\n`,
     [`${name}/package.json`]: JSON.stringify({
       name: `@fixture/${name}`,
       version: "1.0.0",
+      license: "MIT",
+      engines: { node: ">=20.11" },
+      publishConfig: { access: "public" },
       ...(type ? { type } : {}),
-      ...(files ? { files } : {}),
+      ...(files ? { files } : { files: ["dist"] }),
       exports: exports ?? {
         ".": { types: "./dist/index.d.ts", import: "./dist/index.js" },
       },
@@ -473,4 +480,286 @@ test("run reports a ghost output as a finding", () => {
       assert.match(errors[1], /Package check FAILED \(1 finding\(s\)\)/);
     },
   );
+});
+
+// ── the manifest a registry reads ────────────────────────────────────
+//
+// Each case breaks exactly one rule in a package that otherwise passes, so a
+// finding names the rule that fired rather than a list of everything at once.
+
+/** The findings `checkPublishedManifests` produces for a fixture tree. */
+function manifestFindings(dir) {
+  const lines = [];
+  const count = checkPublishedManifests(dir, {
+    error: (line) => lines.push(line),
+  });
+  return { count, lines };
+}
+
+test("a package a registry would accept produces no findings", () => {
+  withFixture(packageFiles(), (dir) => {
+    const { count, lines } = manifestFindings(dir);
+
+    assert.deepEqual(lines, []);
+    assert.equal(count, 0);
+  });
+});
+
+test("a private package is not held to the publishing rules", () => {
+  // `db-specs` is internal: it publishes nothing, so a missing README is not a
+  // consumer's problem. Holding it to the rule would be a gate that lies about what
+  // matters.
+  withFixture(
+    {
+      "pnpm-workspace.yaml": "packages:\n  - pkg\n",
+      "package.json": JSON.stringify({ name: "root", license: "MIT" }),
+      "pkg/src/index.ts": "\n",
+      "pkg/package.json": JSON.stringify({
+        name: "@fixture/pkg",
+        private: true,
+      }),
+    },
+    (dir) => {
+      assert.equal(manifestFindings(dir).count, 0);
+    },
+  );
+});
+
+test("a licence that disagrees with the repository is a finding", () => {
+  const files = packageFiles();
+  files["cluster/package.json"] = JSON.stringify({
+    ...JSON.parse(files["cluster/package.json"]),
+    license: "Apache-2.0",
+  });
+
+  withFixture(files, (dir) => {
+    const { count, lines } = manifestFindings(dir);
+
+    assert.equal(count, 1);
+    assert.match(
+      lines[0],
+      /"license" is "Apache-2.0", and the repository is "MIT"/,
+    );
+  });
+});
+
+test("a licence file above the package is not in the tarball", () => {
+  // npm packs the package's own directory. The MIT text at the repository root is
+  // real and 1 000 lines away from the consumer; this was true of `db-node` until
+  // the rule was written.
+  const files = packageFiles();
+  delete files["cluster/LICENSE"];
+
+  withFixture(files, (dir) => {
+    const { count, lines } = manifestFindings(dir);
+
+    assert.equal(count, 1);
+    assert.match(lines[0], /LICENSE is not in the package directory/);
+  });
+});
+
+test("a package with no README has no page on the registry", () => {
+  const files = packageFiles();
+  delete files["cluster/README.md"];
+
+  withFixture(files, (dir) => {
+    const { count, lines } = manifestFindings(dir);
+
+    assert.equal(count, 1);
+    assert.match(lines[0], /README\.md is not in the package directory/);
+  });
+});
+
+test("a package with no engines floor fails at the first call, not at install", () => {
+  const files = packageFiles();
+  const manifest = JSON.parse(files["cluster/package.json"]);
+  delete manifest.engines;
+  files["cluster/package.json"] = JSON.stringify(manifest);
+
+  withFixture(files, (dir) => {
+    const { count, lines } = manifestFindings(dir);
+
+    assert.equal(count, 1);
+    assert.match(lines[0], /no "engines\.node"/);
+  });
+});
+
+test("a scoped name publishes restricted unless it says public", () => {
+  const files = packageFiles();
+  const manifest = JSON.parse(files["cluster/package.json"]);
+  delete manifest.publishConfig;
+  files["cluster/package.json"] = JSON.stringify(manifest);
+
+  withFixture(files, (dir) => {
+    const { count, lines } = manifestFindings(dir);
+
+    assert.equal(count, 1);
+    assert.match(lines[0], /publishConfig\.access is not "public"/);
+  });
+});
+
+test("a file: dependency is a range no consumer can resolve", () => {
+  const files = packageFiles();
+  const manifest = JSON.parse(files["cluster/package.json"]);
+  manifest.dependencies = { "@acme/kit": "file:../kit" };
+  files["cluster/package.json"] = JSON.stringify(manifest);
+
+  withFixture(files, (dir) => {
+    const { count, lines } = manifestFindings(dir);
+
+    assert.equal(count, 1);
+    assert.match(lines[0], /dependencies\.@acme\/kit is "file:\.\.\/kit"/);
+  });
+});
+
+test("a workspace: range is left alone, because the publishing tool rewrites it", () => {
+  // The distinction the rule turns on: `pnpm publish` replaces `workspace:*` with
+  // the version it resolved. `file:` is not rewritten by anything.
+  const files = packageFiles();
+  const manifest = JSON.parse(files["cluster/package.json"]);
+  manifest.dependencies = { "@agentix-e/db-extension": "workspace:*" };
+  files["cluster/package.json"] = JSON.stringify(manifest);
+
+  withFixture(files, (dir) => {
+    assert.equal(manifestFindings(dir).count, 0);
+  });
+});
+
+test("a types condition that is not first is a condition an older resolver never reaches", () => {
+  const files = packageFiles({
+    exports: { ".": { import: "./dist/index.js", types: "./dist/index.d.ts" } },
+  });
+
+  withFixture(files, (dir) => {
+    const { count, lines } = manifestFindings(dir);
+
+    assert.equal(count, 1);
+    assert.match(lines[0], /"import" is the first condition/);
+  });
+});
+
+test("a files list without dist ships no entry points", () => {
+  withFixture(packageFiles({ files: ["docs"] }), (dir) => {
+    const { count, lines } = manifestFindings(dir);
+
+    assert.equal(count, 1);
+    assert.match(lines[0], /"files" does not name "dist"/);
+  });
+});
+
+test("a string export target is not a condition map, and is not read as one", () => {
+  // `"exports": { ".": "./dist/index.js" }` has no conditions to order. A rule that
+  // read `Object.keys("...")` would report the characters of the path.
+  withFixture(packageFiles({ exports: { ".": "./dist/index.js" } }), (dir) => {
+    assert.equal(manifestFindings(dir).count, 0);
+  });
+});
+
+test("the repository's own packages pass the rule they are judged by", () => {
+  // The claim the gate makes about this repository, measured on this repository.
+  // Without it the rule is a fixture that passes on paper: `db-node` shipped no
+  // LICENSE and `db-extension` shipped no README, both invisible from a workspace
+  // link and both found by `npm pack --dry-run` rather than by this file.
+  const lines = [];
+  const count = checkPublishedManifests(ROOT, {
+    error: (line) => lines.push(line),
+  });
+
+  assert.deepEqual(lines, []);
+  assert.equal(count, 0);
+});
+
+test("an orphan in a subdirectory is found, not just one at the top", () => {
+  // `tsc` mirrors the source tree, so a deleted module leaves its ghost below `dist/`
+  // at the depth it was written. A walk that only read the top level would report a
+  // ghost at `dist/gone.js` and miss `dist/impl/gone.js` — the shape every package
+  // here actually uses.
+  withFixture(
+    {
+      ...packageFiles(),
+      "cluster/dist/impl/gone.js": "export const gone = 1;\n",
+    },
+    (dir) => {
+      assert.deepEqual(orphanOutputs(join(dir, "cluster")), ["impl/gone.js"]);
+    },
+  );
+});
+
+test("a workspace with no root manifest reports a licence mismatch, not a crash", () => {
+  // A package's licence is compared against the repository's. With no root manifest
+  // there is nothing to compare with, and the answer is the finding a repository in
+  // that state deserves rather than an exception from `JSON.parse`.
+  const files = packageFiles();
+  delete files["package.json"];
+
+  withFixture(files, (dir) => {
+    const { count, lines } = manifestFindings(dir);
+
+    assert.equal(count, 1);
+    assert.match(
+      lines[0],
+      /"license" is "MIT", and the repository is undefined/,
+    );
+  });
+});
+
+test("a manifest and a directory can be supplied rather than read", () => {
+  // The two ports exist for the same reason every other gate here has them: a test
+  // that has to build a real `node_modules` to ask one question asks it slowly and
+  // rarely. `readManifest` answers from memory, `exists` answers from a set.
+  const manifests = {
+    "/repo": { name: "root", license: "MIT" },
+    "/repo/pkg": {
+      name: "@acme/pkg",
+      license: "MIT",
+      engines: { node: ">=20.11" },
+      publishConfig: { access: "public" },
+      files: ["dist"],
+      exports: {
+        ".": { types: "./dist/index.d.ts", import: "./dist/index.js" },
+      },
+    },
+  };
+  const present = new Set(["/repo/pkg/LICENSE", "/repo/pkg/README.md"]);
+  const lines = [];
+
+  const count = checkPublishedManifests("/repo", {
+    error: (line) => lines.push(line),
+    packages: [{ dir: "pkg", abs: "/repo/pkg" }],
+    readManifest: (dir) => {
+      if (!manifests[dir]) throw new Error(`no manifest at ${dir}`);
+      return manifests[dir];
+    },
+    exists: (path) => present.has(path),
+  });
+
+  assert.deepEqual(lines, []);
+  assert.equal(count, 0);
+});
+
+test("a dependency range that is not a string is not matched as one", () => {
+  // `"dependencies": { "@acme/kit": 42 }` is malformed rather than published, and
+  // reading `.startsWith` off it would be a crash in a gate whose job is to report.
+  const files = packageFiles();
+  const manifest = JSON.parse(files["cluster/package.json"]);
+  manifest.dependencies = { "@acme/kit": 42 };
+  files["cluster/package.json"] = JSON.stringify(manifest);
+
+  withFixture(files, (dir) => {
+    assert.equal(manifestFindings(dir).count, 0);
+  });
+});
+
+test("a manifest with no files list ships nothing, and says so", () => {
+  const files = packageFiles();
+  const manifest = JSON.parse(files["cluster/package.json"]);
+  delete manifest.files;
+  files["cluster/package.json"] = JSON.stringify(manifest);
+
+  withFixture(files, (dir) => {
+    const { count, lines } = manifestFindings(dir);
+
+    assert.equal(count, 1);
+    assert.match(lines[0], /"files" does not name "dist"/);
+  });
 });

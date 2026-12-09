@@ -1395,6 +1395,43 @@ version registered twice produced both an `active` and a `retiring` entry for on
 a deferral now requires a record, and `previousVersion === version` with no record is an activation rather
 than a handover. Two cases in `IT-179` hold it.
 
+### IT-238 — the manifest a registry reads, and the two tarballs that were not shippable
+
+`check-package` answered "does the emitted entry point import". It said nothing about the manifest a registry
+accepts, and the difference is invisible from inside the workspace: the workspace link resolves a package the
+installer would refuse. `npm pack --dry-run --json` on the repository, before the rule existed:
+
+| Package                                             | Root of the tarball                                                         |
+| --------------------------------------------------- | --------------------------------------------------------------------------- |
+| `@agentix-e/db-node`                                | `CHANGELOG.md`, `README.md`, `package.json` — **no `LICENSE`**              |
+| `@agentix-e/db-extension`                           | `package.json` — no `README.md`, no `LICENSE`, and no `license` field in it |
+| `@agentix-e/db-cluster`, `@agentix-e/db-federation` | `CHANGELOG.md`, `LICENSE`, `README.md`, `package.json`                      |
+
+The licence text was at the repository root for both, which is where `git` has it and where `npm` does not
+look: a tarball holds the package's own directory. `db-extension` — a package this repository had just
+published at 2.0.0 — had an empty registry page and no licence at all.
+
+`checkPublishedManifests` is eight rules, each naming what a consumer loses: the `license` field matches the
+repository, `LICENSE` and `README.md` sit in the package directory, `engines.node` states the floor,
+`publishConfig.access` is `public` (a scoped name defaults to restricted), no `file:`/`link:` range in any
+dependency field, `types` is the first condition of `exports["."]` (a resolver stops at the first match), and
+`files` names `dist`. A `private` package is skipped rather than held to a contract it never signed.
+
+One rule had to be measured rather than reasoned about: `db-node` now depends on `@agentix-e/db-extension` as
+`workspace:*`, and a `workspace:` range is not resolvable by `npm`. The rule allows it because `pnpm publish`
+rewrites it — a claim, so it was checked:
+
+```
+$ pnpm pack --pack-destination /tmp/packtest     # packages/node
+$ tar -xzf agentix-e-db-node-2.0.0.tgz package/package.json -O | jq .dependencies
+{ "@agentix-e/db-extension": "2.0.0" }
+```
+
+The rewrite is real, so the rule is the narrow one: `file:` and `link:` are banned, `workspace:` is not.
+
+The rule's strongest test judges this repository: `checkPublishedManifests(ROOT)` has to return nothing. A
+fixture that passes on paper would not have found either tarball.
+
 ### The published contract, and why the refusal is reasonable
 
 `@agentix-e/db-extension` was private, type-only and re-exported twenty types from `@agentix-e/db-specs`. It

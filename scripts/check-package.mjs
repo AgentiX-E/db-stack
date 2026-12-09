@@ -386,6 +386,135 @@ export function checkPublishedDocs(root, options = {}) {
 }
 
 /**
+ * Whether a package can be *published at all*, read from its manifest and its directory.
+ *
+ * The gate above answers "does the emitted entry point import"; this answers the
+ * question a registry asks before it will accept the tarball. The two are different
+ * failures with the same symptom — a consumer who cannot use the package — and only
+ * one of them is visible from inside this repository: the workspace link resolves a
+ * package the installer would refuse.
+ *
+ * Measured on this repository when the rule was written, all four findings real:
+ *
+ * | Package | What the tarball was missing |
+ * | --- | --- |
+ * | `@agentix-e/db-node` | `LICENSE` — the text was at the repository root, and npm packs only the package's own directory |
+ * | `@agentix-e/db-extension` | `LICENSE`, `README.md`, `license`, `engines` — six files, `package.json` alone at the root |
+ *
+ * A `README.md` is not decoration here: it is the package page on the registry and
+ * the first file a consumer opens in `node_modules`. A missing `license` field is
+ * worse than a missing file — the registry marks the package unlicensed, and a
+ * downstream audit reports it as such.
+ *
+ * Every rule is one line, and each one names what a consumer loses. Nothing is
+ * checked that a *published* package would not notice: a `private` package is
+ * skipped rather than held to a contract it never signed.
+ */
+export function checkPublishedManifests(root, options = {}) {
+  const error = options.error ?? console.error;
+  const exists = options.exists ?? existsSync;
+  const readManifest =
+    options.readManifest ??
+    ((dir) => JSON.parse(readFileSync(join(dir, "package.json"), "utf8")));
+  const packages = options.packages ?? workspacePackages(root);
+
+  // A workspace with no root manifest is a fixture, not a repository; reading it as
+  // an empty manifest makes every package's licence a mismatch, which is the finding
+  // a real workspace in that state deserves, and it is a finding rather than a crash.
+  const rootManifest = (() => {
+    try {
+      return readManifest(root);
+    } catch {
+      return {};
+    }
+  })();
+
+  let findings = 0;
+  const report = (dir, message) => {
+    error(`\u2717 ${dir}: ${message}`);
+    findings += 1;
+  };
+
+  for (const pkg of packages) {
+    const manifest = readManifest(pkg.abs);
+    if (manifest.private === true) continue;
+
+    if (manifest.license !== rootManifest.license) {
+      report(
+        pkg.dir,
+        `"license" is ${JSON.stringify(manifest.license)}, and the repository is ${JSON.stringify(rootManifest.license)}; the registry records the field, not the file`,
+      );
+    }
+
+    // Both travel in the tarball only if they sit in the package's own directory:
+    // npm includes `README` and `LICENSE` from the package root, never from above it.
+    for (const file of ["LICENSE", "README.md"]) {
+      if (!exists(join(pkg.abs, file))) {
+        report(
+          pkg.dir,
+          `${file} is not in the package directory, so it is not in the tarball`,
+        );
+      }
+    }
+
+    if (manifest.engines?.node === undefined) {
+      report(
+        pkg.dir,
+        'no "engines.node"; the install succeeds on a runtime that will fail at the first call',
+      );
+    }
+
+    // A scoped name publishes restricted unless it says otherwise, and a restricted
+    // publish is a package nobody outside the organisation can install.
+    if (manifest.publishConfig?.access !== "public") {
+      report(
+        pkg.dir,
+        'publishConfig.access is not "public"; a scoped name defaults to restricted',
+      );
+    }
+
+    // `workspace:` is rewritten by the publishing tool; `file:` and `link:` are not,
+    // and a consumer's installer has no directory to point them at.
+    for (const field of [
+      "dependencies",
+      "peerDependencies",
+      "optionalDependencies",
+    ]) {
+      for (const [name, range] of Object.entries(manifest[field] ?? {})) {
+        if (typeof range === "string" && /^(file|link):/.test(range)) {
+          report(
+            pkg.dir,
+            `${field}.${name} is "${range}", which no consumer can resolve`,
+          );
+        }
+      }
+    }
+
+    // TypeScript reads conditions in order and stops at the first match, so a
+    // `types` condition after `import` is a condition an older resolver never reaches.
+    const dot = manifest.exports?.["."];
+    if (dot !== undefined && typeof dot === "object") {
+      const [first] = Object.keys(dot);
+      if (first !== "types") {
+        report(
+          pkg.dir,
+          `"${first}" is the first condition of exports["."]; "types" has to be first or a resolver stops before it`,
+        );
+      }
+    }
+
+    if (!(manifest.files ?? []).includes("dist")) {
+      report(
+        pkg.dir,
+        '"files" does not name "dist", so the entry points are not in the tarball',
+      );
+    }
+  }
+
+  return findings;
+}
+
+/**
  * Judge every target and say so.
  *
  * The two sinks and the process the artefacts run in are parameters. A gate
@@ -433,6 +562,11 @@ export function run(root = ROOT, options = {}) {
     }
   }
 
+  failures += checkPublishedManifests(root, {
+    error,
+    packages: options.packages,
+    exists: options.exists,
+  });
   failures += checkPublishedDocs(root, { error, pack: options.pack });
 
   if (failures > 0) {
@@ -441,7 +575,7 @@ export function run(root = ROOT, options = {}) {
   }
   log(
     "\nPackage check passed: every published entry point is importable, every documented export is there, " +
-      "and every package ships its documentation.",
+      "every manifest a registry would accept, and every package ships its documentation.",
   );
   return 0;
 }

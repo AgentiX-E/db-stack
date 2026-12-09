@@ -73,6 +73,22 @@ Synchronous does not mean per-process. A host that needs rows to agree across no
 transport — `MirroredStore` in `@agentix-e/db-node` is that implementation — and the extension's code does not
 change.
 
+## What the tarball contains
+
+Nine files: `package.json`, `LICENSE`, `README.md`, `CHANGELOG.md`, the two files `tsc` emits
+(`dist/index.d.ts`, `dist/index.js`), the three source maps, and `docs/README.md` — this page.
+
+Two of those are not decoration. `README.md` is the package page on the registry and the first file a consumer
+opens in `node_modules`, and `LICENSE` has to sit in the package's own directory because a tarball holds that
+directory and nothing above it — a licence at the repository root is a licence the registry never sees. Both
+were missing from the first tarball this package produced, and `npm pack --dry-run --json` is what showed it.
+
+`scripts/check-package.mjs` holds the rule for every published package here: the `license` field matches the
+repository, `LICENSE` and `README.md` are in the package directory, `engines.node` states the floor,
+`publishConfig.access` is `public`, no `file:` or `link:` range appears in a dependency field, `types` is the
+first condition of `exports["."]`, and `files` names `dist`. The gate's strongest test is that it returns
+nothing for this repository.
+
 ## Versioning
 
 The surface is three interfaces. A breaking change to any of them is a major version, because an extension
