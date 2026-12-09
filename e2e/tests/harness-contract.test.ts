@@ -13,18 +13,28 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import { createServer as createHttpsServer } from 'node:https';
 import { createServer } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import {
+  awaitMemberReady,
+  callContract,
+  decisionsOf,
+  postContract,
+  startContractMember,
+  stopMembers,
+} from '../harness/contract';
 import { controlCall } from '../harness/control-http';
 import {
   assertGatewayConfig,
   ChildNode,
   getFreePorts,
+  makeCertificates,
   PORT_BASE,
   PORT_STRIDE,
   portFromAddress,
@@ -630,5 +640,164 @@ describe('the control-plane HTTP client', () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+});
+
+/**
+ * The multi-process contract harness, driven by processes that fail on purpose.
+ *
+ * `contract-cluster` and `contract-federation` only ever see the harness work. Every
+ * branch that matters when it does not — a host that never reports ready, one that
+ * reports an error, one that dies during `import`, a peer that answers something other
+ * than JSON — is invisible to a suite in which all ten hosts start. Those branches were
+ * measured at 90.56 % lines and 86.95 % branches before this block existed, which is
+ * the shape of a harness that fails by *hanging the runner* instead of by failing a
+ * case: the suite would time out at 300 s with no diagnosis at all.
+ *
+ * The children here are real processes and the peer in CH.4 is a real TLS server; the
+ * only thing that is arranged is the failure each one exhibits.
+ */
+describe('the multi-process contract harness', () => {
+  /** A real child process, with the IPC channel the harness requires. */
+  const childOf = (script: string): ChildProcess =>
+    spawn(process.execPath, ['-e', script], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
+
+  /** Resolves when the child is gone, whatever killed it. */
+  const exited = (child: ChildProcess): Promise<void> =>
+    new Promise<void>((resolve) => {
+      if (child.exitCode !== null || child.signalCode !== null) {
+        resolve();
+        return;
+      }
+      child.once('exit', () => resolve());
+    });
+
+  const rejectsWith = async (promise: Promise<unknown>): Promise<Error> => {
+    try {
+      await promise;
+    } catch (error) {
+      return error as Error;
+    }
+    throw new Error('expected a rejection, and the call resolved');
+  };
+
+  it('CH.1: a host that never reports ready is killed at the deadline, with its stderr tail', async () => {
+    // Twenty-five writes, spaced so each is its own chunk: the tail keeps the last
+    // twenty, and the message has to carry the end of the log rather than its start —
+    // the last lines are the ones that say what the process was doing when it stopped.
+    const child = childOf(
+      "let i = 0; const tick = () => { process.stderr.write('line ' + i + '\\n'); i += 1; " +
+        'if (i < 25) setTimeout(tick, 5); }; tick(); setInterval(() => {}, 1000);',
+    );
+    const error = await rejectsWith(awaitMemberReady(child, 'quiet-host', { deadlineMs: 800 }));
+
+    expect(error.message).toContain('quiet-host did not start');
+    expect(error.message).toContain('line 24');
+    expect(error.message).not.toContain('line 4 |');
+
+    // A refused start leaves nothing behind: the deadline is also the kill.
+    await exited(child);
+    expect(child.signalCode).toBe('SIGKILL');
+  });
+
+  it('CH.2: a host that reports an error is refused with its message, and is not left running', async () => {
+    const child = childOf(
+      "process.send({ type: 'error', data: { message: 'listen EADDRINUSE: 127.0.0.1:7001' } }); " +
+        'setInterval(() => {}, 1000);',
+    );
+    const error = await rejectsWith(awaitMemberReady(child, 'bound-host'));
+
+    expect(error.message).toBe('bound-host failed: listen EADDRINUSE: 127.0.0.1:7001');
+    // The process is still holding the socket it failed to bind over, so the refusal
+    // has to end it: a member left alive here outlives the suite that asked for it.
+    await exited(child);
+    expect(child.exitCode === null && child.signalCode === null).toBe(false);
+  });
+
+  it('CH.3: a host that dies during import is reported with its exit code and its last words', async () => {
+    const child = childOf(
+      "process.stderr.write('SyntaxError: unexpected token\\n'); setTimeout(() => process.exit(3), 20);",
+    );
+    const error = await rejectsWith(awaitMemberReady(child, 'broken-host'));
+
+    // Not "timed out": the deadline is the one diagnosis that is never true here.
+    expect(error.message).toContain('broken-host exited with 3');
+    expect(error.message).toContain('SyntaxError: unexpected token');
+    await exited(child);
+  });
+
+  it('CH.4: an answer that is not JSON is a rejection, not an undefined decision', async () => {
+    const generated = makeCertificates(2);
+    const certs = { key: generated.nodes[0]!.key, cert: generated.nodes[0]!.cert, ca: generated.caPem };
+    const server = createHttpsServer(
+      {
+        key: certs.key,
+        cert: certs.cert,
+        ca: certs.ca,
+        minVersion: 'TLSv1.3',
+        requestCert: true,
+        rejectUnauthorized: true,
+      },
+      (_request, response) => {
+        response.writeHead(200, { 'content-type': 'text/html' }).end('<html>proxy error</html>');
+      },
+    );
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as { port: number }).port;
+
+    try {
+      const error = await rejectsWith(callContract(certs, port, '/decision'));
+      // Parsing failure surfaces as the parse error itself. A harness that resolved
+      // `undefined` here would let a suite compare two absent decisions and agree.
+      expect(error).toBeInstanceOf(SyntaxError);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('CH.5: a started host answers through the harness, and stopping tolerates nothing to stop', async () => {
+    const generated = makeCertificates(2);
+    const certs = { key: generated.nodes[0]!.key, cert: generated.nodes[0]!.cert, ca: generated.caPem };
+    const member = await startContractMember(certs, {
+      member: 'only-host',
+      contractEpoch: 5,
+      candidates: [
+        {
+          implId: 'pg-a',
+          effectivePriority: 10,
+          prioritySource: 'host-policy',
+          configEpoch: 1,
+          globalEpoch: 1,
+          contractVersion: '2.0.0',
+          contractEpoch: 5,
+        },
+      ],
+    });
+
+    try {
+      const views = await decisionsOf(certs, [member]);
+      expect(views.map((view) => view.member)).toEqual(['only-host']);
+      expect(views[0]!.decision.reason).toBe('only-candidate');
+
+      // The POST side is not decoration: a body has to reach the peer with its
+      // length, and the peer has to be able to recompute the same decision from it.
+      const verification = await postContract<{ agree: boolean; decisionId?: string }>(certs, member.port, '/verify', {
+        peer: 'only-host',
+        decision: views[0]!.decision,
+      });
+      expect(verification).toEqual({
+        agree: true,
+        decisionId: views[0]!.decision.decisionId,
+        reason: 'only-candidate',
+      });
+    } finally {
+      stopMembers([member]);
+      await exited(member.child);
+    }
+
+    // Idempotent in both shapes: no list at all, and a list whose child is already
+    // gone. Teardown runs in `finally` blocks that may fire twice.
+    expect(() => stopMembers(undefined)).not.toThrow();
+    expect(() => stopMembers([member])).not.toThrow();
   });
 });

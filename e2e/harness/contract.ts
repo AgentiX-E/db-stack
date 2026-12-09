@@ -74,7 +74,10 @@ export interface Verification {
  * harness that dies during `import` (a missing build, a typo in the config) otherwise
  * reports "timed out", which is the one diagnosis that is never true.
  */
-export function startContractMember(certs: ContractCertificates, spec: ContractMemberSpec): Promise<ContractMember> {
+export async function startContractMember(
+  certs: ContractCertificates,
+  spec: ContractMemberSpec,
+): Promise<ContractMember> {
   const config = {
     port: 0,
     member: spec.member,
@@ -90,6 +93,35 @@ export function startContractMember(certs: ContractCertificates, spec: ContractM
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   });
 
+  return awaitMemberReady(child, spec.member);
+}
+
+export interface AwaitReadyOptions {
+  /**
+   * How long a host may take to say it is listening.
+   *
+   * Thirty seconds by default. The option exists because the deadline is a *policy*
+   * about a deployment, not a constant about the machine: a suite that measures what
+   * happens when a host never starts would otherwise have to wait the production
+   * deadline to see it.
+   */
+  readonly deadlineMs?: number;
+}
+
+/**
+ * Wait for one child to report the port it is listening on.
+ *
+ * Every way of failing is a distinct diagnosis, and each one ends the wait rather than
+ * spending the deadline: a host that reported an error names the error, a host that
+ * exited names its code and the last twenty lines it wrote, and a host that is merely
+ * slow names the tail at the deadline — with the child killed, because a start that
+ * was refused must not leave a process behind holding a socket the next case wants.
+ */
+export function awaitMemberReady(
+  child: ChildProcess,
+  member: string,
+  options: AwaitReadyOptions = {},
+): Promise<ContractMember> {
   const tail: string[] = [];
   child.stderr?.on('data', (chunk: Buffer) => {
     tail.push(chunk.toString().trim());
@@ -97,26 +129,22 @@ export function startContractMember(certs: ContractCertificates, spec: ContractM
   });
 
   return new Promise<ContractMember>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      child.kill('SIGKILL');
-      reject(new Error(`${spec.member} did not start: ${tail.join(' | ')}`));
-    }, 30_000);
+    const fail = (message: string): void => {
+      clearTimeout(timer);
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      reject(new Error(message));
+    };
+    const timer = setTimeout(() => fail(`${member} did not start: ${tail.join(' | ')}`), options.deadlineMs ?? 30_000);
     child.on('message', (message: unknown) => {
       const typed = message as { type?: string; data?: { port: number; message?: string } };
       if (typed.type === 'ready' && typed.data) {
         clearTimeout(timer);
-        resolve({ child, port: typed.data.port, member: spec.member });
+        resolve({ child, port: typed.data.port, member });
         return;
       }
-      if (typed.type === 'error') {
-        clearTimeout(timer);
-        reject(new Error(`${spec.member} failed: ${typed.data?.message}`));
-      }
+      if (typed.type === 'error') fail(`${member} failed: ${typed.data?.message}`);
     });
-    child.on('exit', (code) => {
-      clearTimeout(timer);
-      reject(new Error(`${spec.member} exited with ${code}: ${tail.join(' | ')}`));
-    });
+    child.on('exit', (code) => fail(`${member} exited with ${code}: ${tail.join(' | ')}`));
   });
 }
 
