@@ -1988,6 +1988,45 @@ store, so the stub replaced the real `pg` for the whole workspace for the rest o
 now injected at the `pgClient` seam through the module graph, and nothing under `node_modules` is
 written by a test run.
 
+### IT-240 — the port had one implementation, and it was in a test
+
+`IStoreBackend` was an interface with a single implementation, and that implementation was
+`fileBackend()` in the e2e harness. A host reading this repository to adopt the store had a port and no
+half to plug into it; a host that copied the harness's version inherited two defects that were invisible
+from the one scenario the harness ran:
+
+- **It read the whole file, merged one key, and wrote it back.** Two processes writing different keys both
+  read the old bytes; whichever renamed second erased the other's row. The scenario never exercised it
+  because the second process only ever read.
+- **A file that did not parse was read as `{}`.** `try { return JSON.parse(...) } catch { return {} }` — the
+  first write after a half-written file therefore replaced the entire store with one row, silently.
+
+`FileStoreBackend` is the shipped half. The layout is the contract, because a second process reads it: one
+file per key named `sha256(key).json` holding `{"v":1,"k":…,"value":…}`, written through a temporary file,
+`fsync`, and an atomic rename. One file per key removes the read-modify-write window by construction; a
+digest name makes `../../escape`, a 400-character key and a key with a newline ordinary rows, so path
+traversal is impossible rather than escaped. A damaged record is refused (`E_STORE_UNREADABLE`, naming the
+file), as are an unknown `v`, a non-string `k`, a record with no `value`, and two files claiming one key —
+a store that reads damage as empty is a store that empties itself on the next write.
+
+Three defects were found by writing the cases, and each one is the reason a decision below exists.
+
+| Case | What it found | Fix |
+| --- | --- | --- |
+| two backends, one directory | both used `.tmp-<pid>-1`; one renamed the other's file and the loser's rename failed `ENOENT` | a per-instance nonce in the temporary name |
+| deletion is not reported | `fs.watch` emits `rename` for create and unlink, and only `change` was listened to | both event names, same debounce |
+| a write between `load()` and `watch()` is lost | a feed seeded by its own second read puts that write in its baseline, where it is never a change | `watch(onChange, baseline)`, and `hydrate()` passes the rows it just read |
+
+The third is the one that changed the port. `IStoreBackend.watch` takes an optional `baseline` — the rows
+the caller last read — and the backend performs one immediate diff against it, which is what makes a write
+landing in that window reportable at all. Without a baseline the backend takes its own snapshot and reports
+nothing about it, which is stated rather than implied.
+
+Measured: `file-store-backend.ts` at **100 / 100 / 100 / 100** (35 cases, real filesystem, real `inotify`),
+`shared-store.ts` still 100 across four dimensions, and the e2e suite at **12 cases**: S3b now hydrates
+through the shipped backend, and S3c is the live half — two hosts up, one following, the row arriving
+without a restart, read by `FileStoreBackend`, applied to the local cell, and answered over mutual TLS.
+
 ## The change stream had a simulator at one end and nothing at the other
 
 Every claim this package makes about CDC — ordered delivery, a resumable

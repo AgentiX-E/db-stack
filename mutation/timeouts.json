@@ -3,8 +3,45 @@
   "targets": {
     "cluster": {
       "capMs": 30000,
-      "resolvedOn": "2026-11-23",
-      "entries": []
+      "resolvedOn": "2026-12-09",
+      "entries": [
+        {
+          "file": "packages/cluster/src/consensus/transport/RaftTcpTransport.ts",
+          "line": 326,
+          "mutator": "ConditionalExpression",
+          "replacement": "false",
+          "reason": "Hit limit reached (701/700)",
+          "id": "1989",
+          "verdict": "failed",
+          "detail": "promise rejected \"Error: awaitPeerConnection did not settle…\" instead of resolving",
+          "evidence": "3394ms",
+          "tail": "Tests  2 failed | 2 passed | 108 skipped (112) ⏎ Start at  10:23:01 ⏎ Duration  3.18s (transform 179ms, setup 30ms, collect 220ms, tests 2.72s, environment 0ms, prepare 72ms)"
+        },
+        {
+          "file": "packages/cluster/src/consensus/transport/RaftTcpTransport.ts",
+          "line": 326,
+          "mutator": "EqualityOperator",
+          "replacement": "Date.now() < deadline",
+          "reason": "Hit limit reached (701/700)",
+          "id": "1991",
+          "verdict": "failed",
+          "detail": "promise rejected \"Error: awaitPeerConnection did not settle…\" instead of resolving",
+          "evidence": "1920ms",
+          "tail": "Tests  3 failed | 1 passed | 108 skipped (112) ⏎ Start at  10:23:04 ⏎ Duration  1.68s (transform 169ms, setup 30ms, collect 214ms, tests 1.24s, environment 0ms, prepare 70ms)"
+        },
+        {
+          "file": "packages/cluster/src/consensus/transport/RaftTcpTransport.ts",
+          "line": 898,
+          "mutator": "CallExpression",
+          "replacement": ";",
+          "reason": "Hit limit reached (1701/1700)",
+          "id": "2364",
+          "verdict": "failed",
+          "detail": "expected false to be true // Object.is equality",
+          "evidence": "2518ms",
+          "tail": "Tests  1 failed | 14 passed | 113 skipped (128) ⏎ Start at  10:23:06 ⏎ Duration  2.31s (transform 189ms, setup 39ms, collect 288ms, tests 1.60s, environment 0ms, prepare 133ms)"
+        }
+      ]
     },
     "federation": {
       "capMs": 30000,

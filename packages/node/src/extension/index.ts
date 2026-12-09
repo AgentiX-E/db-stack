@@ -28,6 +28,9 @@ export type {
 export { SHARED_STORE_KEY, MirroredStore, SharedStore, sharedStore } from './shared-store.js';
 export type { IExtensionStore, IStoreBackend, StoreWriteFailure } from './shared-store.js';
 
+export { FileStoreBackend, StoreBackendError } from './file-store-backend.js';
+export type { FileStoreBackendOptions, StoreBackendErrorCode } from './file-store-backend.js';
+
 export { startExtensionHost } from './host.js';
 export type { ExtensionHost, ExtensionHostOptions, ExtensionToLoad, StartedExtension } from './host.js';
 

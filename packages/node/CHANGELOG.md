@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`FileStoreBackend` — the store port ships with the implementation it was missing.** `IStoreBackend`
+  had exactly one implementation and it lived in the e2e harness, where it read the whole file, merged one
+  key and wrote it back: two processes writing different keys lost one of them, and a file that did not
+  parse was read as `{}` and overwritten by the next write. The shipped backend is a directory with one
+  file per key, named by the key's digest — so `../../escape` and 400-character keys are ordinary rows —
+  written through a temporary file, `fsync` and an atomic rename, and refused with `E_STORE_UNREADABLE`
+  when a record cannot be read rather than answered as empty. `watch` reports changes made elsewhere as a
+  diff against the rows the caller already read; a damaged directory stops the feed and records why in
+  `lastError`.
+- **`StoreBackendError` with `code` and `subject`** — the file for `E_STORE_UNREADABLE`, the key for
+  `E_STORE_UNENCODABLE`, because those are two different things for a caller to act on.
+- **`IStoreBackend.watch` takes the caller's baseline.** A feed seeded by its own second read silently
+  absorbs every write that landed between the read and the subscription, because those rows are in the
+  baseline and are therefore never changes. `MirroredStore.hydrate()` now passes the rows it just read, and
+  the backend performs one immediate diff against them, which is what makes a write from that window
+  reportable.
+
 - **`deriveRetentionWindows` — the three retention windows have to contain each other.**
   `RetentionPolicyEvaluator` kept backups by count, age and bytes, and nothing related that window to how
   far back the engine's log can replay or to how often a snapshot is taken. A week of `keepRecent` in front

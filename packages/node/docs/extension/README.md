@@ -26,6 +26,10 @@ anywhere reports the difference.
 | `IStoreBackend`          | type     | The host-supplied half of a store that crosses a process             |
 | `MirroredStore`          | class    | Local cell plus write-through, with failures kept rather than thrown |
 | `StoreWriteFailure`      | type     | One write the backend refused: operation, key, error                 |
+| `FileStoreBackend`       | class    | The shipped backend: one file per key in a directory                 |
+| `FileStoreBackendOptions`| type     | `directory`, and the quiet window a burst is collected over          |
+| `StoreBackendError`      | class    | `code` (`E_STORE_UNREADABLE`, `E_STORE_UNENCODABLE`) and its subject |
+| `StoreBackendErrorCode`  | type     | The two things a file backend can refuse                             |
 | `startExtensionHost`     | function | Diagnose the layout, build the context, load in order                |
 | `ExtensionHost`          | type     | The context, what started, and the boot diagnosis                    |
 
@@ -136,6 +140,58 @@ Three decisions are worth knowing before using it:
 
 `IExtensionStore` is the port an extension sees, and it is the same shape as `ExtensionStorePort` in
 `@agentix-e/db-extension` — the package an extension author installs instead of this one.
+
+---
+
+## The backend we ship
+
+`IStoreBackend` is an interface, and an interface with no implementation is not something a host can adopt.
+`FileStoreBackend` is the one this package ships, for the case that needs no server: several processes on one
+machine, sharing a directory.
+
+```typescript
+import { FileStoreBackend, MirroredStore, sharedStore } from '@agentix-e/db-node/extension';
+
+const store = new MirroredStore(sharedStore(), await FileStoreBackend.open({ directory: '/var/lib/acme/shared' }));
+const taken = await store.hydrate(); // rows another process left behind
+store.set('billing:cursor', 43);
+await store.flush();
+```
+
+**The layout is the contract**, because a second process reads it:
+
+| Path                          | What it holds                                                  |
+| ----------------------------- | -------------------------------------------------------------- |
+| `<dir>/<sha256(key)>.json`    | `{"v":1,"k":<key>,"value":<json>}` — one row, written atomically |
+| `<dir>/.tmp-<pid>-<id>-<n>`    | a write in progress; never read, never counted as a row        |
+
+Two consequences follow from the naming, and both are decisions rather than accidents:
+
+- **One file per key.** A single file holding every row forces a read-modify-write, and two processes that
+  read before either renames will each write back a view that is missing the other's key. With one file per
+  key, different keys never touch the same bytes; the same key is last-writer-wins, which is the strongest
+  claim a store without a log can make.
+- **The name is a digest, not the key.** Keys are arbitrary strings and file names are not: `../../escape`, a
+  400-character key and a key containing a newline all store safely, and path traversal is impossible by
+  construction rather than by escaping.
+
+**A damaged record is refused, never guessed at.** `load` rejects with `StoreBackendError` and code
+`E_STORE_UNREADABLE` naming the file; it does not answer `{}`, because a store that reads a damaged
+directory as empty is a store that empties itself on the next write. The same refusal covers a record with an
+unknown `v`, a record whose `k` is not a string, a record with no `value`, and two files that claim one key.
+A value that JSON cannot carry is refused with `E_STORE_UNENCODABLE` naming the key — through `MirroredStore`
+that lands in `store.failures` rather than throwing out of a synchronous setter.
+
+**The feed is a diff against a baseline.** `watch(onChange, baseline)` compares the directory with the rows
+the caller last read and reports only what differs. Pass the rows `load()` returned: a backend that reads the
+directory again to seed itself would put every write that landed since that read into its baseline, where it
+is never a change. `MirroredStore.hydrate()` passes them for you. A feed that cannot read the directory stops
+and records why in `lastError` rather than continuing with a partial view.
+
+What it does not do, stated so nobody assumes it: it does not coordinate machines (use a cluster or
+federation backend), it does not resolve concurrent writes to one key (last writer wins), and it does not
+`fsync` the directory entry after a rename — Node exposes no portable way to, so a crash can lose the last
+rename even though the bytes it names are already on disk.
 
 ---
 

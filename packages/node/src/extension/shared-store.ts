@@ -157,8 +157,20 @@ export interface IStoreBackend {
   put(key: string, value: unknown): Promise<void>;
   /** Remove one row. Called after the local cell changed. */
   remove(key: string): Promise<void>;
-  /** Learn about a row that changed elsewhere. Returns the unsubscribe function. */
-  watch?(onChange: (key: string, value: unknown | undefined) => void): () => void;
+  /**
+   * Learn about a row that changed elsewhere. Returns the unsubscribe function.
+   *
+   * `baseline` is what `load` last returned. A feed needs a starting point, and the
+   * only place that knows the right one is the caller that just read the store: a
+   * backend that reads the shared location again to seed itself loses every write that
+   * landed between the two reads — the row is in its baseline and is therefore never
+   * reported as a change. Passing the rows closes that window; omitting them is
+   * allowed, and asks the backend to take its own snapshot.
+   */
+  watch?(
+    onChange: (key: string, value: unknown | undefined) => void,
+    baseline?: Readonly<Record<string, unknown>>,
+  ): () => void;
 }
 
 /** One write that the backend refused, kept rather than thrown out of a synchronous setter. */
@@ -281,7 +293,9 @@ export class MirroredStore implements IExtensionStore {
       // one that reaches the backend rather than the one that was there at boot.
       this.#enqueue('put', key, () => this.#backend.put(key, this.#local.get(key)));
     }
-    this.#follow();
+    // The rows just read are the feed's baseline: a backend that re-read them would
+    // silently absorb anything written since `load`, and the local cell would miss it.
+    this.#follow(rows);
     return applied;
   }
 
@@ -299,7 +313,7 @@ export class MirroredStore implements IExtensionStore {
     this.#unsubscribe = null;
   }
 
-  #follow(): void {
+  #follow(baseline?: Readonly<Record<string, unknown>>): void {
     if (this.#backend.watch === undefined) return;
     this.#unsubscribe?.();
     // Called through the backend, never as a detached function: a backend is an
@@ -308,7 +322,7 @@ export class MirroredStore implements IExtensionStore {
       if (value === undefined) this.#local.delete(key);
       else this.#local.set(key, value);
       this.#written.delete(key);
-    });
+    }, baseline);
   }
 
   #enqueue(operation: 'put' | 'remove', key: string, run: () => Promise<void>): void {

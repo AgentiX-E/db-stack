@@ -10,6 +10,8 @@
  *       the same write through the module scope is invisible across copies
  *   S4  one copy's error is not an `instanceof` the other copy's class, and the
  *       branded check still recognises it
+ *   S3b a host-supplied store carries a row between two processes
+ *   S3c a store that is already following hears the other process write
  *   S5  an extension that imports the core package is refused before evaluation
  *   S6  the duplicate registration is reported to the caller that lost
  *   S8  the split layout is named at boot; the pinned layout starts and reports
@@ -247,10 +249,11 @@ describe('Shared dependencies across real installs and real processes', () => {
   });
 
   it('S3b — a host-supplied store carries a row between two processes', async () => {
-    // One file, two hosts, two mutual-TLS sockets. The first writes and flushes; the
-    // second hydrates from the same bytes at boot. Nothing is shared in module scope
-    // and nothing is mocked: the agreement is the file.
-    const path = join(dir, 'shared-store.json');
+    // One store directory, two hosts, two mutual-TLS sockets. The first writes and
+    // flushes; the second hydrates from the same bytes at boot. Nothing is shared in
+    // module scope and nothing is mocked: the agreement is the directory the shipped
+    // backend reads.
+    const path = join(dir, 'shared-store');
     const first = await startHost(apps.pinned, { store: { kind: 'file', path } });
 
     try {
@@ -268,6 +271,38 @@ describe('Shared dependencies across real installs and real processes', () => {
       }
     } finally {
       if (first.child.exitCode === null) first.child.send?.({ cmd: 'stop' });
+    }
+  }, 120_000);
+
+  it('S3c — a store that is already following hears the other process write', async () => {
+    // S3b reads what the other process left behind. This one is the live half: both
+    // hosts are up, the second is following the directory, and the row arrives without
+    // a restart — a real inotify event, read by the shipped backend, applied to the
+    // local cell, and answered over mutual TLS.
+    const path = join(dir, 'live-store');
+    const first = await startHost(apps.pinned, { store: { kind: 'file', path } });
+    const second = await startHost(apps.pinned, { store: { kind: 'file', path } });
+
+    try {
+      const written = await call(first.ready.port, '/write?i=9');
+      expect(written.entries).toBe(1);
+
+      // The feed is asynchronous by nature; the assertion is a bound on the property,
+      // not a pause that happens to be long enough.
+      const deadline = Date.now() + 10_000;
+      let state = await call(second.ready.port, '/state');
+      while (!(state.keys as string[]).includes('row:9')) {
+        if (Date.now() > deadline) throw new Error(`the follower never saw row:9: ${JSON.stringify(state.keys)}`);
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        state = await call(second.ready.port, '/state');
+      }
+
+      expect(state.rows).toEqual({ 'row:9': { i: 9, by: '2.0.0' } });
+      expect(state.entries).toBe(1);
+    } finally {
+      for (const host of [first, second]) {
+        if (host.child.exitCode === null) host.child.send?.({ cmd: 'stop' });
+      }
     }
   }, 120_000);
 

@@ -776,15 +776,20 @@ jobs:
       - name: Mutation score — ${{ matrix.target }}
         run: pnpm run test:mutation:${{ matrix.target }}
       # A `Timeout` is not a verdict: it says the runner stopped, not that a test
-      # objected. The node target has 43 of them and the cluster target 8, and
-      # many are the vitest runner's hit-limit heuristic — a guess at
-      # non-termination made from an execution count — rather than a clock. This step reads them: the report and
-      # `mutation/timeouts.json` must name each other. A new one fails here with the
-      # command that resolves it, and a proof whose mutant no longer exists fails
-      # too. Milliseconds, because the replay that produced the file is
-      # `scripts/resolve-timeouts.mjs --record`.
+      # objected. Many are the vitest runner's hit-limit heuristic — a guess at
+      # non-termination made from an execution count — rather than a clock. This step
+      # reads them: the leg's report and `mutation/timeouts.json` must name each other.
+      # A new one fails here with the command that resolves it, and a proof whose
+      # mutant no longer exists fails too. Milliseconds, because the replay that
+      # produced the file is `scripts/resolve-timeouts.mjs --record`.
+      #
+      # `--target` rather than `--all`: `--all` means every target, and in a matrix
+      # leg the other two reports do not exist — the step failed on the correct file
+      # in run 48207503181 with "no report at reports/mutation/node.json", which is a
+      # gate describing the workflow it used to have. Each leg reads its own report,
+      # and the three legs together read all three.
       - name: Every timeout has been read
-        run: pnpm run check:mutation-timeouts
+        run: pnpm run check:mutation-timeouts:${{ matrix.target }}
       # The sandbox is the claim, so the working tree is the evidence. A run that
       # instruments in place leaves modified sources, and one that leaves them is a run
       # whose verdicts came from a file another worker was rewriting.

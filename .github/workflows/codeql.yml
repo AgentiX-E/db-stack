@@ -1,0 +1,62 @@
+# CodeQL — the scanner that reads this tree, on every push.
+#
+# The repository asked for a security workflow and had one half: SCA over the lockfile
+# and a secret scan over the diff. Both read what is *installed*; neither reads what is
+# *written*. This workflow is the other half, and it is a separate file rather than a
+# job in ci.yml for one reason: a CodeQL run on a 24-package TypeScript tree costs more
+# than the whole unit job, and putting it behind the CI summary's `needs` list would make
+# every push wait for it.
+#
+# `build-mode: none` because the JavaScript/TypeScript extractor reads sources and does
+# not need `dist/`. A build would have to succeed first, which would make a compile error
+# hide a security finding — and the typecheck job already owns "does it compile".
+#
+# The query suite is the default `security` one, not `security-extended`. The difference
+# is not severity but noise: extended adds queries that flag patterns this repository uses
+# deliberately (a `Symbol.for` registry, a dynamic `import()` of a host-supplied entry),
+# and a first baseline that arrives with a hundred alerts is a baseline nobody reads.
+
+name: CodeQL
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  schedule:
+    # Weekly, so a new query in the pack reaches this tree without a commit.
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  analyze:
+    name: Analyze (javascript-typescript)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      # `security-events: write` uploads the SARIF; `actions: read` lets the action
+      # read the workflow run it belongs to, which is how a scheduled run finds its
+      # own commit.
+      contents: read
+      security-events: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: javascript-typescript
+          build-mode: none
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:javascript-typescript"

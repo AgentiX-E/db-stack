@@ -18,7 +18,6 @@
  *                    { type: 'error', data: { message } }
  */
 
-import { readFile, rename, writeFile } from 'node:fs/promises';
 import https from 'node:https';
 import { join } from 'node:path';
 
@@ -26,6 +25,7 @@ import { token } from '@agentix-e/db-node/core';
 import {
   ExtensionLoadError,
   ExtensionRegistry,
+  FileStoreBackend,
   MirroredStore,
   createExtensionContext,
   loadExtension,
@@ -45,40 +45,14 @@ const send = (message) => process.send?.(message);
 /**
  * S3b — a store that crosses the process boundary, supplied by the host.
  *
- * The backend is a real file: two hosts pointed at the same path agree on the row
- * because they read the same bytes, not because they share a module. The write is
- * flushed before the reply so the second host, started afterwards, has something to
- * hydrate. No `watch` — a file has no change feed, and a backend without one has to
- * be a valid backend.
+ * The backend is the one the package ships: a directory, one file per key, written
+ * through a temporary file and an atomic rename. Two hosts pointed at the same path
+ * agree on the row because they read the same bytes, not because they share a module.
+ * The write is flushed before the reply so the second host, started afterwards, has
+ * something to hydrate.
  */
-function fileBackend(path) {
-  const readRows = async () => {
-    try {
-      return JSON.parse(await readFile(path, 'utf8'));
-    } catch {
-      return {};
-    }
-  };
-  const writeRows = async (rows) => {
-    await writeFile(`${path}.tmp`, JSON.stringify(rows));
-    await rename(`${path}.tmp`, path);
-  };
-  return {
-    load: readRows,
-    put: async (key, value) => {
-      const rows = await readRows();
-      rows[key] = value;
-      await writeRows(rows);
-    },
-    remove: async (key) => {
-      const rows = await readRows();
-      delete rows[key];
-      await writeRows(rows);
-    },
-  };
-}
-
-const mirrored = cfg.store?.kind === 'file' ? new MirroredStore(sharedStore(), fileBackend(cfg.store.path)) : null;
+const backend = cfg.store?.kind === 'file' ? await FileStoreBackend.open({ directory: cfg.store.path }) : null;
+const mirrored = backend === null ? null : new MirroredStore(sharedStore(), backend);
 if (mirrored) await mirrored.hydrate();
 
 const context = createExtensionContext({
