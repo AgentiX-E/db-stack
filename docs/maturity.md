@@ -1296,20 +1296,22 @@ installs them into two real trees: `split` (two copies) and `pinned` (`overrides
 loads the extensions with the loader under test and serves what it found over TLS 1.3 with client
 certificates required.
 
-| Case | Measured                                                                                                                                                                           |
-| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| S1   | split install resolves `@acme/kit` at `1.0.0` and `2.0.0`, one hoisted and one nested under `ext-writer`                                                                           |
-| S2   | a row written through the host's store is read by the _other_ extension; the same write through the module scope is `undefined`                                                    |
-| S2b  | the two copies opened two pools — `2.0.0` and `1.0.0` — which is the cost being avoided                                                                                            |
-| S4   | one copy's error: `instanceof` is `false`, the branded check is `true`                                                                                                             |
-| S5   | an extension importing `@agentix-e/db-node/core` is refused with `E_EXTENSION_IMPORTS_CORE` and no `MODULE_NOT_FOUND` — the package is not installed, so the scan had to run first |
-| S6   | the second registration is refused (`E_PROVIDER_DUPLICATE`) and `getSummary()` holds exactly the winner, unshadowed                                                                |
-| S8   | split fails the boot naming both paths, both ranges and the risk; pinned starts and reports that `@acme/ext-reader` declares `^1.0.0` and now runs `2.0.0`                         |
+| Case | Measured                                                                                                                                                                                                 |
+| ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| S1   | split install resolves `@acme/kit` at `1.0.0` and `2.0.0`, one hoisted and one nested under `ext-writer`                                                                                                 |
+| S2   | a row written through the host's store is read by the _other_ extension; the same write through the module scope is `undefined`                                                                          |
+| S2b  | the two copies opened two pools — `2.0.0` and `1.0.0` — which is the cost being avoided                                                                                                                  |
+| S4   | one copy's error: `instanceof` is `false`, the branded check is `true`                                                                                                                                   |
+| S5   | an extension importing `@agentix-e/db-node/core` is refused with `E_EXTENSION_IMPORTS_CORE` and no `MODULE_NOT_FOUND` — the package is not installed, so the scan had to run first                       |
+| S6   | the second registration is refused (`E_PROVIDER_DUPLICATE`) and `getSummary()` holds exactly the winner, unshadowed                                                                                      |
+| S8   | split fails the boot naming both paths, both ranges and the risk; pinned starts and reports that `@acme/ext-reader` declares `^1.0.0` and now runs `2.0.0`                                               |
 | S9   | an extension of two files — entry → `bridge.js` → core — is refused, the crossing file is named, and the core package is not installed, so a loader that evaluated it would have said `MODULE_NOT_FOUND` |
-| S10  | a template literal with no interpolation is refused as a specifier                                                                                                                  |
-| S11  | the same split, booted with **no** declaration argument, is still refused: the two copies' manifests declare `singleton` and the state they keep                                          |
-| S12  | two hosts in one process do not share a row, and one host across two versions keeps its rows                                                                                        |
-| S3   | a row written by the split host is **not** visible to the pinned host: `Symbol.for` is per-process, and a store that crosses a process is the host-supplied layer, not this one    |
+| S10  | a template literal with no interpolation is refused as a specifier                                                                                                                                       |
+| S11  | the same split, booted with **no** declaration argument, is still refused: the two copies' manifests declare `singleton` and the state they keep                                                         |
+| S12  | two hosts in one process do not share a row, and one host across two versions keeps its rows                                                                                                             |
+| S13  | two datacenters write one key without seeing each other: the two reads agree afterwards, the greater stamp wins, and the displaced value is kept with both stamps                                        |
+| S14  | three members: one grant of 60 with a shared store, three grants of 60 with a process-scoped one — and the boot line that says which of the two a deployment has                                         |
+| S3   | a row written by the split host is **not** visible to the pinned host: `Symbol.for` is per-process, and a store that crosses a process is the host-supplied layer, not this one                          |
 
 S3 is recorded as the boundary rather than implied away. The issue's version of it — two processes sharing
 one replicated store — is the layer-1 API a host supplies; what is proved here is the half this package
@@ -2305,7 +2307,7 @@ module had been **evaluated**. The unit cases for the same shape passed, because
 temporary directory — a layout no deployment has.
 
 **Why.** One of the walk's two boundaries was "skip any path containing `node_modules`". An installed
-extension lives *inside* `node_modules`: `/app/node_modules/@acme/ext-deep/index.js`. So the walk read the
+extension lives _inside_ `node_modules`: `/app/node_modules/@acme/ext-deep/index.js`. So the walk read the
 entry, every relative import resolved under `node_modules`, and all of them were skipped. The guard was
 correct about a shape that does not exist and blind to the one that does — and the failure it produced was a
 missing-module error naming a dependency, which reads like a packaging problem and not like a refusal.
@@ -2313,7 +2315,7 @@ missing-module error naming a dependency, which reads like a packaging problem a
 **The fix is the boundary, restated.** The walk is bounded by the extension's own **package** — the nearest
 ancestor with a `package.json`, bounded at eight levels, falling back to the entry's directory. A path
 outside that root is not followed (a `../` escape, a sibling package), and neither is a **nested** install
-under it (`./node_modules/…`). The extension *being* installed is no longer a reason to stop, and a built
+under it (`./node_modules/…`). The extension _being_ installed is no longer a reason to stop, and a built
 entry at `dist/index.js` may still reach `../lib/rows.js`, because that is the same package.
 
 Five unit cases pin the new boundary (`IT247-the-guard-follows-an-installed-extension.test.ts`): the
@@ -2326,13 +2328,69 @@ argument and is still refused.
 **The same CI run failed one case in `IT244`, and it was the case's fault rather than the runner's.**
 `converges when two hosts share a directory and write one key at once` asserted, after a single hydration
 round, that both stores held the greater stamp. A directory holds one cell per key, so after two
-unconditional writes the cell holds whichever rename landed last — and when the *lesser* stamp landed last,
+unconditional writes the cell holds whichever rename landed last — and when the _lesser_ stamp landed last,
 the store holding the greater one keeps it and writes it back while the other still reads its own row. The
 case was measuring the filesystem's ordering, not the store's: locally the writes happened to land in the
 order that hid it. It now flushes the repair and reads again, asserts that neither store lost a backend
 call (`failures` empty, which is what a silent divergence would look like), and a second case writes the
 greater stamp first and the lesser one second, so the ordering that used to fail is the ordering the suite
 runs every time.
+
+### IT-248 — two datacenters and three members, on real processes
+
+`S13` and `S14` were the two cases issue #2 proposed and this iteration left unbuilt, because both need
+processes the earlier suite did not have: a store that converges across a datacenter boundary, and a budget
+that is granted once across cluster members. Both are now measured, in two new files, with two new jobs.
+
+**S13 — `extension-federation.test.ts`.** Two hosts, `dc-a` at wall 1000 and `dc-b` at wall 2000, each with
+its own `MirroredStore` over one shared directory. Each writes `row:pool` with no knowledge of the other;
+the two local cells still disagree afterwards, which is the partition observed rather than assumed. One
+anti-entropy round later both read `dc-b`, `dc-a`'s conflict log holds the displaced `dc-a` with both
+stamps, and a second round changes nothing and records nothing new. Five cases.
+
+Two decisions, both of which make the test _harder_ to pass rather than easier, are worth stating:
+
+- **The link is a pull, not a feed.** `FileStoreBackend.watch` is not exposed to the store, so a peer's row
+  arrives when `hydrate()` runs and not within a debounce window. With a live feed the disagreement window
+  closes before the suite can ask either side what it believed, and the case would be measuring a timer.
+  A polling link is also what a real datacenter pair usually has.
+- **The clock is fixed per datacenter.** `stampClock('dc-a', () => 1000)` makes the total order identical
+  on every run, so the winner is a property of the code. `IT244` already had to be corrected once for
+  asserting convergence in an order the filesystem happened to produce; a second suite built the same way
+  would be the same mistake with more processes.
+
+**S14 — `extension-cluster.test.ts`.** Three members, each booted through `startExtensionHost` with
+`memberOf: { kind: 'cluster', name: 'orders' }`, in two shapes:
+
+| Shape            | Result                                                                                                                           |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| one shared store | `node-1` grants, `node-2` and `node-3` read 60 and decline — one grant of 60, `warnings: []`                                     |
+| no store         | every member grants its own 60 — 180 authorised against a budget of 60 — and every boot line says `W_SHARED_STORE_PROCESS_LOCAL` |
+
+The second row asserts a defect on purpose. It is the measurement the warning exists to make possible: the
+numbers are what such a deployment really has, and the only thing a process can do about it is say so.
+Four cases.
+
+**Two assertions were wrong before the code was, and both are worth keeping in the record.**
+
+1. _"Every member reads 60, so the sum of what they hold is 60."_ It is 180, because three members reading
+   one row hold that row three times. Summing a value that is replicated measures the number of replicas,
+   not the budget. The discriminator is the count of **grants**, which can only be small if the store is
+   shared.
+2. _"A member that booted before the grant finds the row absent."_ True, and it made the first version of
+   the case pass for the wrong reason: all three members were started before any grant, so all three
+   granted. A grant is now decided after a `hydrate()` of the shared location, because a budget check
+   against a local replica is exactly how a deployment ends up with three budgets. With a process store
+   there is nothing to read, and the second shape is unchanged.
+
+One shape decision belongs to the harness rather than the product, and the issue already said so: the
+shared location is a directory both sides open, standing in for the replicated store. The claim under test
+is the store the host hands out — its scope, its stamps and its conflict log — not Raft. What runs for
+real is everything the claim depends on: separate processes, separate clocks, TLS 1.3 with client
+certificates on the control plane, and real bytes on a real filesystem.
+
+The two new `test:*` scripts are named by two new workflow jobs (`e2e-extension-federation`,
+`e2e-extension-cluster`), so rule 11 holds without an exception, and both are in the root `e2e` chain.
 
 ## The change stream had a simulator at one end and nothing at the other
 

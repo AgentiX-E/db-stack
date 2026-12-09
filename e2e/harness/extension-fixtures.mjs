@@ -65,6 +65,13 @@ exports.activate = (context) => {
       return context.store.size;
     },
     read: (i) => context.store.get('row:' + i),
+    // S13 — a write with a caller-chosen key and value, so two datacenters can write
+    // one key and disagree. The return is the local cell, not the shared location: the
+    // difference between those two is what a partition looks like from one side.
+    claim: (key, value) => {
+      context.store.set(key, value);
+      return context.store.get(key);
+    },
     writeModule: (i) => kit.put('row:' + i, { i, by: kit.VERSION }),
     readModule: (i) => kit.get('row:' + i),
     open: () => kit.open(),
@@ -117,12 +124,34 @@ const core = require('@agentix-e/db-node/core');
 exports.ProviderRegistry = core.ProviderRegistry;
 `;
 
-/** The third shape: a static specifier wearing backticks. */
+/**
+ * The third shape: a static specifier wearing backticks.
+ */
 const TEMPLATE_INDEX = `'use strict';
 exports.activate = async (context) => {
   const core = await import(\`@agentix-e/db-node/core\`);
   return { providers: new core.ProviderRegistry(context) };
 };
+`;
+
+/**
+ * S14 — one budget, granted once, whichever member asks first.
+ *
+ * The check is `get` then `set` on purpose: the grant is not a compare-and-set, it is a
+ * "whoever sees the row absent takes it". That makes the store's scope the whole
+ * mechanism — a process-scoped store is empty in every member, so every member grants,
+ * and the deployment is three budgets of 60 while every boot line is green.
+ */
+const BUDGET_INDEX = `'use strict';
+exports.activate = (context) => ({
+  grant: (amount) => {
+    const held = context.store.get('budget');
+    if (held !== undefined) return { granted: false, held };
+    context.store.set('budget', amount);
+    return { granted: true, held: amount };
+  },
+  held: () => context.store.get('budget'),
+});
 `;
 
 function write(file, content) {
@@ -147,6 +176,31 @@ function run(command, args, cwd) {
 
 function pack(dir, into) {
   run('npm', ['pack', '--silent', '--pack-destination', into], dir);
+}
+
+/** Pack one package from a manifest and a set of files; return the tarball. */
+function packageTarball(into, dir, manifest, files) {
+  write(join(dir, 'package.json'), JSON.stringify(manifest));
+  for (const [file, content] of Object.entries(files)) write(join(dir, file), content);
+  pack(dir, into);
+  const name = manifest.name.replace(/^@/, '').replace('/', '-');
+  return join(into, `${name}-${manifest.version}.tgz`);
+}
+
+/** One installed app: a private manifest and a real `npm install` into its tree. */
+function installApp(dir, dependencies, overrides) {
+  write(
+    join(dir, 'package.json'),
+    JSON.stringify({
+      name: 'acme-host',
+      private: true,
+      version: '1.0.0',
+      dependencies,
+      ...(overrides ? { overrides } : {}),
+    }),
+  );
+  run('npm', ['install', '--no-audit', '--no-fund'], dir);
+  return dir;
 }
 
 /**
@@ -218,22 +272,7 @@ export function buildExtensionFixtures(root) {
   const hotOld = hot('ext-hot-old', '1.0.0');
   const hotNew = hot('ext-hot-new', '2.0.0');
 
-  const install = (dir, dependencies, overrides) => {
-    write(
-      join(dir, 'package.json'),
-      JSON.stringify({
-        name: 'acme-host',
-        private: true,
-        version: '1.0.0',
-        dependencies,
-        ...(overrides ? { overrides } : {}),
-      }),
-    );
-    run('npm', ['install', '--no-audit', '--no-fund'], dir);
-    return dir;
-  };
-
-  const split = install(join(root, 'app-split'), {
+  const split = installApp(join(root, 'app-split'), {
     '@acme/ext-writer': `file:${writer}`,
     '@acme/ext-reader': `file:${reader}`,
     '@acme/ext-rogue': `file:${rogue}`,
@@ -241,18 +280,65 @@ export function buildExtensionFixtures(root) {
     '@acme/ext-template': `file:${template}`,
   });
 
-  const pinned = install(
+  const pinned = installApp(
     join(root, 'app-pinned'),
     { '@acme/ext-writer': `file:${writer}`, '@acme/ext-reader': `file:${reader}` },
     { '@acme/kit': `file:${kit['2.0.0']}` },
   );
 
-  const hotApp = install(join(root, 'app-hot'), {
+  const hotApp = installApp(join(root, 'app-hot'), {
     '@acme/ext-hot-old': `file:${hotOld}`,
     '@acme/ext-hot-new': `file:${hotNew}`,
   });
 
   return { split, pinned, hot: hotApp, tar, root };
+}
+
+/**
+ * The fixtures the store suites need, and nothing else.
+ *
+ * S13 and S14 need exactly two extensions — one that writes a caller-chosen row and one
+ * that grants a budget — plus the shared package `ext-writer` imports. Building the
+ * split-layout tree for them would be three installs and six tarballs for one extension
+ * each, and a fixture that takes longer than the claim it measures is a fixture that
+ * gets skipped.
+ */
+export function buildStoreFixtures(root) {
+  const tar = join(root, 'tar');
+  mkdirSync(tar, { recursive: true });
+
+  const kit = packageTarball(
+    tar,
+    join(root, 'kit-2.0.0'),
+    {
+      name: '@acme/kit',
+      version: '2.0.0',
+      main: 'index.js',
+      novadb: { singleton: true, moduleScopeState: ['put', 'get', 'open'] },
+    },
+    { 'index.js': KIT_INDEX },
+  );
+
+  const writer = packageTarball(
+    tar,
+    join(root, 'ext-writer'),
+    { name: '@acme/ext-writer', version: '1.0.0', main: 'index.js', dependencies: { '@acme/kit': `file:${kit}` } },
+    { 'index.js': EXTENSION_INDEX },
+  );
+
+  const budget = packageTarball(
+    tar,
+    join(root, 'ext-budget'),
+    { name: '@acme/ext-budget', version: '1.0.0', main: 'index.js' },
+    { 'index.js': BUDGET_INDEX },
+  );
+
+  const app = installApp(join(root, 'app-store'), {
+    '@acme/ext-writer': `file:${writer}`,
+    '@acme/ext-budget': `file:${budget}`,
+  });
+
+  return { app, tar, root };
 }
 
 /**

@@ -28,6 +28,8 @@
     "test:artefact": "vitest run tests/published-artefact.test.ts",
     "test:harness": "vitest run tests/harness-contract.test.ts",
     "test:extension": "vitest run tests/extension-shared-deps.test.ts",
+    "test:extension-cluster": "vitest run tests/extension-cluster.test.ts",
+    "test:extension-federation": "vitest run tests/extension-federation.test.ts",
     "lint": "eslint .",
     "format:check": "prettier --check \"harness/**/*.{ts,mjs}\" \"tests/**/*.ts\" \"bench/**/*.ts\" \"*.ts\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",

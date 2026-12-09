@@ -1,0 +1,264 @@
+/**
+ * E2E — two datacenters, one key, and the write that loses.
+ *
+ * S13 is the case issue #2 asked for: two datacenters write one key without seeing each
+ * other, and the deployment must end with **one** agreed value plus a record of the write
+ * that was displaced. Everything here is a real process: two hosts, each with its own
+ * `MirroredStore`, its own clock and its own view of a shared volume, reached over mutual
+ * TLS. What is not real is the volume itself — it is one directory, the model of the
+ * replicated storage both sites write to, because the DC-to-DC backend is the harness's
+ * rather than the product's (issue #2, Boundaries).
+ *
+ * The shape of the measurement:
+ *
+ *   claim    the row goes to the volume and into this datacenter's own cell; what the
+ *            other datacenter believes is not yet knowable — this is the partition
+ *   settle   one anti-entropy round: read the shared location, apply what is greater,
+ *            write the winner back. Both sides read after the round, so "agreed" means
+ *            agreed, not "settled in an order the test happened to pick"
+ *
+ * The clock is fixed per datacenter (`dc-a` at 1000, `dc-b` at 2000) so the winner is a
+ * property of the stamp order rather than of which rename landed last. That distinction
+ * is the whole point of the fix this case guards.
+ */
+
+import { spawn, type ChildProcess } from 'node:child_process';
+import https from 'node:https';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { buildStoreFixtures } from '../harness/extension-fixtures.mjs';
+import { makeCertificates, makeTempDir, removeTempDir } from '../harness/support';
+
+const DATACENTER = join(import.meta.dirname, '..', 'harness', 'extension-datacenter.mjs');
+
+interface Datacenter {
+  child: ChildProcess;
+  port: number;
+  scope: string;
+  warnings: string[];
+}
+
+interface Claim {
+  dc: string;
+  local: unknown;
+  conflicts: number;
+  failures: number;
+}
+
+interface Stamp {
+  wall: string;
+  logical: number;
+  by: string;
+}
+
+interface Conflict {
+  key: string;
+  resolution: 'local' | 'remote';
+  local: { value: unknown; stamp: Stamp | null };
+  remote: { value: unknown; stamp: Stamp | null };
+}
+
+interface Settled {
+  dc: string;
+  value: unknown;
+  conflicts: Conflict[];
+  dropped: number;
+  failures: Array<{ operation: string; key: string }>;
+  pending: number;
+}
+
+interface State {
+  dc: string;
+  writer: string;
+  scope: string;
+  warnings: string[];
+  keys: string[];
+  rows: Record<string, unknown>;
+  conflicts: Conflict[];
+  dropped: number;
+  failures: number;
+}
+
+let dir: string;
+let certs: ReturnType<typeof makeCertificates>;
+let app: string;
+
+/** Spawn one datacenter's host, wait for its `ready` line, and return it. */
+function startDatacenter(dc: string, wall: number, volume: string): Promise<Datacenter> {
+  const config = {
+    port: 0,
+    dc,
+    wall,
+    volume,
+    app,
+    extension: 'ext-writer',
+    federation: 'orders',
+    cert: { key: certs.nodes[0]!.key, cert: certs.nodes[0]!.cert, ca: certs.caPem },
+  };
+  const child = spawn(process.execPath, [DATACENTER], {
+    env: { ...process.env, EXTENSION_DC_CONFIG: JSON.stringify(config) },
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+  });
+
+  const tail: string[] = [];
+  child.stderr?.on('data', (chunk: Buffer) => {
+    tail.push(chunk.toString().trim());
+    if (tail.length > 20) tail.shift();
+  });
+
+  return new Promise<Datacenter>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(new Error(`${dc} did not start: ${tail.join(' | ')}`));
+    }, 30_000);
+    child.on('message', (message: unknown) => {
+      const typed = message as {
+        type?: string;
+        data?: { port: number; scope: string; warnings: string[]; message?: string };
+      };
+      if (typed.type === 'ready' && typed.data) {
+        clearTimeout(timer);
+        resolve({ child, port: typed.data.port, scope: typed.data.scope, warnings: typed.data.warnings });
+        return;
+      }
+      if (typed.type === 'error') {
+        clearTimeout(timer);
+        reject(new Error(`${dc} failed: ${typed.data?.message}`));
+      }
+    });
+    child.on('exit', (code) => {
+      clearTimeout(timer);
+      reject(new Error(`${dc} exited with ${code}: ${tail.join(' | ')}`));
+    });
+  });
+}
+
+/** One mutual-TLS GET against a datacenter, parsed as JSON. */
+function call<T>(port: number, path: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const request = https.get(
+      {
+        host: '127.0.0.1',
+        port,
+        path,
+        ca: certs.caPem,
+        cert: certs.nodes[1]!.cert,
+        key: certs.nodes[1]!.key,
+        minVersion: 'TLSv1.3',
+        // The generated leaf carries `localhost` as a DNS name; the socket is opened on
+        // 127.0.0.1, so the name is what has to be checked.
+        servername: 'localhost',
+      },
+      (response) => {
+        const chunks: Buffer[] = [];
+        response.on('data', (chunk: Buffer) => chunks.push(chunk));
+        response.on('end', () => {
+          try {
+            resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')) as T);
+          } catch (error) {
+            reject(error as Error);
+          }
+        });
+      },
+    );
+    request.on('error', reject);
+  });
+}
+
+describe('Two datacenters, one key', () => {
+  let dcA: Datacenter;
+  let dcB: Datacenter;
+
+  beforeAll(async () => {
+    dir = makeTempDir('ext-federation');
+    certs = makeCertificates(2);
+    ({ app } = buildStoreFixtures(join(dir, 'fixtures')));
+    const volume = join(dir, 'volume');
+    mkdirSync(volume, { recursive: true });
+    // Started in order, each hydrating an empty volume: nothing in this case depends on
+    // a write that one of them inherited from the other.
+    dcA = await startDatacenter('dc-a', 1_000, volume);
+    dcB = await startDatacenter('dc-b', 2_000, volume);
+  }, 180_000);
+
+  afterAll(() => {
+    for (const datacenter of [dcA, dcB]) {
+      if (datacenter?.child.exitCode === null) datacenter.child.send?.({ cmd: 'stop' });
+    }
+    if (dir) removeTempDir(dir);
+  });
+
+  it('S13 — a grown store is reported as shared, not as a per-process one', () => {
+    // The warning exists for the case where nothing else says so; a host whose store can
+    // leave the process must not produce it, or the warning is noise.
+    expect(dcA.scope).toBe('shared');
+    expect(dcB.scope).toBe('shared');
+    expect(dcA.warnings).toEqual([]);
+    expect(dcB.warnings).toEqual([]);
+  });
+
+  it('S13b — two writes with no knowledge of each other, then one agreed value', async () => {
+    const a = await call<Claim>(dcA.port, '/claim?key=row:pool&value=dc-a');
+    const b = await call<Claim>(dcB.port, '/claim?key=row:pool&value=dc-b');
+
+    // The partition, observed rather than assumed: both wrote to the shared volume and
+    // neither has applied the other's row, so the two answers disagree.
+    expect(a.local).toBe('dc-a');
+    expect(b.local).toBe('dc-b');
+    expect(a.failures).toBe(0);
+    expect(b.failures).toBe(0);
+
+    const settledA = await call<Settled>(dcA.port, '/settle?key=row:pool');
+    const settledB = await call<Settled>(dcB.port, '/settle?key=row:pool');
+
+    // One value, and it is the greater stamp's — `dc-b` wrote at 2000, `dc-a` at 1000.
+    expect(settledA.value).toBe('dc-b');
+    expect(settledB.value).toBe('dc-b');
+    expect(settledA.pending).toBe(0);
+    expect(settledB.pending).toBe(0);
+    expect(settledA.failures).toEqual([]);
+    expect(settledB.failures).toEqual([]);
+  });
+
+  it('S13c — the loser is kept with both values, and says which side it was', async () => {
+    const settledA = await call<Settled>(dcA.port, '/settle?key=row:pool');
+    const settledB = await call<Settled>(dcB.port, '/settle?key=row:pool');
+
+    // `dc-a` displaced its own row when it applied the greater one; `dc-b` learned
+    // nothing, because it already held the winner.
+    expect(settledA.conflicts).toHaveLength(1);
+    expect(settledA.conflicts[0]).toMatchObject({
+      key: 'row:pool',
+      resolution: 'remote',
+      local: { value: 'dc-a' },
+      remote: { value: 'dc-b' },
+    });
+    expect(settledA.conflicts[0]!.remote.stamp).toMatchObject({ wall: '2000', by: 'dc-b' });
+    expect(settledA.conflicts[0]!.local.stamp).toMatchObject({ wall: '1000', by: 'dc-a' });
+    expect(settledB.conflicts).toEqual([]);
+    expect(settledA.dropped).toBe(0);
+  });
+
+  it('S13d — a second round changes nothing and records no second conflict', async () => {
+    const again = await call<Settled>(dcA.port, '/settle?key=row:pool');
+
+    expect(again.value).toBe('dc-b');
+    expect(again.conflicts).toHaveLength(1);
+    expect(again.dropped).toBe(0);
+  });
+
+  it('S13e — both datacenters read the same row, and it is the one on the volume', async () => {
+    const [stateA, stateB] = await Promise.all([call<State>(dcA.port, '/state'), call<State>(dcB.port, '/state')]);
+
+    expect(stateA.rows['row:pool']).toBe('dc-b');
+    expect(stateB.rows['row:pool']).toBe('dc-b');
+    expect(stateA.keys).toEqual(['row:pool']);
+    expect(stateB.keys).toEqual(['row:pool']);
+    // The identity each store stamps its writes with is the datacenter, not a pid: two
+    // processes that both called themselves `store-1234-abc` would tie forever.
+    expect(stateA.writer).toBe('dc-a');
+    expect(stateB.writer).toBe('dc-b');
+  });
+});

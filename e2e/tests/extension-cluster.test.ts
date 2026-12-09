@@ -1,0 +1,273 @@
+/**
+ * E2E — a three-member cluster, and the number that means two different things.
+ *
+ * S14 is the case issue #2 asked for, and it is deliberately two measurements of the same
+ * extension:
+ *
+ *   **with a backend**    three members, one shared location. The first member to ask for
+ *                         the budget grants it; the other two read the row it wrote and
+ *                         do not grant a second one. The deployment's budget is 60 once.
+ *   **without a backend** three members, three process-scoped stores. Every member finds
+ *                         the row absent, every member grants its own 60, and the
+ *                         deployment has 180 — while every boot line is green, except for
+ *                         the warning this iteration added.
+ *
+ * The second case asserts a defect. It is the reason the warning exists: the numbers are
+ * what such a deployment really has, and the only thing the framework can do from inside
+ * one process is say so at boot. A test that asserted "60" for both shapes would be a
+ * test that never sees the difference the port's `scope` was added to expose.
+ *
+ * The shared location is a directory every member opens — the model of the replicated
+ * store, which the issue's boundaries put in the harness rather than in the product. The
+ * members are real processes over mutual TLS, and each boots through `startExtensionHost`
+ * with a real `memberOf` declaration, because the declaration is what makes the scope a
+ * question the boot path has to answer.
+ */
+
+import { spawn, type ChildProcess } from 'node:child_process';
+import https from 'node:https';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { buildStoreFixtures } from '../harness/extension-fixtures.mjs';
+import { makeCertificates, makeTempDir, removeTempDir } from '../harness/support';
+
+const MEMBER = join(import.meta.dirname, '..', 'harness', 'extension-member.mjs');
+
+interface Environment {
+  readonly dir: string;
+  readonly app: string;
+  readonly certs: ReturnType<typeof makeCertificates>;
+}
+
+interface Member {
+  child: ChildProcess;
+  port: number;
+  scope: string;
+  warnings: string[];
+}
+
+interface Grant {
+  member: string;
+  granted: boolean;
+  held: unknown;
+  scope: string;
+  warnings: string[];
+}
+
+interface MemberState {
+  member: string;
+  scope: string;
+  warnings: string[];
+  held: unknown;
+  keys: string[];
+  rows: Record<string, unknown>;
+  failures: number;
+}
+
+/**
+ * One environment per describe.
+ *
+ * Each block gets its own directory and its own certificates rather than sharing one
+ * prepared at module scope: the first block's `afterAll` removes its tree, and a shared
+ * one would either be removed under the second block or leak into it.
+ */
+async function prepare(label: string): Promise<Environment> {
+  const dir = makeTempDir(label);
+  const certs = makeCertificates(2);
+  const { app } = buildStoreFixtures(join(dir, 'fixtures'));
+  return { dir, app, certs };
+}
+
+/** Spawn one cluster member, wait for its `ready` line, and return it. */
+function startMember(env: Environment, member: string, wall: number, directory?: string): Promise<Member> {
+  const config = {
+    port: 0,
+    member,
+    wall,
+    directory,
+    app: env.app,
+    extension: 'ext-budget',
+    cluster: 'orders',
+    cert: { key: env.certs.nodes[0]!.key, cert: env.certs.nodes[0]!.cert, ca: env.certs.caPem },
+  };
+  const child = spawn(process.execPath, [MEMBER], {
+    env: { ...process.env, EXTENSION_MEMBER_CONFIG: JSON.stringify(config) },
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+  });
+
+  const tail: string[] = [];
+  child.stderr?.on('data', (chunk: Buffer) => {
+    tail.push(chunk.toString().trim());
+    if (tail.length > 20) tail.shift();
+  });
+
+  return new Promise<Member>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(new Error(`${member} did not start: ${tail.join(' | ')}`));
+    }, 30_000);
+    child.on('message', (message: unknown) => {
+      const typed = message as {
+        type?: string;
+        data?: { port: number; scope: string; warnings: string[]; message?: string };
+      };
+      if (typed.type === 'ready' && typed.data) {
+        clearTimeout(timer);
+        resolve({ child, port: typed.data.port, scope: typed.data.scope, warnings: typed.data.warnings });
+        return;
+      }
+      if (typed.type === 'error') {
+        clearTimeout(timer);
+        reject(new Error(`${member} failed: ${typed.data?.message}`));
+      }
+    });
+    child.on('exit', (code) => {
+      clearTimeout(timer);
+      reject(new Error(`${member} exited with ${code}: ${tail.join(' | ')}`));
+    });
+  });
+}
+
+/** One mutual-TLS GET against a member, parsed as JSON. */
+function call<T>(env: Environment, port: number, path: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const request = https.get(
+      {
+        host: '127.0.0.1',
+        port,
+        path,
+        ca: env.certs.caPem,
+        cert: env.certs.nodes[1]!.cert,
+        key: env.certs.nodes[1]!.key,
+        minVersion: 'TLSv1.3',
+        servername: 'localhost',
+      },
+      (response) => {
+        const chunks: Buffer[] = [];
+        response.on('data', (chunk: Buffer) => chunks.push(chunk));
+        response.on('end', () => {
+          try {
+            resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')) as T);
+          } catch (error) {
+            reject(error as Error);
+          }
+        });
+      },
+    );
+    request.on('error', reject);
+  });
+}
+
+/** The grants, asked for one member at a time so "started later" is a fact, not a race. */
+async function grantInTurn(env: Environment, members: Member[], amount = 60): Promise<Grant[]> {
+  const grants: Grant[] = [];
+  for (const member of members) {
+    grants.push(await call<Grant>(env, member.port, `/grant?amount=${amount}`));
+  }
+  return grants;
+}
+
+function stopAll(members: Member[] | undefined): void {
+  for (const member of members ?? []) {
+    if (member.child.exitCode === null) member.child.send?.({ cmd: 'stop' });
+  }
+}
+
+describe('Three members, one replicated store', () => {
+  let env: Environment;
+  let members: Member[];
+
+  beforeAll(async () => {
+    env = await prepare('ext-cluster');
+    const volume = join(env.dir, 'volume');
+    mkdirSync(volume, { recursive: true });
+    // Sequential on purpose: each member hydrates at boot, and member two has a grant to
+    // find only because member one's write was flushed before it started.
+    members = [
+      await startMember(env, 'node-1', 1_000, volume),
+      await startMember(env, 'node-2', 2_000, volume),
+      await startMember(env, 'node-3', 3_000, volume),
+    ];
+  }, 180_000);
+
+  afterAll(() => {
+    stopAll(members);
+    if (env) removeTempDir(env.dir);
+  });
+
+  it('S14 — a member whose store can leave the process is told so, and is not warned', () => {
+    for (const member of members) {
+      expect(member.scope).toBe('shared');
+      expect(member.warnings).toEqual([]);
+    }
+  });
+
+  it('S14b — the budget is granted once, and every member reads the same 60', async () => {
+    const grants = await grantInTurn(env, members);
+
+    expect(grants.filter((grant) => grant.granted).map((grant) => grant.member)).toEqual(['node-1']);
+    expect(grants.map((grant) => grant.held)).toEqual([60, 60, 60]);
+
+    const states = await Promise.all(members.map((member) => call<MemberState>(env, member.port, '/state')));
+    for (const state of states) {
+      expect(state.rows).toEqual({ budget: 60 });
+      expect(state.keys).toEqual(['budget']);
+      expect(state.failures).toBe(0);
+    }
+    // One grant of 60 across three members. Adding up what each member holds would say
+    // nothing here — they hold the same row, so the sum would be 180 either way. The
+    // count of grants is the number that can only be small if the store is shared.
+    const granted = grants.filter((grant) => grant.granted).length;
+    expect(granted * 60).toBe(60);
+  });
+});
+
+describe('Three members, no replicated store', () => {
+  let env: Environment;
+  let members: Member[];
+
+  beforeAll(async () => {
+    env = await prepare('ext-cluster-process');
+    members = [
+      await startMember(env, 'node-1', 1_000),
+      await startMember(env, 'node-2', 2_000),
+      await startMember(env, 'node-3', 3_000),
+    ];
+  }, 180_000);
+
+  afterAll(() => {
+    stopAll(members);
+    if (env) removeTempDir(env.dir);
+  });
+
+  it('S14c — every member is warned at boot, naming the member, the cluster and the capability', () => {
+    for (const [index, member] of members.entries()) {
+      expect(member.scope).toBe('process');
+      expect(member.warnings).toHaveLength(1);
+      // The literal is what an operator greps for; it is the stable half of the message.
+      expect(member.warnings[0]).toContain('W_SHARED_STORE_PROCESS_LOCAL');
+      expect(member.warnings[0]).toContain(`node-${index + 1}`);
+      expect(member.warnings[0]).toContain('cluster');
+      expect(member.warnings[0]).toContain('orders');
+      expect(member.warnings[0]).toContain('60 per member');
+    }
+  });
+
+  it('S14d — three process-scoped stores grant three budgets, which is the defect the warning names', async () => {
+    const grants = await grantInTurn(env, members);
+
+    expect(grants.map((grant) => grant.granted)).toEqual([true, true, true]);
+    expect(grants.map((grant) => grant.held)).toEqual([60, 60, 60]);
+    // Three separate grants: the deployment authorised 180 against a budget of 60, and
+    // every member's own boot diagnosis was green while it did.
+    expect(grants.filter((grant) => grant.granted).length * 60).toBe(180);
+
+    const states = await Promise.all(members.map((member) => call<MemberState>(env, member.port, '/state')));
+    for (const state of states) {
+      expect(state.rows).toEqual({ budget: 60 });
+      expect(state.failures).toBe(0);
+    }
+  });
+});

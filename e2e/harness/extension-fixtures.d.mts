@@ -18,6 +18,14 @@ export interface BuiltFixtures {
   readonly root: string;
 }
 
+/** What the store suites need: one app, two extensions, no split layout to explain. */
+export interface BuiltStoreFixtures {
+  /** An app holding `ext-writer` (writes a chosen row) and `ext-budget` (grants once). */
+  readonly app: string;
+  readonly tar: string;
+  readonly root: string;
+}
+
 export interface ResolvedCopy {
   readonly packageName: string;
   readonly version: string;
@@ -30,5 +38,6 @@ export interface DeclarationEvidence extends ResolvedCopy {
 }
 
 export function buildExtensionFixtures(root: string): BuiltFixtures;
+export function buildStoreFixtures(root: string): BuiltStoreFixtures;
 export function copiesOf(appDir: string, packageName?: string): ResolvedCopy[];
 export function declarationsOf(appDir: string): DeclarationEvidence[];

@@ -863,8 +863,55 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Build workspace packages (the host loads the published dist)
         run: pnpm build
-      - name: Shared dependencies across real installs (S1–S8)
+      - name: Shared dependencies across real installs (S1–S8, S9–S12)
         run: pnpm --filter @agentix-e/db-e2e run test:extension
+
+  # ── E2E — the store across a datacenter boundary (issue #2, S13) ────
+  #
+  # Two hosts, two clocks, one volume neither of them owns alone. A key written by both
+  # without either seeing the other has to converge on the greater stamp, and the write
+  # that lost has to survive in the conflict log. Two processes because a single process
+  # has one cell and one clock and therefore cannot produce the shape at all.
+  e2e-extension-federation:
+    name: E2E — extension store across two datacenters (S13)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build workspace packages (the host loads the published dist)
+        run: pnpm build
+      - name: Two datacenters, one key (S13)
+        run: pnpm --filter @agentix-e/db-e2e run test:extension-federation
+
+  # ── E2E — the store across cluster members (issue #2, S14) ──────────
+  #
+  # Three members, one budget. With a shared store the grant happens once and every
+  # member reads 60; with three process-scoped stores every member grants its own 60 and
+  # the deployment has 180. Both shapes are asserted, because the second one is the
+  # defect the boot warning exists to name and a test that only asserted the first would
+  # never see the difference `scope` was added to expose.
+  e2e-extension-cluster:
+    name: E2E — extension store across three members (S14)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build workspace packages (the host loads the published dist)
+        run: pnpm build
+      - name: Three members, one budget (S14)
+        run: pnpm --filter @agentix-e/db-e2e run test:extension-cluster
 
   ci-summary:
     name: CI summary
@@ -883,6 +930,8 @@ jobs:
         e2e-cluster,
         e2e-federation,
         e2e-extension,
+        e2e-extension-federation,
+        e2e-extension-cluster,
         e2e-operations,
         e2e-host-infra,
         load,
@@ -909,6 +958,8 @@ jobs:
           echo "| e2e-cluster | ${{ needs.e2e-cluster.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-federation | ${{ needs.e2e-federation.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-extension | ${{ needs.e2e-extension.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| e2e-extension-federation | ${{ needs.e2e-extension-federation.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| e2e-extension-cluster | ${{ needs.e2e-extension-cluster.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-operations | ${{ needs.e2e-operations.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-host-infra | ${{ needs.e2e-host-infra.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| load | ${{ needs.load.result }} |" >> $GITHUB_STEP_SUMMARY
@@ -922,6 +973,8 @@ jobs:
                    "${{ needs.coverage-gate.result }}" \
                    "${{ needs.e2e-cluster.result }}" "${{ needs.e2e-federation.result }}" \
                    "${{ needs.e2e-extension.result }}" \
+                   "${{ needs.e2e-extension-federation.result }}" \
+                   "${{ needs.e2e-extension-cluster.result }}" \
                    "${{ needs.e2e-operations.result }}" "${{ needs.e2e-host-infra.result }}" \
                    "${{ needs.load.result }}" \
                    "${{ needs.benchmark.result }}" "${{ needs.mutation.result }}" \
