@@ -743,20 +743,28 @@ jobs:
   # One step per target, by name: an aggregate step would leave a failing package
   # indistinguishable from a failing gate.
   mutation:
-    name: Mutation (node + cluster + federation)
+    name: Mutation (${{ matrix.target }})
     runs-on: ubuntu-latest
-    # Ninety, not sixty, and the measurement is why the number is not a guess.
+    # One job per target, and the measurement is why.
     #
-    # The cluster target gained `RaftTcpTransport.ts` in iteration 71 — 548 mutants
-    # across six suites, one of which drives two real transports over mTLS — and
-    # this job measured 31 minutes before the addition and 36 after it (CI
-    # 45053900655). Sixty would still have passed. It is nonetheless the wrong cap:
-    # the margin that matters is not the one measured today, because this job grows
-    # every time a file enters a target, and the runner's speed is not ours to
-    # control. A job killed at its cap reports nothing about the mutants it had not
-    # reached — the failure names the clock, not a survivor — so the cap is set for
-    # the next two additions rather than for this one.
-    timeout-minutes: 90
+    # This was a single job running cluster, then federation, then node. On
+    # 2026-12-09 it finished in 74 of its 90 minutes (CI 48191217621) — 82 % of the
+    # cap, for a job whose cap grows every time a file enters a target and whose
+    # failure mode at the cap is the worst one available: a killed run reports
+    # nothing about the mutants it had not reached, so the failure names the clock
+    # rather than a survivor. Three targets that share nothing but a checkout do not
+    # belong in one budget, and the serialised order also made the whole pipeline
+    # wait 74 minutes for a verdict that no other job needs.
+    #
+    # Sixty per target: the aggregate was 74 for three, node is the largest single
+    # target, and the per-leg durations this split reports are what the next
+    # tightening should be based on. A cap is a number the run has to earn, not one
+    # chosen to be safe.
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [cluster, federation, node]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -765,12 +773,8 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Mutation score — cluster
-        run: pnpm run test:mutation:cluster
-      - name: Mutation score — federation
-        run: pnpm run test:mutation:federation
-      - name: Mutation score — node
-        run: pnpm run test:mutation:node
+      - name: Mutation score — ${{ matrix.target }}
+        run: pnpm run test:mutation:${{ matrix.target }}
       # A `Timeout` is not a verdict: it says the runner stopped, not that a test
       # objected. The node target has 43 of them and the cluster target 8, and
       # many are the vitest runner's hit-limit heuristic — a guess at
@@ -796,7 +800,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: mutation-reports
+          name: mutation-reports-${{ matrix.target }}
           path: "reports/mutation/*.json"
           if-no-files-found: warn
           retention-days: 14

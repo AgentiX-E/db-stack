@@ -170,6 +170,117 @@ export function vitestFilterPaths(command) {
 }
 
 /**
+ * The values a matrix block gives each key.
+ *
+ * A matrix is how this repository runs one step over three targets. A rule that read
+ * `pnpm run test:mutation:${{ matrix.target }}` literally would report a script named
+ * `test:mutation:`; a rule that skipped the line would report nothing at all. The
+ * values are in the same file, so expanding them is reading, not guessing.
+ *
+ * Three forms are in use here and each was added by a job that needed it: an inline
+ * list (`target: [cluster, federation, node]`), a flow list wrapped onto the next line
+ * (`criterion:\n  [A1, …]`), and an `include:` list of `- key: value` entries, some
+ * with a trailing comment. A key with no values is left out rather than expanded to
+ * `undefined`.
+ *
+ * The block stops at the first line that is not indented under `matrix:`.
+ */
+function matrixBlock(lines, index) {
+  const indent = lines[index].search(/\S/);
+  const block = [];
+  for (let cursor = index + 1; cursor < lines.length; cursor += 1) {
+    const body = lines[cursor];
+    if (body.trim() === "") continue;
+    if (body.search(/\S/) <= indent) break;
+    block.push(body);
+  }
+
+  const values = new Map();
+  const add = (key, value) => {
+    if (!values.has(key)) values.set(key, []);
+    const list = values.get(key);
+    if (!list.includes(value)) list.push(value);
+  };
+
+  // Inline and wrapped flow lists read the same once the block is joined: `key: [a, b]`
+  // and `key:` followed by the list on the next line differ only in whitespace.
+  for (const match of block.join("\n").matchAll(/([\w.-]+):\s*\[([^\]]*)\]/g)) {
+    for (const entry of match[2].split(",")) {
+      const value = entry.trim().replace(/^["']|["']$/g, "");
+      if (value.length > 0) add(match[1], value);
+    }
+  }
+
+  // `include:` entries are one key per line. A key indented under an entry — the
+  // `filter:` below `- package: …` — is not an entry, and a trailing comment is not
+  // part of the value.
+  for (const body of block) {
+    const entry = body.match(/^\s*-\s*([\w.-]+):\s*([\w./-]+)\s*(?:#.*)?$/);
+    if (entry) add(entry[1], entry[2]);
+  }
+
+  return values;
+}
+
+/**
+ * The matrix a line expands over: the one declared in its own job, or none.
+ *
+ * Scoping is the whole point. Every job in this repository declares its own `matrix:`,
+ * and three of them use the same key name for different lists — the unit job's
+ * `package` is three libraries, the typecheck job's is four directories including the
+ * e2e harness. Pooling the values of the file into one map expands the unit step over
+ * a package that has no `test:unit`, which is a finding about the checker rather than
+ * about the workflow.
+ *
+ * The walk stops at a job header (`  name:`) before it reaches a `matrix:` block: a job
+ * that declares none takes no values, and inheriting the previous job's would be the
+ * same mistake in a smaller window.
+ */
+export function matrixFor(lines, index) {
+  for (let cursor = index; cursor >= 0; cursor -= 1) {
+    if (/^ {2}[\w-]+:\s*$/.test(lines[cursor])) return new Map();
+    if (/^\s*matrix:\s*$/.test(lines[cursor]))
+      return matrixBlock(lines, cursor);
+  }
+  return new Map();
+}
+
+/**
+ * Every command a line stands for, once its `${{ matrix.<key> }}` holes are filled.
+ *
+ * A line with no hole is returned as itself, so a caller can map every line through
+ * this without asking whether it needed to. A hole whose key has no values is left in
+ * place: expanding it to nothing would silently delete the line, and a deleted line is
+ * a green.
+ */
+export function expandMatrix(line, values) {
+  let expanded = [line];
+  for (const [key, list] of values) {
+    const hole = new RegExp(`\\$\\{\\{\\s*matrix\\.${key}\\s*\\}\\}`, "g");
+    if (!hole.test(line)) continue;
+    expanded = expanded.flatMap((candidate) =>
+      list.map((value) => candidate.replace(hole, value)),
+    );
+  }
+  return expanded;
+}
+
+/**
+ * A workflow's lines with every matrix hole filled, line numbers preserved.
+ *
+ * Returning a string rather than a list keeps the callers that grep the whole file
+ * (rule 7's "is this target invoked anywhere") reading the same shape they read
+ * before, with the difference that `test:mutation:${{ matrix.target }}` now appears as
+ * the three scripts it runs.
+ */
+export function expandWorkflow(text) {
+  const lines = text.split("\n");
+  return lines
+    .flatMap((line, index) => expandMatrix(line, matrixFor(lines, index)))
+    .join("\n");
+}
+
+/**
  * Every rule, as a function of the tree it reads.
  *
  * The rules used to run at module scope, which made the file its own only caller:
@@ -376,57 +487,64 @@ export async function audit(root, options = {}) {
     for (const file of readdirSync(workflowDir).filter((f) =>
       /\.ya?ml$/.test(f),
     )) {
-      const lines = readText(resolve(workflowDir, file)).split("\n");
+      const text = readText(resolve(workflowDir, file));
+      const lines = text.split("\n");
 
-      for (const [index, line] of lines.entries()) {
+      for (const [index, rawLine] of lines.entries()) {
         // Prose about a command is not a command: the workflow explains itself in
         // comments, and one of them quotes `pnpm --filter ... run build`.
-        if (line.trimStart().startsWith("#")) continue;
-        // `pnpm --filter <target> run <script>` sets the target for this line only.
-        const filtered = line.match(
-          /pnpm\s+--filter\s+(?:'([^']+)'|"([^"]+)"|(\S+))\s+run\s+([\w:.-]+)/,
-        );
-        if (filtered) {
-          const filter = filtered[1] ?? filtered[2] ?? filtered[3];
-          const script = filtered[4];
-          const targets = resolveFilter(filter, packages, dirToName, byName);
-          for (const target of targets) {
-            if (!(script in target.scripts)) {
+        if (rawLine.trimStart().startsWith("#")) continue;
+        // A line with a matrix hole is one command per value. Reading the literal
+        // would report a script called `test:mutation:` and pass over the three that
+        // exist -- a rule that fails loudly on the correct file and says nothing about
+        // a wrong one.
+        for (const line of expandMatrix(rawLine, matrixFor(lines, index))) {
+          // `pnpm --filter <target> run <script>` sets the target for this line only.
+          const filtered = line.match(
+            /pnpm\s+--filter\s+(?:'([^']+)'|"([^"]+)"|(\S+))\s+run\s+([\w:.-]+)/,
+          );
+          if (filtered) {
+            const filter = filtered[1] ?? filtered[2] ?? filtered[3];
+            const script = filtered[4];
+            const targets = resolveFilter(filter, packages, dirToName, byName);
+            for (const target of targets) {
+              if (!(script in target.scripts)) {
+                failures.push(
+                  `${file}:${index + 1} runs "${script}" in ${target.name}, which does not define it`,
+                );
+              }
+            }
+            continue;
+          }
+          // A bare `pnpm run <script>` in a step inherits the step's working-directory,
+          // which is either absent (root) or a package path; check the root and the
+          // root of every package that the file's steps set as working-directory.
+          const bare = line.match(/(?<!-)(?<![\w-])pnpm\s+run\s+([\w:.-]+)/);
+          if (bare) {
+            const script = bare[1];
+            const rootScripts =
+              readJson(resolve(root, "package.json")).scripts ?? {};
+            if (!(script in rootScripts)) {
               failures.push(
-                `${file}:${index + 1} runs "${script}" in ${target.name}, which does not define it`,
+                `${file}:${index + 1} runs "pnpm run ${script}" but the root package does not define it`,
               );
             }
+            continue;
           }
-          continue;
-        }
-        // A bare `pnpm run <script>` in a step inherits the step's working-directory,
-        // which is either absent (root) or a package path; check the root and the
-        // root of every package that the file's steps set as working-directory.
-        const bare = line.match(/(?<!-)(?<![\w-])pnpm\s+run\s+([\w:.-]+)/);
-        if (bare) {
-          const script = bare[1];
-          const rootScripts =
-            readJson(resolve(root, "package.json")).scripts ?? {};
-          if (!(script in rootScripts)) {
-            failures.push(
-              `${file}:${index + 1} runs "pnpm run ${script}" but the root package does not define it`,
-            );
-          }
-          continue;
-        }
-        const turboRun = line.match(
-          /pnpm\s+--filter=(?:'([^']+)'|"([^"]+)"|(\S+))\s+turbo\s+run\s+([\w:.-]+)/,
-        );
-        if (turboRun) {
-          const task = turboRun[4];
-          if (!turboTasks.has(task))
-            failures.push(
-              `${file}:${index + 1} runs turbo task "${task}", not declared`,
-            );
-          else if (!declaredTasks.has(task)) {
-            failures.push(
-              `${file}:${index + 1} runs turbo task "${task}" that no package implements`,
-            );
+          const turboRun = line.match(
+            /pnpm\s+--filter=(?:'([^']+)'|"([^"]+)"|(\S+))\s+turbo\s+run\s+([\w:.-]+)/,
+          );
+          if (turboRun) {
+            const task = turboRun[4];
+            if (!turboTasks.has(task))
+              failures.push(
+                `${file}:${index + 1} runs turbo task "${task}", not declared`,
+              );
+            else if (!declaredTasks.has(task)) {
+              failures.push(
+                `${file}:${index + 1} runs turbo task "${task}" that no package implements`,
+              );
+            }
           }
         }
       }
@@ -503,6 +621,7 @@ export async function audit(root, options = {}) {
         .filter((line) => !line.trimStart().startsWith("#"))
         .join("\n")
     : "";
+  const expandedWorkflowText = expandWorkflow(workflowText);
 
   // A summary job that waits for a job but does not fail on its result is a gate
   // with a hole: branch protection on the summary merges a run in which that job
@@ -735,7 +854,7 @@ export async function audit(root, options = {}) {
       const invoked = new RegExp(
         `pnpm\\s+(?:-w\\s+|--workspace-root\\s+)?run\\s+${script.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`,
       );
-      if (!invoked.test(workflowText)) {
+      if (!invoked.test(expandedWorkflowText)) {
         failures.push(
           `nothing in .github/workflows runs "${script}" — a gate no workflow executes is a claim nobody checks`,
         );

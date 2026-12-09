@@ -1432,6 +1432,37 @@ The rewrite is real, so the rule is the narrow one: `file:` and `link:` are bann
 The rule's strongest test judges this repository: `checkPublishedManifests(ROOT)` has to return nothing. A
 fixture that passes on paper would not have found either tarball.
 
+### IT-239 — one job per mutation target, and a checker that had to learn to read a matrix
+
+The mutation job ran cluster, then federation, then node in one 90-minute budget. On 2026-12-09 it finished
+in **74 minutes** (CI 48191217621) — 82 % of the cap, for the job whose failure mode at the cap is the worst
+available: a killed run reports nothing about the mutants it had not reached, so the failure names the clock
+rather than a survivor. Three targets that share nothing but a checkout do not belong in one budget, and the
+serialised order also held the whole pipeline for 74 minutes for a verdict no other job needs.
+
+```
+mutation:
+  name: Mutation (${{ matrix.target }})
+  timeout-minutes: 60
+  strategy: { fail-fast: false, matrix: { target: [cluster, federation, node] } }
+```
+
+`--all` in `resolve-timeouts.mjs` means "every target that has a report", so the timeout proof check and the
+untouched-worktree check stay inside each leg and judge that leg's own report. `ci-summary` reads
+`needs.mutation.result`, which a matrix aggregates.
+
+**The split broke a gate, and the gate was right to break.** Rule 7 asserts that every mutation target is
+invoked by a workflow. It read `pnpm run test:mutation:${{ matrix.target }}` and reported a script called
+`test:mutation:` that the root package does not define — a checker failing on the correct file. The fix is an
+expansion, and the first draft of it was wrong in a way worth recording: it pooled every `package:` list in the
+file into one map, so the unit job's `--filter ${{ matrix.package }}` expanded over the typecheck job's fourth
+entry, `packages/e2e`, and the checker reported that the e2e harness has no `test:unit`. That is a finding
+about the checker, not about the workflow.
+
+`matrixFor` scopes the expansion to the line's own job: walk back, stop at a job header (`  name:`), and take
+the `matrix:` block found before it. Two jobs may use one key name for different lists — the unit job's
+`package` is three libraries, the typecheck job's is four directories — and each step is read against its own.
+
 ### The published contract, and why the refusal is reasonable
 
 `@agentix-e/db-extension` was private, type-only and re-exported twenty types from `@agentix-e/db-specs`. It

@@ -14,13 +14,22 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 import {
   audit,
+  expandMatrix,
+  expandWorkflow,
   isEntryPoint,
+  matrixFor,
   readIncludePatterns,
   report,
   run,
@@ -1383,4 +1392,160 @@ test("a passthrough to a root mutation target is not a suite of its own", async 
   const { failures } = await auditWith();
 
   assert.deepEqual(failures, []);
+});
+
+// ── the matrix a workflow expands over ───────────────────────────────
+//
+// These cases are the shapes this repository uses, one per job that needed it, plus
+// the one that caught the first draft: pooling every `package:` list in the file into
+// one map expands the unit step over the e2e harness, which has no `test:unit`.
+
+/** The lines a workflow stands for, with each matrix hole filled. */
+function expand(text) {
+  const lines = text.split("\n");
+  return lines.flatMap((line, index) =>
+    expandMatrix(line, matrixFor(lines, index)),
+  );
+}
+
+test("an inline list gives one value per entry", () => {
+  const lines = expand(`
+jobs:
+  unit:
+    strategy:
+      matrix:
+        target: [cluster, federation, node]
+    steps:
+      - run: pnpm run test:mutation:\${{ matrix.target }}
+`);
+
+  assert.deepEqual(
+    lines.filter((line) => line.includes("test:mutation:")),
+    [
+      "      - run: pnpm run test:mutation:cluster",
+      "      - run: pnpm run test:mutation:federation",
+      "      - run: pnpm run test:mutation:node",
+    ],
+  );
+});
+
+test("a flow list wrapped onto the next line reads the same as an inline one", () => {
+  const lines = expand(`
+    strategy:
+      matrix:
+        criterion:
+          [A1, A2, A3]
+    steps:
+      - run: pnpm run acceptance:\${{ matrix.criterion }}
+`);
+
+  assert.deepEqual(
+    lines.filter((line) => line.includes("acceptance:")),
+    [
+      "      - run: pnpm run acceptance:A1",
+      "      - run: pnpm run acceptance:A2",
+      "      - run: pnpm run acceptance:A3",
+    ],
+  );
+});
+
+test("an include list gives one value per entry, comments and nested keys are not values", () => {
+  const lines = expand(`
+      matrix:
+        include:
+          - package: packages/node
+          - package: packages/cluster # needs the node build
+            filter: "RaftGroupManager"
+      steps:
+        - run: pnpm --filter "\${{ matrix.package }}" run test:unit
+`);
+
+  assert.deepEqual(
+    lines.filter((line) => line.includes("--filter")),
+    [
+      '        - run: pnpm --filter "packages/node" run test:unit',
+      '        - run: pnpm --filter "packages/cluster" run test:unit',
+    ],
+  );
+});
+
+test("two jobs with a key of the same name are expanded from their own matrix", () => {
+  // The defect the first draft had, in the smallest form: `package` names three
+  // libraries in one job and four directories in the next, and a map pooled over the
+  // file reads one job's step as a claim about the other's packages.
+  const lines = expand(`
+jobs:
+  unit:
+    strategy:
+      matrix:
+        package: [packages/node, packages/cluster]
+    steps:
+      - run: pnpm --filter "./\${{ matrix.package }}" run test:unit
+  typecheck:
+    strategy:
+      matrix:
+        include:
+          - package: packages/e2e
+    steps:
+      - run: pnpm --filter "./\${{ matrix.package }}" run typecheck
+`);
+
+  assert.deepEqual(
+    lines.filter((line) => line.includes("run test:unit")),
+    [
+      '      - run: pnpm --filter "./packages/node" run test:unit',
+      '      - run: pnpm --filter "./packages/cluster" run test:unit',
+    ],
+  );
+  assert.deepEqual(
+    lines.filter((line) => line.includes("run typecheck")),
+    ['      - run: pnpm --filter "./packages/e2e" run typecheck'],
+  );
+});
+
+test("a job with no matrix inherits nothing from the job above it", () => {
+  const lines = expand(`
+jobs:
+  first:
+    strategy:
+      matrix:
+        target: [a, b]
+  second:
+    steps:
+      - run: pnpm run test:\${{ matrix.target }}
+`);
+
+  assert.deepEqual(
+    lines.filter((line) => line.includes("run test:")),
+    ["      - run: pnpm run test:${{ matrix.target }}"],
+  );
+});
+
+test("a line with no hole is returned as itself", () => {
+  assert.deepEqual(expandMatrix("pnpm run build", new Map()), [
+    "pnpm run build",
+  ]);
+  assert.deepEqual(
+    expandMatrix("pnpm run build", new Map([["target", ["a"]]])),
+    ["pnpm run build"],
+  );
+});
+
+test("this repository's mutation job expands into the three scripts it runs", () => {
+  // The claim the rule depends on, read from the file the runner reads. Without it the
+  // gate would be green on a workflow that runs no mutation target at all.
+  const text = readFileSync(
+    resolve(import.meta.dirname, "..", ".github/workflows/ci.yml"),
+    "utf8",
+  );
+  const expanded = expandWorkflow(text);
+
+  for (const target of ["node", "cluster", "federation"]) {
+    assert.match(
+      expanded,
+      new RegExp(`pnpm run test:mutation:${target}\\b`),
+      `ci.yml never runs test:mutation:${target}`,
+    );
+  }
+  assert.doesNotMatch(expanded, /test:mutation:\$/);
 });
