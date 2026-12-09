@@ -34,6 +34,7 @@
 
 import { createHash } from 'node:crypto';
 import type {
+  CompatibilityLevel,
   ContractId,
   Decision,
   DecisionCandidate,
@@ -90,6 +91,194 @@ export function effectivePriority(input: PriorityInput): EffectivePriority {
   const declared = Math.trunc(finiteOr(input.declared, 0));
   if (declared > ceiling) return { value: ceiling, source: 'declared-clamped' };
   return { value: Math.max(0, declared), source: 'host-policy' };
+}
+
+// ══════════════════════════════════════════════════════════════════════
+//  Compatibility — what a declaration has to say before it is loaded
+// ══════════════════════════════════════════════════════════════════════
+
+/**
+ * What one side of a contract states about itself.
+ *
+ * The host offers one of these; an extension declares one in its manifest. They are
+ * the same shape because they are the same question asked from two directions, and
+ * the comparison between them is the only thing this module compares strings for.
+ */
+export interface ContractOffer {
+  readonly contractId: ContractId;
+  readonly contractVersion: string;
+  readonly compatibilityLevel: CompatibilityLevel;
+}
+
+export type CompatibilityReason =
+  | 'same-version'
+  | 'backward-compatible'
+  | 'forward-compatible'
+  | 'identity-only'
+  | 'E_CONTRACT_UNDECLARED'
+  | 'E_CONTRACT_MISMATCH';
+
+export interface CompatibilityVerdict {
+  readonly compatible: boolean;
+  readonly reason: CompatibilityReason;
+  /** What was declared, what was offered, and which rule decided — one sentence. */
+  readonly detail: string;
+}
+
+/**
+ * Whether an extension's declaration is one the host has agreed to serve.
+ *
+ * `declared === null` is the case the whole function exists for: an extension with no
+ * `novadb.contract` is not an extension that is compatible with everything, it is one
+ * whose contract nobody can read. `FAIL_CLOSED.onMissingManifest` says `REJECTED`, and
+ * this is where that policy is applied — the host that wants to load one anyway says
+ * so in its own offer (`allowUndeclared`), which is a sentence an operator can grep for.
+ *
+ * The level is the **host's**, not the extension's: the party that has to keep working
+ * is the one that states how far it will bend. `exact` is the default a manifest must
+ * earn its way out of, `backward` accepts a declaration at or below the offer (the host
+ * is newer and keeps older extensions working), `forward` accepts one at or above it
+ * (the host tolerates an extension built against a newer contract), and `none` says the
+ * contract id is the whole agreement — an identity-only surface whose version carries no
+ * promise, declared as such rather than inferred from a passing test.
+ */
+export function compatibilityOf(offered: ContractOffer, declared: ContractOffer | null): CompatibilityVerdict {
+  if (declared === null) {
+    return {
+      compatible: false,
+      reason: 'E_CONTRACT_UNDECLARED',
+      detail:
+        `declares no novadb.contract, and the host offers ${describeOffer(offered)} — ` +
+        'an extension whose contract cannot be read is not one the host has agreed to serve',
+    };
+  }
+
+  if (declared.contractId !== offered.contractId) {
+    return {
+      compatible: false,
+      reason: 'E_CONTRACT_MISMATCH',
+      detail:
+        `declares ${declared.contractId}@${declared.contractVersion}, and the host offers ` +
+        `${offered.contractId}@${offered.contractVersion} — two names are two contracts`,
+    };
+  }
+
+  const order = compareVersions(declared.contractVersion, offered.contractVersion);
+  if (order === null) {
+    // Which side failed is worth naming: a host whose own manifest was edited after the
+    // gate ran reports a different incident from an extension that shipped a bad version,
+    // and a message that blamed the extension for the host's mistake sends the operator
+    // to the wrong repository.
+    const culprit =
+      parseVersion(declared.contractVersion) === null
+        ? `declares ${declared.contractId}@${declared.contractVersion}, which is not a semantic version`
+        : `the host's own offer, ${offered.contractId}@${offered.contractVersion}, is not a semantic version`;
+    return {
+      compatible: false,
+      reason: 'E_CONTRACT_MISMATCH',
+      detail: `${culprit}, so whether it is compatible has no answer`,
+    };
+  }
+
+  const pair = `${offered.contractId}@${declared.contractVersion} against ${offered.contractVersion}`;
+
+  if (offered.compatibilityLevel === 'none') {
+    return {
+      compatible: true,
+      reason: 'identity-only',
+      detail: `declares ${pair}; the host's level is 'none', so the name is the whole agreement`,
+    };
+  }
+
+  if (offered.compatibilityLevel === 'exact') {
+    return order === 0
+      ? { compatible: true, reason: 'same-version', detail: `declares ${pair} under 'exact'` }
+      : refusal(`${pair} under 'exact', which accepts only the version the host offers`);
+  }
+
+  if (offered.compatibilityLevel === 'backward') {
+    return order <= 0
+      ? { compatible: true, reason: 'backward-compatible', detail: `declares ${pair} under 'backward'` }
+      : refusal(`${pair} under 'backward', which accepts a declaration at or below the offer`);
+  }
+
+  return order >= 0
+    ? { compatible: true, reason: 'forward-compatible', detail: `declares ${pair} under 'forward'` }
+    : refusal(`${pair} under 'forward', which accepts a declaration at or above the offer`);
+}
+
+function refusal(detail: string): CompatibilityVerdict {
+  return { compatible: false, reason: 'E_CONTRACT_MISMATCH', detail };
+}
+
+function describeOffer(offer: ContractOffer): string {
+  return `${offer.contractId}@${offer.contractVersion} (${offer.compatibilityLevel})`;
+}
+
+/**
+ * Semver ordering for the two fields compatibility is decided on, or `null`.
+ *
+ * `null` rather than an ordering for a version that is not one: a host that guessed at
+ * `1.x` would be inventing an answer to "is this newer", and the gate already refuses a
+ * non-semver declaration in a manifest — reaching this means someone edited a manifest
+ * after the gate ran, which is a refusal and not a comparison.
+ *
+ * Build metadata is ignored (it is not part of precedence), and a prerelease sorts
+ * below its release, so `2.0.0-rc.1` is accepted by a host offering `2.0.0` under
+ * `backward` and refused under `forward`.
+ */
+function compareVersions(left: string, right: string): number | null {
+  const a = parseVersion(left);
+  const b = parseVersion(right);
+  if (a === null || b === null) return null;
+  for (let index = 0; index < 3; index += 1) {
+    const difference = a.release[index]! - b.release[index]!;
+    if (difference !== 0) return difference;
+  }
+  return comparePrerelease(a.prerelease, b.prerelease);
+}
+
+interface ParsedVersion {
+  readonly release: readonly [number, number, number];
+  /** Empty for a release; otherwise the dotted identifiers, in order. */
+  readonly prerelease: string;
+}
+
+const VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+
+function parseVersion(text: string): ParsedVersion | null {
+  const match = VERSION.exec(text);
+  if (match === null) return null;
+  return {
+    release: [Number(match[1]), Number(match[2]), Number(match[3])],
+    prerelease: match[4] ?? '',
+  };
+}
+
+function comparePrerelease(left: string, right: string): number {
+  if (left === right) return 0;
+  // A release outranks any of its prereleases.
+  if (left === '') return 1;
+  if (right === '') return -1;
+
+  const a = left.split('.');
+  const b = right.split('.');
+  for (let index = 0; index < Math.min(a.length, b.length); index += 1) {
+    const difference = compareIdentifier(a[index]!, b[index]!);
+    if (difference !== 0) return difference;
+  }
+  return a.length - b.length;
+}
+
+function compareIdentifier(left: string, right: string): number {
+  const a = /^\d+$/.test(left) ? Number(left) : null;
+  const b = /^\d+$/.test(right) ? Number(right) : null;
+  // Numeric identifiers compare numerically and rank below alphanumeric ones.
+  if (a !== null && b !== null) return a - b;
+  if (a !== null) return -1;
+  if (b !== null) return 1;
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
 }
 
 export interface AdjudicationInput {

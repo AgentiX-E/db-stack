@@ -112,6 +112,11 @@ export interface ContractIds {
  * compare either of them is the host adjudicator (`scripts/check-gates.mjs`,
  * rule 13).
  *
+ * The id is a **name** (`db-node.host`), not a name and a version: a version inside the
+ * id is a second source of truth for `contractVersion`, and a comparison that has to
+ * strip a suffix is a comparison with two answers. `scripts/check-gates.mjs` rule 12
+ * refuses an id containing `@` or whitespace for that reason.
+ *
  * `scope` is the same distinction `ExtensionStorePort.scope` makes for the store:
  * a claim that holds inside one process is not a claim that holds across a
  * cluster, and a host that aggregates per-process answers has to be able to say

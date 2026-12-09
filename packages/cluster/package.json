@@ -11,7 +11,7 @@
     ],
     "singleton": true,
     "contract": {
-      "contractId": "db-cluster.raft@2.1.0",
+      "contractId": "db-cluster.raft",
       "contractVersion": "2.1.0",
       "compatibilityLevel": "exact",
       "scope": "shared",

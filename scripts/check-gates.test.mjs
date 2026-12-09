@@ -81,7 +81,7 @@ const FILES = {
     name: "@scope/one",
     novadb: {
       contract: {
-        contractId: "one@1.0.0",
+        contractId: "one",
         contractVersion: "1.0.0",
         compatibilityLevel: "exact",
         scope: "process",
@@ -1824,7 +1824,7 @@ test("this repository's mutation job expands into the three scripts it runs", ()
  * breaks exactly one part of the answer.
  */
 const CONTRACT_BLOCK = {
-  contractId: "one@1.0.0",
+  contractId: "one",
   contractVersion: "1.0.0",
   compatibilityLevel: "exact",
   scope: "process",
@@ -1859,6 +1859,23 @@ test("a publishable package ships its contract declaration, or the gate says wha
     failures.join("\n"),
     /@scope\/one: ships code and declares no novadb\.contract/,
   );
+});
+
+test("an id that carries a version is a second copy of the field that decides compatibility", async () => {
+  const { failures } = await treeWith({
+    contract: { ...CONTRACT_BLOCK, contractId: "one@1.0.0" },
+  });
+  assert.match(
+    failures.join("\n"),
+    /contractId is one@1\.0\.0 — an id is a name, and the version is contractVersion/,
+  );
+});
+
+test("an id with whitespace in it is not a name a log can be grepped for", async () => {
+  const { failures } = await treeWith({
+    contract: { ...CONTRACT_BLOCK, contractId: "one host" },
+  });
+  assert.match(failures.join("\n"), /an id is a name/);
 });
 
 test("a contract version that is not semver is reported with the value it saw", async () => {

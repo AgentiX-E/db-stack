@@ -1304,6 +1304,15 @@ export async function audit(root, options = {}) {
       contract.contractId.trim() === ""
     )
       failures.push(`${pkg.name}: novadb.contract.contractId is empty`);
+    // The name, not the name and a version: an id of `owner.name@2.0.0` carries a
+    // second copy of `contractVersion`, and the compatibility levels are decided on
+    // the field. An id that embeds a version makes every `backward`/`forward` pair
+    // look like two different contracts, which is the failure mode this rule exists
+    // to keep out of the runtime.
+    else if (/[@\s]/.test(contract.contractId))
+      failures.push(
+        `${pkg.name}: novadb.contract.contractId is ${String(contract.contractId)} — an id is a name, and the version is contractVersion`,
+      );
     if (!SEMVER.test(String(contract.contractVersion ?? "")))
       failures.push(
         `${pkg.name}: novadb.contract.contractVersion is not semver (${String(contract.contractVersion)})`,

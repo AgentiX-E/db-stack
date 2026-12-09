@@ -93,7 +93,7 @@
   },
   "novadb": {
     "contract": {
-      "contractId": "db-federation.cross-dc@2.0.0",
+      "contractId": "db-federation.cross-dc",
       "contractVersion": "2.0.0",
       "compatibilityLevel": "exact",
       "scope": "shared",

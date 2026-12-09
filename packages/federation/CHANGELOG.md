@@ -9,8 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The contract id is a name, not a name and a version.** `contractId` was `db-federation.cross-dc@2.0.0`, which carries a
+  second copy of `contractVersion` — and the compatibility levels are decided on the version, so an id with
+  a version in it makes every `backward`/`forward` pair read as two different contracts. It is now
+  `db-federation.cross-dc`, and rule 12 refuses an id containing `@` or whitespace.
 - **The manifest declares the contract this package implements.** `novadb.contract` names
-  `db-federation.cross-dc@2.0.0` with `compatibilityLevel: exact` and `scope: shared`, because the claim
+  `db-federation.cross-dc` with `compatibilityLevel: exact` and `scope: shared`, because the claim
   crosses a datacenter boundary and a process-scoped answer would be the wrong number to aggregate.
   `check-gates` rule 12 refuses a publishable package that ships code and declares nothing.
 

@@ -74,6 +74,7 @@ try {
     //   E_EXTENSION_UNREADABLE          the entry could not be read
     //   E_EXTENSION_IMPORTS_CORE        it imports @agentix-e/db-node, directly or one module down
     //   E_EXTENSION_GRAPH_TOO_LARGE     its own import graph is too large or too deep to check
+    //   E_EXTENSION_CONTRACT_MISMATCH   its manifest declares a contract this host does not serve
     //   E_EXTENSION_NO_ACTIVATE         it exports no activate(context)
     //   E_EXTENSION_ACTIVATE_FAILED     activate threw; error.cause is the throw
   }
@@ -102,6 +103,62 @@ every real install and passed only for fixtures in a temporary directory.
 Exceeding the bound is a refusal (`E_EXTENSION_GRAPH_TOO_LARGE`), never a partial approval: "we checked what
 we had time for" is not a guarantee. The walk runs **before** the module is evaluated, so a refused
 extension never reaches its first side effect.
+
+`extensionRoot(entry, readSource)` is that boundary as a function, and it is exported for the second question
+the load path asks it: the contract an extension implements is declared in the manifest at that root. Two
+implementations of "where does this package end" would be two answers, and this repository has already paid
+for one of those.
+
+---
+
+## The contract an extension declares
+
+A host says what it offers when it builds the context:
+
+```typescript
+import { createExtensionContext } from '@agentix-e/db-node/extension';
+import type { ContractId } from '@agentix-e/db-specs';
+
+const context = createExtensionContext({
+  host: { name: 'billing-gateway', version: '1.0.0' },
+  contract: {
+    contractId: 'db-node.host' as ContractId,
+    contractVersion: '2.0.0',
+    compatibilityLevel: 'backward',
+  },
+});
+```
+
+An extension says what it implements, in its own manifest:
+
+```json
+{
+  "name": "@acme/billing",
+  "version": "1.4.0",
+  "novadb": {
+    "contract": {
+      "contractId": "db-node.host",
+      "contractVersion": "2.0.0",
+      "compatibilityLevel": "exact",
+      "scope": "process",
+      "ownedBy": "@acme/billing"
+    }
+  }
+}
+```
+
+`loadExtension` reads that file, compares it with the offer using
+[`compatibilityOf`](../contract/README.md#compatibilityofoffered-declared), and refuses a mismatch with
+`E_EXTENSION_CONTRACT_MISMATCH` **before** `importModule` — so a mismatched extension never registers a
+provider, and there is nothing to un-register. Three things the check is deliberate about:
+
+- **The host's level decides.** A `backward` host accepts a declaration at or below its own version; the
+  extension's own level is a statement about itself, not an instruction to the host.
+- **Declaring nothing is refused** (`FAIL_CLOSED.onMissingManifest: REJECTED`). A host mid-migration says
+  `allowUndeclared: true` in its own offer, which is one sentence an operator can grep for — instead of a
+  default that quietly treats an unreadable contract as a compatible one.
+- **A host that states no contract checks nothing.** It has not said what it implements, so there is nothing
+  for a declaration to disagree with; every existing host keeps working while the field is rolled out.
 
 ---
 

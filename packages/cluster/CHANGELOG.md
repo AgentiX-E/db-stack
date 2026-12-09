@@ -9,8 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The contract id is a name, not a name and a version.** `contractId` was `db-cluster.raft@2.1.0`, which carries a
+  second copy of `contractVersion` — and the compatibility levels are decided on the version, so an id with
+  a version in it makes every `backward`/`forward` pair read as two different contracts. It is now
+  `db-cluster.raft`, and rule 12 refuses an id containing `@` or whitespace.
 - **The manifest declares the contract this package implements.** `novadb.contract` names
-  `db-cluster.raft@2.1.0` with `compatibilityLevel: exact` and `scope: shared` — shared because the claim
+  `db-cluster.raft` with `compatibilityLevel: exact` and `scope: shared` — shared because the claim
   the package makes is about a group, not about one process. `check-gates` rule 12 refuses a publishable
   package that ships code and declares nothing, because a host that defaults a contract calls the default
   compatibility.

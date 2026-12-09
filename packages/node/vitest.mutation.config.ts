@@ -119,6 +119,11 @@ export default defineConfig({
       // cheap to kill and cheap to run, which is why this file joins the target before
       // the asynchronous loaders do.
       'src/contract/__tests__/IT249-one-owner-for-the-decision.test.ts',
+      // IT-250: the suite that judges the ordering compatibility is decided by. It
+      // imports the adjudicator for `compatibilityOf`, so leaving it out would report
+      // the mutants of that function as NoCoverage — "no test was asked" — rather than
+      // as survivors, which is a worse number in the one place numbers are the point.
+      'src/extension/__tests__/IT250-the-load-path-reads-the-contract.test.ts',
       // IT-242: derived, not curated — every unit-level suite that imports a file in
       // `mutation/targets.mjs`, minus the four declared in
       // `mutation/exclusions.json` (two spawn a child process per case, two are a

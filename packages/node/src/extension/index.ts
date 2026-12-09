@@ -13,6 +13,7 @@ export {
   CORE_PACKAGE,
   ExtensionLoadError,
   createExtensionContext,
+  extensionRoot,
   findCoreImport,
   loadExtension,
   scanModuleSpecifiers,
@@ -24,6 +25,7 @@ export type {
   ExtensionContextOptions,
   ExtensionIdentity,
   ExtensionLoadErrorCode,
+  HostContractOffer,
   IExtensionIo,
   LoadedExtension,
 } from './ExtensionContext.js';

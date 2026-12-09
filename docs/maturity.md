@@ -226,7 +226,7 @@ All four rows are from the runs that accepted iterations 87, 88, 89 and 90, meas
 they ship: `cluster` with the assemblers in it (99.47/98.34/99.72/99.47 over 147 files and 2 388 cases),
 `federation` with the query and schema modules it absorbed and the reconciliation fixes iteration 90b
 paid for (99.74/98.55/100/99.74 over 93 files and 1 549 cases) and the harness
-(99.21/97.29/100/99.21 over 90 acceptance cases). The `node` row is 99.75/98.95/99.91/99.75 over 4 106 cases in 248 files,
+(99.21/97.29/100/99.21 over 90 acceptance cases). The `node` row is 99.75/98.97/99.91/99.75 over 4 162 cases in 249 files,
 from `pnpm --filter @agentix-e/db-node run coverage` on the same tree the `Coverage (node)` job
 builds — because a change has to be measured on the tree it ships, and a row is reported as measured
 rather than as remembered. The previous four rows were from CI run `45339974392`, which accepted
@@ -2475,6 +2475,73 @@ no test asserts.
 (`C-37`–`C-42`). Those are the next three steps and they are ordered by blast radius: wiring the
 registry changes behaviour for every existing caller, so it needs the adjudicator proven first, which
 is what this iteration bought. The roadmap carries the order and the estimates.
+
+### IT-250 — the contract was declared, and nothing read it
+
+IT-249 gave the contract an owner and a gate: every publishable package declares what it implements, and
+`check-gates` refuses a package that ships code and says nothing. Neither of those runs when a module is
+loaded. An extension built against `db-node.host@1.x` loaded into a host serving `2.0.0`, registered its
+providers, activated, and answered requests through an interface the host had already stopped calling —
+and the manifest that said so was on disk the whole time. It is `IT-246` one layer down: there, the boot
+path reported "declare none" about a package that had declared four exports because it read an argument
+instead of the file.
+
+**The refusal.** `loadExtension` now reads `novadb.contract` from the extension's own manifest — the same
+bytes `readCopyDeclarations` reads, at the same root `findCoreImport` computes — and compares it with the
+contract the host states on its `ExtensionContext`. A mismatch is `E_EXTENSION_CONTRACT_MISMATCH`, thrown
+**between** the import guard and `importModule`, so the module is never evaluated: nothing it does at
+module scope happens, no provider is registered, and there is nothing to un-register. Every refusal case
+asserts `evaluated.length === 0`, because "we refused it" is worth nothing if the object already exists.
+
+**Three rules, each chosen rather than inherited.**
+
+1. **The host's level decides how far it bends.** `exact` accepts the version it offers; `backward`
+   accepts a declaration at or below it (the host is newer and keeps older extensions working);
+   `forward` accepts one at or above it; `none` says the contract id is the whole agreement. The
+   extension's own `compatibilityLevel` is a statement about itself, not an instruction to the host.
+2. **Declaring nothing is refused**, which is `FAIL_CLOSED.onMissingManifest: REJECTED` applied where it
+   can still prevent something. A host mid-migration writes `allowUndeclared: true` in its own offer —
+   one sentence, in the place an operator would look, instead of a default that treats an unreadable
+   contract as a compatible one.
+3. **A host that states no contract checks nothing.** It has not said what it implements, so there is
+   nothing for a declaration to disagree with. That is the only honest reading, and it is what lets the
+   field roll out without a flag day: the check exists from the moment a host states its contract, and
+   every existing host keeps working until it does.
+
+**The id was carrying a second version, and writing the check is what found it.** The first refusal
+printed `db-node.host@2.0.0@2.0.0`, which is the defect in one string: `contractId` held
+`db-node.host@2.0.0` while `contractVersion` held `2.0.0`, so the version was in two places and the
+`backward`/`forward` levels could never apply — every version difference arrived as "two names are two
+contracts". The id is now a name (`db-node.host`), and rule 12 refuses an id containing `@` or
+whitespace, because a name with a version in it is a second source of truth for the field that decides
+compatibility.
+
+**The ordering.** `compatibilityOf` is the comparator, and it is in the adjudicator because rule 13
+already refuses a contract-version comparison anywhere else — a second comparison is a second tie-break.
+Semver precedence is decided there too: build metadata is ignored, a prerelease sorts below its release,
+numeric identifiers compare numerically and rank below alphanumeric ones, and an identifier that merely
+starts or ends with a digit is not a number. A version that is not semver is a refusal rather than an
+ordering, and the message names **which side** failed — a host whose own manifest was edited after the
+gate ran is a different incident from an extension that shipped `1.x`, and blaming the extension would
+send the operator to the wrong repository.
+
+**Numbers.** 56 cases in `IT250`, 22 of them driving `loadExtension` with a filesystem port and 34 the
+comparator table by table. `node`: 4 162 cases in 249 files, 99.75/98.97/99.91/99.75. The two files this
+iteration touched: `adjudicator.ts` 100/100/100/100, `ExtensionContext.ts`
+100/100/100/98.05 — the three branches it does not reach are the walk's diamond-import skip, an
+unreadable relative import, and the store symbol's undocumented `.description`, all of them older than
+this iteration. The adjudicator's mutation score is **97.13 %** (314 mutants, 304 killed, 1 timeout, 9
+survived), up from 94.59 % over the smaller function set; the nine survivors are the id comparator's
+arrangement-only mutants and two equivalents in the semver comparator, recorded rather than tuned away.
+Rule 12's self-tests grew to 92 with the id constraint.
+
+**What this iteration deliberately does not do.** `ProviderRegistry.get()` still returns `entries[0]`
+(`C2'b`), the control plane still cannot answer which contracts exist or what the last decision said
+(`C3'`), and the load-path refusal has no cross-process case: its claim is in-process by construction —
+the refusal happens before evaluation, in one module graph — while the claim that needs two processes is
+that three hosts agree on a decision, which `S15`–`S20` and `F1`–`F4` already measure over mutual TLS.
+Adding a second process to a check that runs before the first one's side effects would test the harness,
+not the refusal.
 
 ## The change stream had a simulator at one end and nothing at the other
 

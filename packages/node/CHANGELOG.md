@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A contract id carried a second copy of its version.** `contractId: 'db-node.host@2.0.0'` puts the
+  version in the name and in `contractVersion`, so `backward` and `forward` could never apply: every
+  version difference read as "two names are two contracts" and the levels were decoration. Writing the
+  load-time check is what surfaced it — the refusal printed `db-node.host@2.0.0@2.0.0`, which is the defect
+  in one string. `contractId` is now a name (`db-node.host`), `contractVersion` is the version, and rule 12
+  refuses an id containing `@` or whitespace.
 - **The import guard read one file in every install that mattered.** `findCoreImport`'s boundary was "skip
   any path containing `node_modules`" — which is where an installed extension lives, so every relative
   import it made resolved under `node_modules` and was skipped: the walk read the entry and stopped. The
@@ -78,6 +84,21 @@ interpolation and wrong for the static case. A literal with no`${` is now read a
 
 ### Added
 
+- **`compatibilityOf()` — the load path reads the contract before it evaluates the module.**
+  `loadExtension` now reads `novadb.contract` from the extension's own manifest and compares it with the
+  contract the host offers on its `ExtensionContext` (`contract: { contractId, contractVersion,
+compatibilityLevel }`), refusing a mismatch with `E_EXTENSION_CONTRACT_MISMATCH` **before**
+  `importModule`. An extension built against a contract the host does not serve used to load, register its
+  providers and activate; the manifest that said so was on disk and nothing read it. Three rules, each
+  argued in `docs/extension`: the **host's** level decides how far it bends (`exact` / `backward` /
+  `forward` / `none`); a declaration of nothing is refused (`FAIL_CLOSED.onMissingManifest: REJECTED`),
+  with `allowUndeclared: true` on the host's own offer as the one sentence that lifts it during a
+  migration; and a host that states no contract checks nothing, because it has not said what it implements.
+  `compatibilityOf(offered, declared)` is exported from `@agentix-e/db-node/contract` — it is the only code
+  allowed to compare contract versions, which rule 13 already enforces.
+- **`extensionRoot(entry, readSource)`** — the extension's own package directory, exported because the
+  contract check asks the same question the import guard asks. Two answers to "where does this package end"
+  would be two boundaries.
 - **`@agentix-e/db-node/contract` — the one owner of the question "which implementation serves this
   name".** `adjudicate()` replaces "sort by priority and take `entries[0]`", which resolved a tie by
   registration order — a property of the process, not of the deployment, so two hosts could serve

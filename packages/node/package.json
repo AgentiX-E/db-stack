@@ -219,7 +219,7 @@
   },
   "novadb": {
     "contract": {
-      "contractId": "db-node.host@2.0.0",
+      "contractId": "db-node.host",
       "contractVersion": "2.0.0",
       "compatibilityLevel": "exact",
       "scope": "process",

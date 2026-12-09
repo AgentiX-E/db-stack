@@ -82,7 +82,7 @@ export async function startContractMember(
     port: 0,
     member: spec.member,
     catalog: spec.catalog ?? 'pg',
-    contractId: spec.contractId ?? 'db-node.host@2.0.0',
+    contractId: spec.contractId ?? 'db-node.host',
     contractEpoch: spec.contractEpoch,
     candidates: spec.candidates,
     allowTieBreakById: spec.allowTieBreakById === true,

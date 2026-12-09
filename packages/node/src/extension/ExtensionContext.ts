@@ -27,7 +27,10 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import type { ExtensionHostIdentity } from '@agentix-e/db-extension';
+import type { CompatibilityLevel, ContractId } from '@agentix-e/db-specs';
 
+import { compatibilityOf } from '../contract/adjudicator.js';
+import type { ContractOffer } from '../contract/adjudicator.js';
 import type { ProviderRegistry } from '../core/provider.js';
 import { ProviderRegistry as Registry } from '../core/provider.js';
 import { ExtensionRegistry } from './ExtensionRegistry.js';
@@ -36,6 +39,20 @@ import { SHARED_STORE_KEY, sharedStore } from './shared-store.js';
 
 /** The package an extension may not import to construct its own registries. */
 export const CORE_PACKAGE = '@agentix-e/db-node';
+
+/**
+ * The contract a host offers its extensions, plus what it does about one that says
+ * nothing.
+ *
+ * `allowUndeclared` is not a tolerance knob: it is the migration sentence a host writes
+ * when it knows its fleet predates the declaration, and it is read here rather than
+ * configured at the loader so that the answer travels with the context an extension can
+ * also read. The default — absent, therefore false — is `FAIL_CLOSED`'s
+ * `onMissingManifest: REJECTED`.
+ */
+export interface HostContractOffer extends ContractOffer {
+  readonly allowUndeclared?: boolean;
+}
 
 /** Who is loading, and who is being loaded. Named once, in the contract package. */
 export type ExtensionIdentity = ExtensionHostIdentity;
@@ -48,12 +65,16 @@ export type ExtensionIdentity = ExtensionHostIdentity;
  * process-wide store by default, so two copies of this package reach the same cell;
  * a host that needs rows to agree across processes passes a `MirroredStore` backed
  * by its own transport, and the extension's code does not change.
+ *
+ * `contract` is what the host offers, so an extension can compare its own manifest
+ * declaration with the host's without being told what the answer is.
  */
 export interface ExtensionContext {
   readonly host: ExtensionIdentity;
   readonly providers: ProviderRegistry;
   readonly extensions: ExtensionRegistry;
   readonly store: IExtensionStore;
+  readonly contract?: HostContractOffer;
 }
 
 export interface ExtensionContextOptions {
@@ -65,6 +86,12 @@ export interface ExtensionContextOptions {
   readonly extensions?: ExtensionRegistry;
   /** The store to share. The process store is used when omitted. */
   readonly store?: IExtensionStore;
+  /**
+   * The contract this host offers. Omitted means the host states no contract, and
+   * `loadExtension` checks none — a host that has not said what it implements has
+   * nothing to refuse a declaration against.
+   */
+  readonly contract?: HostContractOffer;
 }
 
 /**
@@ -80,6 +107,7 @@ export function createExtensionContext(options: ExtensionContextOptions): Extens
     providers: options.providers ?? new Registry(),
     extensions: options.extensions ?? new ExtensionRegistry(),
     store: options.store ?? sharedStore(storeKeyFor(options.host)),
+    ...(options.contract === undefined ? {} : { contract: options.contract }),
   };
 }
 
@@ -112,6 +140,7 @@ export type ExtensionLoadErrorCode =
   | 'E_EXTENSION_IMPORTS_CORE'
   | 'E_EXTENSION_UNREADABLE'
   | 'E_EXTENSION_GRAPH_TOO_LARGE'
+  | 'E_EXTENSION_CONTRACT_MISMATCH'
   | 'E_EXTENSION_NO_ACTIVATE'
   | 'E_EXTENSION_ACTIVATE_FAILED';
 
@@ -346,8 +375,15 @@ const MAX_ROOT_DEPTH = 8;
  * `../lib/…`, so the root cannot be `dirname(entry)`. It is also not "the directory
  * outside `node_modules`": that is where an installed extension lives, and treating it
  * as out of bounds is what made the guard read one file in every real install.
+ *
+ * Exported because the load path asks the same question for a different reason: the
+ * contract an extension implements is declared in the manifest at this root, and a
+ * second implementation of "where does this package end" would be a second answer.
  */
-async function extensionRoot(entry: string, readSource: (file: string) => Promise<string | null>): Promise<string> {
+export async function extensionRoot(
+  entry: string,
+  readSource: (file: string) => Promise<string | null>,
+): Promise<string> {
   let current = dirname(entry);
   for (let depth = 0; depth < MAX_ROOT_DEPTH; depth += 1) {
     if ((await readSource(join(current, 'package.json'))) !== null) return current;
@@ -385,12 +421,145 @@ export interface LoadedExtension {
   readonly activation: unknown;
 }
 
+/** What a manifest says about the contract it implements, or why it cannot be read. */
+type DeclaredContract = { readonly offer: ContractOffer } | { readonly invalid: string };
+
+const COMPATIBILITY_LEVELS: readonly string[] = ['exact', 'backward', 'forward', 'none'];
+
+const isNonEmptyString = (value: unknown): value is string => typeof value === 'string' && value !== '';
+
+/**
+ * Read `novadb.contract` out of an extension's manifest.
+ *
+ * Three answers, and the difference between the last two is the point: `null` is a
+ * manifest that declares nothing, and `{ invalid }` is one that declares something the
+ * host cannot parse. Both end in a refusal by default, but they are different sentences
+ * to an operator — one is a package that predates the field, the other is a package
+ * whose field is wrong, and only the second is a bug in the extension.
+ */
+function declaredContract(manifest: unknown): DeclaredContract | null {
+  if (typeof manifest !== 'object' || manifest === null) return { invalid: 'is not a JSON object' };
+  const novadb = (manifest as { novadb?: unknown }).novadb;
+  if (typeof novadb !== 'object' || novadb === null) return null;
+  const contract = (novadb as { contract?: unknown }).contract;
+  if (contract === undefined) return null;
+  if (typeof contract !== 'object' || contract === null) {
+    return { invalid: 'declares a novadb.contract that is not an object' };
+  }
+
+  const fields = contract as Record<string, unknown>;
+  const contractId = fields['contractId'];
+  const version = fields['contractVersion'];
+  const level = fields['compatibilityLevel'];
+  if (!isNonEmptyString(contractId)) {
+    return { invalid: 'declares a novadb.contract whose contractId is not a non-empty string' };
+  }
+  if (!isNonEmptyString(version)) {
+    return { invalid: `declares a novadb.contract whose contractVersion is not a non-empty string` };
+  }
+  if (!isNonEmptyString(level) || !COMPATIBILITY_LEVELS.includes(level)) {
+    return {
+      invalid: `declares a novadb.contract whose compatibilityLevel is not one of ${COMPATIBILITY_LEVELS.join(', ')}`,
+    };
+  }
+
+  return {
+    offer: {
+      contractId: contractId as ContractId,
+      contractVersion: version,
+      compatibilityLevel: level as CompatibilityLevel,
+    },
+  };
+}
+
+/** `name@version` when the manifest says both, otherwise the entry it was read from. */
+function identify(manifest: unknown, entry: string): string {
+  const named = manifest as { name?: unknown; version?: unknown };
+  return isNonEmptyString(named.name) && isNonEmptyString(named.version) ? `${named.name}@${named.version}` : entry;
+}
+
+/**
+ * Refuse an extension whose manifest declares a contract this host does not serve.
+ *
+ * This is the other half of `IT-246`: the runtime already reads the manifests at the
+ * resolved copies to diagnose a split install, and the same bytes say which contract
+ * the package implements. Reading them here means the answer arrives **before** the
+ * module is evaluated, so an extension built against a different contract never reaches
+ * its first side effect, never registers a provider, and never has to be un-registered.
+ *
+ * A host that states no contract checks nothing: it has not said what it implements, so
+ * there is nothing for a declaration to disagree with. That is not a loophole, it is the
+ * only honest reading — and it keeps every existing host working while the declaration
+ * is rolled out.
+ */
+async function assertContractAccepted(
+  entry: string,
+  context: ExtensionContext,
+  readSource: (file: string) => Promise<string | null>,
+): Promise<void> {
+  const offer = context.contract;
+  if (offer === undefined) return;
+
+  const root = await extensionRoot(entry, readSource);
+  const manifestPath = join(root, 'package.json');
+  const text = await readSource(manifestPath);
+  const offered = `${offer.contractId}@${offer.contractVersion} (${offer.compatibilityLevel})`;
+
+  if (text === null) {
+    throw new ExtensionLoadError(
+      'E_EXTENSION_CONTRACT_MISMATCH',
+      entry,
+      `no readable manifest at ${manifestPath}, so the contract ${entry} implements cannot be read; ` +
+        `the host offers ${offered} and refuses an extension it cannot check`,
+    );
+  }
+
+  let manifest: unknown;
+  try {
+    manifest = JSON.parse(text);
+  } catch (cause) {
+    throw new ExtensionLoadError(
+      'E_EXTENSION_CONTRACT_MISMATCH',
+      entry,
+      // `JSON.parse` throws a `SyntaxError` and nothing else, so there is no second
+      // shape of cause to report — a branch for one would be a line no test can reach.
+      `${manifestPath} is not valid JSON (${(cause as Error).message}), so the ` +
+        `contract ${entry} implements cannot be read; the host offers ${offered}`,
+      { cause },
+    );
+  }
+
+  const declared = declaredContract(manifest);
+  if (declared === null) {
+    if (offer.allowUndeclared === true) return;
+    throw new ExtensionLoadError(
+      'E_EXTENSION_CONTRACT_MISMATCH',
+      entry,
+      `${identify(manifest, entry)} ${compatibilityOf(offer, null).detail}`,
+    );
+  }
+  if ('invalid' in declared) {
+    throw new ExtensionLoadError('E_EXTENSION_CONTRACT_MISMATCH', entry, `${manifestPath} ${declared.invalid}`);
+  }
+
+  const verdict = compatibilityOf(offer, declared.offer);
+  if (!verdict.compatible) {
+    throw new ExtensionLoadError(
+      'E_EXTENSION_CONTRACT_MISMATCH',
+      entry,
+      `${identify(manifest, entry)} ${verdict.detail}`,
+    );
+  }
+}
+
 /**
  * Refuse the extension, or activate it with the host's context.
  *
  * The order matters and is asserted: the source is read and the specifiers are
  * scanned *before* `importModule`, so a refused extension is never evaluated and
- * never reaches its first side effect.
+ * never reaches its first side effect. The contract check sits between the two, for
+ * the same reason and with the same claim: a mismatched declaration is a refusal, not
+ * a warning that arrives after the extension has registered half of what it owns.
  */
 export async function loadExtension(
   entry: string,
@@ -429,6 +598,11 @@ export async function loadExtension(
         "with the host's, and nothing reports the difference",
     );
   }
+
+  // After the import guard, because "this extension builds its own registry" is the
+  // more specific defect and naming it is more useful than naming a version mismatch
+  // the same package may also have. Before evaluation, because that is the whole point.
+  await assertContractAccepted(entry, context, readOnce);
 
   const module = (await importModule(entry)) as Record<string, unknown> | null;
   const activate = module?.['activate'];

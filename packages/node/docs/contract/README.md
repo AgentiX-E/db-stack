@@ -13,10 +13,13 @@ This module is the only code in the repository allowed to compare contract ident
 It answers a tie by refusing it, and it answers "I cannot tell" by saying so.
 
 ```ts
-import { adjudicate, decisionIdFor, effectivePriority } from '@agentix-e/db-node/contract';
+import { adjudicate, compatibilityOf, decisionIdFor, effectivePriority } from '@agentix-e/db-node/contract';
 import type { ContractId } from '@agentix-e/db-node/contract';
 
-const contractId = 'db-node.host@2.0.0' as ContractId;
+// An id is a name. The version is a field, and it is the field compatibility is
+// decided on — `db-node.host@2.0.0` would be a second copy of it, which is why
+// rule 12 refuses an id containing `@`.
+const contractId = 'db-node.host' as ContractId;
 
 const priority = effectivePriority({ declared: 999, ceiling: 100 });
 // { value: 100, source: 'declared-clamped' } — the host's ceiling, not the claim
@@ -50,6 +53,37 @@ const decision = adjudicate({
 decision.selected; // null
 decision.reason; // 'E_TIE_BROKEN' — two equal candidates are a configuration to fix
 ```
+
+## `compatibilityOf(offered, declared)`
+
+Whether an extension's declaration is one the host has agreed to serve. Returns
+`{ compatible, reason, detail }`, where `detail` is the sentence an operator reads.
+
+`declared` is a `ContractOffer` (`contractId`, `contractVersion`,
+`compatibilityLevel`) or `null` for a manifest that declares nothing. `null` is
+refused — `FAIL_CLOSED.onMissingManifest` is `REJECTED` — because an extension whose
+contract nobody can read is not an extension that is compatible with everything.
+
+The **host's** level decides how far it bends, because the host is the party that has
+to keep working:
+
+| level      | accepted declaration                                  | reason                |
+| ---------- | ----------------------------------------------------- | --------------------- |
+| `exact`    | the same version                                      | `same-version`        |
+| `backward` | at or below the offer (the host is newer)             | `backward-compatible` |
+| `forward`  | at or above the offer (the extension is newer)        | `forward-compatible`  |
+| `none`     | any version of the same id — an identity-only surface | `identity-only`       |
+
+A different `contractId` is `E_CONTRACT_MISMATCH` whatever the level: two names are
+two contracts. A version that is not semver is the same refusal rather than an
+ordering — `1.x` has no answer to "is this newer", and a host that guessed would be
+inventing one. The sentence names **which side** failed, because a host whose own
+manifest was edited after the gate ran is a different incident from an extension that
+shipped `1.x`. Build metadata is ignored and a prerelease sorts below its release, so
+`2.0.0-rc.1` is accepted by a host offering `2.0.0` under `backward`.
+
+`@agentix-e/db-node/extension` applies this before an extension is evaluated, and
+refuses with `E_EXTENSION_CONTRACT_MISMATCH`; see that page for the load order.
 
 ## `effectivePriority(input)`
 
@@ -137,8 +171,10 @@ comparison in any other file. The reason is not stylistic: a second comparison i
 second tie-break, and the failure mode is two engines that resolve the same ambiguity
 differently and both report success. Rule 12 is the other half — a package that ships
 code declares the contract it implements in its manifest, with a semver version, a
-closed compatibility level, an owner that must be the declaring package, and a scope
-(`process` or `shared`).
+closed compatibility level, an owner that must be the declaring package, a scope
+(`process` or `shared`), and an id that is a **name**: an id carrying `@version` is a
+second copy of `contractVersion`, and every `backward`/`forward` pair would then read
+as two different contracts.
 
 Read them together with the store's `scope` and the boot warnings: the repository's
 rule is that a claim which holds in one process cannot be printed as though it held in
