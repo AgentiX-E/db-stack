@@ -1305,6 +1305,10 @@ certificates required.
 | S5   | an extension importing `@agentix-e/db-node/core` is refused with `E_EXTENSION_IMPORTS_CORE` and no `MODULE_NOT_FOUND` — the package is not installed, so the scan had to run first |
 | S6   | the second registration is refused (`E_PROVIDER_DUPLICATE`) and `getSummary()` holds exactly the winner, unshadowed                                                                |
 | S8   | split fails the boot naming both paths, both ranges and the risk; pinned starts and reports that `@acme/ext-reader` declares `^1.0.0` and now runs `2.0.0`                         |
+| S9   | an extension of two files — entry → `bridge.js` → core — is refused, the crossing file is named, and the core package is not installed, so a loader that evaluated it would have said `MODULE_NOT_FOUND` |
+| S10  | a template literal with no interpolation is refused as a specifier                                                                                                                  |
+| S11  | the same split, booted with **no** declaration argument, is still refused: the two copies' manifests declare `singleton` and the state they keep                                          |
+| S12  | two hosts in one process do not share a row, and one host across two versions keeps its rows                                                                                        |
 | S3   | a row written by the split host is **not** visible to the pinned host: `Symbol.for` is per-process, and a store that crosses a process is the host-supplied layer, not this one    |
 
 S3 is recorded as the boundary rather than implied away. The issue's version of it — two processes sharing
@@ -2221,10 +2225,11 @@ The guard now walks the extension's own module graph: relative specifiers only, 
 `findCoreImport()` returning the file and the specifier that reached the core package. Two boundaries are
 worth naming because they are the difference between a walk and a dragnet. A **bare specifier** is a
 dependency's business — that dependency cannot hand the extension a registry the extension never imported —
-and a path that **climbs into `node_modules`** is the same rule one level down. A graph past the bound is
-refused (`E_EXTENSION_GRAPH_TOO_LARGE`) rather than half-approved; the first version of the bound test made
-a 300-file chain, which is also 300 levels deep, so it proved the depth bound and claimed the file one —
-the wide version is 300 siblings.
+and a path that **leaves the extension's own package** is the same rule one level down. (The boundary was
+first stated as "a path inside `node_modules`", which is where an installed extension lives; IT-247 measured
+what that cost.) A graph past the bound is refused (`E_EXTENSION_GRAPH_TOO_LARGE`) rather than half-approved;
+the first version of the bound test made a 300-file chain, which is also 300 levels deep, so it proved the
+depth bound and claimed the file one — the wide version is 300 siblings.
 
 The same iteration closed the second shape. `import(\`@agentix-e/db-node/core\`)`is a static specifier
 wearing backticks, and the scanner skipped every template literal: one character of syntax was the whole
@@ -2282,6 +2287,41 @@ code, not the process, and a store that changed cell halfway through a deploy wo
 Fourteen cases in `IT246-the-runtime-reads-the-declaration.test.ts`; `IT236-extension-host.test.ts` was
 updated where it asserted the old behaviour — a split install is now refused with no declaration argument,
 and the two-host case asserts that each host's cell is its own.
+
+### IT-247 — the guard that read one file in every install that mattered
+
+The e2e suite was extended with the regression cases issue #2 proposed, and the first of them failed against
+the build that had just been pushed — not because the case was wrong, but because the guard was.
+
+**What was measured.** `S9` installs an extension of two files: `index.js` requires `./bridge.js`, and the
+bridge requires `@agentix-e/db-node/core`. Real `npm pack`, real `npm install`, a real child process:
+
+```
+ext-deep    E_UNEXPECTED   Cannot find module '@agentix-e/db-node/core'
+```
+
+`E_UNEXPECTED` is the harness's word for "an error that is not the guard's", and the error was Node's: the
+module had been **evaluated**. The unit cases for the same shape passed, because their fixtures lived in a
+temporary directory — a layout no deployment has.
+
+**Why.** One of the walk's two boundaries was "skip any path containing `node_modules`". An installed
+extension lives *inside* `node_modules`: `/app/node_modules/@acme/ext-deep/index.js`. So the walk read the
+entry, every relative import resolved under `node_modules`, and all of them were skipped. The guard was
+correct about a shape that does not exist and blind to the one that does — and the failure it produced was a
+missing-module error naming a dependency, which reads like a packaging problem and not like a refusal.
+
+**The fix is the boundary, restated.** The walk is bounded by the extension's own **package** — the nearest
+ancestor with a `package.json`, bounded at eight levels, falling back to the entry's directory. A path
+outside that root is not followed (a `../` escape, a sibling package), and neither is a **nested** install
+under it (`./node_modules/…`). The extension *being* installed is no longer a reason to stop, and a built
+entry at `dist/index.js` may still reach `../lib/rows.js`, because that is the same package.
+
+Five unit cases pin the new boundary (`IT247-the-guard-follows-an-installed-extension.test.ts`): the
+installed layout is walked and refused before evaluation; a built entry reaches its sibling above `dist`; a
+nested install is still not followed; a `../` out of the package is still not followed; and with no manifest
+readable anywhere the root falls back to the entry's directory. Four e2e cases were added with the suite
+(`S9`–`S12`), and the fixtures now publish a real `novadb` block so `S11` boots with **no** declaration
+argument and is still refused.
 
 ## The change stream had a simulator at one end and nothing at the other
 

@@ -31,7 +31,7 @@ import {
   loadExtension,
   sharedStore,
 } from '@agentix-e/db-node/extension';
-import { diagnoseCopies } from '@agentix-e/db-node/health';
+import { diagnoseCopies, diagnoseInstalledCopies } from '@agentix-e/db-node/health';
 
 const RAW = process.env.EXTENSION_HOST_CONFIG;
 if (!RAW) {
@@ -76,14 +76,14 @@ for (const name of cfg.extensions ?? []) {
   }
 }
 
-if (cfg.rogue) {
-  const entry = join(cfg.app, 'node_modules', '@acme', cfg.rogue, 'index.js');
+for (const name of cfg.rogues ?? []) {
+  const entry = join(cfg.app, 'node_modules', '@acme', name, 'index.js');
   try {
     await loadExtension(entry, context);
-    refused.push({ name: cfg.rogue, code: 'E_LOADED', message: 'the rogue extension was loaded' });
+    refused.push({ name, code: 'E_LOADED', message: 'the rogue extension was loaded' });
   } catch (error) {
     refused.push({
-      name: cfg.rogue,
+      name,
       code: error instanceof ExtensionLoadError ? error.code : 'E_UNEXPECTED',
       message: error instanceof Error ? error.message : String(error),
     });
@@ -106,7 +106,23 @@ try {
 const summary = context.providers.getSummary();
 
 // S8 — the layout the installer produced, read from the process that lives in it.
-const diagnosis = diagnoseCopies(cfg.evidence ?? [], cfg.declarations ?? {});
+// `declarationSource: 'manifest'` is the natural boot call: nothing is supplied, so the
+// only thing that can refuse the split is the `novadb` block the copies publish. The
+// probe is the shipped one, resolving through Node from each directory.
+const diagnosis =
+  cfg.declarationSource === 'manifest'
+    ? await diagnoseInstalledCopies({
+        subjects: [
+          { declaredBy: 'acme-host', dir: cfg.app },
+          ...(cfg.extensions ?? []).map((name) => ({
+            declaredBy: `@acme/${name}`,
+            dir: join(cfg.app, 'node_modules', '@acme', name),
+          })),
+        ],
+        packages: ['@acme/kit'],
+        ...(cfg.declarations ? { declarations: cfg.declarations } : {}),
+      })
+    : diagnoseCopies(cfg.evidence ?? [], cfg.declarations ?? {});
 
 const answer = (res, status, body) => {
   res.writeHead(status, { 'content-type': 'application/json' });
@@ -134,9 +150,32 @@ const server = https.createServer(
           entries: context.store.size,
           keys: context.store.keys(),
           writers: context.store.writers,
+          scope: context.store.scope,
           rows: Object.fromEntries(context.store.keys().map((key) => [key, context.store.get(key)])),
         });
         return;
+      case '/tenants': {
+        // S12 — two hosts in one process, which is the shape a gateway has when it
+        // serves two tenants. Each context derives its own store key from the identity
+        // it was given; a row written by one is absent from the other.
+        const tenantA = createExtensionContext({ host: { name: 'tenant-a', version: '1.0.0' } });
+        const tenantB = createExtensionContext({ host: { name: 'tenant-b', version: '1.0.0' } });
+        tenantA.store.set('row:tenant', { by: 'tenant-a' });
+        answer(res, 200, {
+          aScope: tenantA.store.scope,
+          bScope: tenantB.store.scope,
+          aRead: tenantA.store.get('row:tenant'),
+          bRead: tenantB.store.get('row:tenant') ?? null,
+          // The same host twice is the same cell, which is the point of the store.
+          sameHost: (() => {
+            const first = createExtensionContext({ host: { name: 'tenant-a', version: '1.0.0' } });
+            const second = createExtensionContext({ host: { name: 'tenant-a', version: '2.0.0' } });
+            first.store.set('row:upgrade', 'kept');
+            return second.store.get('row:upgrade');
+          })(),
+        });
+        return;
+      }
       case '/write': {
         // Flushed before the reply: the next host has to be able to hydrate from
         // what this one claims to have written.

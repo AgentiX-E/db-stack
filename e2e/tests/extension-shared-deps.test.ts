@@ -53,24 +53,33 @@ let apps: ReturnType<typeof buildExtensionFixtures>;
 function startHost(
   app: string,
   options: {
-    rogue?: string;
+    rogues?: string[];
     extensions?: string[];
     store?: { kind: 'file'; path: string };
     hot?: { slot: string; old: { name: string; version: string }; new: { name: string; version: string } };
+    /** Read the declaration from the installed copies' manifests instead of the config. */
+    declarationSource?: 'manifest';
   } = {},
 ): Promise<Host> {
   const config = {
     port: 0,
     app,
     extensions: options.extensions ?? ['ext-writer', 'ext-reader'],
-    rogue: options.rogue,
+    rogues: options.rogues ?? [],
     store: options.store,
     hot: options.hot,
+    declarationSource: options.declarationSource,
     cert: { key: certs.nodes[0]!.key, cert: certs.nodes[0]!.cert, ca: certs.caPem },
     evidence: declarationsOf(app),
-    declarations: {
-      '@acme/kit': { singleton: true, moduleScopeState: ['put', 'get', 'open'] },
-    },
+    // The natural boot call passes nothing at all: what refuses a split then is the
+    // `novadb` block the copies publish, which is the claim S11 measures.
+    ...(options.declarationSource === 'manifest'
+      ? {}
+      : {
+          declarations: {
+            '@acme/kit': { singleton: true, moduleScopeState: ['put', 'get', 'open'] },
+          },
+        }),
   };
   const child = spawn(process.execPath, [HOST], {
     env: { ...process.env, EXTENSION_HOST_CONFIG: JSON.stringify(config) },
@@ -147,7 +156,10 @@ describe('Shared dependencies across real installs and real processes', () => {
     dir = makeTempDir('ext-shared');
     certs = makeCertificates(2);
     apps = buildExtensionFixtures(dir);
-    [split, pinned] = await Promise.all([startHost(apps.split, { rogue: 'ext-rogue' }), startHost(apps.pinned)]);
+    [split, pinned] = await Promise.all([
+      startHost(apps.split, { rogues: ['ext-rogue', 'ext-deep', 'ext-template'] }),
+      startHost(apps.pinned),
+    ]);
   }, 180_000);
 
   afterAll(() => {
@@ -211,6 +223,24 @@ describe('Shared dependencies across real installs and real processes', () => {
     expect(rogue?.message).not.toContain('MODULE_NOT_FOUND');
   });
 
+  it('S9 — an extension with two files is refused, and the file that crossed is named', () => {
+    const deep = split.ready.refused.find((entry) => entry.name === 'ext-deep');
+
+    expect(deep?.code).toBe('E_EXTENSION_IMPORTS_CORE');
+    // The entry is `index.js` and the specifier is in `bridge.js`. A one-file guard
+    // reports nothing here, which is the shape the issue measured as loaded.
+    expect(deep?.message).toMatch(/bridge\.js imports '@agentix-e\/db-node\/core'/);
+    expect(deep?.message).not.toContain('MODULE_NOT_FOUND');
+  });
+
+  it('S10 — a template literal with no interpolation is a specifier, and is refused', () => {
+    const template = split.ready.refused.find((entry) => entry.name === 'ext-template');
+
+    expect(template?.code).toBe('E_EXTENSION_IMPORTS_CORE');
+    expect(template?.message).toContain("imports '@agentix-e/db-node/core'");
+    expect(template?.message).not.toContain('MODULE_NOT_FOUND');
+  });
+
   it('S6 — the second registration is refused, and the caller learns why', async () => {
     const duplicate = await call(split.ready.port, '/duplicate');
 
@@ -246,6 +276,47 @@ describe('Shared dependencies across real installs and real processes', () => {
     const reader = evidence.find((row) => row.declaredBy === '@acme/ext-reader');
     expect(reader?.declaredRange).toBe('^1.0.0');
     expect(reader?.version).toBe('2.0.0');
+  });
+
+  it('S11 — a split install is refused with no declaration argument, because the copies declare', async () => {
+    // The natural boot call: nothing supplied, the shipped probe resolving from the
+    // host's directory and from each extension's, and the `novadb` block in the two
+    // copies' manifests as the only thing that can refuse.
+    const host = await startHost(apps.split, { declarationSource: 'manifest' });
+    const single = await startHost(apps.pinned, { declarationSource: 'manifest' });
+
+    try {
+      const { diagnosis } = host.ready;
+
+      expect(diagnosis.ok).toBe(false);
+      expect(diagnosis.code).toBe('E_SHARED_DEP_MULTIPLE_COPIES');
+      expect(diagnosis.message).toContain(join(apps.split, 'node_modules', '@acme', 'kit'));
+      expect(diagnosis.message).toContain(
+        join(apps.split, 'node_modules', '@acme', 'ext-writer', 'node_modules', '@acme', 'kit'),
+      );
+      // Merged from the manifests and sorted, which is why the order differs from the
+      // order they declare.
+      expect(diagnosis.message).toContain('at risk: process-unique identity, shared state (get, open, put)');
+
+      // The same reader, on the layout npm collapsed: one copy, nothing to refuse.
+      expect(single.ready.diagnosis.ok).toBe(true);
+      expect(single.ready.diagnosis.message).toContain('no shared dependency is installed twice');
+    } finally {
+      for (const one of [host, single]) {
+        if (one.child.exitCode === null) one.child.send?.({ cmd: 'stop' });
+      }
+    }
+  }, 120_000);
+
+  it('S12 — two hosts in one process do not share a row, and one host keeps its rows across a version', async () => {
+    const tenants = await call(pinned.ready.port, '/tenants');
+
+    expect(tenants.aScope).toBe('process');
+    expect(tenants.bScope).toBe('process');
+    expect(tenants.aRead).toEqual({ by: 'tenant-a' });
+    expect(tenants.bRead).toBeNull();
+    // Same host, two versions: one cell, so a hot upgrade does not lose its rows.
+    expect(tenants.sameHost).toBe('kept');
   });
 
   it('S3b — a host-supplied store carries a row between two processes', async () => {
@@ -360,5 +431,8 @@ describe('Shared dependencies across real installs and real processes', () => {
     // Each copy records its own version when it activates — that is the one thing
     // the store does per process. Nothing else crossed.
     expect(state.writers).toEqual(['2.0.0']);
+    // And the store says which scope it is: per process, so a budget kept in it is one
+    // budget per process (S14's half that a single process can answer).
+    expect(state.scope).toBe('process');
   });
 });

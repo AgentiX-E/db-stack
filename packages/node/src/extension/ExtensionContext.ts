@@ -23,7 +23,7 @@
  */
 
 import { readFile } from 'node:fs/promises';
-import { dirname, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import type { ExtensionHostIdentity } from '@agentix-e/db-extension';
@@ -276,10 +276,18 @@ export interface CoreImport {
  *
  * Three boundaries are deliberate. A **bare specifier** is not followed: a dependency
  * that imports the core package is that dependency's business, and it cannot hand the
- * extension a registry the extension does not import. A path inside **node_modules** is
- * not followed, for the same reason one level down. And a module that **cannot be read**
- * is skipped rather than refused: an extension whose own files are missing fails at
- * evaluation with a message from Node that is better than anything invented here.
+ * extension a registry the extension does not import. A path **outside the extension's
+ * own package** — a nested install, or a `../` that leaves the package — is not followed,
+ * for the same reason one level down. And a module that **cannot be read** is skipped
+ * rather than refused: an extension whose own files are missing fails at evaluation with
+ * a message from Node that is better than anything invented here.
+ *
+ * That second boundary is stated as "outside the package" rather than as "inside
+ * `node_modules`" because an installed extension *is* inside `node_modules`: the first
+ * version of this walk skipped every path containing that segment, so it read the entry
+ * and nothing else for every real install, and passed only for fixtures that lived in a
+ * temporary directory. The e2e suite — real `npm pack`, real install, real process —
+ * measured it as `MODULE_NOT_FOUND` where a refusal was promised.
  *
  * Exceeding the bound is a refusal, not a truncation: `E_EXTENSION_GRAPH_TOO_LARGE` names
  * the file it stopped at, because "we checked what we had time for" is not a guarantee.
@@ -290,6 +298,7 @@ export async function findCoreImport(
 ): Promise<CoreImport | null> {
   const visited = new Set<string>();
   const queue: { readonly file: string; readonly depth: number }[] = [{ file: entry, depth: 0 }];
+  const root = await extensionRoot(entry, readSource);
 
   while (queue.length > 0) {
     const { file, depth } = queue.shift()!;
@@ -318,7 +327,7 @@ export async function findCoreImport(
             'so the import guard cannot vouch for the bottom of the graph',
         );
       }
-      const next = await resolveRelative(specifier, file, readSource);
+      const next = await resolveRelative(specifier, file, root, readSource);
       if (next !== null) queue.push({ file: next, depth: depth + 1 });
     }
   }
@@ -326,16 +335,42 @@ export async function findCoreImport(
   return null;
 }
 
+/** Depth cap for the package-root walk; an entry deeper than this has no package root. */
+const MAX_ROOT_DEPTH = 8;
+
+/**
+ * The extension's own package directory — the nearest ancestor with a manifest.
+ *
+ * This is the boundary the walk is bounded by. The entry is usually `<root>/index.js`,
+ * but a built package's entry is `<root>/dist/index.js` and may legitimately reach
+ * `../lib/…`, so the root cannot be `dirname(entry)`. It is also not "the directory
+ * outside `node_modules`": that is where an installed extension lives, and treating it
+ * as out of bounds is what made the guard read one file in every real install.
+ */
+async function extensionRoot(entry: string, readSource: (file: string) => Promise<string | null>): Promise<string> {
+  let current = dirname(entry);
+  for (let depth = 0; depth < MAX_ROOT_DEPTH; depth += 1) {
+    if ((await readSource(join(current, 'package.json'))) !== null) return current;
+    const parent = dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return dirname(entry);
+}
+
 /** The file a relative specifier names, or `null` when it names nothing readable here. */
 async function resolveRelative(
   specifier: string,
   fromFile: string,
+  root: string,
   readSource: (file: string) => Promise<string | null>,
 ): Promise<string | null> {
   const base = resolve(dirname(fromFile), specifier);
-  // A relative path that climbs into an install is a dependency's module, not the
-  // extension's: the boundary is the directory, not the specifier's shape.
-  if (base.split(sep).includes('node_modules')) return null;
+  const inside = relative(root, base);
+  // Two ways out of the package, and both are somebody else's module graph: a path that
+  // climbs above the root, and a nested install under it.
+  if (inside === '' || inside.startsWith(`..${sep}`) || inside === '..' || isAbsolute(inside)) return null;
+  if (inside.split(sep).includes('node_modules')) return null;
   for (const suffix of RELATIVE_SUFFIXES) {
     const candidate = `${base}${suffix}`;
     if ((await readSource(candidate)) !== null) return candidate;

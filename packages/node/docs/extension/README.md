@@ -90,10 +90,14 @@ whose entry requires `./bridge.js`, where the bridge reaches the core package, u
 and build a second registry, which is the exact outcome the refusal exists to prevent. The walk follows
 relative specifiers from the entry, up to 256 modules and 16 levels, and stops at two boundaries:
 
-| Boundary                       | Why                                                                                                                              |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| a bare specifier (`@acme/kit`) | a dependency's imports are that dependency's business, and it cannot hand the extension a registry the extension does not import |
-| a path inside `node_modules`   | the same rule, one level down: the directory is the boundary, not the specifier's shape                                          |
+| Boundary                          | Why                                                                                                                              |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| a bare specifier (`@acme/kit`)    | a dependency's imports are that dependency's business, and it cannot hand the extension a registry the extension does not import |
+| a path outside the extension's package | the same rule, one level down: a `../` escape or a nested `node_modules` install is somebody else's module graph            |
+
+The root is the extension's own package — the nearest ancestor with a manifest — and not "whatever is outside
+`node_modules`", because an installed extension lives inside it: bounding the walk that way read one file for
+every real install and passed only for fixtures in a temporary directory.
 
 Exceeding the bound is a refusal (`E_EXTENSION_GRAPH_TOO_LARGE`), never a partial approval: "we checked what
 we had time for" is not a guarantee. The walk runs **before** the module is evaluated, so a refused

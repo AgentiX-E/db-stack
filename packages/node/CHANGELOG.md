@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The import guard read one file in every install that mattered.** `findCoreImport`'s boundary was "skip
+  any path containing `node_modules`" — which is where an installed extension lives, so every relative
+  import it made resolved under `node_modules` and was skipped: the walk read the entry and stopped. The
+  unit fixtures lived in a temporary directory, so they passed. Measured on a real install, an extension of
+  two files (entry → `bridge.js` → core) was **evaluated** and failed with `MODULE_NOT_FOUND` — a packaging
+  error where a refusal was promised. The walk is now bounded by the extension's own package (nearest
+  ancestor with a manifest, eight levels, falling back to the entry's directory): a `../` escape and a
+  nested `node_modules` install are still not followed, and being installed no longer ends the walk.
 - **A split install booted green because a declaration defaulted to `{}`.** `check-gates` read `novadb` from
   a package's manifest; `startExtensionHost` took a `declarations` argument that defaulted to empty, so two
   copies of a package that had declared `singleton` and four exports booted with "1 split package(s) declare

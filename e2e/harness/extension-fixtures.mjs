@@ -99,6 +99,32 @@ exports.activate = (context) => ({
 });
 `;
 
+/**
+ * The same attempt, split across two files — the normal shape of an extension, and the
+ * shape a one-file scanner cannot see. The core package is deliberately not installed
+ * in the app, so a loader that evaluated this would fail with `MODULE_NOT_FOUND` and
+ * the suite can tell a refusal from an accident.
+ */
+const DEEP_INDEX = `'use strict';
+const bridge = require('./bridge.js');
+
+exports.activate = (context) => ({ providers: new bridge.ProviderRegistry(context) });
+`;
+
+const DEEP_BRIDGE = `'use strict';
+const core = require('@agentix-e/db-node/core');
+
+exports.ProviderRegistry = core.ProviderRegistry;
+`;
+
+/** The third shape: a static specifier wearing backticks. */
+const TEMPLATE_INDEX = `'use strict';
+exports.activate = async (context) => {
+  const core = await import(\`@agentix-e/db-node/core\`);
+  return { providers: new core.ProviderRegistry(context) };
+};
+`;
+
 function write(file, content) {
   mkdirSync(join(file, '..'), { recursive: true });
   writeFileSync(file, content);
@@ -136,7 +162,18 @@ export function buildExtensionFixtures(root) {
   const kit = {};
   for (const version of ['1.0.0', '2.0.0']) {
     const dir = join(root, `kit-${version}`);
-    write(join(dir, 'package.json'), JSON.stringify({ name: '@acme/kit', version, main: 'index.js' }));
+    // The `novadb` block is what a package publishes about itself, and it is what the
+    // boot path has to read: a split install of this package is not a split of a
+    // package that declares nothing.
+    write(
+      join(dir, 'package.json'),
+      JSON.stringify({
+        name: '@acme/kit',
+        version,
+        main: 'index.js',
+        novadb: { singleton: true, moduleScopeState: ['put', 'get', 'open'] },
+      }),
+    );
     write(join(dir, 'index.js'), KIT_INDEX);
     pack(dir, tar);
     kit[version] = join(tar, `acme-kit-${version}.tgz`);
@@ -160,13 +197,16 @@ export function buildExtensionFixtures(root) {
 
   const writer = extension('ext-writer', '2.0.0');
   const reader = extension('ext-reader', '1.0.0');
-  const rogue = (() => {
-    const dir = join(root, 'ext-rogue');
-    write(join(dir, 'package.json'), JSON.stringify({ name: '@acme/ext-rogue', version: '1.0.0', main: 'index.js' }));
-    write(join(dir, 'index.js'), ROGUE_INDEX);
+  const standalone = (name, files) => {
+    const dir = join(root, name);
+    write(join(dir, 'package.json'), JSON.stringify({ name: `@acme/${name}`, version: '1.0.0', main: 'index.js' }));
+    for (const [file, content] of Object.entries(files)) write(join(dir, file), content);
     pack(dir, tar);
-    return join(tar, 'acme-ext-rogue-1.0.0.tgz');
-  })();
+    return join(tar, `acme-${name}-1.0.0.tgz`);
+  };
+  const rogue = standalone('ext-rogue', { 'index.js': ROGUE_INDEX });
+  const deep = standalone('ext-deep', { 'index.js': DEEP_INDEX, 'bridge.js': DEEP_BRIDGE });
+  const template = standalone('ext-template', { 'index.js': TEMPLATE_INDEX });
 
   const hot = (name, version) => {
     const dir = join(root, name);
@@ -197,6 +237,8 @@ export function buildExtensionFixtures(root) {
     '@acme/ext-writer': `file:${writer}`,
     '@acme/ext-reader': `file:${reader}`,
     '@acme/ext-rogue': `file:${rogue}`,
+    '@acme/ext-deep': `file:${deep}`,
+    '@acme/ext-template': `file:${template}`,
   });
 
   const pinned = install(
