@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Two writers of one key converged on each other's value.** In a multi-leader topology — which is exactly
+  what federation is — two datacenters each accepted a write for one key, each then applied the other's row,
+  and each ended up holding the _other's_ value: `dc1="dc2" dc2="dc1"`, both `set` calls returned the store,
+  and there was no conflict signal anywhere. Rows now carry a stamp (`wall`, `logical`, `by`), a row is
+  applied only when its stamp is greater than the one held, and the total order makes delivery order
+  irrelevant. The store calls `RowClock.observe()` for every row it applies, so its own next write is
+  greater than anything it has seen — without that a node whose wall clock is behind un-wins its own writes.
+  `MirroredStore.conflicts` reports the writes that lost with both values, `onConflict` is called for each,
+  and the log is bounded by `maxConflicts` with `conflictsDropped` counting what fell off.
+- **A delete could be undone by a peer's older copy.** `delete` and `clear` dropped the row from the backend,
+  which cannot say _when_ it was dropped, so an older row arriving afterwards resurrected it on the next
+  hydration. Both now write a tombstone — a stamped row whose value is absent — and `prune(before)` removes
+  the tombstones every writer is past. A refused row that disagrees with the local value also triggers a
+  read repair, so the shared location stops holding a value this store has already superseded.
+
 - **A scope in RBAC is a glob, and it was being read as a regular expression.** `_matchPermission` built
   its pattern with `granted.scope.replace('*', '.*')`, which converts only the **first** wildcard — so
   `sales.*.o*` became one wildcard plus a literal asterisk, a pattern that matches nothing — and
@@ -23,6 +38,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`RowStamp`, `RowClock`, `rowStamp`, `compareRowStamps`, `stampClock`** — the ordering a mirrored store
+  needs, as values. `stampClock(writer, now?)` is a hybrid logical clock over the wall clock and is the
+  default; a host that already has one passes its own, and `hlcRowClock()` in `@agentix-e/db-federation`
+  adapts the datacenter's `HLC` so the store and the replication stream share one order.
+- **`StoreConflict`** — the key, both values with their stamps, and which side was kept.
+- **`MirroredStore.prune(before)`** — drops the tombstones older than a horizon and returns how many went.
 - **`FileStoreBackend` — the store port ships with the implementation it was missing.** `IStoreBackend`
   had exactly one implementation and it lived in the e2e harness, where it read the whole file, merged one
   key and wrote it back: two processes writing different keys lost one of them, and a file that did not
@@ -99,7 +120,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   single file. `DirectoryBackupSource` captures a whole tree every time, so for it that was correct; for
   an engine whose `capture` produces a delta it wrote the newest delta over a data directory as if it
   were a full copy and reported success, which is the one outcome worse than a refusal because it looks
-  like a recovery. `resolveChain` now answers *may this be replayed* and *with what* in one walk, so the
+  like a recovery. `resolveChain` now answers _may this be replayed_ and _with what_ in one walk, so the
   check and the replay cannot disagree, and the port makes the source say which of the two things it is:
   `whole: true` for a whole-capture engine (the newest artefact is the restore), or `restoreChain(chain)`
   for one that captures deltas (every artefact, oldest first, all of them already verified). A source
@@ -109,16 +130,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `whole: true` and its behaviour is unchanged.
 - **`pitr` breaks a timestamp or LSN tie by chain depth.** Two incrementals taken inside one millisecond
   share a `createdAt`, and two snapshots that recorded the same `lsn` are exactly as close; a plain sort
-  left those to the order the bucket happened to list, which puts the *older* candidate first — so "the
+  left those to the order the bucket happened to list, which puts the _older_ candidate first — so "the
   newest at or before T" could resolve to the base of a chain whose head is also at T and be reported as
   the recovery point. Depth decides, and the id makes the answer total, so the recovery point no longer
   depends on the listing at all.
-- **The head of the audit chain is anchored.** A chain proves the entries that are *present*: delete the
+- **The head of the audit chain is anchored.** A chain proves the entries that are _present_: delete the
   beginning of a trail and every remaining link still holds, because the first survivor names a `prev`
   that retention could equally have pruned. That was the one deletion the digest could not report. A
   store now records what it gives up — `${filePrefix}.anchor`, one floor per writer, holding the
   sequence number and digest of the last entry of each prefix it pruned — and `verify()` compares the
-  first surviving entry against it: resuming *above* the floor is `anchor-gap`, resuming *at* it without
+  first surviving entry against it: resuming _above_ the floor is `anchor-gap`, resuming _at_ it without
   naming the recorded digest is `anchor-link`, and resuming above 1 with no record at all is reported as
   `unanchored` rather than accused, because a trail written before the record existed looks exactly
   like that. The file is written to `.part`, synced, and renamed, so a reader sees the old anchor or the
@@ -138,15 +159,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a delete that fails between the two leaves an object no record names: invisible, billed,
   unrestorable, and impossible to find without listing the bucket and comparing it with the inventory.
   `reconcile()` is that comparison, and it answers three lists: `orphaned` (no record names it, older
-  than `RECONCILE_GRACE_MS`), `inFlight` (no record names it *yet* — a backup being written, which
+  than `RECONCILE_GRACE_MS`), `inFlight` (no record names it _yet_ — a backup being written, which
   reclaiming would delete), and `missing` (a record whose artefact is gone). Nothing is deleted unless
   `reclaim: true` is passed, because a listing can be stale and an object that merely looks unnamed is
   one delete away from being a backup nobody has; with it, `reclaimed` counts what is actually gone and
   a failed delete leaves the object for the next run. The age is measured against the manager's own
   clock, so the window's boundary is a millisecond an operator can stand on, and the report covers this
   manager's prefix and nothing else. A record names its artefact two ways and both are honoured — the
-  `location` it carries, which protects an object whose *name* this build does not write, and the id in
-  its own *key*, which needs no parsing and therefore protects the artefact of a record that cannot be
+  `location` it carries, which protects an object whose _name_ this build does not write, and the id in
+  its own _key_, which needs no parsing and therefore protects the artefact of a record that cannot be
   read; `artifactIdOf` publishes the naming rule and answers `null` rather than guessing. Both halves of
   the report are ordered by key with the default comparator — code-unit order, the same on every
   machine and in every locale.
@@ -180,7 +201,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The backup budget is measured on the manager's clock.** `createBackup` compared `Date.now()`
   against the deadline after the capture and again after the upload, so a budget was a measurement of
   the machine: on a loaded CI runner the capture of one small file outlived a 1 ms budget, and the case
-  that is about a slow *upload* failed with `the capture took longer than 1 ms`. Both checks now read
+  that is about a slow _upload_ failed with `the capture took longer than 1 ms`. Both checks now read
   `this.clock()` — the clock the manager already stamps `createdAt` with — so a test moves the budget
   from inside the step it is about, and a caller that injects a clock gets one consistent notion of
   time for the id, the timestamp and the budget.
@@ -197,7 +218,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that wrapped `segmentReader` (accounting, a different medium) was silently given a second, unwrapped
   reader in the two places where the store decides what to delete. `readView` now takes the reader and
   the store passes its own, and a reader that fails during a comparison yields an unreadable view rather
-  than an exception in the middle of an append: an append is not refused because a *comparison* could
+  than an exception in the middle of an append: an append is not refused because a _comparison_ could
   not be made.
 
 ### Added
@@ -328,7 +349,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   package was skipped by `pnpm check:docs-api` — the loop read a package's documents to decide
   whether it had any. Each now has a page that names every value it publishes, and the gate fails
   a package that publishes without documenting (`no-docs`). The same pass filled the gaps in nine
-  packages that *did* have documentation: `FileAuditStore` and the `DurableFileSystem` family in
+  packages that _did_ have documentation: `FileAuditStore` and the `DurableFileSystem` family in
   `audit`, the seven production classes in `security`, `BackupVerifier` / `S3StorageBackend` /
   the backup-chain functions in `backup`, `MaintenanceWindowScheduler` and the cron grammar in
   `maintenance`, `PrometheusPushExporter`, `W3CTraceContextProvider`, and `DB_OPERATIONS_VERSION`.
@@ -371,7 +392,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`InMemoryBackupManager` and `InMemoryPITRManager`.** Both are gone rather than deprecated. The
   first recorded `sizeBytes: 1024` after a five-millisecond timer, answered `restoreFromSnapshot` with
   `{ success: true }` without touching a database, and its `pitr()` returned `recoveryPoint:
-  'unknown'`; the second tracked a WAL LSN string that no archive ever wrote. They implemented
+'unknown'`; the second tracked a WAL LSN string that no archive ever wrote. They implemented
   `IBackupManager` by name only, which made every document that said this package backs a database up
   a description of the interface rather than of the product. `BackupManager` and
   `DirectoryBackupSource` are the replacements, and `mutation/targets.mjs` mutates them instead —
@@ -400,8 +421,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   behaviour of its own, kept "to keep the public export stable". A second name for the same class
   makes every reference page document the same methods twice and every reader wonder which one to
   import; the tests and the e2e factory now use the orchestrator.
-- **`VerifyOptions.cleanup` from `BackupVerifier`.** Declared as *"whether temporary data is deleted
-  after verification"* and read by no branch, because nothing in the class creates temporary data.
+- **`VerifyOptions.cleanup` from `BackupVerifier`.** Declared as _"whether temporary data is deleted
+  after verification"_ and read by no branch, because nothing in the class creates temporary data.
   A flag the caller can set and cannot observe is a promise about a mechanism that does not exist.
 - **`"docs": "typedoc"` from all three packages.** None of them depended on TypeDoc, so the script
   had never run: `pnpm --filter @agentix-e/db-federation docs` exited `sh: 1: typedoc: not found`,
@@ -429,7 +450,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   two positional arguments; `docs/user-guide/operations.md` and `operations/docs/getting-started.md`
   repeated the same three mistakes, then called `backups.delete(id)` where the manager has
   `deleteBackup(id)`, built a `RollingUpgradeOrchestrator` from `{ cluster, targetVersion,
-  maxUnavailable }` where the constructor takes `{ minBakeMs, sleep }` and the plan goes to
+maxUnavailable }` where the constructor takes `{ minBakeMs, sleep }` and the plan goes to
   `execute()`, and read `.length` off `parseCron("0 3 * *")`, which throws. `monitor`'s alert rules
   omitted the required `durationMs`, `metrics`' pool example called `this.poolAcquire()` on a class
   that never had one, `observability` passed a fetch `Headers` to a method that takes a plain string
@@ -518,15 +539,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Ten of the twenty-six mutants that survived the measurement were missing tests, not a blind
-  instrument.** Every survivor was applied *exactly as the report printed it* and the whole audit suite
+  instrument.** Every survivor was applied _exactly as the report printed it_ and the whole audit suite
   stayed green, so the file was 95.13 % and the number was the file's own. Each of the ten now has the
   case it lacked (`AC 89`): a guard whose only observable shape is `undefined`, which is the one input
   where reading `.code` off a non-object throws instead of answering; a retention window given as `2`
   and never as anything but the default or `0`, where `??` and `&&` agree; a claim observed only
-  *after* the append that followed it, which a store that claimed nothing still passed because the
+  _after_ the append that followed it, which a store that claimed nothing still passed because the
   file it wrote to was the file the next store then found; a separator owed by a segment this store
   adopted and that ends cleanly, which only the bytes can show; the eighth attempt and the sentence
-  that explains why eight is the bound; a failure on the *first* sync of a batch, where the generation
+  that explains why eight is the bound; a failure on the _first_ sync of a batch, where the generation
   test cannot tell a line from a durable one and only the count of covered commits can; and a segment
   the prune cannot date.
 - **`sweepAbandonedArchives` and `getNextSequence` return the same answer for an unlistable
@@ -554,8 +575,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   same name — stopped seeing everything appended after the archive was taken.
 - **`isWholeSegment(after, before)`** and a fourth step in `archiveSegment`: the segment must be the
   same file, at the same length, at the moment the archive is published. A segment that grew while it
-  was being compressed produces an archive of a *prefix*, and a prefix hides every line after it. A
-  segment that is *gone* is a different answer and is still published — the archive is then the only
+  was being compressed produces an archive of a _prefix_, and a prefix hides every line after it. A
+  segment that is _gone_ is a different answer and is still published — the archive is then the only
   copy.
 - **`isExpired(mtime, cutoff)`** — the retention decision as a function with four cases. `null` (the
   date could not be read) is not an expiry: turning a failed `stat` into a deletion converts a
@@ -705,11 +726,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a segment contributes no entries from it — the port's contract is text or `null`, and throwing
   means the same thing.
 - **`AuditLogManager` and `FileAuditStore` are unchanged in behaviour, but two documented promises
-  are now measured**: `maxScanLines` bounds *reads* as well as results, and a damaged segment is an
+  are now measured**: `maxScanLines` bounds _reads_ as well as results, and a damaged segment is an
   empty one rather than a skipped one.
 - **`AES256GCMEncryptionProvider.initialize()` no longer resets the provider.** A second call keeps
   the key in use; a call naming a different `algorithm` throws, because the blobs on disk were sealed
-  with the first. It also gained `zeroize()`, which retires the key *and* its version number.
+  with the first. It also gained `zeroize()`, which retires the key _and_ its version number.
 
 ### Added
 
@@ -745,7 +766,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mint, and installed the field at resume time, so every writer that arrived before the first mint
   finished minted its own. Activation is single-flight. AC 74.10–74.12.
 - **A rotation between two reads produced an unopenable blob.** `encrypt()` read the key, sealed the
-  payload, then read `keyManager.version` *again* for the header — a `rotateKey()` in between named a
+  payload, then read `keyManager.version` _again_ for the header — a `rotateKey()` in between named a
   version the payload was not sealed with. The version travels with the key now. AC 74.15.
 - **A wipe that landed during a mint was undone by that mint.** `zeroize()` cleared the fields and
   the in-flight `generateKey()` then installed its key as the active one, after the wipe. The mint is
@@ -808,8 +829,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Breaking
 
 - **`KeyManager.loadKey()` takes one argument.** The second parameter was `unwrapNow`, and both of
-  its branches were the same three lines — the "lazy" one carried the comment *"Not implemented
-  here — for now always unwrap immediately"*. A parameter that promises a behaviour nobody
+  its branches were the same three lines — the "lazy" one carried the comment _"Not implemented
+  here — for now always unwrap immediately"_. A parameter that promises a behaviour nobody
   implemented is worse than a missing feature: callers passed `false` and believed it.
 - **`KeyManager.zeroize()` no longer resets the version counter.** Versions continue from the highest
   ever issued, so the key minted after a wipe is `v(n+1)`, not `v1`. `version` still reports `0`
@@ -830,9 +851,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **`scripts/replay-mutant.mjs`** — applies a mutant from a Stryker report by its recorded range and
-  replacement text. The report is the only place that says *which* edit was judged; a line number is
+  replacement text. The report is the only place that says _which_ edit was judged; a line number is
   not enough, and iteration 30's "the runner disagrees with the suite" conclusion came from exactly
-  that mistake (see *Corrected* below).
+  that mistake (see _Corrected_ below).
 - **`unlinkIfUnchanged` and `fileIdentity` exported from `@agentix-e/db-node/audit`** — the
   measure-then-delete pair is useful to any caller doing the same dance, and it is now part of the
   package's surface rather than an internal detail reached through a test.
@@ -858,7 +879,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   AC 71.15.
 - **`generateKey()` spent a version before the wrap could fail.** A KEK that could not be derived left
   the numbering advanced with no key behind it. The wrap comes first. AC 71.19.
-- **`initialize()` spending `v1`** made restore impossible (see *Breaking*). AC 72.1–72.3.
+- **`initialize()` spending `v1`** made restore impossible (see _Breaking_). AC 72.1–72.3.
 - **`importKey()` passed the removed second argument** — `loadKey(wrapped, true)`.
 - **A dead half of the identity check in `loadKey`** — `existing.key.length === dek.length &&` is
   implied by `Buffer.equals`, so no test could tell it from its absence.
@@ -898,8 +919,8 @@ Mutation: **11 modules** — `backupChain.ts` 100 %, `cron.ts` 100 %, `Retention
   sequence number and hash of the newest removed event. Code that destructures the two old fields
   still compiles; code that compares the whole object must allow the new field.
 - **`AuditRetentionPolicy.maxAgeMs` is enforced.** It was stored, defaulted, asserted and read by
-  no branch, so a deployment that configured a 30-day window kept everything. `0` means *no age
-  limit*, the same reading `maxEvents: 0` already had — a caller who configured `0` expecting
+  no branch, so a deployment that configured a 30-day window kept everything. `0` means _no age
+  limit_, the same reading `maxEvents: 0` already had — a caller who configured `0` expecting
   "keep nothing" will now keep everything.
 - **`RotationAuditor.record()` throws on an event that contradicts itself** — `success` with an
   `error`, failure with no error, success with no completion time, or success that moved no
@@ -923,7 +944,7 @@ Mutation: **11 modules** — `backupChain.ts` 100 %, `cron.ts` 100 %, `Retention
   prune reported `seq gap at index 0` and `chain broken at seq N` — the manager's own policy,
   indistinguishable from an attacker deleting evidence. Removals are recorded now and the retained
   chain verifies from the newest removed hash. AC 68.1–68.5.
-- **Retention deleted events it could not chain past.** `prune` filtered *every* event older than
+- **Retention deleted events it could not chain past.** `prune` filtered _every_ event older than
   the cutoff instead of the leading run, so a non-monotonic timestamp punched a hole in the middle
   of the chain — a hole no anchor can express. It stops at the first event inside the window.
   AC 68.9–68.11.
@@ -933,7 +954,7 @@ Mutation: **11 modules** — `backupChain.ts` 100 %, `cron.ts` 100 %, `Retention
 - **`generateReport('SOX')` returned `pass: true` with no findings.** The `switch` ended at HIPAA,
   so a framework with no checks behind it scored better than one that is checked. An unsupported
   framework now fails and names itself. AC 69.13.
-- **`oldestActiveKeyCreatedAt` was `events[0].startedAt`** — a *failed* first rotation reported the
+- **`oldestActiveKeyCreatedAt` was `events[0].startedAt`** — a _failed_ first rotation reported the
   birth of a key that was never created, and the value never moved however often the key rotated.
   It is the completion of the earliest successful rotation. AC 69.11–69.12.
 - **`recent(0)` returned every entry.** `slice(-0)` is `slice(0)`, so "the last zero entries" was
@@ -956,8 +977,8 @@ Mutation: **11 modules** — `backupChain.ts` 100 %, `cron.ts` 100 %, `Retention
   asserted (AC 68.14).
 - **Dead statements removed, each one a mutant no test could kill:**
 
-  | Removed | Why it could not be observed |
-  | --- | --- |
+  | Removed                                       | Why it could not be observed                                                                                                      |
+  | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
   | `chainBroken = true` at the sequence-gap site | `seq` is part of the hashed content, so a gap cannot occur without the hash check failing just below and marking the chain broken |
 
 Mutation: **9 modules** behind the published rule — `backupChain.ts` 100 %, `cron.ts` 100 %,
@@ -1048,13 +1069,13 @@ interesting failures are the ones an attacker causes.
   because they changed nothing.
 - **Dead statements removed, each one a mutant no test could kill:**
 
-  | Removed | Why it could not be observed |
-  | --- | --- |
-  | the empty-line guard in the NDJSON scan | `JSON.parse("")` throws, and the `catch` below already skips it |
-  | `retireVersion > 0 &&` in the retirement rule | version 0 never exists, so `hasKeyVersion(0)` answered the same |
-  | the `case 'manual'` arm of `_isDue` | `default: return false` is the same answer |
-  | the history rewrite in `emergencyRotate` | it wrote the event back to the slot it already occupied |
-  | the live-segment guard in the retention sweep | the sweep runs after rotation moved the active path |
+  | Removed                                                      | Why it could not be observed                                            |
+  | ------------------------------------------------------------ | ----------------------------------------------------------------------- |
+  | the empty-line guard in the NDJSON scan                      | `JSON.parse("")` throws, and the `catch` below already skips it         |
+  | `retireVersion > 0 &&` in the retirement rule                | version 0 never exists, so `hasKeyVersion(0)` answered the same         |
+  | the `case 'manual'` arm of `_isDue`                          | `default: return false` is the same answer                              |
+  | the history rewrite in `emergencyRotate`                     | it wrote the event back to the slot it already occupied                 |
+  | the live-segment guard in the retention sweep                | the sweep runs after rotation moved the active path                     |
   | the `readFileSync(..., 'utf-8')` encoding for legacy `.json` | `JSON.parse` coerces a Buffer anyway; one helper reads both formats now |
 
 Mutation: **7 modules** behind the published rule — `backupChain.ts` 100 %, `cron.ts` 100 %,
@@ -1107,14 +1128,14 @@ Mutation: **7 modules** behind the published rule — `backupChain.ts` 100 %, `c
   error. `MaintenanceWindowScheduler.ts` loses 90 lines and one responsibility.
 - **Dead branches removed, each one a mutant no test could kill:**
 
-  | Removed                                        | Why it could not be observed                                                    |
-  | ---------------------------------------------- | ------------------------------------------------------------------------------- |
-  | `if (isNaN(start)) return` in the once-projection | NaN fails the interval test that follows, so the guard never changed the answer |
-  | `known.length === 0 \|\|` in `defer_lower`     | `[].every(...)` is vacuously true, so the other half of the condition covered it |
-  | `if (targetDays.size === 0) return` in the monthly projection | an empty day set makes every month contribute nothing anyway    |
-  | `members.sort(...)` in `buildBackupSets`        | nothing read the order: the policy sums bytes and the result is sorted on return |
-  | `if (snapshots.length === 0)` fast path         | the general path already returns an empty result for an empty inventory          |
-  | `removedSets.add(set)` in the byte rule         | `removedSets` is not read after that loop                                        |
+  | Removed                                                       | Why it could not be observed                                                     |
+  | ------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+  | `if (isNaN(start)) return` in the once-projection             | NaN fails the interval test that follows, so the guard never changed the answer  |
+  | `known.length === 0 \|\|` in `defer_lower`                    | `[].every(...)` is vacuously true, so the other half of the condition covered it |
+  | `if (targetDays.size === 0) return` in the monthly projection | an empty day set makes every month contribute nothing anyway                     |
+  | `members.sort(...)` in `buildBackupSets`                      | nothing read the order: the policy sums bytes and the result is sorted on return |
+  | `if (snapshots.length === 0)` fast path                       | the general path already returns an empty result for an empty inventory          |
+  | `removedSets.add(set)` in the byte rule                       | `removedSets` is not read after that loop                                        |
 
   The retention module now scores **100 %** with no survivors; the scheduler keeps six, all
   equivalent (documented in `docs/maturity.md`).
@@ -1150,13 +1171,13 @@ Mutation: **7 modules** behind the published rule — `backupChain.ts` 100 %, `c
   `pnpm --filter @agentix-e/db-operations run test:mutation`.
 
 - **`RetentionPolicyEvaluator.evaluateWithOutcome()`** — returns what the pass decided
-  *and* what it could not do: `{ toDelete, unreclaimedBytes }`. A policy can ask for two
+  _and_ what it could not do: `{ toDelete, unreclaimedBytes }`. A policy can ask for two
   things that cannot both hold ("stay under this many bytes" and "never remove anything
   younger than a week"); when the floors win, the bytes that stayed are reported instead of
   being forgotten. `evaluate()` keeps its signature and returns the delete list. AC 57.3.
 - **`pnpm --filter @agentix-e/db-operations run test:mutation`** — Stryker, the same
   instrument cluster and federation use, over the modules that decide what gets deleted, whether a
-  backup can be replayed and when a window runs. Final measurement: 94.81 % overall — 
+  backup can be replayed and when a window runs. Final measurement: 94.81 % overall —
   `backupChain.ts` 100 %, `InMemoryBackupManager.ts` 98.94 %, `RetentionPolicyEvaluator.ts` 91.28 %,
   `MaintenanceWindowScheduler.ts` 94.75 %; `break` is 86.
 - **`FileAuditStore.close()`** — awaits every rotation compression still in flight.
@@ -1192,7 +1213,7 @@ Mutation: **7 modules** behind the published rule — `backupChain.ts` 100 %, `c
   before the snapshots that depend on it. AC 59.23.
 - **`defer_lower` / `defer_newer` cancel one run, not a window's schedule.** `defer_lower` cancelled
   every future run of the losing window — a conflict at 03:00 today also removed next month's run —
-  and `defer_newer` cancelled the newest run of *both* windows, so the winner lost one too. AC 60.5,
+  and `defer_newer` cancelled the newest run of _both_ windows, so the winner lost one too. AC 60.5,
   AC 60.6.
 - **Two overlapping runs of the same window are reported as a conflict.** The check compared window
   ids, so a window whose duration exceeds its recurrence period — two maintenances at once on the
@@ -1201,7 +1222,6 @@ Mutation: **7 modules** behind the published rule — `backupChain.ts` 100 %, `c
   emergency maintenance window reported itself idle. AC 61.12.
 - **`defer_newer` resolves equal starts by the later side**, matching the order `checkConflict`
   reports. AC 60.15.
-
 
 - **Breaking:** `parseDurationToMs` throws on input that names no duration, instead of
   returning `0`. See the Fixed entry below.
@@ -1302,7 +1322,7 @@ Mutation: **7 modules** behind the published rule — `backupChain.ts` 100 %, `c
   and passing all day; the projection is now specified by AC 54.1–54.13 against fixed
   UTC instants rather than `Date.now()`.
 - **`requestResume` resumed nothing.** The body was empty, so `await
-  scheduler.requestResume(['orders'])` resolved immediately and the caller concluded the
+scheduler.requestResume(['orders'])` resolved immediately and the caller concluded the
   database was back in service while it stayed paused — a success signal that does not mean
   success. `requestPause` had always driven its `onPaused` callback; the resume half never
   existed even though `PauseRequest` declared `onResume`. `requestResume` now takes a
@@ -1316,7 +1336,7 @@ Mutation: **7 modules** behind the published rule — `backupChain.ts` 100 %, `c
   an integer minute in `0..59`; anything else produces no occurrences, exactly as `'aa:bb'`
   already did. AC 55.1–55.3.
 - **A `daysOfMonth` entry of `0` fired the window one month early.** `Date.UTC(year,
-  month, 0)` is the last day of the *previous* month, so a `0` entry — or any negative one —
+month, 0)` is the last day of the _previous_ month, so a `0` entry — or any negative one —
   projected a window on a date the operator never named, and projected it once per month
   iteration under a per-iteration de-duplication set (`[0, 15]` produced the 30th of
   November twice). Entries outside `1..31` are now dropped rather than interpreted;

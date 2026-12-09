@@ -10,28 +10,35 @@ anywhere reports the difference.
 
 ## Exports at a glance
 
-| Export                   | Kind     | Purpose                                                              |
-| ------------------------ | -------- | -------------------------------------------------------------------- |
-| `ExtensionContext`       | type     | The host's registries plus the process store                         |
-| `createExtensionContext` | function | Builds the context; the host passes the instances it owns            |
-| `loadExtension`          | function | Scans, refuses, then activates                                       |
-| `scanModuleSpecifiers`   | function | The reader behind `E_EXTENSION_IMPORTS_CORE`                         |
-| `ExtensionLoadError`     | class    | `code` plus the entry it is about                                    |
-| `CORE_PACKAGE`           | constant | `@agentix-e/db-node`, in one place                                   |
-| `SharedStore`            | class    | Rows shared by every copy in the process                             |
-| `sharedStore`            | function | The process-wide store                                               |
-| `SHARED_STORE_KEY`       | constant | The `Symbol.for` key both copies compute                             |
-| `ExtensionRegistry`      | class    | Two live versions per slot: one active, one retiring                 |
-| `IExtensionStore`        | type     | The store port; `ExtensionStorePort` from `@agentix-e/db-extension`  |
-| `IStoreBackend`          | type     | The host-supplied half of a store that crosses a process             |
-| `MirroredStore`          | class    | Local cell plus write-through, with failures kept rather than thrown |
-| `StoreWriteFailure`      | type     | One write the backend refused: operation, key, error                 |
-| `FileStoreBackend`       | class    | The shipped backend: one file per key in a directory                 |
-| `FileStoreBackendOptions`| type     | `directory`, and the quiet window a burst is collected over          |
-| `StoreBackendError`      | class    | `code` (`E_STORE_UNREADABLE`, `E_STORE_UNENCODABLE`) and its subject |
-| `StoreBackendErrorCode`  | type     | The two things a file backend can refuse                             |
-| `startExtensionHost`     | function | Diagnose the layout, build the context, load in order                |
-| `ExtensionHost`          | type     | The context, what started, and the boot diagnosis                    |
+| Export                    | Kind     | Purpose                                                              |
+| ------------------------- | -------- | -------------------------------------------------------------------- |
+| `ExtensionContext`        | type     | The host's registries plus the process store                         |
+| `createExtensionContext`  | function | Builds the context; the host passes the instances it owns            |
+| `loadExtension`           | function | Scans, refuses, then activates                                       |
+| `scanModuleSpecifiers`    | function | The reader behind `E_EXTENSION_IMPORTS_CORE`                         |
+| `ExtensionLoadError`      | class    | `code` plus the entry it is about                                    |
+| `CORE_PACKAGE`            | constant | `@agentix-e/db-node`, in one place                                   |
+| `SharedStore`             | class    | Rows shared by every copy in the process                             |
+| `sharedStore`             | function | The process-wide store                                               |
+| `SHARED_STORE_KEY`        | constant | The `Symbol.for` key both copies compute                             |
+| `ExtensionRegistry`       | class    | Two live versions per slot: one active, one retiring                 |
+| `IExtensionStore`         | type     | The store port; `ExtensionStorePort` from `@agentix-e/db-extension`  |
+| `IStoreBackend`           | type     | The host-supplied half of a store that crosses a process             |
+| `MirroredStore`           | class    | Local cell plus write-through, ordered by stamp, failures kept       |
+| `MirroredStoreOptions`    | type     | `clock`, `writer`, `onConflict`, `maxConflicts`                      |
+| `RowStamp`                | type     | When a row was written: `wall`, `logical`, `by`                      |
+| `RowClock`                | type     | `next()` and `observe(stamp)` — what the store asks about order      |
+| `rowStamp`                | function | Builds a stamp                                                       |
+| `compareRowStamps`        | function | Total order; `undefined` (a row from before stamps) is smallest      |
+| `stampClock`              | function | The default clock: a hybrid logical clock over `Date.now()`          |
+| `StoreConflict`           | type     | One write that lost, with both values and which side was kept        |
+| `StoreWriteFailure`       | type     | One write the backend refused: operation, key, error                 |
+| `FileStoreBackend`        | class    | The shipped backend: one file per key in a directory                 |
+| `FileStoreBackendOptions` | type     | `directory`, and the quiet window a burst is collected over          |
+| `StoreBackendError`       | class    | `code` (`E_STORE_UNREADABLE`, `E_STORE_UNENCODABLE`) and its subject |
+| `StoreBackendErrorCode`   | type     | The two things a file backend can refuse                             |
+| `startExtensionHost`      | function | Diagnose the layout, build the context, load in order                |
+| `ExtensionHost`           | type     | The context, what started, and the boot diagnosis                    |
 
 ---
 
@@ -129,17 +136,62 @@ store.set('billing:cursor', 43);
 await store.flush(); // waits for every queued backend call
 ```
 
-Three decisions are worth knowing before using it:
+Four decisions are worth knowing before using it:
 
 - **A synchronous setter cannot report a remote failure.** `set` writes locally and queues the backend call;
   a refusal lands in `store.failures` with its key and its error. `flush()` is how you wait and then decide.
-- **Hydration does not overwrite what this process wrote.** A row written before `hydrate` is a boot value
-  this process is responsible for, so it is pushed _to_ the backend instead of being replaced by it.
+- **Hydration does not overwrite a newer row this process wrote.** A row written before `hydrate` is a boot
+  value this process is responsible for; if the backend's row is newer it wins, and otherwise the boot value
+  is pushed _to_ the backend rather than being replaced by it.
 - **A change that arrives from the backend is applied locally and not echoed.** `watch` gives you the value;
   the store writes it into the cell directly, so the queue cannot grow with the traffic it is carrying.
+- **A row is applied because of its stamp, not because it arrived.** See the next section: without that, two
+  datacenters that write one key each end up holding each other's value.
 
 `IExtensionStore` is the port an extension sees, and it is the same shape as `ExtensionStorePort` in
 `@agentix-e/db-extension` — the package an extension author installs instead of this one.
+
+---
+
+## Two writers, one key
+
+A single leader and a shared log order writes for free. Two datacenters have neither, so a write on each side
+is accepted by both and each then applies the other's value — the one outcome that never converges. Measured
+on the build before stamps existed: `dc1="dc2" dc2="dc1"`, both `set` calls returned the store, and nothing
+reported anything.
+
+Every row now carries a stamp — `{ wall, logical, by }` — and a row is applied only when its stamp is greater
+than the one held. That is a total order, so delivery order stops mattering, and the logical counter keeps
+two writes in the same millisecond apart when the wall clock cannot.
+
+```typescript
+import { HLC, hlcRowClock } from '@agentix-e/db-federation';
+import { MirroredStore, sharedStore } from '@agentix-e/db-node/extension';
+
+const clock = new HLC('dc1'); // the clock the datacenter already stamps its log with
+const store = new MirroredStore(sharedStore(), backend, { clock: hlcRowClock(clock), writer: 'dc1' });
+
+store.set('row:9', 'dc1');
+await store.flush();
+
+store.conflicts; // writes that lost, with both values: [{ key, resolution, local, remote }]
+store.conflictsDropped; // the ones older than the bound (64 by default)
+```
+
+Three consequences follow, and each is a case that is wrong without it:
+
+- **The clock is told what it lost to.** The store calls `observe(stamp)` for every row it applies, so its next
+  write is greater than anything it has seen. A store that skipped this would issue a lower stamp than the row
+  it just accepted and lose its own write everywhere.
+- **A delete is a write.** `delete` and `clear` store a _tombstone_ with a stamp of its own. A backend that
+  merely dropped the row could not say when it was dropped, so a peer's older copy would come back on the next
+  hydration. `prune(before)` is the other half: a tombstone can be removed once every writer is past it.
+- **A conflict is reported, not silently resolved.** Losing a write is what last-writer-wins means, but the
+  value that lost exists nowhere else. `conflicts` keeps the last 64 (`maxConflicts`), and `onConflict` is
+  called for each one.
+
+`set(key, undefined)` is a delete: `undefined` has no JSON form, so a backend would either drop the field or
+refuse the row, and both read as a tombstone on the way back. Write `null` for an empty value.
 
 ---
 
@@ -160,10 +212,14 @@ await store.flush();
 
 **The layout is the contract**, because a second process reads it:
 
-| Path                          | What it holds                                                  |
-| ----------------------------- | -------------------------------------------------------------- |
-| `<dir>/<sha256(key)>.json`    | `{"v":1,"k":<key>,"value":<json>}` — one row, written atomically |
-| `<dir>/.tmp-<pid>-<id>-<n>`    | a write in progress; never read, never counted as a row        |
+| Path                        | What it holds                                                    |
+| --------------------------- | ---------------------------------------------------------------- |
+| `<dir>/<sha256(key)>.json`  | `{"v":1,"k":<key>,"value":<json>}` — one row, written atomically |
+| `<dir>/.tmp-<pid>-<id>-<n>` | a write in progress; never read, never counted as a row          |
+
+Behind a `MirroredStore` that `value` is the row's envelope —
+`{"$novadb.row":1,"wall":"…","logical":…,"by":"…","value":…}` — or the same with `"deleted":true`. A bare
+`value` is a row written before stamps existed, and it is still read; it simply loses to any stamped row.
 
 Two consequences follow from the naming, and both are decisions rather than accidents:
 

@@ -478,6 +478,12 @@ describe('FileStoreBackend — behind MirroredStore', () => {
     store.set('row:1', 'v').delete('row:2');
     await store.flush();
 
-    expect(await (await backendAt()).load()).toEqual({ 'row:1': 'v' });
+    // The directory carries a stamped envelope rather than the value, so the row is read
+    // back the way the product reads it: through a store over the same directory.
+    const peer = new MirroredStore(new SharedStore(Symbol('agree-peer')), await backendAt());
+    await peer.hydrate();
+
+    expect(peer.get('row:1')).toBe('v');
+    expect(peer.has('row:2')).toBe(false);
   });
 });

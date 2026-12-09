@@ -294,6 +294,19 @@ class HLC implements IHLCTimestamp {
 }
 ```
 
+### `hlcRowClock`
+
+Presents an `HLC` as the clock a `MirroredStore` (from `@agentix-e/db-node/extension`)
+orders its rows with, so the shared store and the replication stream share one order
+instead of two. `next()` reads the clock the datacenter already maintains; `observe()`
+feeds an applied row's stamp back into it, so the next local write is ordered after
+everything that store has seen. Without the second half, a node whose wall clock is
+behind issues stamps lower than the rows it just accepted and loses its own writes.
+
+```typescript
+function hlcRowClock(clock: HLC, writer?: string): RowClock; // writer defaults to clock.nodeId
+```
+
 ### `IHLCTimestamp`
 
 The value type carried on the wire. `wallTime` is a `bigint` — not a number —

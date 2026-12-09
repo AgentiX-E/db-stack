@@ -22,6 +22,7 @@ export type { MonotonicClock, MonotonicClockOptions } from './core/MonotonicCloc
 // HLC
 export type { IHLCTimestamp } from './interfaces/hlc/IHLCTimestamp';
 export { HLC, compareHLC, happenedBefore, hlcToKey, keyToHlc, makeHLC } from './hlc/HLC';
+export { hlcRowClock } from './hlc/rowClock';
 
 // Shared types
 export type { PeerInfo, TransportStats, OutboxStats, HLCStatus } from './interfaces/types';

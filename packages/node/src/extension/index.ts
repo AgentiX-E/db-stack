@@ -25,8 +25,24 @@ export type {
   LoadedExtension,
 } from './ExtensionContext.js';
 
-export { SHARED_STORE_KEY, MirroredStore, SharedStore, sharedStore } from './shared-store.js';
-export type { IExtensionStore, IStoreBackend, StoreWriteFailure } from './shared-store.js';
+export {
+  SHARED_STORE_KEY,
+  MirroredStore,
+  SharedStore,
+  compareRowStamps,
+  rowStamp,
+  sharedStore,
+  stampClock,
+} from './shared-store.js';
+export type {
+  IExtensionStore,
+  IStoreBackend,
+  MirroredStoreOptions,
+  RowClock,
+  RowStamp,
+  StoreConflict,
+  StoreWriteFailure,
+} from './shared-store.js';
 
 export { FileStoreBackend, StoreBackendError } from './file-store-backend.js';
 export type { FileStoreBackendOptions, StoreBackendErrorCode } from './file-store-backend.js';

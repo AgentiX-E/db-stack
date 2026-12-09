@@ -19,7 +19,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { IStoreBackend } from '../shared-store.js';
-import { MirroredStore, SharedStore } from '../shared-store.js';
+import { MirroredStore, SharedStore, rowStamp, stampClock } from '../shared-store.js';
 
 /** A real backend: a `Map`, and a log of what it was asked to do. */
 class MemoryBackend implements IStoreBackend {
@@ -77,6 +77,21 @@ class MemoryBackend implements IStoreBackend {
 
 const localStore = (): SharedStore => new SharedStore(Symbol.for(`IT234.${Math.random().toString(36).slice(2)}`));
 
+/**
+ * The value a peer would read.
+ *
+ * The backend carries a stamped envelope rather than the bare value, because a row that
+ * does not say when it was written cannot be ordered against a peer's row for the same
+ * key. A test that wants to know what the shared location holds asks the product, not
+ * the fixture.
+ */
+async function peerValue(backend: IStoreBackend, key: string): Promise<unknown> {
+  const peer = new MirroredStore(localStore(), backend, { writer: 'peer' });
+  await peer.hydrate();
+  peer.close();
+  return peer.get(key);
+}
+
 describe('hydrating from the backend', () => {
   it('takes the shared rows and reports how many it took', async () => {
     const backend = new MemoryBackend();
@@ -112,7 +127,7 @@ describe('hydrating from the backend', () => {
     await store.flush();
 
     expect(store.get('role')).toBe('primary');
-    expect(backend.rows.get('role')).toBe('primary');
+    expect(await peerValue(backend, 'role')).toBe('primary');
   });
 
   it('does not follow remote changes when it never hydrated', async () => {
@@ -140,7 +155,7 @@ describe('writing through', () => {
 
     await store.flush();
 
-    expect(backend.rows.get('a')).toBe(1);
+    expect(await peerValue(backend, 'a')).toBe(1);
     expect(store.pendingWrites).toBe(0);
   });
 
@@ -154,11 +169,12 @@ describe('writing through', () => {
     expect(store.delete('a')).toBe(false);
     await store.flush();
 
-    expect(backend.rows.has('a')).toBe(false);
-    expect(backend.calls.filter((call) => call === 'remove:a')).toHaveLength(1);
+    expect(await peerValue(backend, 'a')).toBeUndefined();
+    // One tombstone for the one delete; the second call had nothing to say.
+    expect(backend.calls.filter((call) => call === 'put:a')).toHaveLength(1);
   });
 
-  it('removes every held row from the backend when it is cleared', async () => {
+  it('removes every held row when it is cleared, and lets the tombstones be pruned', async () => {
     const backend = new MemoryBackend();
     backend.rows.set('a', 1);
     backend.rows.set('b', 2);
@@ -169,6 +185,12 @@ describe('writing through', () => {
     await store.flush();
 
     expect(store.size).toBe(0);
+    expect(await peerValue(backend, 'a')).toBeUndefined();
+    expect(await peerValue(backend, 'b')).toBeUndefined();
+
+    // A tombstone is a row, so the shared location still holds two of them until an
+    // operator says the horizon has passed.
+    expect(await store.prune(rowStamp(BigInt(Date.now()) + 60_000n, 0, 'operator'))).toBe(2);
     expect([...backend.rows.keys()]).toEqual([]);
   });
 
@@ -190,7 +212,7 @@ describe('writing through', () => {
     await store.flush();
 
     expect(reentered).toBe(true);
-    expect(backend.rows.get('second')).toBe(2);
+    expect(await peerValue(backend, 'second')).toBe(2);
     expect(store.pendingWrites).toBe(0);
   });
 });
@@ -220,7 +242,9 @@ describe('a backend that refuses', () => {
     await store.flush();
 
     expect(store.get('a')).toBeUndefined();
-    expect(store.failures[0]).toMatchObject({ operation: 'remove', key: 'a', error: refused });
+    // The delete is a tombstone, so the write the backend refused is a put — the port
+    // has no "remove" to refuse any more, because a removal cannot carry a stamp.
+    expect(store.failures[0]).toMatchObject({ operation: 'put', key: 'a', error: refused });
   });
 
   it('surfaces a backend whose watch throws, and keeps the rows it hydrated', async () => {
@@ -266,17 +290,43 @@ describe('following the backend', () => {
     expect(store.get('b')).toBe(2);
   });
 
-  it('lets a remote value replace a key this process wrote, once the backend says so', async () => {
+  it('lets a newer write by another process replace a key this one wrote', async () => {
     const backend = new MemoryBackend();
-    const store = new MirroredStore(localStore(), backend);
+    const store = new MirroredStore(localStore(), backend, { clock: stampClock('mine', () => 1_000) });
     await store.hydrate();
     store.set('a', 'mine');
     await store.flush();
 
-    backend.remotePut('a', 'theirs');
+    const peer = new MirroredStore(localStore(), backend, { clock: stampClock('theirs', () => 2_000) });
+    await peer.hydrate();
+    peer.set('a', 'theirs');
+    await peer.flush();
+
     await store.hydrate();
 
     expect(store.get('a')).toBe('theirs');
+  });
+
+  it('keeps its own value when the row that arrives is older than the one it wrote', async () => {
+    const backend = new MemoryBackend();
+    const store = new MirroredStore(localStore(), backend, { clock: stampClock('mine', () => 2_000) });
+    await store.hydrate();
+    store.set('a', 'mine');
+    await store.flush();
+
+    // The peer wrote while it could not see this store's row, so it never observed that
+    // stamp: its write is concurrent, and loses on the clock rather than on arrival.
+    const elsewhere = new MemoryBackend();
+    const peer = new MirroredStore(localStore(), elsewhere, { clock: stampClock('theirs', () => 1_000) });
+    await peer.hydrate();
+    peer.set('a', 'theirs');
+    await peer.flush();
+    backend.rows.set('a', elsewhere.rows.get('a'));
+
+    await store.hydrate();
+
+    expect(store.get('a')).toBe('mine');
+    expect(store.conflicts).toHaveLength(1);
   });
 });
 
@@ -305,7 +355,13 @@ describe('the surface it delegates', () => {
     await store.flush();
 
     expect(store.get('b')).toBe(2);
-    expect(rows.get('b')).toBe(2);
+    const peer = new MirroredStore(localStore(), {
+      load: async () => Object.fromEntries(rows),
+      put: async (key, value) => void rows.set(key, value),
+      remove: async (key) => void rows.delete(key),
+    });
+    await peer.hydrate();
+    expect(peer.get('b')).toBe(2);
   });
 
   it('starts with no failures and none pending', () => {

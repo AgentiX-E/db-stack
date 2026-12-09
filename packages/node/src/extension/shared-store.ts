@@ -15,6 +15,11 @@
  * a subtler shape. The same reasoning is why `InterfaceToken` is keyed by a string
  * namespace rather than a symbol.
  *
+ * One scope up, the same question has a harder answer: two *processes* share no
+ * registry, so agreement has to come from the rows themselves. `MirroredStore` carries
+ * that, and the part of it that decides which of two writes wins is the stamp — see
+ * `RowStamp` below.
+ *
  * @module @agentix-e/db-node/extension/shared-store
  */
 
@@ -22,6 +27,104 @@ import type { ExtensionStorePort } from '@agentix-e/db-extension';
 
 /** Process-wide key. Versioned: a future shape must not read the current one. */
 export const SHARED_STORE_KEY: symbol = Symbol.for('@agentix-e/db-node/shared-store.v1');
+
+// ══════════════════════════════════════════════════════════════════════
+//  Stamps — how two writes for one key are ordered without a log
+// ══════════════════════════════════════════════════════════════════════
+
+/**
+ * When a row was written, and by whom.
+ *
+ * `wall` and `logical` are the hybrid-logical-clock pair: the physical millisecond,
+ * and a counter that advances when the millisecond does not. `by` is the writer's
+ * identity, and it is the last component of the order rather than a decoration —
+ * two writers that write inside the same millisecond and at the same counter value
+ * are genuinely concurrent, and something has to break the tie.
+ *
+ * `wall` is a `bigint` and travels as a decimal string, because a millisecond count
+ * in a JSON number is exact today and would not stay exact in a format a peer writes.
+ */
+export interface RowStamp {
+  /** Milliseconds since the epoch. */
+  readonly wall: bigint;
+  /** Counter that advances when the wall clock does not. */
+  readonly logical: number;
+  /** The writer that produced this stamp. */
+  readonly by: string;
+}
+
+/** A stamp, as a value: `bigint` has no JSON form. */
+export const rowStamp = (wall: bigint, logical: number, by: string): RowStamp => ({ wall, logical, by });
+
+/**
+ * Total order over stamps; `undefined` is the smallest possible stamp.
+ *
+ * `undefined` is what a row written before stamps existed carries, and it has to lose
+ * to everything: a backend upgraded in place must not keep winning ties forever.
+ */
+export function compareRowStamps(a: RowStamp | undefined, b: RowStamp | undefined): number {
+  if (a === undefined) return b === undefined ? 0 : -1;
+  if (b === undefined) return 1;
+  if (a.wall < b.wall) return -1;
+  if (a.wall > b.wall) return 1;
+  if (a.logical < b.logical) return -1;
+  if (a.logical > b.logical) return 1;
+  if (a.by < b.by) return -1;
+  if (a.by > b.by) return 1;
+  return 0;
+}
+
+/**
+ * The two questions a store asks a clock.
+ *
+ * `observe` is the half that is easy to leave out and impossible to leave out: a store
+ * that applies a peer's stamp and then issues a lower one of its own has just lost its
+ * own next write everywhere. Observing first is what makes "the next stamp is greater
+ * than anything this store has seen" true, which is the only property the store needs.
+ *
+ * A wall clock alone cannot provide it — clocks are wrong, and two writers are allowed
+ * to write in the same millisecond — so the logical counter is what carries the order
+ * when the physical one cannot.
+ */
+export interface RowClock {
+  /** A stamp greater than every stamp this clock issued or observed. */
+  next(): RowStamp;
+  /** Advance past a stamp seen in a row that arrived from elsewhere. */
+  observe(stamp: RowStamp): void;
+}
+
+/**
+ * The default clock: a hybrid-logical clock over `Date.now()`.
+ *
+ * `now` is injectable so a test can freeze or reverse it; a test that cannot freeze
+ * the wall clock cannot say anything about the logical counter, which is the part that
+ * has to work when the wall clock is useless.
+ */
+export function stampClock(writer: string, now: () => number = Date.now): RowClock {
+  let wall = 0n;
+  let logical = -1;
+
+  return {
+    next(): RowStamp {
+      const current = BigInt(Math.floor(now()));
+      if (current > wall) {
+        wall = current;
+        logical = 0;
+      } else {
+        // Same millisecond, or a clock that went backwards: the counter is the only
+        // thing that can still make this stamp greater than the last one.
+        logical += 1;
+      }
+      return rowStamp(wall, logical, writer);
+    },
+    observe(stamp: RowStamp): void {
+      if (compareRowStamps(stamp, rowStamp(wall, logical, writer)) > 0) {
+        wall = stamp.wall;
+        logical = stamp.logical;
+      }
+    },
+  };
+}
 
 interface StoreCell {
   readonly entries: Map<string, unknown>;
@@ -181,9 +284,136 @@ export interface StoreWriteFailure {
 }
 
 /**
+ * One write that lost, with both values.
+ *
+ * `resolution` says which side the store kept: `remote` when the incoming row's stamp
+ * was greater and the local value was displaced, `local` when the incoming row was
+ * refused. Either way two writers wrote one key without seeing each other, which is
+ * the fact a caller cannot recover afterwards — the losing value exists only here.
+ */
+export interface StoreConflict {
+  readonly key: string;
+  readonly resolution: 'local' | 'remote';
+  readonly local: { readonly value: unknown; readonly stamp: RowStamp | undefined };
+  readonly remote: { readonly value: unknown; readonly stamp: RowStamp | undefined };
+}
+
+/** Marker that separates a stamped row from a value that merely looks like an object. */
+const ROW_MARKER = '$novadb.row';
+
+/** What the backend carries: the value, or the absence of one, plus the stamp. */
+interface RowEnvelope {
+  readonly '$novadb.row': 1;
+  readonly wall: string;
+  readonly logical: number;
+  readonly by: string;
+  readonly value?: unknown;
+  readonly deleted?: true;
+}
+
+/** A row, decoded: what it holds and when it was written. */
+interface DecodedRow {
+  readonly value: unknown;
+  readonly tombstone: boolean;
+  readonly stamp: RowStamp | undefined;
+}
+
+const DECIMAL = /^\d+$/u;
+
+/**
+ * Whether a value is an envelope this build wrote.
+ *
+ * The check is strict on purpose. A row that is *nearly* an envelope — a wall that is a
+ * number rather than a decimal string, a missing writer — is refused rather than read
+ * with a default, because the default would be a stamp that wins or loses against
+ * every peer for reasons nobody can see.
+ */
+function isEnvelope(value: unknown): value is RowEnvelope {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    record[ROW_MARKER] === 1 &&
+    typeof record['wall'] === 'string' &&
+    DECIMAL.test(record['wall']) &&
+    typeof record['logical'] === 'number' &&
+    Number.isInteger(record['logical']) &&
+    record['logical'] >= 0 &&
+    typeof record['by'] === 'string' &&
+    (record['deleted'] === true || Object.hasOwn(record, 'value'))
+  );
+}
+
+/**
+ * A backend value as a row.
+ *
+ * Three shapes are legal: an envelope; a bare value, which is what a store written
+ * before stamps existed holds; and `undefined`, which is a backend saying the row is
+ * gone. Only the first carries a stamp, and only a stamped row can outrank a stamped
+ * row — which is what stops a bare copy of an old row from resurrecting a deletion.
+ */
+function decodeRow(raw: unknown): DecodedRow {
+  if (isEnvelope(raw)) {
+    const stamp = rowStamp(BigInt(raw.wall), raw.logical, raw.by);
+    return raw.deleted === true
+      ? { value: undefined, tombstone: true, stamp }
+      : { value: raw.value, tombstone: false, stamp };
+  }
+  return raw === undefined
+    ? { value: undefined, tombstone: true, stamp: undefined }
+    : { value: raw, tombstone: false, stamp: undefined };
+}
+
+/**
+ * Whether two row values say the same thing.
+ *
+ * Structural, because the two writers that matter here are two processes that serialise
+ * the same object into different key orders. Depth-bounded rather than cycle-detecting:
+ * a value deeper than a document is not a row a shared store is meant to carry, and the
+ * bounded version answers `false` instead of throwing inside a feed callback.
+ */
+function sameValue(a: unknown, b: unknown, depth = 0): boolean {
+  if (Object.is(a, b)) return true;
+  if (depth > 16 || typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b)) return false;
+    return a.length === b.length && a.every((item, index) => sameValue(item, b[index], depth + 1));
+  }
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = Object.keys(left)
+    .filter((key) => left[key] !== undefined)
+    .sort();
+  const other = Object.keys(right)
+    .filter((key) => right[key] !== undefined)
+    .sort();
+  return (
+    keys.length === other.length &&
+    keys.every((key, index) => key === other[index] && sameValue(left[key], right[key], depth + 1))
+  );
+}
+
+/** How a mirrored store is configured. Every field has a defensible default. */
+export interface MirroredStoreOptions {
+  /** The order rows are applied in. Defaults to an HLC over the wall clock. */
+  readonly clock?: RowClock;
+  /**
+   * Who this store is, as far as stamps are concerned. Must be unique among the writers
+   * of one backend; the default is process-wide and randomised so two processes can
+   * never collide.
+   */
+  readonly writer?: string;
+  /** Called for every write that lost, in addition to being kept in `conflicts`. */
+  readonly onConflict?: (conflict: StoreConflict) => void;
+  /** How many conflicts to keep. Older ones are dropped and counted; default 64. */
+  readonly maxConflicts?: number;
+}
+
+const DEFAULT_MAX_CONFLICTS = 64;
+
+/**
  * A store that reads and writes locally and replicates through a backend.
  *
- * Three decisions are worth stating, because each one is a place a mirrored store
+ * Four decisions are worth stating, because each one is a place a mirrored store
  * usually goes wrong.
  *
  * **A synchronous setter cannot report a remote failure.** `set` returns the store,
@@ -192,27 +422,50 @@ export interface StoreWriteFailure {
  * caller waits for the queue and then decides. Silently swallowing it would make the
  * local row and the shared row disagree with nothing to look at.
  *
- * **Hydration does not overwrite what this process wrote.** A row written before
- * `hydrate` is a boot value this process is responsible for; it is pushed back to the
- * backend instead of being replaced by whatever the backend held. Any other row is
- * taken from the backend, which is the point of hydrating.
+ * **A row is applied because of its stamp, not because it arrived.** Two datacenters
+ * that each accept a write for one key are the case this exists for: applying whatever
+ * the feed delivers last makes each of them hold the *other's* value, which is the one
+ * outcome that never converges. With a stamp the order is total, so every store that
+ * sees both rows keeps the same one — and the loser is reported.
  *
- * **A change that arrives from the backend is applied locally and not echoed.** The
- * remote value is written straight into the cell; `set` is not called, so the queue
- * cannot grow with the traffic it is trying to carry.
+ * **A delete is a write.** `delete` stores a tombstone with a stamp of its own. A
+ * backend that simply drops the row cannot say when it was dropped, so a peer's older
+ * copy comes back on the next hydration, and the store has a resurrection bug instead
+ * of a delete. `prune` is the other half: a tombstone can be dropped once every writer
+ * is past it.
+ *
+ * **Hydration does not overwrite a newer row this process wrote.** A row written before
+ * `hydrate` is a boot value this process is responsible for; if the backend's row is
+ * newer it wins, and otherwise the boot value is pushed back. Either way the comparison
+ * is the stamp, so "who is newer" is answered rather than assumed.
  */
 export class MirroredStore implements IExtensionStore {
   readonly #local: SharedStore;
   readonly #backend: IStoreBackend;
+  readonly #clock: RowClock;
+  readonly #writer: string;
+  readonly #maxConflicts: number;
+  readonly #onConflict: ((conflict: StoreConflict) => void) | undefined;
   readonly #queue: Promise<void>[] = [];
   readonly #failures: StoreWriteFailure[] = [];
-  /** Keys this store wrote, so hydration can tell a boot value from a stale one. */
+  /** Keys whose local state this process is responsible for: values and tombstones. */
   readonly #written = new Set<string>();
+  /** The stamp of the row this store holds for a key, written here or applied from a peer. */
+  readonly #stamps = new Map<string, RowStamp>();
+  readonly #conflicts: StoreConflict[] = [];
+  #conflictsDropped = 0;
   #unsubscribe: (() => void) | null = null;
 
-  constructor(local: SharedStore, backend: IStoreBackend) {
+  constructor(local: SharedStore, backend: IStoreBackend, options: MirroredStoreOptions = {}) {
     this.#local = local;
     this.#backend = backend;
+    // A pid is not unique across hosts and not stable across restarts, but this only has
+    // to break a tie between two writers that wrote in the same millisecond at the same
+    // counter value — and it must never repeat, or that tie has no answer.
+    this.#writer = options.writer ?? `store-${process.pid}-${Math.random().toString(16).slice(2, 10)}`;
+    this.#clock = options.clock ?? stampClock(this.#writer);
+    this.#maxConflicts = options.maxConflicts ?? DEFAULT_MAX_CONFLICTS;
+    this.#onConflict = options.onConflict;
   }
 
   get size(): number {
@@ -233,14 +486,40 @@ export class MirroredStore implements IExtensionStore {
     return this.#queue.length;
   }
 
+  /** The writes that lost, newest last. Bounded by `maxConflicts`. */
+  get conflicts(): readonly StoreConflict[] {
+    return this.#conflicts;
+  }
+
+  /** Conflicts that were older than the bound and were dropped rather than kept. */
+  get conflictsDropped(): number {
+    return this.#conflictsDropped;
+  }
+
+  /** The identity this store stamps its writes with. */
+  get writer(): string {
+    return this.#writer;
+  }
+
   get<T>(key: string): T | undefined {
     return this.#local.get<T>(key);
   }
 
+  /**
+   * Write a row, stamped.
+   *
+   * `undefined` is a delete rather than a value: it has no JSON form, so a backend
+   * would either drop the field or refuse the row, and both of those read as a
+   * tombstone on the way back. A caller that means "an empty value" writes `null`.
+   */
   set<T>(key: string, value: T): this {
+    if (value === undefined) {
+      this.delete(key);
+      return this;
+    }
+    const stamp = this.#stamp(key);
     this.#local.set(key, value);
-    this.#written.add(key);
-    this.#enqueue('put', key, () => this.#backend.put(key, value));
+    this.#enqueue('put', key, () => this.#backend.put(key, this.#record(key, stamp)));
     return this;
   }
 
@@ -248,11 +527,13 @@ export class MirroredStore implements IExtensionStore {
     return this.#local.has(key);
   }
 
+  /** Remove a row by writing a tombstone. `false` when there was nothing to remove. */
   delete(key: string): boolean {
     const removed = this.#local.delete(key);
-    this.#written.delete(key);
-    if (removed) this.#enqueue('remove', key, () => this.#backend.remove(key));
-    return removed;
+    if (!removed) return false;
+    const stamp = this.#stamp(key);
+    this.#enqueue('put', key, () => this.#backend.put(key, this.#record(key, stamp)));
+    return true;
   }
 
   keys(): readonly string[] {
@@ -264,12 +545,13 @@ export class MirroredStore implements IExtensionStore {
     return this;
   }
 
+  /** Remove every row, by tombstone, so a peer copy cannot put them back. */
   clear(): void {
     const held = this.#local.keys();
     this.#local.clear();
     for (const key of held) {
-      this.#written.delete(key);
-      this.#enqueue('remove', key, () => this.#backend.remove(key));
+      const stamp = this.#stamp(key);
+      this.#enqueue('put', key, () => this.#backend.put(key, this.#record(key, stamp)));
     }
   }
 
@@ -283,15 +565,14 @@ export class MirroredStore implements IExtensionStore {
   async hydrate(): Promise<number> {
     const rows = await this.#backend.load();
     let applied = 0;
-    for (const [key, value] of Object.entries(rows)) {
-      if (this.#written.has(key)) continue;
-      this.#local.set(key, value);
-      applied += 1;
+    for (const [key, raw] of Object.entries(rows)) {
+      if (this.#accept(key, raw)) applied += 1;
     }
-    for (const key of this.#written) {
-      // Read at call time, so a value replaced between queueing and flushing is the
-      // one that reaches the backend rather than the one that was there at boot.
-      this.#enqueue('put', key, () => this.#backend.put(key, this.#local.get(key)));
+    for (const [key, stamp] of [...this.#stamps]) {
+      if (!this.#written.has(key)) continue;
+      // The value is read at call time, so one replaced between queueing and flushing is
+      // the one that reaches the backend rather than the one that was there at boot.
+      this.#enqueue('put', key, () => this.#backend.put(key, this.#record(key, stamp)));
     }
     // The rows just read are the feed's baseline: a backend that re-read them would
     // silently absorb anything written since `load`, and the local cell would miss it.
@@ -307,6 +588,34 @@ export class MirroredStore implements IExtensionStore {
     }
   }
 
+  /**
+   * Drop the tombstones every writer is already past.
+   *
+   * A tombstone has to outlive the slowest writer that could still hold the row it
+   * replaced; past that horizon it is a row nobody will ever compare against. The
+   * horizon is a stamp rather than a duration because only the caller knows the
+   * deployment's clock skew — `rowStamp(now - skew, 0, writer)` is the usual answer.
+   *
+   * Returns how many tombstones were removed. A removal the backend refused is counted
+   * in `failures` and not in the return value.
+   */
+  async prune(before: RowStamp): Promise<number> {
+    const rows = await this.#backend.load();
+    const doomed: string[] = [];
+    for (const [key, raw] of Object.entries(rows)) {
+      const row = decodeRow(raw);
+      if (!row.tombstone || row.stamp === undefined) continue;
+      if (compareRowStamps(row.stamp, before) >= 0) continue;
+      doomed.push(key);
+    }
+    if (doomed.length === 0) return 0;
+
+    const failures = this.#failures.length;
+    for (const key of doomed) this.#enqueue('remove', key, () => this.#backend.remove(key));
+    await this.flush();
+    return doomed.length - (this.#failures.length - failures);
+  }
+
   /** Stop following remote changes. Local rows and pending writes are untouched. */
   close(): void {
     this.#unsubscribe?.();
@@ -319,10 +628,121 @@ export class MirroredStore implements IExtensionStore {
     // Called through the backend, never as a detached function: a backend is an
     // object with state and `watch` may be a method of it.
     this.#unsubscribe = this.#backend.watch((key, value) => {
-      if (value === undefined) this.#local.delete(key);
-      else this.#local.set(key, value);
-      this.#written.delete(key);
+      // No echo: the row is written straight into the cell, so the queue cannot grow
+      // with the traffic it is trying to carry.
+      this.#accept(key, value);
     }, baseline);
+  }
+
+  /** Stamp a row this process is about to write, and take responsibility for it. */
+  #stamp(key: string): RowStamp {
+    const stamp = this.#clock.next();
+    this.#stamps.set(key, stamp);
+    this.#written.add(key);
+    return stamp;
+  }
+
+  /**
+   * The row to send for a key: the value as it is now, under the stamp it was written by.
+   *
+   * The value is read at the moment of the call, because a row replaced while the queue
+   * was waiting should reach the backend as the row it is. The stamp is the one the write
+   * took, because a stamp describes the write, and a row whose stamp changed without a
+   * write would claim an order nobody performed.
+   */
+  #record(key: string, stamp: RowStamp): Record<string, unknown> {
+    const envelope = { '$novadb.row': 1 as const, wall: stamp.wall.toString(), logical: stamp.logical, by: stamp.by };
+    return this.#local.has(key)
+      ? { ...envelope, value: this.#local.get(key) }
+      : { ...envelope, deleted: true as const };
+  }
+
+  /**
+   * Apply a row from the backend, or refuse it because a greater stamp is held.
+   *
+   * The refusal is not silence: if the row disagrees with a value this process wrote,
+   * two writers wrote one key without seeing each other, and the value that was
+   * refused is the only record of it.
+   */
+  #accept(key: string, raw: unknown): boolean {
+    const row = decodeRow(raw);
+    const held = this.#stamps.get(key);
+    const newer = compareRowStamps(row.stamp, held) > 0;
+    // A row written before stamps existed, and a key this store has no stamp for: there
+    // is nothing to compare, so it is adopted — and any stamped write beats it later.
+    const adopt = row.stamp === undefined && held === undefined;
+
+    if (!newer && !adopt) {
+      const disagrees = this.#disagrees(key, row);
+      if (disagrees && held !== undefined) {
+        // Read repair. The shared row now holds something this store has already
+        // superseded — a peer wrote before it saw the newer row, or a store that was
+        // behind re-put an old value. Leaving it there is what makes the *next* reader
+        // resurrect it, so the winner is written back. The repair is skipped when the
+        // row says the same thing, which is what keeps a backend's echo of this store's
+        // own write from starting a repair loop.
+        const winner = held;
+        this.#enqueue('put', key, () => this.#backend.put(key, this.#record(key, winner)));
+      }
+      if (this.#written.has(key) && disagrees) {
+        this.#noteConflict(key, 'local', { value: this.#local.get(key), stamp: held }, row);
+      }
+      return false;
+    }
+
+    const displaced = this.#written.has(key) && this.#disagrees(key, row);
+    const local = { value: this.#local.get(key), stamp: held };
+    if (row.tombstone) this.#local.delete(key);
+    else this.#local.set(key, row.value);
+    if (row.stamp === undefined) {
+      this.#stamps.delete(key);
+    } else {
+      this.#stamps.set(key, row.stamp);
+      // The rule the whole order rests on: the next stamp this store issues is greater
+      // than anything it has applied, so its own next write cannot lose to a row it has
+      // already seen.
+      this.#clock.observe(row.stamp);
+    }
+    this.#written.delete(key);
+    if (displaced) this.#noteConflict(key, 'remote', local, row);
+    return true;
+  }
+
+  /** Whether an incoming row says something different from what is held. */
+  #disagrees(key: string, row: { readonly value: unknown; readonly tombstone: boolean }): boolean {
+    if (!this.#local.has(key)) return !row.tombstone;
+    if (row.tombstone) return true;
+    return !sameValue(this.#local.get(key), row.value);
+  }
+
+  #noteConflict(
+    key: string,
+    resolution: 'local' | 'remote',
+    local: { readonly value: unknown; readonly stamp: RowStamp | undefined },
+    row: { readonly value: unknown; readonly tombstone: boolean; readonly stamp: RowStamp | undefined },
+  ): void {
+    const conflict: StoreConflict = {
+      key,
+      resolution,
+      local,
+      remote: { value: row.value, stamp: row.stamp },
+    };
+    // One write is one conflict however often the feed replays it. Comparing against the
+    // kept log rather than a second unbounded set is what keeps this bounded too.
+    const seen = this.#conflicts.some(
+      (kept) =>
+        kept.key === key &&
+        kept.resolution === resolution &&
+        compareRowStamps(kept.remote.stamp, conflict.remote.stamp) === 0,
+    );
+    if (seen) return;
+
+    this.#conflicts.push(conflict);
+    if (this.#conflicts.length > this.#maxConflicts) {
+      this.#conflicts.shift();
+      this.#conflictsDropped += 1;
+    }
+    this.#onConflict?.(conflict);
   }
 
   #enqueue(operation: 'put' | 'remove', key: string, run: () => Promise<void>): void {

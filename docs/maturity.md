@@ -2152,6 +2152,53 @@ the next iteration's, and it starts with issue #2: a multi-leader pair of datace
 a write to one key and each end up holding the other's value is a correctness defect, and correctness
 comes before a score.
 
+### IT-244 — two datacenters, one key, and both of them wrong
+
+The store's promise is that two callers agree. With one leader and one log the log does the work. Federation
+has no shared log, so the promise was never kept there, and nothing said so. Measured on the shipped build
+with two datacenters joined by a TLS link, one key written on each side in the same instant:
+
+```
+dc1 row:9 = "dc2"
+dc2 row:9 = "dc1"
+agree = false      conflict signal = none
+```
+
+Each `set` returned the store. Each store applied the peer's row over its own. The pair ended up holding
+**each other's** value, which is the one arrangement that never converges — worse than picking a winner
+arbitrarily, because a restart reverses it.
+
+The fix is a stamp, not a conflict menu: every row carries `{ wall, logical, by }`, a hybrid logical clock
+over the writing process's wall clock, and a row is applied only when its stamp is greater than the one held.
+A total order makes delivery order irrelevant, which is the property the two datacenters needed and the log
+used to provide. Four decisions carry it:
+
+**The clock is told what it lost to.** `RowClock` is `next()` plus `observe(stamp)`, and the store calls
+`observe` for every row it applies. Without that half, a node whose wall clock is four seconds behind issues
+stamps lower than the row it just accepted and loses its own next write everywhere — the test that pins it
+gives the second datacenter a clock at 1970 and a peer at 5 000, and asserts its write still wins after it
+has seen the peer's.
+
+**A delete is a write.** `delete` and `clear` store a tombstone rather than dropping the row: a backend
+cannot say _when_ a row was dropped, so a peer's older copy came back on the next hydration. The first
+version of the delete test passed for the wrong reason — it read the local cell, not the shared row — and
+the version that reads a peer's row found the resurrection immediately. `prune(before)` is the other half:
+a tombstone can go once every writer is past it, and the horizon is a stamp because only the caller knows
+the deployment's clock skew.
+
+**A refusal repairs the shared row.** A store that keeps its value while the backend holds a superseded one
+has simply moved the divergence one restart away. A refused row that disagrees with the local value now
+rewrites the winner, and the repair is skipped when the row says the same thing — which is what stops a
+backend's echo of this store's own write from starting a repair loop.
+
+**A conflict is kept, and bounded.** `conflicts` holds the last 64 writes that lost with both values;
+`onConflict` is called for each; `conflictsDropped` counts what fell off. A write that lost is legal — that
+is what last-writer-wins means — but its value exists nowhere else afterwards.
+
+`hlcRowClock()` in federation adapts the datacenter's own `HLC`, so the store and the replication stream
+share one order instead of two. The suites are `IT244-store-stamps.test.ts` (28 cases, including two real
+`FileStoreBackend`s over one directory, which is the shape the issue measured) and `rowClock.test.ts` (4).
+
 ## The change stream had a simulator at one end and nothing at the other
 
 Every claim this package makes about CDC — ordered delivery, a resumable
