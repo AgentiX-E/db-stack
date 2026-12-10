@@ -679,6 +679,127 @@ export interface ExperimentsPort {
  * endpoint that needs it. An empty object and an absent object behave the same,
  * which keeps `{ faces: {} }` from turning into a false promise.
  */
+// ── Contracts, implementations and decisions ───────────────
+
+/**
+ * One contract, as `/control/contracts` reports it.
+ *
+ * `contractVersion`, `compatibilityLevel`, `scope` and `ownedBy` are nullable because a
+ * deployment can hold an implementation whose contract nobody declared: the row exists
+ * so an operator can see it, and the nulls are the finding rather than a gap.
+ */
+export interface ContractSummary {
+  readonly contractId: string;
+  readonly contractVersion: string | null;
+  readonly compatibilityLevel: string | null;
+  readonly scope: string | null;
+  readonly ownedBy: string | null;
+  /** Every package that declared this id. Empty means nobody did. */
+  readonly declaredBy: readonly string[];
+  readonly implementations: readonly ImplementationSummary[];
+}
+
+/** One registered implementation, as `/control/implementations` reports it. */
+export interface ImplementationSummary {
+  readonly token: string;
+  readonly implId: string;
+  readonly contractVersion: string;
+  readonly engineType: string | null;
+  /** The priority the host actually gave it, after the ceiling. */
+  readonly effectivePriority: number;
+  /** `host-policy`, `config` or `declared-clamped`. */
+  readonly prioritySource: string;
+}
+
+/** One extension the host loaded or refused. */
+export interface ExtensionSummary {
+  readonly extensionId: string;
+  readonly version: string;
+  readonly contractId: string | null;
+  readonly contractVersion: string | null;
+  /** `accepted` or `refused`. */
+  readonly verdict: string;
+  /** The stable code a refusal carried, or `null`. */
+  readonly reason: string | null;
+}
+
+/** One decision, as `/control/decisions` reports it. */
+export interface DecisionSummary {
+  readonly decisionId: string;
+  readonly token: string;
+  readonly catalog: string;
+  readonly contractId: string;
+  readonly contractEpoch: number;
+  readonly reason: string;
+  readonly selected: string | null;
+  readonly degraded: boolean;
+  /** Candidate ids in the order the adjudicator ranked them. */
+  readonly candidates: readonly string[];
+}
+
+/** A page of decisions, and what to ask for next. */
+export interface DecisionPage {
+  readonly decisions: readonly DecisionSummary[];
+  /** The ordinal to pass back as `since`, or `null` when the page is empty. */
+  readonly nextCursor: string | null;
+  /** How many decisions fell out of the buffer before the oldest row here. */
+  readonly dropped: number;
+}
+
+/** One token's lookup counters, as `/control/usage` reports them. */
+export interface UsageSummary {
+  readonly token: string;
+  readonly lookups: number;
+  readonly missing: number;
+  readonly refusals: number;
+  readonly lastReason: string | null;
+  readonly lastDecisionId: string | null;
+}
+
+/** Something an operator has to act on. */
+export interface ContractWarningSummary {
+  readonly code: string;
+  readonly subject: string;
+  readonly detail: string;
+}
+
+/** What a query for decisions accepts. */
+export interface DecisionQuery {
+  /** Rows to return, newest first. Clamped by the port. */
+  readonly limit?: number;
+  /** Return rows recorded after this ordinal, oldest first. */
+  readonly since?: number;
+}
+
+/** What a query for implementations accepts. */
+export interface ImplementationQuery {
+  /** Only rows for this interface token. */
+  readonly token?: string;
+}
+
+/** What a query for contracts accepts. */
+export interface ContractQuery {
+  /** Only this contract id. An unknown id is an empty page, not a 404 here. */
+  readonly contractId?: string;
+}
+
+/**
+ * The contract plane: what a deployment declared, what it registered, what it decided.
+ *
+ * Six endpoints read this port and nothing else does. Every member is optional for the
+ * same reason the other ports are: a host that can describe its declarations but keeps
+ * no trace wires five of them and gets a named refusal for the sixth, instead of a port
+ * it must stub.
+ */
+export interface ContractsPort {
+  readonly contracts?: (query: ContractQuery) => Awaitable<readonly ContractSummary[]>;
+  readonly extensions?: () => Awaitable<readonly ExtensionSummary[]>;
+  readonly implementations?: (query: ImplementationQuery) => Awaitable<readonly ImplementationSummary[]>;
+  readonly decisions?: (query: DecisionQuery) => Awaitable<DecisionPage>;
+  readonly usage?: () => Awaitable<readonly UsageSummary[]>;
+  readonly warnings?: () => Awaitable<readonly ContractWarningSummary[]>;
+}
+
 export interface ControlHostPorts {
   readonly status?: StatusPort;
   readonly config?: ConfigPort;
@@ -690,4 +811,5 @@ export interface ControlHostPorts {
   readonly policies?: PoliciesPort;
   readonly quotas?: QuotasPort;
   readonly experiments?: ExperimentsPort;
+  readonly contracts?: ContractsPort;
 }

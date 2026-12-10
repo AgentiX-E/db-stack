@@ -14,8 +14,12 @@ export {
   adjudicate,
   canonicalJson,
   compatibilityOf,
+  contractIdentity,
   decisionIdFor,
+  duplicateImplIds,
   effectivePriority,
+  foreignContractEpochs,
+  offerIdentity,
 } from './adjudicator.js';
 export type {
   AdjudicationInput,
@@ -26,6 +30,19 @@ export type {
   EffectivePriority,
   PriorityInput,
 } from './adjudicator.js';
+export { ContractCatalog } from './catalog.js';
+export type {
+  ContractEntry,
+  ContractSource,
+  ContractWarning,
+  DeclarationOutcome,
+  ExtensionRecord,
+  ImplementationRecord,
+} from './catalog.js';
+
+export { DEFAULT_TRACE_CAPACITY, DecisionTrace, MAX_TRACE_PAGE } from './trace.js';
+export type { TraceEntry } from './trace.js';
+
 export type {
   CapabilityDecl,
   CompatibilityLevel,

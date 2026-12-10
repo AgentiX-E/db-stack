@@ -2543,6 +2543,63 @@ that three hosts agree on a decision, which `S15`–`S20` and `F1`–`F4` alread
 Adding a second process to a check that runs before the first one's side effects would test the harness,
 not the refusal.
 
+### IT-251 — the registry asked nobody, and the control plane could not answer
+
+`IT-249` built the adjudicator and `IT-250` made the load path read a declaration. Neither changed the
+answer to the question every caller actually asks — `ProviderRegistry.get()` — which still sorted by
+priority and returned `entries[0]`. With one implementation that is right; with two at different
+priorities it is right; with two at the **same** priority it answers "which was registered first in this
+process", and a process is not a deployment.
+
+**The wiring.** `get()` now builds the candidate set, hands it to `adjudicate`, and acts on the decision:
+one registration answers `only-candidate` without being ranked, a ranked pair selects the higher, a tie
+throws `ProviderTieError` (`E_TIE_BROKEN`) carrying the decision, a foreign epoch throws
+`ProviderContractMismatchError` (`E_CONTRACT_MISMATCH`) with the candidates kept as evidence, and an
+unregistered token still throws `ProviderNotFoundError`. `decisionFor()` answers the same decision without
+throwing, because a caller that catches an exception learns that something went wrong while a caller that
+reads a decision learns what.
+
+**A name is not a reason unless the deployment says so.** `allowTieBreakById` on the host's contract
+restores a deterministic answer, and the decision then reports `reason: 'implId'` — a documented rule
+rather than an accident. That is the whole point of the opt-out: a deployment that wants first-registered-
+wins can have it, in a place a reader can find, and the trace says which rule produced the winner.
+
+**A shared id only refuses when the id was needed.** The first version of the wiring refused any candidate
+set with a duplicate `implId`, which broke the common case: two registrations of one token, never named,
+ranked by priority. An id that is not needed to decide is a reporting weakness, not an ambiguity, so the
+refusal is now `E_DUPLICATE_IMPL_ID` only when the tied group at the top shares an id — or when the opt-out
+would have broken the tie by a name two rows answer to. `get()` follows the selected *candidate object*
+back to its registration rather than searching by id, because searching by id is exactly what returns the
+wrong row in that case.
+
+**The control plane can answer.** `C-37`–`C-42` are contracts, extensions, implementations, decisions, usage
+and warnings, and they are answered by `contractsPort`, which reads the `ContractCatalog`, the registry's
+`implementations()`/`usage()` and the `DecisionTrace`. Nothing is copied and nothing is recomputed: the
+page reports the priority the host actually gave, the decisions this process actually made, and the
+refusals it actually recorded — a refused token becomes a warning carrying its last reason and a pointer to
+`/control/decisions`. `C-37` answers a named contract that no row describes with `404` rather than an empty
+page, because "never declared" and "declared and empty" send an operator to two different places.
+
+**The catalog holds disagreement rather than throwing at it.** A second declaration of one id at another
+version returns `'conflict'` and records an `E_CONTRACT_DECLARATION_CONFLICT` warning naming both, with
+the first declaration keeping its place — throwing would hide the second, and the second is the finding.
+An implementation whose contract nobody declared is a row with null declaration fields, not a dropped row.
+Neither table carries a clock: entries are numbered by the catalog, because two hosts describing one
+deployment must produce the same bytes.
+
+**Proof across processes.** `S21` runs two hosts over TLS 1.3 with client certificates, both building a
+real `ProviderRegistry` from the same two candidates in **opposite registration orders**: both refuse with
+`E_TIE_BROKEN` and the same decision id. `S22` enables the opt-out on both and they select the same
+implementation. `S23` ranks a pair and reverses the registration order; `S23b` has the second host agree by
+recomputation. The registry is built inside each child from that child's own fixture order, so a regression
+to "first one wins" would show up as two ids.
+
+**Numbers.** `IT251` 41 cases, `IT252` 23, `IT253` 18, and `IT249` grew one case when the duplicate-id
+refusal split the tie into two reasons. `node`: 4 244 cases in 252 files, 99.71/98.81/99.92/99.71;
+`adjudicator.ts` 100/100/100/100, `trace.ts` 100/100/100/100, `catalog.ts` 100/100/100/95.34,
+`provider.ts` 99.56/97.43/100/99.56, `adapters.ts` 99.59/96.39/100/99.59. The control surface is
+forty-two endpoints; `e2e/harness/contract.ts` is 100/100/100/100 over the two contract suites.
+
 ## The change stream had a simulator at one end and nothing at the other
 
 Every claim this package makes about CDC — ordered delivery, a resumable

@@ -14,6 +14,18 @@
  * @module @agentix-e/db-node/core/provider
  */
 
+import type { ContractId, Decision, DecisionCandidate, DecisionReason, PrioritySource } from '@agentix-e/db-specs';
+
+import {
+  adjudicate,
+  duplicateImplIds,
+  effectivePriority,
+  foreignContractEpochs,
+  offerIdentity,
+} from '../contract/adjudicator.js';
+import type { ContractOffer } from '../contract/adjudicator.js';
+import type { ContractCatalog } from '../contract/catalog.js';
+import type { DecisionTrace } from '../contract/trace.js';
 import type { EngineType, LifecyclePhase } from './types.js';
 
 // ══════════════════════════════════════════════════════════════════════
@@ -103,6 +115,132 @@ interface RegistrationEntry<T> {
   priority: number;
   /** Provider name for diagnostics. */
   name: string;
+  /**
+   * Stable identity of this implementation inside its token.
+   *
+   * It is what a decision names when it picks one, and what two hosts compare when
+   * they compare decisions. It defaults to the registration's `name`, then to the
+   * provider's own `providerId`, then to the token — never to the registration index,
+   * because an index is a property of the process and this field exists to be a
+   * property of the deployment.
+   */
+  implId: string;
+  /** The decision table this registration stated, when it stated one. */
+  catalog: string | undefined;
+  /** The configuration generation this registration was read at. */
+  configEpoch: number;
+  /** The deployment generation this implementation was built at. */
+  globalEpoch: number;
+  /** The contract version this implementation claims to serve. */
+  contractVersion: string;
+  /** The deployment generation this implementation was built against. */
+  contractEpoch: number;
+}
+
+/**
+ * The contract this registry's host serves.
+ *
+ * Extends `ContractOffer` rather than restating it: the offer is the same shape an
+ * extension declares in its manifest, and a host that had two ways to say "I serve
+ * `db-node.host` at 2.0.0" would eventually say two different things. The three extra
+ * fields are the host's policy — which epoch it is on, how high a priority it admits,
+ * and whether it will let an id break a tie.
+ */
+export interface ProviderHostContract extends ContractOffer {
+  /** The deployment generation. A candidate at another epoch is refused, not outranked. */
+  readonly contractEpoch: number;
+  /**
+   * The highest priority any registration may be given.
+   *
+   * A ceiling exists because a self-reported priority is a claim by the party being
+   * ranked. A registry that has not been configured with one admits any number,
+   * which is the pre-adjudication behaviour and is why the default is large rather
+   * than small: adopting a ceiling is a decision a host makes, not a side effect of
+   * upgrading this package.
+   */
+  readonly priorityCeiling: number;
+  /** Whether an id may break a remaining tie. Off unless the host says otherwise. */
+  readonly allowTieBreakById?: boolean;
+  /** The decision table name. Defaults to the contract id. */
+  readonly catalog?: string;
+}
+
+/** What a caller may say about one registration beyond the instance itself. */
+export interface ProviderRegistrationOptions {
+  /** Engine type this provider belongs to (default: 'custom'). */
+  engineType?: EngineType;
+  /** Priority for conflict resolution (default: 0, higher wins). */
+  priority?: number;
+  /** Human-readable name for diagnostics. */
+  name?: string;
+  /** Stable identity within the token (default: `name`, then the provider's id). */
+  implId?: string;
+  /** The decision table this registration belongs to. */
+  catalog?: string;
+  /** The configuration generation this registration was read at (default: 0). */
+  configEpoch?: number;
+  /** The deployment generation this implementation was built at (default: 0). */
+  globalEpoch?: number;
+  /** The contract version this implementation serves (default: the host's). */
+  contractVersion?: string;
+  /** The epoch this implementation was built against (default: the host's). */
+  contractEpoch?: number;
+}
+
+/**
+ * The span of a registration that a scoped registration must state.
+ *
+ * `registerScoped` exists for the caller that wants to be told when its registration
+ * is ambiguous: it requires the two fields the adjudicator ranks and names by, so a
+ * decision about that registration can never be a guess about which copy it was.
+ */
+export interface ProviderRegistrationScope extends ProviderRegistrationOptions {
+  /** Stable identity within the token. Required here, optional in `register`. */
+  readonly implId: string;
+}
+
+/** Options for a registry, all of them about the deployment rather than the process. */
+export interface ProviderRegistryOptions {
+  /** The contract this host serves. Absent means "this host states nothing". */
+  readonly contract?: ProviderHostContract;
+  /** Where decisions are kept, so an operator can ask what happened. */
+  readonly trace?: DecisionTrace;
+  /** Where declarations and implementations are described, for the control plane. */
+  readonly catalog?: ContractCatalog;
+}
+
+/** One token's lookup counters, as `/control/usage` reports them. */
+export interface ProviderUsage {
+  readonly token: string;
+  /** Lookups that produced a decision, refusals included. */
+  readonly lookups: number;
+  /** Lookups that answered `null` because nothing was ever registered. */
+  readonly missing: number;
+  /** Lookups that decided not to serve: a tie, a mismatch, or nothing registered. */
+  readonly refusals: number;
+  /** The reason of the last decision, or `null` before the first lookup. */
+  readonly lastReason: DecisionReason | null;
+  /** The id of the last decision, or `null` before the first lookup. */
+  readonly lastDecisionId: string | null;
+}
+
+/** One registration as `/control/implementations` reports it. */
+export interface ProviderImplementation {
+  readonly token: string;
+  readonly implId: string;
+  readonly engineType: EngineType;
+  readonly contractVersion: string;
+  readonly effectivePriority: number;
+  readonly prioritySource: PrioritySource;
+  readonly selected: boolean;
+}
+
+interface UsageCounters {
+  lookups: number;
+  missing: number;
+  refusals: number;
+  lastReason: DecisionReason | null;
+  lastDecisionId: string | null;
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -129,6 +267,58 @@ export class ProviderRegistry {
   /** Current registry lifecycle phase. */
   private _phase: LifecyclePhase = 'created';
 
+  /** The contract this host serves, when it states one. */
+  private _contract: ProviderHostContract | undefined;
+
+  /** Where the decisions this registry made are kept, when a host supplied one. */
+  private readonly _trace: DecisionTrace | undefined;
+
+  /** Where declarations and implementations are described, when a host supplied one. */
+  private readonly _catalog: ContractCatalog | undefined;
+
+  /** Lookup counters per token, so `/control/usage` can answer without a trace replay. */
+  private readonly _usage = new Map<string, UsageCounters>();
+
+  constructor(options?: ProviderRegistryOptions) {
+    this._contract = options?.contract;
+    this._trace = options?.trace;
+    this._catalog = options?.catalog;
+  }
+
+  // ── Contract ──────────────────────────────────────────────────────
+
+  /**
+   * Declare the contract this host serves.
+   *
+   * Late binding rather than a constructor argument in one case that matters: an
+   * extension host learns its own contract while it is starting — from the manifest of
+   * the copy that is running — which is after the registry it publishes to has been
+   * constructed. The registry therefore has to be able to be told, once, and to refuse
+   * a second, different answer, because two contracts on one registry is the state the
+   * adjudicator exists to make impossible.
+   */
+  bindContract(contract: ProviderHostContract): this {
+    if (this._contract !== undefined) {
+      const current = this._contract;
+      if (offerIdentity(current) !== offerIdentity(contract)) {
+        throw new ProviderContractMismatchError(
+          '-',
+          `this registry already serves ${offerIdentity(current)}; ` +
+            `it cannot also serve ${offerIdentity(contract)} — two contracts on one registry ` +
+            'is the state the adjudicator exists to make impossible',
+        );
+      }
+      return this;
+    }
+    this._contract = contract;
+    return this;
+  }
+
+  /** The contract this host serves, or `undefined` when it states none. */
+  get hostContract(): ProviderHostContract | undefined {
+    return this._contract;
+  }
+
   // ── Registration ──────────────────────────────────────────────────
 
   /**
@@ -138,29 +328,26 @@ export class ProviderRegistry {
    * @param instance - The provider implementation.
    * @param options - Registration options.
    */
-  register<T>(
-    iface: InterfaceToken<T>,
-    instance: T,
-    options?: {
-      /** Engine type this provider belongs to (default: 'custom'). */
-      engineType?: EngineType;
-      /** Priority for conflict resolution (default: 0, higher wins). */
-      priority?: number;
-      /** Human-readable name for diagnostics. */
-      name?: string;
-    },
-  ): this {
+  register<T>(iface: InterfaceToken<T>, instance: T, options?: ProviderRegistrationOptions): this {
     const namespace = iface.namespace;
     if (!this._registrations.has(namespace)) {
       this._registrations.set(namespace, []);
     }
 
     const entries = this._registrations.get(namespace)!;
+    const providerId = this._isLifecycleManaged(instance) ? instance.providerId : undefined;
+    const name = options?.name ?? providerId ?? namespace;
     const entry: RegistrationEntry<T> = {
       instance,
       engineType: options?.engineType ?? 'custom',
       priority: options?.priority ?? 0,
-      name: options?.name ?? namespace,
+      name,
+      implId: options?.implId ?? name,
+      catalog: options?.catalog,
+      configEpoch: options?.configEpoch ?? 0,
+      globalEpoch: options?.globalEpoch ?? 0,
+      contractVersion: options?.contractVersion ?? this._contract?.contractVersion ?? '0.0.0',
+      contractEpoch: options?.contractEpoch ?? this.hostEpoch,
     };
 
     // Maintain descending priority order.
@@ -169,10 +356,9 @@ export class ProviderRegistry {
 
     // If the instance is lifecycle-managed, track it with its priority so the
     // lifecycle phase can start/stop in the documented priority order.
-    if (this._isLifecycleManaged(instance)) {
-      const lifecycle = instance as unknown as IProviderLifecycle;
-      this._lifecycleProviders.set(lifecycle.providerId, {
-        provider: lifecycle,
+    if (this._isLifecycleManaged(instance) && providerId !== undefined) {
+      this._lifecycleProviders.set(providerId, {
+        provider: instance as unknown as IProviderLifecycle,
         priority: entry.priority,
       });
     }
@@ -208,6 +394,32 @@ export class ProviderRegistry {
   }
 
   /**
+   * Register a provider that states who it is.
+   *
+   * The difference from `register` is not the fields — it is the promise. A scoped
+   * registration carries an `implId`, which is the name a decision selects and the
+   * field two hosts compare; a registration that leaves it out is registered under its
+   * `name`, and two unnamed registrations under one token then have one identity. That
+   * is fine for a lookup table (a shadowed row is still a row) and wrong for a caller
+   * that wants its refusal to say which copy of it is fighting with which.
+   *
+   * The runtime check is for JavaScript callers: the type already requires the field,
+   * and a `undefined` reaching the decision would produce an id of `"undefined"`, which
+   * is a name that names nothing.
+   *
+   * @throws {TypeError} when `implId` is absent or empty.
+   */
+  registerScoped<T>(iface: InterfaceToken<T>, instance: T, scope: ProviderRegistrationScope): this {
+    if (typeof scope.implId !== 'string' || scope.implId.length === 0) {
+      throw new TypeError(
+        `registerScoped requires an implId for token "${iface.namespace}" — a registration that ` +
+          'cannot be named cannot be selected, compared across hosts, or refused by name',
+      );
+    }
+    return this.register(iface, instance, scope);
+  }
+
+  /**
    * Check if a registration exists for a given token.
    */
   has<T>(iface: InterfaceToken<T>): boolean {
@@ -216,17 +428,113 @@ export class ProviderRegistry {
   }
 
   /**
-   * Get the highest-priority registered instance for the token.
+   * The decision for a token, without throwing.
    *
-   * @throws {ProviderNotFoundError} if no registration exists.
+   * Every lookup answers with a decision — including the refusals, which is the point:
+   * a caller that catches an exception learns that something went wrong, while a caller
+   * that reads a decision learns *what* went wrong, which candidates took part, and
+   * which id a second host would have to reproduce to agree.
+   */
+  decisionFor<T>(iface: InterfaceToken<T>): Decision {
+    return this.decide(iface.namespace);
+  }
+
+  /**
+   * Get the instance the decision selects.
+   *
+   * A token with one registration answers without ranking it — a lone candidate never
+   * outranked anything, and reporting it as a winner would be a small lie somebody
+   * acts on. A token with two candidates at the same priority used to answer by
+   * registration order, which is a property of this process; it now refuses, because
+   * the only honest answer to "which of these equals" is that the deployment has not
+   * said.
+   *
+   * @throws {ProviderNotFoundError} when nothing is registered.
+   * @throws {ProviderTieError} when two candidates are equal and no tie-break was declared.
+   * @throws {ProviderContractMismatchError} when a candidate is at another epoch.
    */
   get<T>(iface: InterfaceToken<T>): T {
-    const entries = this._registrations.get(iface.namespace);
-    if (!entries || entries.length === 0) {
+    const { decision, winner } = this.resolveToken(iface.namespace);
+    if (decision.selected === null) {
+      if (decision.reason === 'E_TIE_BROKEN') throw new ProviderTieError(iface.namespace, decision);
+      if (decision.reason === 'E_DUPLICATE_IMPL_ID') {
+        throw new ProviderDuplicateImplError(iface.namespace, decision, duplicateImplIds(decision.candidates));
+      }
+      if (decision.reason === 'E_CONTRACT_MISMATCH') {
+        throw new ProviderContractMismatchError(
+          iface.namespace,
+          `token "${iface.namespace}" carries candidates at contract epoch ` +
+            `${this.foreignEpochsOf(decision)}, and this host serves ${String(this.hostEpoch)}`,
+          decision,
+        );
+      }
       throw new ProviderNotFoundError(iface.namespace);
     }
-    // Highest priority is first (sorted descending).
-    return entries[0]!.instance as T;
+
+    if (winner === undefined) {
+      // Unreachable by construction: `selected` came from these entries. It is written
+      // as a refusal rather than a `!` so a future edit that breaks the pair fails
+      // where the mistake is, not at a caller with a `undefined` it cannot explain.
+      throw new ProviderNotFoundError(iface.namespace);
+    }
+    return winner.instance as T;
+  }
+
+  /**
+   * Every decision under one catalog name, in token order.
+   *
+   * A catalog is the deployment-level name a decision is filed under, and asking for
+   * one is how an operator prints "what this host decided" and compares it with the
+   * same print from another host. Tokens with no registration in that catalog are
+   * absent rather than empty: a token that was never part of this table has no decision
+   * to report, and an empty decision would claim it had one.
+   */
+  resolveByCatalog(catalog: string): readonly Decision[] {
+    const decisions: Decision[] = [];
+    for (const [namespace, entries] of this._registrations) {
+      if (this.catalogOf(namespace, entries) !== catalog) continue;
+      decisions.push(this.decide(namespace));
+    }
+    return decisions;
+  }
+
+  /**
+   * Every decision under one token family, in token order.
+   *
+   * A "kind" is the first segment of a token's namespace — `health.probe` and
+   * `health.readiness` are both `health` — so a caller can ask who serves a whole
+   * family without knowing every token in it. The exact token `health` counts as its
+   * own kind: a namespace with no dot is a family of one, and excluding it would make
+   * `resolveByKind('health')` disagree with `resolveByCatalog` for no stated reason.
+   */
+  resolveByKind(kind: string): readonly Decision[] {
+    const decisions: Decision[] = [];
+    for (const namespace of this._registrations.keys()) {
+      if (namespace !== kind && !namespace.startsWith(`${kind}.`)) continue;
+      decisions.push(this.decide(namespace));
+    }
+    return decisions;
+  }
+
+  /**
+   * The lookup counters, one row per token that has been registered.
+   *
+   * `missing` counts the lookups that found nothing, which is the number that matters
+   * during an incident: a token looked up four hundred times and never registered is a
+   * wiring defect, and a `refusals` count alone would report it as zero.
+   */
+  usage(): readonly ProviderUsage[] {
+    const tokens = new Set<string>([...this._registrations.keys(), ...this._usage.keys()]);
+    return [...tokens]
+      .map((token) => [token, this.usageCounters(token)] as const)
+      .map(([token, counters]) => ({
+        token,
+        lookups: counters.lookups,
+        missing: counters.missing,
+        refusals: counters.refusals,
+        lastReason: counters.lastReason,
+        lastDecisionId: counters.lastDecisionId,
+      }));
   }
 
   /**
@@ -387,7 +695,200 @@ export class ProviderRegistry {
     return result;
   }
 
+  /**
+   * Every registered implementation, with the priority it was actually given.
+   *
+   * This is the answer `/control/implementations` prints, and it is a *peek*: it ranks
+   * the candidates without recording a lookup or a decision. An operator reading the
+   * page must not change the numbers the page reports, which is what would happen if
+   * reading usage went through the same counter as serving a request.
+   */
+  implementations(): readonly ProviderImplementation[] {
+    const rows: ProviderImplementation[] = [];
+    for (const [namespace, entries] of this._registrations) {
+      const candidates = entries.map((entry) => this.candidateOf(entry));
+      const decision = adjudicate({
+        catalog: this.catalogOf(namespace, entries),
+        contractId: this.contractIdForDecision(),
+        contractEpoch: this._contract?.contractEpoch ?? 0,
+        candidates,
+        allowTieBreakById: this._contract?.allowTieBreakById === true,
+      });
+      entries.forEach((entry, index) => {
+        const candidate = candidates[index]!;
+        rows.push({
+          token: namespace,
+          implId: entry.implId,
+          engineType: entry.engineType,
+          contractVersion: entry.contractVersion,
+          effectivePriority: candidate.effectivePriority,
+          prioritySource: candidate.prioritySource,
+          selected: decision.selected === entry.implId,
+        });
+      });
+    }
+    return rows;
+  }
+
   // ── Private ───────────────────────────────────────────────────────
+
+  /**
+   * The decision table name.
+   *
+   * A host that states a contract gets its id; a host that states nothing still makes
+   * decisions, and they are filed under `unstated` — a name no package can declare, so
+   * a decision from such a host can never be mistaken for one from a host that did.
+   */
+  private get defaultCatalog(): string {
+    return this._contract?.catalog ?? this._contract?.contractId ?? 'unstated';
+  }
+
+  /** The contract id a decision carries. Branded, because the type says so. */
+  private contractIdForDecision(): ContractId {
+    return (this._contract?.contractId ?? 'unstated') as ContractId;
+  }
+
+  /** The epoch this host serves, or `0` when it states none. */
+  private get hostEpoch(): number {
+    return this._contract?.contractEpoch ?? 0;
+  }
+
+  /** One decision, with its trace entry and usage counters updated. */
+  private decide(namespace: string): Decision {
+    return this.resolveToken(namespace).decision;
+  }
+
+  /**
+   * One decision, and the registration it selected.
+   *
+   * The winner is carried out alongside the decision because a decision names an id and
+   * two rows may share one: the *candidate object* the adjudicator sorted is the row this
+   * registry built, so following it back through the map is exact, while searching the
+   * token's entries by id would return the first row that happens to have the name.
+   */
+  private resolveToken(namespace: string): {
+    decision: Decision;
+    winner: RegistrationEntry<unknown> | undefined;
+  } {
+    const entries = this._registrations.get(namespace) ?? [];
+    const counters = this.usageCounters(namespace);
+    counters.lookups += 1;
+
+    const owners = new Map<DecisionCandidate, RegistrationEntry<unknown>>();
+    const candidates = entries.map((entry) => {
+      const candidate = this.candidateOf(entry);
+      owners.set(candidate, entry);
+      return candidate;
+    });
+
+    const decision = adjudicate({
+      catalog: this.catalogOf(namespace, entries),
+      contractId: this.contractIdForDecision(),
+      contractEpoch: this.hostEpoch,
+      candidates,
+      allowTieBreakById: this._contract?.allowTieBreakById === true,
+    });
+
+    counters.lastReason = decision.reason;
+    counters.lastDecisionId = decision.decisionId;
+    if (decision.reason === 'E_NO_IMPLEMENTATION') counters.missing += 1;
+    if (decision.selected === null) counters.refusals += 1;
+
+    this._trace?.record(namespace, decision);
+    this.publishImplementations(namespace, entries, decision);
+
+    const selected = decision.selected;
+    if (selected === null) return { decision, winner: undefined };
+    const winnerCandidate = decision.candidates.find((candidate) => candidate.implId === selected);
+    return {
+      decision,
+      winner: winnerCandidate === undefined ? undefined : owners.get(winnerCandidate),
+    };
+  }
+
+  /**
+   * One registration as the adjudicator sees it.
+   *
+   * The priority is the host's answer, not the registration's claim: `effectivePriority`
+   * clamps it to the ceiling and says whether it was clamped, which is the difference
+   * between a deployment that agrees on the number and two people who believe two.
+   * A negative priority is admitted at zero for the same reason — a priority is a rank,
+   * and there is no rank below the lowest one.
+   */
+  private candidateOf(entry: RegistrationEntry<unknown>): DecisionCandidate {
+    const ceiling = this._contract?.priorityCeiling ?? Number.MAX_SAFE_INTEGER;
+    const effective = effectivePriority({ declared: entry.priority, ceiling });
+    return {
+      implId: entry.implId,
+      effectivePriority: effective.value,
+      prioritySource: effective.source,
+      configEpoch: entry.configEpoch,
+      globalEpoch: entry.globalEpoch,
+      contractVersion: entry.contractVersion,
+      contractEpoch: entry.contractEpoch,
+    };
+  }
+
+  /**
+   * The decision table one token belongs to.
+   *
+   * A registration may file itself under a catalog, and a token whose registrations all
+   * name the same one belongs to it. A token whose registrations name two different
+   * tables, or none, belongs to the host's — which is a name an operator can still act
+   * on, unlike a refusal to guess. Two tables under one token is a deployment mistake
+   * the catalog reports as a warning rather than one this function hides.
+   */
+  private catalogOf(namespace: string, entries: readonly RegistrationEntry<unknown>[]): string {
+    const stated = new Set<string>();
+    for (const entry of entries) {
+      if (entry.catalog !== undefined) stated.add(entry.catalog);
+    }
+    if (stated.size === 1) return [...stated][0]!;
+    return this.defaultCatalog;
+  }
+
+  /** The counters for one token, created on first touch. */
+  private usageCounters(namespace: string): UsageCounters {
+    const existing = this._usage.get(namespace);
+    if (existing !== undefined) return existing;
+    const created: UsageCounters = { lookups: 0, missing: 0, refusals: 0, lastReason: null, lastDecisionId: null };
+    this._usage.set(namespace, created);
+    return created;
+  }
+
+  /** Keep the catalog's view of who implements what in step with the last decision. */
+  private publishImplementations(
+    namespace: string,
+    entries: readonly RegistrationEntry<unknown>[],
+    decision: Decision,
+  ): void {
+    if (this._catalog === undefined) return;
+    const contractId = this.contractIdForDecision();
+    for (const entry of entries) {
+      const candidate = decision.candidates.find((row) => row.implId === entry.implId);
+      this._catalog.implement(contractId, {
+        token: namespace,
+        implId: entry.implId,
+        contractVersion: entry.contractVersion,
+        engineType: entry.engineType,
+        effectivePriority: candidate?.effectivePriority ?? 0,
+        prioritySource: candidate?.prioritySource ?? 'host-policy',
+        selected: decision.selected === entry.implId,
+      });
+    }
+  }
+
+  /**
+   * The epochs a refused decision saw that this host does not serve.
+   *
+   * Listing only the foreign ones keeps the sentence readable and, more importantly,
+   * keeps it about the candidates an operator has to remove: repeating the host's own
+   * epoch among them suggests the host is part of the problem.
+   */
+  private foreignEpochsOf(decision: Decision): string {
+    const epochs = foreignContractEpochs(decision.candidates, this.hostEpoch);
+    return epochs.length === 0 ? String(this.hostEpoch) : epochs.join(', ');
+  }
 
   private _isLifecycleManaged(instance: unknown): instance is IProviderLifecycle {
     return (
@@ -468,8 +969,75 @@ export class ProviderDuplicateError extends ProviderError {
   }
 }
 
-/** Thrown when provider.start() fails for one or more providers. */
-export class ProviderStartError extends ProviderError {
+/**
+ * Thrown by `get()` when two candidates are equal on every key the host ranks by.
+ *
+ * The message names the token and the tied implementations and then states the two
+ * ways out, because a refusal an operator cannot act on is a bug report. It carries the
+ * decision, so the caller that catches it can print the id a second host would have to
+ * reproduce to agree — and so a support ticket can quote one string instead of a
+ * description.
+ */
+export class ProviderTieError extends ProviderError {
+  public readonly code = 'E_TIE_BROKEN';
+  public readonly decision: Decision;
+
+  constructor(token: string, decision: Decision) {
+    const tied = decision.candidates.map((candidate) => candidate.implId).join(', ');
+    super(
+      'ProviderTieError',
+      `E_TIE_BROKEN: "${token}" has ${String(decision.candidates.length)} implementations at the same ` +
+        `priority (${tied}) and nothing separates them — give one a higher priority, or enable ` +
+        '`allowTieBreakById` on this host if an id is a reason you accept; a tie resolved by ' +
+        'registration order is a deployment that differs between processes',
+    );
+    this.decision = decision;
+  }
+}
+
+/**
+ * Thrown by `get()` when two registrations answer to one implementation id.
+ *
+ * A decision selects an id, so a candidate set with two rows under one id has no
+ * selectable answer — the winner would be a row nobody could name afterwards. The usual
+ * cause is two registrations of one provider left unnamed, which is why the message
+ * names the id rather than the instance.
+ */
+export class ProviderDuplicateImplError extends ProviderError {
+  public readonly code = 'E_DUPLICATE_IMPL_ID';
+  public readonly decision: Decision;
+  public readonly implIds: readonly string[];
+
+  constructor(token: string, decision: Decision, implIds: readonly string[]) {
+    super(
+      'ProviderDuplicateImplError',
+      `E_DUPLICATE_IMPL_ID: "${token}" registers ${String(implIds.length)} implementation id(s) more ` +
+        `than once (${implIds.join(', ')}) — a decision selects an id, so two rows under one id leave ` +
+        'no answer anybody could name; register them with distinct `name` or `implId` values',
+    );
+    this.decision = decision;
+    this.implIds = implIds;
+  }
+}
+
+/**
+ * Thrown by `get()` when a candidate is at a contract epoch this host cannot rank.
+ *
+ * Not a tie-break: a candidate at another epoch is not a worse implementation, it is one
+ * the host cannot reason about, and picking the local one would be choosing from a set
+ * that does not share a contract.
+ */
+export class ProviderContractMismatchError extends ProviderError {
+  public readonly code = 'E_CONTRACT_MISMATCH';
+  public readonly decision: Decision | null;
+
+  constructor(token: string, detail: string, decision?: Decision) {
+    super('ProviderContractMismatchError', `E_CONTRACT_MISMATCH: ${token} — ${detail}`);
+    this.decision = decision ?? null;
+  }
+}
+
+/** Thrown when provider.start() fails for one or more providers. */ export class ProviderStartError extends ProviderError {
   public readonly failures: Array<{ id: string; error: Error }>;
 
   constructor(failures: Array<{ id: string; error: Error }>) {

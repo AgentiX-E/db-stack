@@ -117,6 +117,7 @@ interface Observed {
   view?: ViewPolicy;
   quota?: readonly [string, QuotaLimits];
   experiment?: ExperimentRequest;
+  decisionQuery?: { readonly limit?: number; readonly since?: number };
 }
 
 /** A host that answers everything, with one entry of real state per family. */
@@ -364,6 +365,85 @@ function fullHost(observed: Observed): ControlHostPorts {
             }
           : null,
     },
+    contracts: {
+      contracts: (query) =>
+        query.contractId === undefined || query.contractId === 'db-node.host'
+          ? [
+              {
+                contractId: 'db-node.host',
+                contractVersion: '2.0.0',
+                compatibilityLevel: 'exact',
+                scope: 'process',
+                ownedBy: '@agentix-e/db-node',
+                declaredBy: ['@agentix-e/db-node'],
+                implementations: [
+                  {
+                    token: 'health.probe',
+                    implId: 'health.sqlvec',
+                    contractVersion: '2.0.0',
+                    engineType: 'sqlvec',
+                    effectivePriority: 5,
+                    prioritySource: 'host-policy',
+                  },
+                ],
+              },
+            ]
+          : [],
+      extensions: () => [
+        {
+          extensionId: 'vector-search',
+          version: '1.4.0',
+          contractId: 'db-node.host',
+          contractVersion: '2.0.0',
+          verdict: 'accepted',
+          reason: null,
+        },
+      ],
+      implementations: (query) => {
+        if (query.token !== undefined && query.token !== 'health.probe') return [];
+        return [
+          {
+            token: 'health.probe',
+            implId: 'health.sqlvec',
+            contractVersion: '2.0.0',
+            engineType: 'sqlvec',
+            effectivePriority: 5,
+            prioritySource: 'host-policy',
+          },
+        ];
+      },
+      decisions: (query) => {
+        observed.decisionQuery = query;
+        return {
+          decisions: [
+            {
+              decisionId: '0123456789abcdef',
+              token: 'health.probe',
+              catalog: 'db-node.host',
+              contractId: 'db-node.host',
+              contractEpoch: 7,
+              reason: 'only-candidate',
+              selected: 'health.sqlvec',
+              degraded: false,
+              candidates: ['health.sqlvec'],
+            },
+          ],
+          nextCursor: '1',
+          dropped: 0,
+        };
+      },
+      usage: () => [
+        {
+          token: 'health.probe',
+          lookups: 3,
+          missing: 0,
+          refusals: 0,
+          lastReason: 'only-candidate',
+          lastDecisionId: '0123456789abcdef',
+        },
+      ],
+      warnings: () => [{ code: 'E_CONTRACT_DECLARATION_CONFLICT', subject: 'db-node.host', detail: 'two versions' }],
+    },
   };
 }
 
@@ -476,6 +556,22 @@ const EXPECTED: Readonly<Record<string, unknown>> = {
     metrics: { p99Ms: 3 },
   },
   'C-36': expect.arrayContaining([expect.objectContaining({ name: '@aws-sdk/client-s3' })]),
+  'C-37': [
+    expect.objectContaining({
+      contractId: 'db-node.host',
+      declaredBy: ['@agentix-e/db-node'],
+      implementations: [expect.objectContaining({ implId: 'health.sqlvec' })],
+    }),
+  ],
+  'C-38': [expect.objectContaining({ extensionId: 'vector-search', verdict: 'accepted', reason: null })],
+  'C-39': [expect.objectContaining({ token: 'health.probe', implId: 'health.sqlvec', effectivePriority: 5 })],
+  'C-40': {
+    decisions: [expect.objectContaining({ decisionId: '0123456789abcdef', reason: 'only-candidate' })],
+    nextCursor: '1',
+    dropped: 0,
+  },
+  'C-41': [expect.objectContaining({ token: 'health.probe', lookups: 3, refusals: 0 })],
+  'C-42': [expect.objectContaining({ code: 'E_CONTRACT_DECLARATION_CONFLICT', subject: 'db-node.host' })],
 };
 
 /** The request body each endpoint needs to reach its answer. */
@@ -494,15 +590,15 @@ const BODIES: Readonly<Record<string, unknown>> = {
 };
 
 describe('every endpoint, answered through the listener', () => {
-  it('covers the contract exactly: three listener built-ins and thirty-three host ports', () => {
+  it('covers the contract exactly: three listener built-ins and thirty-nine host ports', () => {
     const ids = CONTROL_ROUTES.map((route) => route.id);
     expect(Object.keys(CONTROL_CAPABILITIES).sort()).toEqual(
       ids.filter((id) => !['C-01', 'C-28', 'C-36'].includes(id)).sort(),
     );
-    expect(ids).toHaveLength(36);
+    expect(ids).toHaveLength(42);
   });
 
-  it('answers all thirty-six with the fields the contract promises', async () => {
+  it('answers all forty-two with the fields the contract promises', async () => {
     const observed: Observed = {};
     const server = await listening({
       port: 0,

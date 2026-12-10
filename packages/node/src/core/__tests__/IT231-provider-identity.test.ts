@@ -17,6 +17,7 @@ import {
   ProviderError,
   ProviderNotFoundError,
   ProviderRegistry,
+  ProviderTieError,
   isProviderError,
   token,
 } from '../provider.js';
@@ -129,7 +130,10 @@ describe('the summary says which row cannot be looked up', () => {
     registry.register(IService, { id: 'second' }, { name: 'second' });
 
     expect(registry.getSummary().map((row) => row.name)).toEqual(['first', 'second']);
-    expect(registry.get(IService).id).toBe('first');
+    // Both rows stay visible, and the answer is no longer "whichever was registered
+    // first": two equals are refused, so an operator sees the same refusal on every
+    // host instead of two hosts quietly serving two different implementations.
+    expect(() => registry.get(IService)).toThrow(ProviderTieError);
   });
 });
 

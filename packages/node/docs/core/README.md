@@ -120,9 +120,17 @@ Central provider registry with lifecycle management.
 | Method | Signature | Description |
 |---|---|---|
 | `register` | `<T>(iface, instance, options?)` | Register a provider under an interface token |
+| `registerScoped` | `<T>(iface, instance, scope)` | Register one that states its `implId`, so a decision can name it |
+| `registerUnique` | `<T>(iface, instance, options?)` | Register one, refusing to shadow an existing registration |
 | `has` | `<T>(iface)` | Check if a registration exists |
-| `get` | `<T>(iface)` | Get highest-priority registered instance (throws `ProviderNotFoundError` if missing) |
+| `get` | `<T>(iface)` | The instance the adjudicator selected; throws on a tie, a foreign epoch or absence |
+| `decisionFor` | `<T>(iface)` | The decision itself, refusals included, and never thrown |
 | `getAll` | `<T>(iface)` | Get all registered instances, ordered by priority (desc) |
+| `implementations` | `()` | Every row with the priority the host actually gave it (a peek: it records nothing) |
+| `resolveByCatalog` | `(catalog)` | One decision per token filed under that catalog |
+| `resolveByKind` | `(kind)` | One decision per token in a family, e.g. every `health.*` |
+| `usage` | `()` | Per-token lookups, misses, refusals and the last decision id |
+| `bindContract` | `(contract)` | Declare the host's contract; a second, different one is refused |
 | `unregister` | `<T>(iface)` | Remove all registrations for a token |
 | `clear` | `()` | Clear all registrations |
 | `registerAll` | `(registrations[])` | Register multiple providers in one call |
@@ -130,6 +138,20 @@ Central provider registry with lifecycle management.
 | `stop` | `async ()` | Stop all lifecycle-managed providers |
 | `phase` | property | Get current lifecycle phase |
 | `getSummary` | `()` | Get summary of all registered providers |
+
+`get()` no longer answers "whichever was registered first". Two candidates at the same
+priority are a `ProviderTieError` (`E_TIE_BROKEN`), because registration order is a
+property of the process and the deployment is the thing that has to agree. A host that
+wants the old answer states it: `new ProviderRegistry({ contract: { ..., allowTieBreakById:
+true } })`, and the decision then reports `reason: 'implId'` — a documented rule rather
+than an accident. Two registrations under one `implId` are a `ProviderDuplicateImplError`
+only when the id was needed to decide; when a numeric key already separated the winner,
+the shared name is a reporting weakness rather than a refusal.
+
+The registry compares nothing itself: it hands its candidates to `adjudicate` from
+`@agentix-e/db-node/contract`, which is the one owner of that comparison. Pass a
+`trace` and a `catalog` and the six contract-plane control endpoints answer from what
+the registry actually did.
 
 #### `IProviderLifecycle`
 
@@ -146,6 +168,10 @@ Provider lifecycle contract. Optional for registered instances.
 | Class | Description |
 |---|---|
 | `ProviderNotFoundError` | Thrown when `get()` is called for an unregistered token |
+| `ProviderTieError` | Thrown when two candidates are equal on every key the host ranks by (`E_TIE_BROKEN`), carrying the decision |
+| `ProviderDuplicateImplError` | Thrown when the id needed to decide is claimed twice (`E_DUPLICATE_IMPL_ID`) |
+| `ProviderContractMismatchError` | Thrown when a candidate is at another contract epoch (`E_CONTRACT_MISMATCH`) |
+| `ProviderDuplicateError` | Thrown by `registerUnique` when the token is already held |
 | `ProviderStartError` | Thrown with `failures[]` when one or more providers fail to start |
 | `ProviderStopError` | Thrown with `failures[]` when one or more providers fail to stop |
 

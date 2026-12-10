@@ -35,6 +35,7 @@
 import https from 'node:https';
 
 import { adjudicate } from '@agentix-e/db-node/contract';
+import { ProviderRegistry, token } from '@agentix-e/db-node/core';
 
 const RAW = process.env.CONTRACT_MEMBER_CONFIG;
 if (!RAW) {
@@ -47,14 +48,55 @@ const send = (message) => process.send?.(message);
 /** The candidate set this host was configured with — its own copy, not a shared one. */
 const candidates = cfg.candidates;
 
-const decide = () =>
-  adjudicate({
-    catalog: cfg.catalog,
-    contractId: cfg.contractId,
-    contractEpoch: cfg.contractEpoch,
-    candidates,
-    allowTieBreakById: cfg.allowTieBreakById === true,
+const CANDIDATE = token('contract.candidate');
+
+/**
+ * The same decision, reached through a real registry.
+ *
+ * This is the path that had the defect: `get()` used to return `entries[0]`, so the
+ * answer depended on the order the two implementations were registered in. The
+ * candidates are registered in the order the fixture gives them, and nothing here sorts
+ * them — an order-dependence would show up as two hosts disagreeing, which is exactly
+ * what the suite compares.
+ */
+const decideThroughRegistry = () => {
+  const registry = new ProviderRegistry({
+    contract: {
+      contractId: cfg.contractId,
+      contractVersion: cfg.contractVersion,
+      compatibilityLevel: 'exact',
+      contractEpoch: cfg.contractEpoch,
+      priorityCeiling: cfg.priorityCeiling,
+      allowTieBreakById: cfg.allowTieBreakById === true,
+    },
   });
+  for (const candidate of candidates) {
+    registry.registerScoped(
+      CANDIDATE,
+      { implId: candidate.implId },
+      {
+        implId: candidate.implId,
+        priority: candidate.effectivePriority,
+        configEpoch: candidate.configEpoch,
+        globalEpoch: candidate.globalEpoch,
+        contractVersion: candidate.contractVersion,
+        contractEpoch: candidate.contractEpoch,
+      },
+    );
+  }
+  return registry.decisionFor(CANDIDATE);
+};
+
+const decide = () =>
+  cfg.mode === 'registry'
+    ? decideThroughRegistry()
+    : adjudicate({
+        catalog: cfg.catalog,
+        contractId: cfg.contractId,
+        contractEpoch: cfg.contractEpoch,
+        candidates,
+        allowTieBreakById: cfg.allowTieBreakById === true,
+      });
 
 const seen = [];
 let decisions = 0;

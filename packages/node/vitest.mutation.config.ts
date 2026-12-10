@@ -119,6 +119,8 @@ export default defineConfig({
       // cheap to kill and cheap to run, which is why this file joins the target before
       // the asynchronous loaders do.
       'src/contract/__tests__/IT249-one-owner-for-the-decision.test.ts',
+      // Covers `contractsPort`, the adapter the contract plane is wired through.
+      'src/control/__tests__/IT253-the-contract-plane.test.ts',
       // IT-250: the suite that judges the ordering compatibility is decided by. It
       // imports the adjudicator for `compatibilityOf`, so leaving it out would report
       // the mutants of that function as NoCoverage — "no test was asked" — rather than

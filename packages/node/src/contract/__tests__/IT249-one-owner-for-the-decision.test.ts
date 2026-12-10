@@ -20,7 +20,14 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ContractId, DecisionCandidate, DecisionFingerprint } from '../index.js';
-import { FAIL_CLOSED, adjudicate, canonicalJson, decisionIdFor, effectivePriority } from '../index.js';
+import {
+  FAIL_CLOSED,
+  adjudicate,
+  canonicalJson,
+  decisionIdFor,
+  duplicateImplIds,
+  effectivePriority,
+} from '../index.js';
 
 const CONTRACT = 'novadb.relational.wire@1.0.0' as ContractId;
 const EPOCH = 7;
@@ -199,12 +206,15 @@ describe('adjudicate — a tie is refused, never resolved by registration order'
     expect(decision.candidates.map((entry) => entry.implId)).toEqual(['alpha', 'beta', 'delta']);
   });
 
-  it('keeps two candidates with the same id, because the comparison says they are equal', () => {
+  it('keeps two candidates with the same id and refuses them by that name', () => {
     // A duplicate id is a configuration mistake, and the adjudicator's job is to refuse
     // it, not to deduplicate it: dropping one would hide the mistake and pick the other.
+    // The refusal is its own reason rather than a tie, because the two defects need two
+    // different repairs: a tie needs a ranking, a shared id needs a name.
     const decision = adjudicate(input([candidate('dup', 10), candidate('dup', 10)]));
     expect(decision.candidates).toHaveLength(2);
-    expect(decision.reason).toBe('E_TIE_BROKEN');
+    expect(decision.reason).toBe('E_DUPLICATE_IMPL_ID');
+    expect(duplicateImplIds(decision.candidates)).toEqual(['dup']);
   });
 });
 

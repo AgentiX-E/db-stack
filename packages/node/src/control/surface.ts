@@ -1,9 +1,9 @@
 /**
  * The handlers behind the contract.
  *
- * `controlApi.ts` says thirty-six endpoints exist and what each promises.
+ * `controlApi.ts` says forty-two endpoints exist and what each promises.
  * `ControlServer` serves them over a socket. This module is the third piece: for
- * each of the thirty-three endpoints that is not a listener built-in, one
+ * each of the thirty-nine endpoints that is not a listener built-in, one
  * function that turns a request into an answer through a host port.
  *
  * The rules every handler follows, without exception:
@@ -184,6 +184,23 @@ function limitField(body: JsonRecord, key: string, instance: string): Outcome<nu
     return { ok: false, reply: malformed(`"${key}" must be a non-negative integer`, instance) };
   }
   return { ok: true, value };
+}
+
+/**
+ * An optional integer read from the query string.
+ *
+ * Query parameters arrive as text, so every numeric one needs a decision about what
+ * `?limit=abc` means. It is a refusal naming the parameter rather than a silently
+ * ignored filter: a caller that paged with `limit=nope` and received everything would
+ * believe the page size was applied.
+ */
+function queryInteger(context: ControlRequestContext, name: string, instance: string): Outcome<number | undefined> {
+  const text = context.query[name];
+  if (text === undefined) return { ok: true, value: undefined };
+  if (!/^\d+$/.test(text)) {
+    return { ok: false, reply: malformed(`"${name}" must be a non-negative integer`, instance) };
+  }
+  return { ok: true, value: Number(text) };
 }
 
 /** One endpoint: its identifier, the callback it needs, and its body. */
@@ -671,6 +688,91 @@ const ENDPOINTS: readonly EndpointHandler[] = [
       return { body: report };
     },
   },
+  {
+    id: 'C-37',
+    capability: 'contracts.contracts',
+    handle: async (context, ports) => {
+      const list = requireMember(ports.contracts?.contracts, 'contracts.contracts', instanceOf(context));
+      if (!list.ok) return list.reply;
+      const instance = instanceOf(context);
+      const contractId = context.query['contractId'];
+      if (contractId !== undefined && contractId.length === 0) {
+        return malformed('"contractId" must be a non-empty string', instance);
+      }
+      const rows = await list.value(contractId === undefined ? {} : { contractId });
+      // A named contract that no row describes is absent, not an empty answer: the two
+      // send an operator to different places, and a page that cannot tell them apart
+      // makes a deployment that never declared a contract look like one that is new.
+      if (contractId !== undefined && rows.length === 0) return absent('contract', contractId, instance);
+      return { body: rows };
+    },
+  },
+  {
+    id: 'C-38',
+    capability: 'contracts.extensions',
+    handle: async (context, ports) => {
+      const list = requireMember(ports.contracts?.extensions, 'contracts.extensions', instanceOf(context));
+      if (!list.ok) return list.reply;
+      return { body: await list.value() };
+    },
+  },
+  {
+    id: 'C-39',
+    capability: 'contracts.implementations',
+    handle: async (context, ports) => {
+      const list = requireMember(ports.contracts?.implementations, 'contracts.implementations', instanceOf(context));
+      if (!list.ok) return list.reply;
+      const instance = instanceOf(context);
+      const token = context.query['token'];
+      if (token !== undefined && token.length === 0) {
+        return malformed('"token" must be a non-empty string', instance);
+      }
+      const rows = await list.value(token === undefined ? {} : { token });
+      if (token !== undefined && rows.length === 0) return absent('interface token', token, instance);
+      return { body: rows };
+    },
+  },
+  {
+    id: 'C-40',
+    capability: 'contracts.decisions',
+    handle: async (context, ports) => {
+      const read = requireMember(ports.contracts?.decisions, 'contracts.decisions', instanceOf(context));
+      if (!read.ok) return read.reply;
+      const instance = instanceOf(context);
+      const limit = queryInteger(context, 'limit', instance);
+      if (!limit.ok) return limit.reply;
+      const since = queryInteger(context, 'since', instance);
+      if (!since.ok) return since.reply;
+      if (limit.value !== undefined && limit.value < 1) {
+        return malformed('"limit" must be a positive integer', instance);
+      }
+      if (since.value !== undefined && since.value < 0) {
+        return malformed('"since" must be a non-negative integer', instance);
+      }
+      const query: { limit?: number; since?: number } = {};
+      if (limit.value !== undefined) query.limit = limit.value;
+      if (since.value !== undefined) query.since = since.value;
+      return { body: await read.value(query) };
+    },
+  },
+  {
+    id: 'C-41',
+    capability: 'contracts.usage',
+    handle: async (context, ports) => {
+      const list = requireMember(ports.contracts?.usage, 'contracts.usage', instanceOf(context));
+      if (!list.ok) return list.reply;
+      return { body: await list.value() };
+    },
+  },
+  {
+    id: 'C-42',
+    capability: 'contracts.warnings',
+    handle: async (context, ports) => {
+      const list = requireMember(ports.contracts?.warnings, 'contracts.warnings', instanceOf(context));
+      if (!list.ok) return list.reply;
+      return { body: await list.value() };
+    },
+  },
 ];
 
 /**
@@ -687,7 +789,7 @@ export const CONTROL_CAPABILITIES: Readonly<Record<string, string>> = Object.fre
  * Build the handler map for a host.
  *
  * The result is keyed by route id and is installed by `ControlServer` when the
- * host supplies ports. A host that supplies `{}` gets thirty-three handlers
+ * host supplies ports. A host that supplies `{}` gets thirty-nine handlers
  * that all refuse by name, which is the honest answer: the endpoints exist, the
  * capabilities do not.
  */

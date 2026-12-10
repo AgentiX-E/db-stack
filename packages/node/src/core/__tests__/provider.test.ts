@@ -6,6 +6,7 @@ import {
   ProviderNotFoundError,
   ProviderStartError,
   ProviderStopError,
+  ProviderTieError,
 } from '../provider.js';
 import type { IProviderLifecycle } from '../provider.js';
 import type { LifecyclePhase } from '../types.js';
@@ -111,16 +112,16 @@ describe('ProviderRegistry', () => {
       expect(retrieved.greet()).toBe('High, world!');
     });
 
-    it('should return last registered when same priority', () => {
+    it('refuses two equals instead of resolving them by registration order', () => {
       const a = new GreeterService('A');
       const b = new GreeterService('B');
 
-      registry.register(ITestService, a, { priority: 0 });
-      registry.register(ITestService, b, { priority: 0 });
+      registry.register(ITestService, a, { priority: 0, name: 'a' });
+      registry.register(ITestService, b, { priority: 0, name: 'b' });
 
-      const retrieved = registry.get(ITestService);
-      // Same priority → first registered wins (sorted then stable)
-      expect(retrieved.greet()).toBe('A, world!');
+      // Registration order is a property of this process, so it cannot be the reason
+      // two deployments serve different implementations. `IT251` owns the full table.
+      expect(() => registry.get(ITestService)).toThrow(ProviderTieError);
     });
   });
 

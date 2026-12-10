@@ -1,7 +1,7 @@
 /**
  * The control-plane surface, as data.
  *
- * Thirty-six privileged endpoints, each with a stable identifier, a method, a
+ * Forty-two privileged endpoints, each with a stable identifier, a method, a
  * path, an idempotency promise and a scope. This module holds no server and no
  * handler: it is the contract, and everything else — the router, the HTTP face,
  * the generated OpenAPI document, the operator reference — is derived from it.
@@ -28,7 +28,7 @@ export type ControlMethod = 'GET' | 'POST' | 'PUT' | 'DELETE';
 
 /** One endpoint of the control plane. */
 export interface ControlRoute {
-  /** Stable identifier, `C-01` … `C-36`. Never reused, never renumbered. */
+  /** Stable identifier, `C-01` … `C-42`. Never reused, never renumbered. */
   readonly id: string;
   readonly method: ControlMethod;
   readonly path: string;
@@ -370,6 +370,60 @@ export const CONTROL_ROUTES: readonly ControlRoute[] = [
     scope: 'read',
     summary: 'Every external dependency this build declares, with the role it plays.',
     response: 'name, kind, required, purpose',
+  },
+  {
+    id: 'C-37',
+    method: 'GET',
+    path: '/control/contracts',
+    idempotent: true,
+    scope: 'read',
+    summary: 'Every contract this deployment knows, who declared it and who implements it.',
+    response: 'contractId, contractVersion, compatibilityLevel, scope, ownedBy, declaredBy, implementations',
+  },
+  {
+    id: 'C-38',
+    method: 'GET',
+    path: '/control/extensions',
+    idempotent: true,
+    scope: 'read',
+    summary: 'Every extension this host loaded or refused, with the verdict and its code.',
+    response: 'extensionId, version, contractId, contractVersion, verdict, reason',
+  },
+  {
+    id: 'C-39',
+    method: 'GET',
+    path: '/control/implementations',
+    idempotent: true,
+    scope: 'read',
+    summary: 'Every registered implementation with the priority the host actually gave it.',
+    response: 'token, implId, contractVersion, engineType, effectivePriority, prioritySource',
+  },
+  {
+    id: 'C-40',
+    method: 'GET',
+    path: '/control/decisions',
+    idempotent: true,
+    scope: 'read',
+    summary: 'The last decisions this process made, newest first, with the key that decided each.',
+    response: 'decisions[], nextCursor, dropped',
+  },
+  {
+    id: 'C-41',
+    method: 'GET',
+    path: '/control/usage',
+    idempotent: true,
+    scope: 'read',
+    summary: 'Per-token lookups, misses and refusals, with the reason of the last decision.',
+    response: 'token, lookups, missing, refusals, lastReason, lastDecisionId',
+  },
+  {
+    id: 'C-42',
+    method: 'GET',
+    path: '/control/warnings',
+    idempotent: true,
+    scope: 'read',
+    summary: 'Everything about the contract plane an operator has to act on, each with a code.',
+    response: 'code, subject, detail',
   },
 ];
 

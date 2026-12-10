@@ -155,7 +155,8 @@ export type DecisionReason =
   | "only-candidate"
   | "E_TIE_BROKEN"
   | "E_CONTRACT_MISMATCH"
-  | "E_NO_IMPLEMENTATION";
+  | "E_NO_IMPLEMENTATION"
+  | "E_DUPLICATE_IMPL_ID";
 
 export interface ContractDecl {
   readonly contractId: ContractId;

@@ -2,14 +2,25 @@ export {
   InterfaceToken,
   type IProviderLifecycle,
   PROVIDER_ERROR_BRAND,
+  ProviderContractMismatchError,
   ProviderDuplicateError,
+  ProviderDuplicateImplError,
   ProviderError,
   ProviderRegistry,
   ProviderNotFoundError,
+  ProviderTieError,
   ProviderStartError,
   ProviderStopError,
   isProviderError,
   token,
+} from './provider.js';
+export type {
+  ProviderHostContract,
+  ProviderImplementation,
+  ProviderRegistrationOptions,
+  ProviderRegistrationScope,
+  ProviderRegistryOptions,
+  ProviderUsage,
 } from './provider.js';
 
 export { createMonotonicClock } from './MonotonicClock.js';

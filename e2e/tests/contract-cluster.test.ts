@@ -273,3 +273,108 @@ describe('An epoch that moved under one host', () => {
     expect(verdict.remoteEpoch).toBe(EPOCH - 1);
   });
 });
+
+/**
+ * The path a product takes: a real `ProviderRegistry`, in its own process.
+ *
+ * `S15`–`S20` measure the adjudicator, which is a pure function and cannot have the
+ * defect this suite exists for. `S21`–`S23` measure the registry around it, because
+ * that is where the defect lived: `get()` sorted by priority and returned the first
+ * entry, so the answer was a property of registration order. Two hosts registering the
+ * same two implementations in opposite orders served different ones.
+ *
+ * The registry is built inside each child from that child's own fixture order, and no
+ * code in this file sorts either fixture. If the wiring ever regressed to
+ * "first one wins", `S21` would report two different ids and `S23` two different
+ * selections — the two symptoms the iteration removed.
+ */
+describe('The registry, in two processes, in two registration orders', () => {
+  const certs = certsOf();
+  let members: ContractMember[] = [];
+
+  beforeAll(async () => {
+    const tied = [candidate('alpha', 100), candidate('beta', 100)];
+    members = [
+      // Same set, opposite order, same epoch. The tie is refused by both.
+      await startContractMember(certs, { member: 'reg-1', contractEpoch: EPOCH, mode: 'registry', candidates: tied }),
+      await startContractMember(certs, {
+        member: 'reg-2',
+        contractEpoch: EPOCH,
+        mode: 'registry',
+        candidates: [...tied].reverse(),
+      }),
+      // The same two orders, with the documented opt-out enabled on both.
+      await startContractMember(certs, {
+        member: 'reg-id-1',
+        contractEpoch: EPOCH,
+        mode: 'registry',
+        candidates: tied,
+        allowTieBreakById: true,
+      }),
+      await startContractMember(certs, {
+        member: 'reg-id-2',
+        contractEpoch: EPOCH,
+        mode: 'registry',
+        candidates: [...tied].reverse(),
+        allowTieBreakById: true,
+      }),
+      // A ranked pair, in two orders: the common case, and the one that must not change.
+      await startContractMember(certs, {
+        member: 'reg-ranked-1',
+        contractEpoch: EPOCH,
+        mode: 'registry',
+        candidates: [candidate('pg-primary', 100), candidate('pg-replica', 90)],
+      }),
+      await startContractMember(certs, {
+        member: 'reg-ranked-2',
+        contractEpoch: EPOCH,
+        mode: 'registry',
+        candidates: [candidate('pg-replica', 90), candidate('pg-primary', 100)],
+      }),
+    ];
+  }, 180_000);
+
+  afterAll(() => stopMembers(members));
+
+  it('S21 — a tie is refused by both hosts, whatever order they registered in', async () => {
+    const views = await decisionsOf(certs, members.slice(0, 2));
+
+    for (const view of views) {
+      expect(view.decision.selected).toBeNull();
+      expect(view.decision.reason).toBe('E_TIE_BROKEN');
+    }
+    expect(new Set(views.map((view) => view.decision.decisionId)).size).toBe(1);
+  });
+
+  it('S22 — the opt-out selects the same implementation on both hosts', async () => {
+    const views = await decisionsOf(certs, members.slice(2, 4));
+
+    for (const view of views) {
+      expect(view.decision.selected).toBe('alpha');
+      expect(view.decision.reason).toBe('implId');
+    }
+    expect(new Set(views.map((view) => view.decision.decisionId)).size).toBe(1);
+  });
+
+  it('S23 — a ranked pair selects the same implementation in both orders', async () => {
+    const views = await decisionsOf(certs, members.slice(4, 6));
+
+    for (const view of views) {
+      expect(view.decision.selected).toBe('pg-primary');
+      expect(view.decision.reason).toBe('effectivePriority');
+    }
+    expect(new Set(views.map((view) => view.decision.decisionId)).size).toBe(1);
+  });
+
+  it('S23b — the two hosts agree by recomputation, not by reading back', async () => {
+    const views = await decisionsOf(certs, members.slice(4, 6));
+
+    const verified = await postContract<{ agree: boolean; decisionId: string }>(certs, members[5]!.port, '/verify', {
+      peer: 'reg-ranked-1',
+      decision: views[0]!.decision,
+    });
+
+    expect(verified.agree).toBe(true);
+    expect(verified.decisionId).toBe(views[0]!.decision.decisionId);
+  });
+});

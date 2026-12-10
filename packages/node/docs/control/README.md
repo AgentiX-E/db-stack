@@ -86,7 +86,7 @@ const server = new ControlServer({
 
 ### `CONTROL_ROUTES`
 
-The whole surface as data. Each row carries a stable identifier (`C-01` … `C-36`),
+The whole surface as data. Each row carries a stable identifier (`C-01` … `C-42`),
 a method, a path, whether replaying it can produce a second effect, the scope it
 requires, a one-line summary and the fields its response guarantees.
 
@@ -128,10 +128,16 @@ requires, a one-line summary and the fields its response guarantees.
 | C-34 | POST   | `/control/verify/experiments`               |   **no**   | admin | runId                                                                                                    |
 | C-35 | GET    | `/control/verify/experiments/{runId}`       |    yes     | read  | status, assertions, passed, failed, allGreen, metrics                                                    |
 | C-36 | GET    | `/control/dependencies`                     |    yes     | read  | name, kind, required, purpose                                                                            |
+| C-37 | GET    | `/control/contracts`                        |    yes     | read  | contractId, contractVersion, compatibilityLevel, scope, ownedBy, declaredBy, implementations             |
+| C-38 | GET    | `/control/extensions`                       |    yes     | read  | extensionId, version, contractId, contractVersion, verdict, reason                                       |
+| C-39 | GET    | `/control/implementations`                  |    yes     | read  | token, implId, contractVersion, engineType, effectivePriority, prioritySource                            |
+| C-40 | GET    | `/control/decisions`                        |    yes     | read  | decisions[], nextCursor, dropped                                                                         |
+| C-41 | GET    | `/control/usage`                            |    yes     | read  | token, lookups, missing, refusals, lastReason, lastDecisionId                                            |
+| C-42 | GET    | `/control/warnings`                         |    yes     | read  | code, subject, detail                                                                                    |
 
-**Totals:** 36 endpoints — 32 idempotent, 4 not (`C-09`, `C-21`, `C-22`, `C-34`);
-19 `read`, 16 `admin`, 1 `audit`. Every mutating method requires `admin`, so the
-scope column cannot be decoration.
+**Totals:** 42 endpoints — 37 idempotent, 5 not (`C-09`, `C-21`, `C-22`, `C-25`,
+`C-34`); 25 `read`, 16 `admin`, 1 `audit`. Every mutating method requires `admin`,
+so the scope column cannot be decoration.
 
 > Idempotency is a promise about _effects_, not about HTTP verbs. `POST` is
 > idempotent where replaying it cannot produce a second effect (drain, checkpoint,
@@ -193,7 +199,7 @@ route with no handler, or a listener with no `authorize` port, answers
 `501 E_CAPABILITY_GAP` — never an empty 200.
 
 Built-in handlers cover three endpoints without any host code: `C-01` health,
-`C-28` metrics (when a `metrics` source is supplied) and `C-36` dependencies.
+`C-28` metrics (when a `metrics` source is supplied) and `C-36` dependencies.`
 
 `C-01`'s `modules` is the number of module names the host declared in
 `identity.modules` — the modules it actually loaded. It is not the number of
@@ -312,7 +318,7 @@ through an injected port, then asks the host to execute the side effect. Reusing
 
 ### `ControlHostPorts`
 
-Ten ports, every member optional, every member a callback:
+Eleven ports, every member optional, every member a callback:
 
 | Port          | Endpoints                | Callbacks                                                                                                                                                                    |
 | ------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -326,6 +332,7 @@ Ten ports, every member optional, every member a callback:
 | `policies`    | C-30 C-31                | `list` `put`                                                                                                                                                                 |
 | `quotas`      | C-32 C-33                | `list` `put`                                                                                                                                                                 |
 | `experiments` | C-34 C-35                | `start` `get`                                                                                                                                                                |
+| `contracts`   | C-37 … C-42              | `contracts` `extensions` `implementations` `decisions` `usage` `warnings`                                                                                                     |
 
 A port returns the _wire_ shape the endpoint promises — not a status code, not a
 problem document — so a host can be exercised without a socket. Absence is checked
@@ -422,6 +429,32 @@ import { buildControlHandlers, CONTROL_CAPABILITIES } from '@agentix-e/db-node/c
 const handlers = buildControlHandlers({ faces: { list: () => [] } });
 console.log(CONTROL_CAPABILITIES['C-08']); // 'faces.drain'
 ```
+
+### `contractsPort`
+
+Adapts the three objects a node already has — the catalog, the registry and the trace —
+to the contract plane. Nothing is copied: the catalog is read through its own accessors,
+the registry through `implementations()` and `usage()`, and the trace through
+`recent`/`since`.
+
+```typescript
+import { contractsPort } from '@agentix-e/db-node/control';
+
+const port = contractsPort({ catalog, registry, trace });
+const handlers = buildControlHandlers({ contracts: port });
+```
+
+Two answers are derived rather than stored, and both are deliberate:
+
+- **A refused token becomes a warning** (`C-42`), carrying the reason of its last decision
+  and a pointer to `/control/decisions`. A refusal that only appears in a support ticket
+  is a refusal nobody ran.
+- **`decisions` defaults to twenty rows, newest first**, with `nextCursor` set to the
+  ordinal of the last row. `?since=` reads forward from a cursor instead, oldest first,
+  because a follower that pages backwards loses the order the trace exists to preserve.
+
+`dropped` is carried through from the trace: "that decision is older than this buffer"
+and "no such decision" are different answers, and an operator acts on them differently.
 
 ### `auditStorePort`
 

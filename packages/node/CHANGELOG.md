@@ -7,6 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **`ProviderRegistry.get()` asks the adjudicator instead of returning `entries[0]`.** A tie between two
+  candidates at the same priority used to be resolved by registration order, which is a property of the
+  process and not of the deployment: two hosts that registered the same two implementations in a different
+  order served different ones and both reported success. It now throws `ProviderTieError`
+  (`E_TIE_BROKEN`) carrying the decision, so a caller can quote the id a second host would have to
+  reproduce. A host that wants the old answer states it once — `allowTieBreakById: true` on the registry's
+  contract — and the decision then reports `reason: 'implId'`, which is the difference between a documented
+  rule and an accident. **Migration:** a deployment with two equal-priority registrations under one token
+  must give one a higher `priority`, name them differently, or enable the opt-out.
+- **A contract epoch on a registration is part of the decision.** `register({ ..., contractEpoch })` (and
+  `registerScoped`) lets an implementation state the epoch it was built against; a candidate at an epoch
+  the host does not serve refuses the whole set with `ProviderContractMismatchError`
+  (`E_CONTRACT_MISMATCH`) rather than being outranked, because it is not a worse implementation — it is one
+  the host cannot reason about.
+
+### Added
+
+- **`ProviderRegistry`: `registerScoped`, `decisionFor`, `implementations`, `resolveByCatalog`,
+  `resolveByKind`, `usage`, `bindContract`.** The first requires an `implId`, because a registration that
+  cannot be named cannot be selected, compared across hosts, or refused by name. `decisionFor` answers the
+  refusal instead of throwing it. `implementations()` and `usage()` are peeks: reading the page an operator
+  reads must not change the numbers it reports. `bindContract` is late binding for a host that learns its
+  own contract while starting, and refuses a second, different one.
+- **`ProviderDuplicateImplError` (`E_DUPLICATE_IMPL_ID`).** Two registrations under one id make a decision
+  unnameable, and it is refused only when the id was needed: if a numeric key already separated the winner,
+  the shared name is a reporting weakness rather than a refusal — which matters because most registrations
+  are never named.
+- **`ContractCatalog` and `DecisionTrace` in `@agentix-e/db-node/contract`.** The catalog holds what a
+  deployment declared and what it registered (no clock, an ordinal instead); a second declaration of one id
+  at another version is a `conflict` and a warning rather than an exception, and an implementation whose
+  contract nobody declared is listed with null declaration fields instead of being dropped. The trace holds
+  the last N decisions, counts what it dropped, and answers `recent` (newest first) and `since` (oldest
+  first) because paging backwards reverses the narrative.
+- **Control plane `C-37`–`C-42`:** contracts, extensions, implementations, decisions, usage and warnings,
+  with `contractsPort` adapting the catalog, the registry and the trace. A refused token becomes a warning
+  carrying the reason of its last decision and a pointer to `/control/decisions`, because a refusal that
+  only appears in a support ticket is a refusal nobody ran. The surface is forty-two endpoints now.
+
 ### Fixed
 
 - **A contract id carried a second copy of its version.** `contractId: 'db-node.host@2.0.0'` puts the

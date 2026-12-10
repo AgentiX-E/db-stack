@@ -33,6 +33,19 @@ export interface ContractCertificates {
 export interface ContractMemberSpec {
   /** The name this host reports and the tests address it by. */
   readonly member: string;
+  /**
+   * How the host reaches its decision.
+   *
+   * `adjudicator` calls the pure function directly, which is what the first twenty
+   * cases measure. `registry` builds a real `ProviderRegistry`, registers the same
+   * candidate set under one token and asks it — which is the path a product takes, and
+   * the only one that can prove the wiring survived the trip through the registry.
+   */
+  readonly mode?: 'adjudicator' | 'registry';
+  /** The contract version the host serves, in registry mode. */
+  readonly contractVersion?: string;
+  /** The priority ceiling the host admits, in registry mode. */
+  readonly priorityCeiling?: number;
   /** The epoch this host was configured with — never read from a clock. */
   readonly contractEpoch: number;
   /** The candidate set this host discovered, as it would have discovered it. */
@@ -82,6 +95,9 @@ export async function startContractMember(
     port: 0,
     member: spec.member,
     catalog: spec.catalog ?? 'pg',
+    mode: spec.mode ?? 'adjudicator',
+    contractVersion: spec.contractVersion ?? '2.0.0',
+    priorityCeiling: spec.priorityCeiling ?? 1_000_000,
     contractId: spec.contractId ?? 'db-node.host',
     contractEpoch: spec.contractEpoch,
     candidates: spec.candidates,

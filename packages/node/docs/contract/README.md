@@ -179,3 +179,87 @@ as two different contracts.
 Read them together with the store's `scope` and the boot warnings: the repository's
 rule is that a claim which holds in one process cannot be printed as though it held in
 a cluster, and a claim that cannot be checked cannot be printed as compatibility.
+
+## `contractIdentity(decl)` and `offerIdentity(offer)`
+
+Two strings, one comparison each, and both live here because rule 13 refuses a second
+owner of "are these the same contract".
+
+`contractIdentity` covers the four fields a declaration is decided on — id, version,
+compatibility level, scope. The owner and the capability list are *description*: two
+packages agreeing on those four are serving one agreement even if they list different
+capabilities, and a catalog that treated them as a conflict would report a disagreement
+the deployment does not have.
+
+`offerIdentity` covers three, because an offer has no scope: scope is what a declaration
+promises a *registry*, and comparing two hosts' offers is a question about the agreement,
+not about what they intend to share.
+
+## `duplicateImplIds(candidates)`
+
+The ids that appear more than once, in first-seen order.
+
+A decision selects an id, so a set with two rows under one id has no answer anybody can
+name afterwards. This matters only when the id was *needed*: `adjudicate` refuses with
+`E_DUPLICATE_IMPL_ID` when the tied group at the top shares an id, and selects normally
+when a numeric key already separated the winner. The distinction is deliberate — most
+registrations are never named, and refusing a ranked pair because both defaulted to the
+token's name would punish the common case.
+
+## `foreignContractEpochs(candidates, hostEpoch)`
+
+The epochs in a candidate set that the host does not serve, in first-seen order.
+
+This exists so a refusal message can name only the numbers an operator has to act on.
+Repeating the host's own epoch among them reads as though the host were part of the
+problem, and the next action — remove or upgrade the foreign candidate — is about the
+other numbers only. It lives here because it is a comparison of `contractEpoch`, and
+rule 13 refuses a second owner of that comparison.
+
+## `ContractCatalog`
+
+What the deployment declared, what it registered, and which extensions it accepted or
+refused — the state behind `/control/contracts` and `/control/extensions`.
+
+```ts
+import { ContractCatalog } from '@agentix-e/db-node/contract';
+
+const catalog = new ContractCatalog();
+catalog.declare(declaration, { packageName: '@agentix-e/db-node', manifestPath: '/app/node_modules/...' });
+catalog.implement('db-node.host', {
+  token: 'health.probe',
+  implId: 'health.sqlvec',
+  contractVersion: '2.0.0',
+  engineType: 'sqlvec',
+  effectivePriority: 5,
+  prioritySource: 'host-policy',
+  selected: true,
+});
+```
+
+Three behaviours are worth knowing before reading the code:
+
+- **No clock.** Entries carry an ordinal the catalog assigns, not a timestamp. Two hosts
+  describing one deployment must produce the same bytes, and a clock is the one field
+  that always differs.
+- **A conflict is a row, not an exception.** A second declaration of one id at another
+  version returns `'conflict'` and records an `E_CONTRACT_DECLARATION_CONFLICT` warning
+  naming both; the first declaration keeps its place. Throwing would hide the second, and
+  the second is the finding.
+- **An implementation without a declaration is visible.** `describe()` answers an entry
+  with null declaration fields rather than `null`, because a registration claiming a
+  contract nobody declared is the most useful row the table can print.
+
+## `DecisionTrace`
+
+The last N decisions, bounded, with what it dropped.
+
+`recent(limit)` answers newest first — the direction an operator reads a log. `since(cursor,
+limit)` answers oldest first, because paging backwards through a log reverses the narrative
+and loses the ordering the trace exists to preserve. `get(decisionId)` resolves the sixteen
+hex characters a support ticket quotes back into the decision that produced them.
+
+`dropped` is the number of decisions that fell out of the buffer, so a reader can tell "that
+decision is older than this buffer" from "no such decision" — two answers an operator acts
+on differently. `DEFAULT_TRACE_CAPACITY` is 128; `MAX_TRACE_PAGE` is 500, so one request
+cannot ask a node to render everything it remembers.

@@ -35,6 +35,7 @@
 import { createHash } from 'node:crypto';
 import type {
   CompatibilityLevel,
+  ContractDecl,
   ContractId,
   Decision,
   DecisionCandidate,
@@ -281,6 +282,35 @@ function compareIdentifier(left: string, right: string): number {
   return left < right ? -1 : 1;
 }
 
+/**
+ * The identity of one declaration, as one string.
+ *
+ * The catalog needs to answer "did two packages declare the same contract or two
+ * different ones", and that is the same comparison the levels above are decided on —
+ * so it is computed here rather than in the catalog. A second owner of this comparison
+ * is how two engines end up disagreeing about whether a deployment is consistent,
+ * which is exactly what rule 13 refuses.
+ *
+ * Every field that changes the answer is in the string, and nothing that does not is:
+ * the owner and the capability list describe the same contract, so they are absent.
+ */
+export function contractIdentity(decl: ContractDecl): string {
+  return `${decl.contractId}@${decl.contractVersion}:${decl.compatibilityLevel}/${decl.scope}`;
+}
+
+/**
+ * The identity of one *offer* — a host's or an extension's statement about itself.
+ *
+ * Separate from `contractIdentity` because an offer carries no scope: scope is what a
+ * declaration promises a *registry*, and comparing two hosts' offers is a question
+ * about whether they are serving the same agreement, not about what they intend to
+ * share. Two registries bound to two offers with the same identity are one deployment;
+ * two with different identities are not, and saying so is this function's only job.
+ */
+export function offerIdentity(offer: ContractOffer): string {
+  return `${offer.contractId}@${offer.contractVersion}:${offer.compatibilityLevel}`;
+}
+
 export interface AdjudicationInput {
   readonly catalog: string;
   readonly contractId: ContractId;
@@ -322,9 +352,59 @@ export function adjudicate(input: AdjudicationInput): Decision {
   if (ordered.length === 1) return complete({ ...base, selected: ordered[0]!.implId, reason: 'only-candidate' });
 
   const [winner, runnerUp] = [ordered[0]!, ordered[1]!];
+  const tied = tiedAtTop(ordered);
+  const duplicated = duplicateImplIds(tied);
   const reason = decisiveKey(winner, runnerUp, input.allowTieBreakById === true);
+  // A shared id only makes a decision impossible when the id was needed to make it.
+  // If a numeric key already separates the winner, two rows under one name is a
+  // reporting weakness — the winner is still named by the key that decided — and
+  // refusing it would punish every deployment that never named its registrations.
+  if (reason === 'E_TIE_BROKEN' && duplicated.length > 0) {
+    return complete({ ...base, selected: null, reason: 'E_DUPLICATE_IMPL_ID' });
+  }
   if (reason === 'E_TIE_BROKEN') return complete({ ...base, selected: null, reason });
+  if (reason === 'implId' && duplicated.includes(winner.implId)) {
+    return complete({ ...base, selected: null, reason: 'E_DUPLICATE_IMPL_ID' });
+  }
   return complete({ ...base, selected: winner.implId, reason });
+}
+
+/**
+ * The implementation ids that appear more than once in a candidate set, in first-seen
+ * order.
+ *
+ * An id is what a decision selects and what a trace prints, so a set with two rows under
+ * one id is a set whose winner cannot be named. Returned as a list rather than a boolean
+ * because the caller's message names them: "two rows called `health.graphvec`" is a
+ * diagnosis, and "duplicate id" is a category.
+ */
+export function duplicateImplIds(candidates: readonly DecisionCandidate[]): readonly string[] {
+  const seen = new Set<string>();
+  const duplicates: string[] = [];
+  for (const candidate of candidates) {
+    if (seen.has(candidate.implId)) {
+      if (!duplicates.includes(candidate.implId)) duplicates.push(candidate.implId);
+      continue;
+    }
+    seen.add(candidate.implId);
+  }
+  return duplicates;
+}
+
+/**
+ * The contract epochs in a candidate set that are not the host's, in first-seen order.
+ *
+ * A refusal message names these rather than the whole set: repeating the host's own
+ * epoch among them suggests the host is part of the problem, and the operator's next
+ * action — remove or upgrade the foreign candidate — is about the other numbers only.
+ */
+export function foreignContractEpochs(candidates: readonly DecisionCandidate[], hostEpoch: number): readonly number[] {
+  const foreign: number[] = [];
+  for (const candidate of candidates) {
+    if (candidate.contractEpoch === hostEpoch) continue;
+    if (!foreign.includes(candidate.contractEpoch)) foreign.push(candidate.contractEpoch);
+  }
+  return foreign;
 }
 
 export interface DecisionFingerprint {
@@ -423,6 +503,22 @@ function decisiveKey(
   if (winner.configEpoch !== runnerUp.configEpoch) return 'configEpoch';
   if (winner.globalEpoch !== runnerUp.globalEpoch) return 'globalEpoch';
   return allowTieBreakById ? 'implId' : 'E_TIE_BROKEN';
+}
+
+/**
+ * The candidates the numeric keys could not separate from the winner, winner first.
+ *
+ * Only this group's ids are load-bearing: the rest of the set lost on a number, so
+ * whatever they are called has no bearing on who was selected.
+ */
+function tiedAtTop(ordered: readonly DecisionCandidate[]): readonly DecisionCandidate[] {
+  const winner = ordered[0]!;
+  return ordered.filter(
+    (candidate) =>
+      candidate.effectivePriority === winner.effectivePriority &&
+      candidate.configEpoch === winner.configEpoch &&
+      candidate.globalEpoch === winner.globalEpoch,
+  );
 }
 
 /**

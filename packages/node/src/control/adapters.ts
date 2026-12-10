@@ -13,6 +13,9 @@
  */
 
 import type { IAuditStore } from '../audit/interfaces/index.js';
+import type { ContractCatalog, ImplementationRecord } from '../contract/catalog.js';
+import type { DecisionTrace, TraceEntry } from '../contract/trace.js';
+import type { ProviderRegistry } from '../core/provider.js';
 import type { IConfigWatcherV2, ReloadResult } from '../configwatcher/index.js';
 import type { IExperimentRunner } from '../experiment/interfaces/index.js';
 import { ExperimentError } from '../experiment/errors.js';
@@ -25,6 +28,10 @@ import type {
   AuditQuery,
   ConfigApply,
   ConfigPort,
+  ContractsPort,
+  DecisionPage,
+  DecisionQuery,
+  DecisionSummary,
   ExperimentsPort,
   JsonRecord,
   PoliciesPort,
@@ -315,4 +322,137 @@ async function blameCaller<T>(work: () => Promise<T> | T): Promise<T> {
     }
     throw error;
   }
+}
+
+/** Rows the decisions endpoint returns when the caller does not say. */
+const DEFAULT_DECISION_LIMIT = 20;
+
+/** Project one catalog implementation onto the wire shape. */
+function implementationViewOf(record: ImplementationRecord): {
+  token: string;
+  implId: string;
+  contractVersion: string;
+  engineType: string | null;
+  effectivePriority: number;
+  prioritySource: string;
+} {
+  return {
+    token: record.token,
+    implId: record.implId,
+    contractVersion: record.contractVersion,
+    engineType: record.engineType,
+    effectivePriority: record.effectivePriority,
+    prioritySource: record.prioritySource,
+  };
+}
+
+/** Project one trace entry onto the wire shape. */
+function decisionViewOf(entry: TraceEntry): DecisionSummary {
+  return {
+    decisionId: entry.decision.decisionId,
+    token: entry.token,
+    catalog: entry.decision.catalog,
+    contractId: entry.decision.contractId,
+    contractEpoch: entry.decision.contractEpoch,
+    reason: entry.decision.reason,
+    selected: entry.decision.selected,
+    degraded: entry.decision.degraded,
+    candidates: entry.decision.candidates.map((candidate) => candidate.implId),
+  };
+}
+
+/** The page shape a trace produces, with the cursor that reads further forward. */
+function pageOf(entries: readonly TraceEntry[], dropped: number): DecisionPage {
+  const last = entries.at(-1);
+  return {
+    decisions: entries.map((entry) => decisionViewOf(entry)),
+    nextCursor: last === undefined ? null : String(last.ordinal),
+    dropped,
+  };
+}
+
+/**
+ * The contract plane, answered by the catalog, the registry and the trace.
+ *
+ * This is the adapter that makes `C-37`–`C-42` a product rather than a port shape: a
+ * node supplies the three objects it already has and the six endpoints answer from
+ * state that was written by the paths that actually decide. Nothing here copies: the
+ * catalog is read through its own accessors, the registry through `implementations()`
+ * and `usage()`, and the trace through `recent`/`since`.
+ *
+ * Warnings are the catalog's own (a declaration conflict) plus one per token the
+ * registry refused, because those are the two things an operator has to act on and
+ * neither writes a log line anybody reads.
+ */
+export function contractsPort(sources: {
+  readonly catalog: ContractCatalog;
+  readonly registry?: ProviderRegistry;
+  readonly trace?: DecisionTrace;
+}): ContractsPort {
+  const { catalog, registry, trace } = sources;
+
+  return {
+    contracts: (query) =>
+      catalog
+        .list()
+        .filter((entry) => query.contractId === undefined || entry.contractId === query.contractId)
+        .map((entry) => ({
+          contractId: entry.contractId,
+          contractVersion: entry.contractVersion,
+          compatibilityLevel: entry.compatibilityLevel,
+          scope: entry.scope,
+          ownedBy: entry.ownedBy,
+          declaredBy: entry.declaredBy,
+          implementations: entry.implementations.map(implementationViewOf),
+        })),
+
+    extensions: () =>
+      catalog.loadedExtensions().map((record) => ({
+        extensionId: record.extensionId,
+        version: record.version,
+        contractId: record.contractId,
+        contractVersion: record.contractVersion,
+        verdict: record.verdict,
+        reason: record.reason,
+      })),
+
+    implementations: (query) => {
+      if (registry !== undefined) {
+        return registry
+          .implementations()
+          .filter((row) => query.token === undefined || row.token === query.token)
+          .map(implementationViewOf);
+      }
+      return catalog
+        .list()
+        .flatMap((entry) => entry.implementations)
+        .filter((row) => query.token === undefined || row.token === query.token)
+        .map(implementationViewOf);
+    },
+
+    decisions: (query: DecisionQuery) => {
+      if (trace === undefined) return { decisions: [], nextCursor: null, dropped: 0 };
+      const limit = query.limit ?? DEFAULT_DECISION_LIMIT;
+      const entries = query.since === undefined ? trace.recent(limit) : trace.since(query.since, limit);
+      return pageOf(entries, trace.dropped);
+    },
+
+    usage: () => (registry === undefined ? [] : registry.usage()),
+
+    warnings: () => [
+      ...catalog.contractWarnings(),
+      ...(registry === undefined
+        ? []
+        : registry
+            .usage()
+            .filter((row) => row.refusals > 0)
+            .map((row) => ({
+              code: row.lastReason ?? 'E_DECISION_REFUSED',
+              subject: row.token,
+              detail:
+                `"${row.token}" refused ${String(row.refusals)} of ${String(row.lookups)} lookups; ` +
+                'the last decision is readable at /control/decisions',
+            }))),
+    ],
+  };
 }
