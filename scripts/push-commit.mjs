@@ -186,11 +186,24 @@ export function makeTransport(deps = {}) {
   };
 }
 
+/**
+ * How much output one git invocation may produce before the tool gives up.
+ *
+ * `execFileSync` defaults to one mebibyte, and `git ls-tree -r -z` over a repository
+ * that has been running for a year passes it: the push of the documentation
+ * repository failed with `spawnSync git ENOBUFS` and no commit, which reads as a
+ * network problem and is not one. Sixty-four mebibytes is a tree listing of roughly
+ * half a million paths — far past anything this tool mirrors, and still a bound, so a
+ * runaway command is an error rather than a machine that swaps.
+ */
+const GIT_MAX_BUFFER = 64 * 1024 * 1024;
+
 /** One git invocation against the repository whose tree is being mirrored. */
 function readGit(root, args, encoding) {
+  const options = { cwd: root, maxBuffer: GIT_MAX_BUFFER };
   return encoding
-    ? execFileSync("git", args, { cwd: root, encoding })
-    : execFileSync("git", args, { cwd: root });
+    ? execFileSync("git", args, { ...options, encoding })
+    : execFileSync("git", args, options);
 }
 
 /** git, as text and as bytes, from the repository root. The two edges a test owns. */
