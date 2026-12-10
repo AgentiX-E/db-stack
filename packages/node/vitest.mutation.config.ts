@@ -157,6 +157,10 @@ export default defineConfig({
       'src/health/__tests__/IT255-the-walk-and-the-merge-judged.test.ts',
       'src/core/__tests__/IT256-the-registry-judged-line-by-line.test.ts',
       'src/extension/__tests__/IT257-the-scanner-and-the-refusals-judged.test.ts',
+      // IT-2026-12-10e: the answer, the phase and the catalogue row — the three
+      // decisions `provider.ts` takes after a refusal has been worded.
+      'src/core/__tests__/IT258-the-answer-and-the-phase.test.ts',
+      'src/extension/__tests__/IT259-the-scanner-and-the-bounds-as-numbers.test.ts',
       // IT-242: derived, not curated — every unit-level suite that imports a file in
       // `mutation/targets.mjs`, minus the four declared in
       // `mutation/exclusions.json` (two spawn a child process per case, two are a

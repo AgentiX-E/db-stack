@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`ProviderRegistry` answers with the row the decision was taken from.** A decision names an id, and two
+  rows may share one — the adjudicator separates them by priority and then names the id they both carry — so
+  the lookup that used to search the sorted candidates for that id is gone. The pairing is built once, where
+  the candidates are built, and the answer is read from it; the catalogue is published from the same pairing,
+  which removed a second, fallible lookup with a fallback for a miss that could not happen. `has()` asks the
+  map instead of asking it twice, `unregister()` says "nothing to remove" once instead of handing an empty
+  list to a loop, and a managed provider shape that names no id is no longer tracked — it was started under
+  the key `undefined` and could never be named again.
+- **The extension scanner states each rule once.** `char !== '`' || !interpolated` had a conjunct that could
+not decide anything (`interpolated`is only ever set for a template), the string token pushed after a
+literal was a marker that could not be compared against anything, and the store-key prefix was read from
+another symbol's description with a fallback for a value that cannot be missing. A`novadb`block that is`null` is now a manifest that declares nothing rather than a value the host tries to read a field from.
+
+### Changed
+
 - **`ProviderRegistry.get()` asks the adjudicator instead of returning `entries[0]`.** A tie between two
   candidates at the same priority used to be resolved by registration order, which is a property of the
   process and not of the deployment: two hosts that registered the same two implementations in a different
@@ -28,7 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`check:artifact-types` — `attw` and `publint` over every published package.** `check-package` reads
   `dist/` and answers "does every declared entry point exist and import"; it cannot answer whether the
-  *types* resolve under the module setting a consumer uses (an ESM-only package with no `require`
+  _types_ resolve under the module setting a consumer uses (an ESM-only package with no `require`
   condition resolves in `bundler` and fails in `node16-cjs`), or whether the manifest is coherent. The
   gate derives the package set from the tree rather than listing it — which is how `@agentix-e/db-extension`,
   a published package no list in this repository had ever named, was found. It runs in the job that has a
@@ -81,8 +96,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **The duplicate refusal is one branch instead of a conjunction.** `reason === 'E_TIE_BROKEN' &&
-  duplicated.length > 0` read as two independent reasons when there is only ever one: `duplicated` is
-  computed over the tied group, so a non-empty list *is* the tie. The tie is now the branch and the shared
+duplicated.length > 0` read as two independent reasons when there is only ever one: `duplicated` is
+  computed over the tied group, so a non-empty list _is_ the tie. The tie is now the branch and the shared
   name is its reason, and the second guard no longer asks whether the id decided — a numeric key leaves the
   tied group with one row, so that guard can only be reached under `implId`. Behaviour is identical; the
   mutation gate is what showed the old form had two conditions no test could distinguish.

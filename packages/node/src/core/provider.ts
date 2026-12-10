@@ -356,7 +356,12 @@ export class ProviderRegistry {
 
     // If the instance is lifecycle-managed, track it with its priority so the
     // lifecycle phase can start/stop in the documented priority order.
-    if (this._isLifecycleManaged(instance) && providerId !== undefined) {
+    //
+    // The id is the whole test: `providerId` is only ever set for a managed
+    // instance, and a managed shape that names no id is a provider the phase
+    // cannot report a failure for or stop by name. Tracking it under `undefined`
+    // would start something nobody can then stop.
+    if (providerId !== undefined) {
       this._lifecycleProviders.set(providerId, {
         provider: instance as unknown as IProviderLifecycle,
         priority: entry.priority,
@@ -423,8 +428,12 @@ export class ProviderRegistry {
    * Check if a registration exists for a given token.
    */
   has<T>(iface: InterfaceToken<T>): boolean {
-    const entries = this._registrations.get(iface.namespace);
-    return entries !== undefined && entries.length > 0;
+    // The map's own question, because the map's own invariant answers it: a token
+    // is present only while it has at least one registration. `register` creates
+    // the list and fills it in one turn, and `unregister` removes the key rather
+    // than emptying the list, so there is no empty list for a length check to
+    // find — and a length check here would be asking the same question twice.
+    return this._registrations.has(iface.namespace);
   }
 
   /**
@@ -554,8 +563,12 @@ export class ProviderRegistry {
    * Remove all registrations for a given interface token.
    */
   unregister<T>(iface: InterfaceToken<T>): void {
-    const removed = this._registrations.get(iface.namespace) ?? [];
+    const removed = this._registrations.get(iface.namespace);
     this._registrations.delete(iface.namespace);
+    // An unknown token is a no-op, and saying so once is more honest than giving
+    // the loop below an empty list to walk: the two lines above already answered
+    // "is there anything to remove".
+    if (removed === undefined) return;
 
     // Lifecycle providers are tracked separately by providerId. Drop only the
     // entries whose instance is among the removed registrations — matching by
@@ -763,10 +776,16 @@ export class ProviderRegistry {
   /**
    * One decision, and the registration it selected.
    *
-   * The winner is carried out alongside the decision because a decision names an id and
-   * two rows may share one: the *candidate object* the adjudicator sorted is the row this
-   * registry built, so following it back through the map is exact, while searching the
-   * token's entries by id would return the first row that happens to have the name.
+   * The winner is answered by identity, not by name: a decision selects an id, and two
+   * rows may share one — the adjudicator separates them by priority and then names the id
+   * they both carry, which is why `IT251` has a case called "selects on priority even when
+   * two rows share a name". Searching the token's entries for that id would then return
+   * whichever row came first, so the pairing built here is what the answer is read from.
+   *
+   * The adjudicator's winner is the head of the order it returns, so the head *is* the
+   * selected row whenever anything was selected. The map is keyed by the candidate or
+   * `undefined`, and `undefined` is never a key — so a refusal needs no early return, only
+   * the branch that says which candidate (if any) the decision points at.
    */
   private resolveToken(namespace: string): {
     decision: Decision;
@@ -776,18 +795,21 @@ export class ProviderRegistry {
     const counters = this.usageCounters(namespace);
     counters.lookups += 1;
 
-    const owners = new Map<DecisionCandidate, RegistrationEntry<unknown>>();
-    const candidates = entries.map((entry) => {
+    // One row per registration, built once: the candidate is what the adjudicator ranks,
+    // the entry is what a caller receives and what the catalogue prints.
+    const rows: Array<{ entry: RegistrationEntry<unknown>; candidate: DecisionCandidate }> = [];
+    const owners = new Map<DecisionCandidate | undefined, RegistrationEntry<unknown>>();
+    for (const entry of entries) {
       const candidate = this.candidateOf(entry);
+      rows.push({ entry, candidate });
       owners.set(candidate, entry);
-      return candidate;
-    });
+    }
 
     const decision = adjudicate({
       catalog: this.catalogOf(namespace, entries),
       contractId: this.contractIdForDecision(),
       contractEpoch: this.hostEpoch,
-      candidates,
+      candidates: rows.map((row) => row.candidate),
       allowTieBreakById: this._contract?.allowTieBreakById === true,
     });
 
@@ -797,15 +819,10 @@ export class ProviderRegistry {
     if (decision.selected === null) counters.refusals += 1;
 
     this._trace?.record(namespace, decision);
-    this.publishImplementations(namespace, entries, decision);
+    this.publishImplementations(namespace, rows, decision);
 
-    const selected = decision.selected;
-    if (selected === null) return { decision, winner: undefined };
-    const winnerCandidate = decision.candidates.find((candidate) => candidate.implId === selected);
-    return {
-      decision,
-      winner: winnerCandidate === undefined ? undefined : owners.get(winnerCandidate),
-    };
+    const winnerCandidate = decision.selected === null ? undefined : decision.candidates[0];
+    return { decision, winner: owners.get(winnerCandidate) };
   }
 
   /**
@@ -861,21 +878,24 @@ export class ProviderRegistry {
   /** Keep the catalog's view of who implements what in step with the last decision. */
   private publishImplementations(
     namespace: string,
-    entries: readonly RegistrationEntry<unknown>[],
+    rows: ReadonlyArray<{ entry: RegistrationEntry<unknown>; candidate: DecisionCandidate }>,
     decision: Decision,
   ): void {
     if (this._catalog === undefined) return;
     const contractId = this.contractIdForDecision();
-    for (const entry of entries) {
-      const candidate = decision.candidates.find((row) => row.implId === entry.implId);
+    // Walk the pairing `resolveToken` built rather than pairing the entries with the
+    // decision a second time: the entry carries `engineType`, the candidate carries the
+    // priority the host actually ranked by, and they are one row. Re-deriving that here
+    // meant a lookup that could miss and a fallback for a miss that could not happen.
+    for (const { entry, candidate } of rows) {
       this._catalog.implement(contractId, {
         token: namespace,
-        implId: entry.implId,
-        contractVersion: entry.contractVersion,
+        implId: candidate.implId,
+        contractVersion: candidate.contractVersion,
         engineType: entry.engineType,
-        effectivePriority: candidate?.effectivePriority ?? 0,
-        prioritySource: candidate?.prioritySource ?? 'host-policy',
-        selected: decision.selected === entry.implId,
+        effectivePriority: candidate.effectivePriority,
+        prioritySource: candidate.prioritySource,
+        selected: decision.selected === candidate.implId,
       });
     }
   }
@@ -888,8 +908,11 @@ export class ProviderRegistry {
    * epoch among them suggests the host is part of the problem.
    */
   private foreignEpochsOf(decision: Decision): string {
-    const epochs = foreignContractEpochs(decision.candidates, this.hostEpoch);
-    return epochs.length === 0 ? String(this.hostEpoch) : epochs.join(', ');
+    // Reached only for `E_CONTRACT_MISMATCH`, which a decision records only when a
+    // candidate is at another epoch — so this list is never empty and the join is
+    // the whole answer. A fallback here would be a second answer to a question the
+    // caller already answered, and an unreachable one.
+    return foreignContractEpochs(decision.candidates, this.hostEpoch).join(', ');
   }
 
   private _isLifecycleManaged(instance: unknown): instance is IProviderLifecycle {
@@ -925,7 +948,9 @@ export const PROVIDER_ERROR_BRAND: symbol = Symbol.for('@agentix-e/db-node/provi
 
 /** Attach the cross-copy brand. Non-enumerable, so a JSON dump does not grow. */
 function brand<T extends Error>(error: T): T {
-  Object.defineProperty(error, PROVIDER_ERROR_BRAND, { value: true, enumerable: false });
+  // `defineProperty` defaults `enumerable` to false; naming it made a property
+  // that reads as a decision while the default already decided it.
+  Object.defineProperty(error, PROVIDER_ERROR_BRAND, { value: true });
   return error;
 }
 

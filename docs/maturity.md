@@ -4170,3 +4170,74 @@ the gate stays green while replaying twenty-seven half-minute mutants on every C
 the report* by key, and a key that never matches is indistinguishable from a mutant that left. The 24 node
 proofs recorded this iteration are the shape the federation section should be re-recorded into; that work
 is a `--record` run and is listed as such rather than described as done.
+
+## IT-255 — the registry answers from one pairing, and the scanner states each rule once
+
+`IT-253` measured six node files together and left two of them second in their own queue:
+`provider.ts` at **92.42 %** and `ExtensionContext.ts` at **90.53 %**. Measured as single files this
+iteration they were 30 and 38 survivors, and the two lists had almost nothing in common — one is a
+registry that builds a table and then searches it, the other is a hand-written scanner with five rules
+written twice. This iteration is both lists, and the shape of the answer is the whole finding: twenty-two
+of the sixty-eight survivors were not missing cases at all, they were **second statements of something the
+code had already said**.
+
+**The registry.** `resolveToken` built the candidates, built a map from candidate to registration, and then
+answered `get()` by *searching the sorted candidates for the id the decision named*. The search looked
+harmless because the winner is the head of the sorted order — which is exactly why the mutation gate could
+not tell it apart from `find(() => true)`: both return the first row. But the id search is also wrong, and
+`IT251` has a case that says so: *"selects on priority even when two rows share a name"*. A token with two
+rows under one id is refused only when the id was the thing left to decide, so a set separated by priority
+is a set where two rows answer to one name — and the id search then returns whichever of them was
+registered first. The pairing is now built once (`rows`), the answer is read from it by identity, and the
+catalogue is published from the same rows, which deleted a second `find` with a `?? 0` fallback for a miss
+that could not happen.
+
+Four smaller ones came with it. `has()` asked the map for the list and then asked the list for its length;
+`register` creates the list and fills it in one turn and `unregister` removes the key rather than emptying
+it, so the map's own question answers both. `unregister()` handed `?? []` to a loop, where an empty list
+and a missing list are indistinguishable — the branch now says "nothing to remove" once, where a mutant
+that skipped it throws on `.map`. `brand()` named `enumerable: false`, which is `defineProperty`'s default.
+And `if (this._isLifecycleManaged(instance) && providerId !== undefined)` asked the same question twice:
+`providerId` is only ever set for a managed instance, so the conjunct could not fail where the first
+operand held — and a managed shape carrying `providerId: undefined` was tracked under the key `undefined`,
+started by the phase and never stoppable by name.
+
+**The scanner.** Five rules, each stated twice:
+
+| Rule | The second statement | Why it could not decide anything |
+| ---- | -------------------- | -------------------------------- |
+| A string is a specifier only when the token before it names one | `push('#string')` after every literal | the marker is compared against `from`, `import` and `require`; a token that cannot be one of those cannot change the next comparison |
+| A template is static unless it interpolates | `` char !== '`' \|\| !interpolated `` | `interpolated` is only ever set where the character is a backtick, so the first conjunct is true wherever the second is not |
+| The token history starts empty | `let prev = ''` | `''` is not a token the scanner can emit, so every edit to it was a sentinel nobody could observe |
+| The store key's prefix | `SHARED_STORE_KEY.description ?? 'db-node/shared-store'` | the description of a symbol built from that literal *is* the literal |
+| A path above the root | `inside === '..'` beside `inside.startsWith('..' + sep)` | one of the two spellings was the other one, for every path either could name |
+
+Thirty of the remaining survivors were real gaps, and the tests are named for the gap rather than for the
+mutant: a comment between `import` and its literal (`import// why` then a newline then the literal), a
+division sign that is not a comment opener, a `/*/` whose own closing pair a search two characters too
+early finds twice, an unterminated literal at the end of the text (`value += undefined` is a specifier
+nobody wrote), the 256th and 257th modules of a graph, the eighth and ninth ancestor of a package root, a
+reader that must never be asked for the package root itself, and a `novadb: null` that is a manifest
+declaring nothing rather than an object whose fields are read.
+
+**Two boundaries turned out to be reachable only by making the walk do work it says it does not do.**
+`extensionRoot` terminates on the bound *or* on the root, and at the root the parent is the directory
+itself — with the `break` removed the loop runs its eight iterations asking for `/package.json` eight
+times, which is the same answer at eight times the cost. The assertion is on what the reader *was asked*,
+because that is the only place the difference can be seen; the same shape answers the resolver question
+("does it ever ask for the package root"), where a reader that answers `null` for a directory would
+otherwise hide the walk's mistake.
+
+**Four equivalents are argued rather than killed**, and they are the whole remaining list:
+`while (cursor < source.length && …)` in the identifier loop accepts `<=` and a predicate that is always
+true, because the extra iteration reads `undefined`, the character class matches the string `"undefined"`,
+and `slice(index, length + 1)` is `slice(index, length)`; and `isAbsolute(inside)` cannot be true on POSIX,
+where `relative()` never returns an absolute path, so both its mutants are unobservable on the platform
+this repository is tested on and load-bearing only on Windows.
+
+| File | Before | After |
+| ---- | -----: | ----: |
+| `core/provider.ts` | 92.42 % (30 survived) | **100.00 %** — 382 mutants, 0 survived, 0 timeout, 0 `NoCoverage` |
+| `extension/ExtensionContext.ts` | 90.53 % (38 survived) | **99.01 %** — 379 mutants, 20 recorded aborts, 4 survived (the equivalents above) |
+| node, the two files' coverage | — | 100 / 100 / 100 / 100 |
+| node, the suite | 4 349 cases in 256 files | **4 389 cases in 258 files**, 99.73 / 98.96 / 99.92 / 99.73 |

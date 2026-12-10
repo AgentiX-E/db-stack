@@ -35,7 +35,7 @@ import type { ProviderRegistry } from '../core/provider.js';
 import { ProviderRegistry as Registry } from '../core/provider.js';
 import { ExtensionRegistry } from './ExtensionRegistry.js';
 import type { IExtensionStore } from './shared-store.js';
-import { SHARED_STORE_KEY, sharedStore } from './shared-store.js';
+import { sharedStore } from './shared-store.js';
 
 /** The package an extension may not import to construct its own registries. */
 export const CORE_PACKAGE = '@agentix-e/db-node';
@@ -128,8 +128,18 @@ export function createExtensionContext(options: ExtensionContextOptions): Extens
  * store that lost its rows to a deploy. A host that wants separate cells per version
  * passes its own store.
  */
+
+/**
+ * The cell prefix every host's store key starts with.
+ *
+ * A constant rather than the description of another symbol: the key is read by another
+ * copy of this package, so its spelling is an interface, and an interface written as a
+ * fallback for a value that cannot be missing is an interface nobody has to notice.
+ */
+const STORE_KEY_PREFIX = 'db-node/shared-store';
+
 export function storeKeyFor(host: ExtensionIdentity): symbol {
-  return Symbol.for(`${SHARED_STORE_KEY.description ?? 'db-node/shared-store'}/${host.name}`);
+  return Symbol.for(`${STORE_KEY_PREFIX}/${host.name}`);
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -199,8 +209,11 @@ const isCoreSpecifier = (specifier: string): boolean =>
  */
 export function scanModuleSpecifiers(source: string): string[] {
   const found: string[] = [];
-  let prev = '';
-  let prevPrev = '';
+  // Nothing has been read yet, and `undefined` says exactly that. It used to be `''`,
+  // which is a token the scanner can never emit — a sentinel written as a value that
+  // could have been a token is a comparison that cannot be told from a typo.
+  let prev: string | undefined;
+  let prevPrev: string | undefined;
   let index = 0;
 
   const push = (token: string): void => {
@@ -241,13 +254,19 @@ export function scanModuleSpecifiers(source: string): string[] {
         value += current;
         cursor += 1;
       }
-      if (char !== '`' || !interpolated) {
+      // Written as the one condition that can be false: `interpolated` is only ever set
+      // for a template literal, so `char !== '`'` could not fail where `!interpolated`
+      // held, and saying both made a conjunct that could not decide anything.
+      if (!interpolated) {
         const afterFrom = prev === 'from' || prev === 'import';
         const afterCall = prev === '(' && (prevPrev === 'require' || prevPrev === 'import');
         if (afterFrom || afterCall) found.push(value);
       }
-      // A string is a value, not a keyword: `from` must not continue into it.
-      push('#string');
+      // A string is a value, not a keyword: nothing read before it may continue into what
+      // follows. Clearing the history says that once; pushing a marker token said it with
+      // a string that read like a token the scanner could have found.
+      prev = undefined;
+      prevPrev = undefined;
       index = cursor + 1;
       continue;
     }
