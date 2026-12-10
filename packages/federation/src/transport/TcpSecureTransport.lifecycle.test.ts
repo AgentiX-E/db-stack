@@ -367,6 +367,19 @@ describe('TcpSecureTransport — id mapping and address reporting', () => {
     expect(t.getConnectedPeers().map((p) => p.peerId)).toEqual(['dc-west-9']);
   });
 
+  it('maps only an exact decimal onto a peer', () => {
+    // A wire id on the socket is a decimal string. `'5.0'` and `'05'` are not
+    // that string, so they name no peer and must be reported as what arrived
+    // rather than coerced into whichever peer the number happens to equal — a
+    // peer list is a routing table, and a lookup that answers for an id nobody
+    // sent is a frame addressed to the wrong datacenter.
+    const t = transport(mockTransport({ connectedPeers: [{ nodeId: '5.0' }, { nodeId: '05' }, { nodeId: '6' }] }), {
+      peers: [{ nodeId: 'dc-west-6', host: '127.0.0.1', port: 7102, transportNodeId: 6 }],
+    });
+
+    expect(t.getConnectedPeers().map((p) => p.peerId)).toEqual(['5.0', '05', 'dc-west-6']);
+  });
+
   it('treats a record with no id as an empty peer id', () => {
     const t = transport(mockTransport({ connectedPeers: [{}] }));
 

@@ -254,6 +254,30 @@ describe('TcpSecureTransport — the wire frame', () => {
     await t.stop();
   });
 
+  it('AC 47.1: an epoch that is not a number names no incarnation', async () => {
+    const h = harness();
+    const t = transport(h.override);
+    const received: Array<Record<string, unknown>> = [];
+    t.onMessage((msg) => received.push(msg as unknown as Record<string, unknown>));
+    await t.start();
+
+    // A build that JSON-encoded its header can put the epoch on the wire as a
+    // string. It still cannot be *named*: `sourceEpoch` promises a number, and a
+    // string would be compared as one by every reader that orders incarnations —
+    // `'9' > 10` is true, which is a rebuilt datacenter winning an argument it
+    // should lose. A frame whose header is not the shape this build writes is a
+    // frame from an incarnation this node cannot name, which is exactly what
+    // `undefined` says.
+    h.emit({ ...inboundFrame(), epoch: '1700000000000' });
+    expect(received[0]!['sourceEpoch']).toBeUndefined();
+
+    // The number it should have been, on the same frames, still arrives.
+    h.emit({ ...inboundFrame(), epoch: 1_700_000_000_000 });
+    expect(received[1]!['sourceEpoch']).toBe(1_700_000_000_000);
+
+    await t.stop();
+  });
+
   it('AC 47.1: an epoch is what the deployment says, not what the clock says', () => {
     // A rebuild on a host whose clock is behind takes a number that reads as
     // older to every peer. The configuration is the promise the deployment can
@@ -401,6 +425,31 @@ describe('TcpSecureTransport — configurations that cannot work', () => {
       ['127.0.0.3', 7000],
     ]);
   });
+
+  it('AC 47.5: a port that is not a usable number is not a port', () => {
+    // The shorthand is `host:port` and it is fed straight from configuration, so
+    // every way of writing a number badly has to land on the default instead of
+    // on something the transport accepts and never connects to. Port 0 is the
+    // one that looks like a number and is not an address: it asks the kernel for
+    // an ephemeral port, which is what a *listener* does and never what a dial
+    // target is. Both ends of the range are pinned at the boundary — 65 535 is
+    // the highest port there is, and 65 536 is not a port at all.
+    const t = new TcpSecureTransport({
+      nodeId: 'node-1',
+      peerAddresses: [
+        '127.0.0.1:0',
+        '127.0.0.1:70001',
+        '127.0.0.1:7001west',
+        '127.0.0.1:7102',
+        '127.0.0.1:65535',
+        '127.0.0.1:65536',
+      ],
+      tls: TLS,
+    });
+    const peers = (t as unknown as { peers: Array<Record<string, unknown>> }).peers;
+
+    expect(peers.map((p) => p['port'])).toEqual([7000, 7000, 7000, 7102, 65_535, 7000]);
+  });
 });
 
 describe('TcpSecureTransport — the retry schedule', () => {
@@ -463,6 +512,27 @@ describe('TcpSecureTransport — the retry schedule', () => {
 
     expect(vi.getTimerCount()).toBe(0);
     expect((t as unknown as { _retryTimers: Map<string, unknown> })._retryTimers.size).toBe(0);
+  });
+
+  it('AC 47.8: a cleared retry timer leaves no entry behind', async () => {
+    vi.useFakeTimers();
+    const h = harness({ registerThrows: true });
+    const t = transport(h.override);
+    const timers = (t as unknown as { _retryTimers: Map<string, unknown> })._retryTimers;
+
+    await t.reconnect('dc-west-1');
+    expect(timers.size).toBe(1);
+
+    // The peer comes back before the timer fires: the channel is re-registered
+    // and the pending attempt is cancelled. The handle has to leave the map with
+    // it — an entry that outlives its timer pins a closed handle and a peer id
+    // for the life of the process, and `stop()` then clears a timer that was
+    // already dead while reporting a pending retry that does not exist.
+    h.override['register'] = () => undefined;
+    await t.reconnect('dc-west-1');
+
+    expect(timers.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('AC 47.9: an unknown peer is not registered and does not reject', async () => {
@@ -668,5 +738,23 @@ describe('TcpSecureTransport — reachability and fan-out', () => {
 
     expect(seen).not.toHaveBeenCalled();
     expect(h.handlerCount()).toBe(0);
+  });
+
+  it('AC 47.15: destroy() clears subscribers even when the transport keeps the bridge', () => {
+    // `offMessage` is optional on the seam: a cluster build that predates it
+    // leaves this object's bridge attached to the inner transport. Detaching is
+    // then not available, so the only thing standing between a destroyed gateway
+    // and its subscribers is the handler set — which is why destroy() clears it
+    // rather than relying on a teardown that may not exist.
+    const h = harness({ withOffMessage: false });
+    const t = transport(h.override);
+    const seen = vi.fn();
+    t.onMessage(seen);
+
+    t.destroy();
+    h.emit(inboundFrame());
+
+    expect(h.handlerCount()).toBe(1);
+    expect(seen).not.toHaveBeenCalled();
   });
 });

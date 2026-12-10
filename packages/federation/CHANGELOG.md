@@ -387,6 +387,23 @@ baseMs, maxMs, maxRetries)` is exported so the boundary can be asserted directly
 
 ### Fixed
 
+- **A port in a legacy `peerAddresses` entry is the whole string or nothing.** The shorthand is
+  `host:port` and it is fed straight from configuration; `parseInt` read a prefix and stopped, so
+  `'127.0.0.1:7001west'` resolved to port 7001 — a number nobody wrote, dialled at whatever holds it —
+  while `':0'` and `':70001'` were accepted as addresses the transport would retry for ever rather than
+  never reach. The segment is now read whole and must be an integer in 1–65 535, falling back to 7000
+  exactly the way an unparseable entry already did. `TcpSecureTransport.ts` measures **100.00 %**
+  mutation (252 mutants, all killed, no `NoCoverage`), from 93.86 % before this pass; every survivor
+  was answered by structure where the argument allowed it, rather than by a case that pinned a
+  redundancy in place — a `if (existing)` around an unconditional `clearTimeout`, an early return that
+  `Promise.allSettled([])` already returns, a regex-and-`Number()` coercion replaced by a table keyed by
+  the decimal string the wire really carries, and a host-length check that `''` being falsy already made.
+- **A wire id is an exact decimal, not a number the receiver can guess.** `_toLogicalId` coerced what
+  arrived before looking it up (`Number('5.0')`, `Number('05')`, `Number(' 5')` are all 5), so a record
+  naming `'5.0'` was reported as the peer whose wire id is 5 — a frame addressed to a datacenter that
+  never sent it. The receive-side table is now keyed by the decimal string and the lookup is exact;
+  anything else is reported as what arrived. A record carrying a string epoch is likewise no longer
+  named as an incarnation: `sourceEpoch` is a number, and `'9' > 10` is true.
 - **A repeated LSN was appended twice, and a handler failure was invisible.** `EdgeReplica.receive()`
   pushed every frame onto `_data`, so a transport duplicate inflated `receivedCount` and two writers
   that claimed the same position both survived with no arbitration. The replica now indexes by LSN:

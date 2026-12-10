@@ -4116,3 +4116,57 @@ a migration the automatic one would have refused (`OM.9`), and `cancel()` unwind
 checkpoint rather than letting the run finish and relabelling it. `waitForCompletion()` replaces
 polling: a fixed pause is a guess about how long a copy takes, and two of the lifecycle cases
 carried `sleep(2000)` and `sleep(1500)` to make that guess.
+
+## IT-254 — the transport at one hundred, and a case that was measuring the machine
+
+`IT-253` left the transport second in its own queue: 76 survivors before the contract work, the
+health-check path, the heartbeat classification and the flush bookkeeping. Measured on its own, as a
+single file, `TcpSecureTransport.ts` was **93.86 %** — 277 mutants, 259 killed, 1 timeout, 17 survived,
+no `NoCoverage`. This iteration is those seventeen.
+
+**Two of them were not this file at all.** `Unit (packages/federation)` failed once on CI in
+`rowClock.test.ts` with `expected 1796905780183n to be 1796905780182n`, and the cause was a test
+asserting a property of the machine: `HLC.now()` takes `max(wall, last)`, so a clock pinned at 5 000 ms
+hands out `Date.now()`'s wall rather than its own, and two consecutive ticks share a wall only while both
+land in the same millisecond. The helper's own comment promised a wall *past* `Date.now()`; it was pinned
+at 1970. Pinned beyond `Date.now()` — which is the case the adapter exists for, and the case where a stamp
+stops being an integer a JSON number can carry — the same two ticks share a wall because the logical
+counter orders them. Preflight and `pnpm run test:mutation:federation` both passed on that tree; only a
+shared runner's timing exposed it, which is the argument for the flake living in this section rather than
+in a `--retry` flag.
+
+**The seventeen, by family.**
+
+| Family | Count | What made it equivalent | The answer |
+| ------ | ----: | ----------------------- | ---------- |
+| Timer bookkeeping | 3 | `if (existing) { clearTimeout(existing); delete }` — with `clearTimeout(undefined)` a no-op, the branch can only ever be taken one way; the delete inside the retry callback is what the *next* call does anyway | clear unconditionally, delete in one place, and assert the map is empty after a peer comes back |
+| Reachability | 4 | `reachable` was computed always and used only when `canReach` exists; `status` was computed only when it does not, and its `?? true` fallback was therefore dead on the path that used it | one method, two questions: `peerReachable()` |
+| Fan-out | 2 | `if (peers.length === 0) return 0` is what `Promise.allSettled([])` returns; `r.status === 'fulfilled'` is what `r.value` already implies for a `Promise<boolean>` that cannot reject | `Promise.all` over sends that answer with a boolean, then count the answers |
+| Id mapping | 2 | `/^\d+$/` (and its two mutants) existed to stop `Number('5.0')` from naming peer 5 | key the receive-side table by the decimal string the wire carries; no regex, no coercion |
+| Teardown | 1 | `messageHandlers.clear()` is unobservable while `offMessage` exists — and `offMessage` is optional on the seam | a double that keeps the bridge, which is a cluster build that predates the field |
+| Incarnation | 1 | `typeof epoch === 'number' ? epoch : undefined` — `true ?` gives the same answer when the field is absent | a frame whose epoch is a *string*: `sourceEpoch` is a number, and `'9' > 10` is true |
+| Dead guards | 2 | `if (digits.length === 0) return null` — `parseInt('')` is `NaN`; `host && host.length > 0` — `''` is falsy | one question each |
+| Address parsing | 2 | `parseInt` reads a prefix and stops, so `':7001west'` became 7001; `?? ''` fed it `NaN` either way | `Number` of the whole segment, an integer in 1–65 535, else the default |
+
+Two boundaries had to be pushed against rather than argued about. The port range's upper end is reached
+only at `65 536` — a mutant that widened `<` to `<=` survived a table of `0`, `70001` and `7001west`
+because all three are outside either way. The synthetic-id loop's mutant is what turned the file's last
+timeout into a kill: with `synthetic !== localId` the first legacy peer takes this node's own wire id and
+the constructor's clash refusal fires, so a table of six addresses proves the loop skips where a table of
+one could not.
+
+**The transport is 100.00 %**: 252 mutants, all killed, no `NoCoverage`, no timeout. The package it lives
+in is **95.40 %** (2 149 killed, 31 timeouts, 101 survived, 4 `NoCoverage`, 1 error) across fifteen files,
+and the survivors left are named rather than rounded: `antientropyFrames.ts` 27, `SnapshotBootstrap.ts`
+22, `bootstrapFrames.ts` 16, `AntiEntropy.ts` 12, `DCSplitBrainDetector.ts` 11, `heartbeatFrame.ts` 9,
+`AntiEntropyProtocol.ts` 3, `cdcAck.ts` 1. Five files are at 100.00 %: `HeartbeatProtocol.ts`,
+`MonotonicClock.ts`, `epoch.ts`, `createCDCPipeline.ts` and the transport.
+
+**A record that nobody reads is not a proof.** `mutation/timeouts.json` holds 37 federation entries and
+31 Timeout verdicts came back this run; 27 of the 31 match no entry, because the files those records were
+written against have since moved. `--check` answers a known abort from the record and replays the rest, so
+the gate stays green while replaying twenty-seven half-minute mutants on every CI run, and `--prune`
+(which CI does not run) would delete all of them — the pruning asks whether a proof's mutant is *still in
+the report* by key, and a key that never matches is indistinguishable from a mutant that left. The 24 node
+proofs recorded this iteration are the shape the federation section should be re-recorded into; that work
+is a `--record` run and is listed as such rather than described as done.

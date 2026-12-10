@@ -135,8 +135,8 @@ export class TcpSecureTransport implements ITransport {
   private readonly messageHandlers = new Set<(msg: InboundMessage) => void>();
   private readonly unsubFromRaft: () => void;
   private readonly localId: number;
-  /** numeric wire id → logical peer id */
-  private readonly logicalByNumeric = new Map<number, string>();
+  /** decimal wire id → logical peer id */
+  private readonly logicalByWire = new Map<string, string>();
   /** logical peer id → numeric wire id */
   private readonly numericByLogical = new Map<string, number>();
   /**
@@ -187,7 +187,7 @@ export class TcpSecureTransport implements ITransport {
 
     this.peers = peers;
     for (const peer of peers) {
-      this.logicalByNumeric.set(peer.transportNodeId, peer.nodeId);
+      this.logicalByWire.set(String(peer.transportNodeId), peer.nodeId);
       this.numericByLogical.set(peer.nodeId, peer.transportNodeId);
     }
 
@@ -232,11 +232,13 @@ export class TcpSecureTransport implements ITransport {
   }
 
   private async _connectToPeer(peerId: string): Promise<void> {
-    const existing = this._retryTimers.get(peerId);
-    if (existing) {
-      clearTimeout(existing);
-      this._retryTimers.delete(peerId);
-    }
+    // Cancelling is unconditional: `clearTimeout(undefined)` is a no-op, so asking
+    // whether a timer is pending and then deleting the entry is one branch that
+    // can only ever be taken one way. The delete is not redundant with the clear —
+    // a cleared handle left in the map pins a peer id for the life of the process
+    // and makes `stop()` report work that no longer exists.
+    clearTimeout(this._retryTimers.get(peerId));
+    this._retryTimers.delete(peerId);
 
     const attempt = (this._attemptCount.get(peerId) ?? 0) + 1;
     this._attemptCount.set(peerId, attempt);
@@ -268,8 +270,11 @@ export class TcpSecureTransport implements ITransport {
       });
       this._attemptCount.set(peerId, 0);
     } catch {
+      // The attempt has failed, so the peer is armed for another one at the
+      // interval the schedule names. Nothing is deleted here: the retry calls
+      // back into this method synchronously, and that call cancels whatever is
+      // pending — which, by then, is this very timer.
       const timer = setTimeout(() => {
-        this._retryTimers.delete(peerId);
         this._connectToPeer(peerId);
       }, delay);
       this._retryTimers.set(peerId, timer);
@@ -333,18 +338,7 @@ export class TcpSecureTransport implements ITransport {
     // unreachable DC (they were marked delivered and never replayed). Refuse
     // the send instead, so the outbox keeps the entry and retries with
     // backoff; the receiver's DedupRing keeps the retries idempotent.
-    //
-    // Only transports that expose a typed numeric peer list can be checked —
-    // injected test doubles have no `getStatus()` and skip the guard.
-    //
-    // Prefer the transport's live check over its status snapshot. The snapshot
-    // is refreshed by the pool's disconnect handler, so for up to a second after
-    // a peer goes away it still lists that peer; `canReach` asks the socket.
-    const reachable = this.transport.canReach
-      ? this.transport.canReach(targetId)
-      : (this.transport.getStatus?.()?.connectedPeers.includes(targetId) ?? true);
-    const status = this.transport.canReach ? null : this.transport.getStatus?.();
-    if ((status && !status.connectedPeers.includes(targetId)) || (this.transport.canReach && !reachable)) {
+    if (!this.peerReachable(targetId)) {
       this._lastSendError = `peer ${msg.targetPeerId} (${targetId}) not reachable`;
       // Arm the channel while refusing the message. The outbox retries the
       // delivery, and each retry has to be able to make the peer reachable
@@ -391,13 +385,33 @@ export class TcpSecureTransport implements ITransport {
     }
   }
 
+  /**
+   * Whether a frame addressed to this wire id would reach a live socket.
+   *
+   * Prefer the transport's live check over its status snapshot. The snapshot is
+   * refreshed by the pool's disconnect handler, so for up to a second after a
+   * peer goes away it still lists that peer; `canReach` asks the socket.
+   *
+   * A transport that exposes neither cannot answer, and the answer that keeps
+   * the at-least-once contract is `true`: an injected double has no sockets to
+   * inspect, and refusing every send because the seam is not the production one
+   * would make the transport unusable to its own tests.
+   */
+  private peerReachable(targetId: number): boolean {
+    if (this.transport.canReach) return this.transport.canReach(targetId);
+    const status = this.transport.getStatus?.();
+    return status === undefined ? true : status.connectedPeers.includes(targetId);
+  }
+
   /** Fan a message out to every currently connected peer. */
   async broadcast(msg: TransportMessage): Promise<number> {
-    const peers = this.getConnectedPeers();
-    if (peers.length === 0) return 0;
-
-    const results = await Promise.allSettled(peers.map((peer) => this.send({ ...msg, targetPeerId: peer.peerId })));
-    return results.filter((r) => r.status === 'fulfilled' && r.value).length;
+    // `send()` reports delivery as a value and catches its own failures, so a
+    // fan-out has no rejection to survive and `Promise.all` is the honest
+    // combinator: what is left to count is the boolean each peer answered with.
+    const delivered = await Promise.all(
+      this.getConnectedPeers().map((peer) => this.send({ ...msg, targetPeerId: peer.peerId })),
+    );
+    return delivered.filter((ok) => ok).length;
   }
 
   /** Subscribe to inbound messages. Returns an unsubscribe function. */
@@ -426,20 +440,20 @@ export class TcpSecureTransport implements ITransport {
     });
   }
 
-  /** Normalise a numeric wire id or a `{ nodeId }` record into a logical id. */
+  /**
+   * Normalise a numeric wire id or a `{ nodeId }` record into a logical id.
+   *
+   * The wire speaks decimal strings — a certificate's common name, a frame's
+   * `from` — so the table is keyed by exactly that string. Keying it by number
+   * meant coercing what arrived (`Number('5.0')`, `Number('05')`) and asking a
+   * question the sender never asked: two ids that are not on the wire would
+   * resolve to the peer whose number they happen to equal.
+   */
   private _toLogicalId(peer: number | { nodeId?: string | number; peerId?: string }): string {
-    if (typeof peer === 'number') {
-      return this.logicalByNumeric.get(peer) ?? String(peer);
-    }
-    const explicit = peer.peerId ?? peer.nodeId;
-    if (explicit === undefined) return '';
-    const asString = String(explicit);
-    // A record carrying a numeric wire id still needs the logical mapping.
-    const asNumber = Number(asString);
-    if (/^\d+$/.test(asString) && this.logicalByNumeric.has(asNumber)) {
-      return this.logicalByNumeric.get(asNumber)!;
-    }
-    return asString;
+    const raw = typeof peer === 'number' ? peer : (peer.peerId ?? peer.nodeId);
+    if (raw === undefined) return '';
+    const wire = String(raw);
+    return this.logicalByWire.get(wire) ?? wire;
   }
 
   /** The incarnation this transport stamps on every frame it sends. */
@@ -615,7 +629,8 @@ function resolvePeers(
  */
 function deriveNumericId(nodeId: string): number | null {
   const digits = nodeId.replace(/[^0-9]/g, '');
-  if (digits.length === 0) return null;
+  // `parseInt('')` is `NaN`, so an id with no digits in it needs no case of its
+  // own: it is the same answer for the same reason, written once.
   const parsed = parseInt(digits, 10);
   return Number.isNaN(parsed) ? null : parsed;
 }
@@ -634,11 +649,21 @@ function requireNumericId(nodeId: string, explicit: number | undefined, role: st
 }
 
 function extractHost(address: string): string {
+  // `''` is falsy, so the empty host needs no length check of its own: one
+  // question, one fallback.
   const [host] = address.split(':');
-  return host && host.length > 0 ? host : '127.0.0.1';
+  return host ? host : '127.0.0.1';
 }
 
+/**
+ * The port in a `host:port` string, or the default when it is not one.
+ *
+ * `parseInt` reads a prefix and stops, so `':7001west'` used to become 7001 —
+ * a number the operator never wrote, dialled at whatever holds it. `Number`
+ * reads the whole string, and a port is a whole number in range: 0 asks the
+ * kernel for an ephemeral port and is a listener's answer, never a dial target.
+ */
 function extractPort(address: string): number {
-  const port = parseInt(address.split(':')[1] ?? '', 10);
-  return Number.isNaN(port) ? 7000 : port;
+  const port = Number(address.split(':')[1]);
+  return Number.isInteger(port) && port > 0 && port < 65_536 ? port : 7000;
 }
