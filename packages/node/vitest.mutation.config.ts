@@ -121,6 +121,13 @@ export default defineConfig({
       'src/contract/__tests__/IT249-one-owner-for-the-decision.test.ts',
       // Covers `contractsPort`, the adapter the contract plane is wired through.
       'src/control/__tests__/IT253-the-contract-plane.test.ts',
+      // Reaches the adjudicator through `provider.ts` rather than by importing it, so
+      // `check:gates`' direct-import derivation could not see that these two are the
+      // suites behind `duplicateImplIds`, `foreignContractEpochs`, `contractIdentity`
+      // and `offerIdentity`. Without them those mutants report `NoCoverage` — "no test
+      // was asked" — which is a denominator defect, not a survivor.
+      'src/core/__tests__/IT251-the-registry-asks-the-adjudicator.test.ts',
+      'src/contract/__tests__/IT252-the-catalog-and-the-trace.test.ts',
       // IT-250: the suite that judges the ordering compatibility is decided by. It
       // imports the adjudicator for `compatibilityOf`, so leaving it out would report
       // the mutants of that function as NoCoverage — "no test was asked" — rather than
