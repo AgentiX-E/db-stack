@@ -373,6 +373,15 @@ jobs:
         run: pnpm build
       - name: Verify published entry points are importable
         run: node scripts/check-package.mjs
+      # `check-package` answers "does every declared entry point exist and import".
+      # It cannot answer the two questions a consumer's compiler asks: whether the
+      # *types* resolve under the module setting that consumer uses (an ESM-only
+      # package with no `require` condition resolves in `bundler` and fails in
+      # `node16-cjs`), and whether the manifest is coherent (`files` omitting what
+      # `main` names, an `exports` target that does not exist). `attw` and `publint`
+      # answer both, and they run here because this is the job with a `dist/`.
+      - name: Published artefacts resolve under every consumer's module settings
+        run: pnpm check:artifact-types
       # The harness is what every acceptance result below depends on, so its own
       # contract is checked first: a harness that resolves a promise too early or
       # stops reading a child's stdout produces confident, meaningless passes.

@@ -455,29 +455,31 @@ export class ProviderRegistry {
    */
   get<T>(iface: InterfaceToken<T>): T {
     const { decision, winner } = this.resolveToken(iface.namespace);
-    if (decision.selected === null) {
-      if (decision.reason === 'E_TIE_BROKEN') throw new ProviderTieError(iface.namespace, decision);
-      if (decision.reason === 'E_DUPLICATE_IMPL_ID') {
-        throw new ProviderDuplicateImplError(iface.namespace, decision, duplicateImplIds(decision.candidates));
-      }
-      if (decision.reason === 'E_CONTRACT_MISMATCH') {
-        throw new ProviderContractMismatchError(
-          iface.namespace,
-          `token "${iface.namespace}" carries candidates at contract epoch ` +
-            `${this.foreignEpochsOf(decision)}, and this host serves ${String(this.hostEpoch)}`,
-          decision,
-        );
-      }
-      throw new ProviderNotFoundError(iface.namespace);
-    }
+    // One question, one branch: is there an entry to answer with? A decision that
+    // selected something and an entry to answer with are produced together by
+    // `resolveToken`, so asking about the entry is asking about both — and it is the
+    // only form in which a future edit that breaks the pair fails at a refusal here
+    // rather than at a caller holding a `undefined` it cannot explain. The refusal
+    // itself is built in one place, from the reason the decision carries.
+    if (winner !== undefined) return winner.instance as T;
+    throw this.refusalFor(iface.namespace, decision);
+  }
 
-    if (winner === undefined) {
-      // Unreachable by construction: `selected` came from these entries. It is written
-      // as a refusal rather than a `!` so a future edit that breaks the pair fails
-      // where the mistake is, not at a caller with a `undefined` it cannot explain.
-      throw new ProviderNotFoundError(iface.namespace);
+  /** The error a refused lookup deserves, chosen by the reason the decision records. */
+  private refusalFor(namespace: string, decision: Decision): Error {
+    if (decision.reason === 'E_TIE_BROKEN') return new ProviderTieError(namespace, decision);
+    if (decision.reason === 'E_DUPLICATE_IMPL_ID') {
+      return new ProviderDuplicateImplError(namespace, decision, duplicateImplIds(decision.candidates));
     }
-    return winner.instance as T;
+    if (decision.reason === 'E_CONTRACT_MISMATCH') {
+      return new ProviderContractMismatchError(
+        namespace,
+        `token "${namespace}" carries candidates at contract epoch ` +
+          `${this.foreignEpochsOf(decision)}, and this host serves ${String(this.hostEpoch)}`,
+        decision,
+      );
+    }
+    return new ProviderNotFoundError(namespace);
   }
 
   /**

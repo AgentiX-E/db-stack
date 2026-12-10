@@ -431,6 +431,7 @@ pnpm typecheck && pnpm typecheck:tests               # static gates, production 
 pnpm lint && pnpm format:check                       # the packages' sources
 pnpm format:check:repo                               # everything no package owns: scripts, workflows, root pages
 pnpm check:package                                   # every published entry loads, and its probe runs (needs pnpm build)
+pnpm check:artifact-types                            # attw + publint: every entry point resolves for a consumer, every manifest is coherent
 pnpm audit:policy                                    # production tree to zero, dev exceptions dated
 (cd cluster && pnpm coverage)                        # unit + integration + conformance
 (cd federation && pnpm coverage)
@@ -2670,6 +2671,71 @@ mutants. The timeout is the loop increment reversed (`index -= 1`), which hangs 
 detected, and the only cost is the runner's budget. `IT249` 60 cases, `IT250` 59, `IT236` 20, and
 `node`: 4 268 cases in 252 files, 99.71/98.81/99.92/99.71; `adjudicator.ts` 100/100/100/100 and
 `host.ts` 100/100/100/100.
+
+### IT-253 — six files judged, and the gate nobody had invoked
+
+`IT-252` closed the adjudicator and left a note: the rest of the contract surface — `provider.ts`,
+`catalog.ts`, `trace.ts`, `host.ts`, `ExtensionContext.ts`, `copy-evidence.ts` — was next. The note was
+honest about why it had not happened: those six files are where a decision becomes a *resolution*, and the
+suites behind them were written to prove the resolution works, not to argue with it. Put them in the
+target and the number says what that is worth: **85.54 %** — 1 169 mutants, 975 killed, 25 timeouts, 165
+survived, 4 `NoCoverage`. Four of those files had never been measured at all.
+
+**What the survivors were.** Not one defect ten times. Four families, and each needed a different answer.
+
+*Strings that nobody read back.* Forty of the 165 were the text of a refusal — `E_TIE_BROKEN`, its two ways
+out and the sentence explaining why registration order is not one; `E_DUPLICATE_IMPL_ID` with the shared id
+in brackets; `E_CONTRACT_MISMATCH` naming both contracts; the epoch sentence in `get()`. A test asserted the
+*class*, which is the part a caller branches on, and none asserted the sentence, which is the part the
+operator acts on. They are asserted now, whole, with `toBe` where the sentence is the contract and
+`toContain` where it is one clause of a longer one — `IT256` alone reads nine of them.
+
+*Conditions whose replacement is the same condition.* Five in `host.ts` were `x === undefined ? {} : { x }`:
+the mutant takes the else branch, which yields `{ x: undefined }`, and the constructor it feeds uses `??`.
+The answer is not a test — no test can distinguish those two objects — it is to stop writing a branch whose
+only effect is to omit a property. The options are passed through. The same reading applies to
+`if (winner === undefined)` in `get()`: documented as unreachable, reported as `NoCoverage`, removed by
+asking one question instead of two (`refusalFor`).
+
+*Bounds nobody pushed against.* The copy walk's depth bound was `i < 32`, and a mutant that reads `<=`, or
+that decrements the counter, still reached the same answer on every tree the suites had — because the walk
+also stops at the filesystem root. The case that separates them is a manifest sitting *exactly* one level
+past the bound with no manifest above it: `IT255` builds thirty-two directories and asserts the walk answers
+nothing. `ExtensionContext`'s root walk and graph depth got the same treatment, as did the manifest shapes
+a package can be wrong in.
+
+*A scanner with thirteen rules and one test.* `scanModuleSpecifiers` skips comments, reads a string only
+after `from`/`import`/`(`, treats a template literal as static only when it does not interpolate, and
+records which token came before which. Twenty-two of the 165 survivors were its branches, all reachable,
+none observed: a specifier spelled inside a block comment, an interpolating template, a `require (` with a
+space. `IT257` is that table — thirteen sources and what each must return — and it is the case where a
+mutation report is worth more than a coverage number, because every one of those sources was *executed* by
+the old suite's happy path.
+
+**What is left, and why.** `provider.ts` 92.42 % (30 survivors), `ExtensionContext.ts` 90.53 % (38), and
+three in `copy-evidence.ts`. They are equivalent under the current code, and each is named rather than
+blessed: `prev`'s initial value is only compared against `from`/`import`; a `novadb` block that is not an
+object reads the same field either way; the per-copy read cache avoids a second read that produces the same
+row; `parent === current` only shortens a walk the depth bound already terminates; an empty entries array is
+never stored, so `length > 0` and `length >= 0` agree. The 21 timeouts are the scanner's and the walk's loop
+increments reversed — detected, not read, and recorded in `mutation/timeouts.json` by
+`check:mutation-timeouts` rather than absorbed into a percentage.
+
+**The gate nobody had invoked.** `check-package` proves every declared entry point exists and imports. It
+cannot see the two failures that appear on the consumer's side of `npm install`: types that resolve in
+`bundler` and fail in `node16-cjs` (an ESM-only package with no `require` condition — all four of these
+packages), and a manifest whose `files`/`exports` disagree with what it ships. `attw` and `publint` answer
+both, both were green when run by hand, and neither was in any workflow: a tool nothing invokes reports
+nothing. `check:artifact-types` runs them in the one job with a `dist/`, derives the package set from the
+tree instead of listing it — which is how `@agentix-e/db-extension` turned up, a published package no gate
+in this repository had ever named — and its own suite builds throwaway trees so a failure with no readable
+report is a failure rather than a pass.
+
+**Numbers.** Six files, 1 169 mutants, **85.54 % → 93.60 %** (1 044 killed, 24 timeouts, 71 survived, 2
+`NoCoverage`). `catalog.ts`, `trace.ts` and `host.ts` are **100.00 %**; `copy-evidence.ts` 97.74 %;
+`provider.ts` 92.42 %; `ExtensionContext.ts` 90.53 %. Three new suites — `IT254` (9 cases), `IT255` (10),
+`IT256` (29), `IT257` (29) — and `IT236` grew by five. `check:artifact-types` and its nine cases run in the
+e2e-cluster job, because that is where `dist/` exists.
 
 ## The change stream had a simulator at one end and nothing at the other
 

@@ -168,15 +168,19 @@ export async function startExtensionHost(options: ExtensionHostOptions): Promise
           subjects: options.subjects ?? subjectsOf(options),
           declarations: options.declarations ?? {},
           failOnAnySplit: options.failOnAnySplit === true,
-          ...(options.probe === undefined ? {} : { probe: options.probe }),
+          // Passed through even when absent. The context and the diagnosis both read
+          // "undefined" as "use the default", so a spread whose only effect is to
+          // omit the property is a branch no test can distinguish — the mutation gate
+          // reported five of them as survivors before this line was written plainly.
+          probe: options.probe,
         });
 
   const context = createExtensionContext({
     host: options.host,
-    ...(options.providers === undefined ? {} : { providers: options.providers }),
-    ...(options.registry === undefined ? {} : { extensions: options.registry }),
-    ...(options.store === undefined ? {} : { store: options.store }),
-    ...(options.contract === undefined ? {} : { contract: options.contract }),
+    providers: options.providers,
+    extensions: options.registry,
+    store: options.store,
+    contract: options.contract,
   });
 
   // Before the first extension is evaluated, and after the context exists: `activate`

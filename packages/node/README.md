@@ -1,6 +1,6 @@
 # @agentix-e/db-node
 
-**Everything a single database node needs — 25 modules, 4 268 test cases in 252 files, every
+**Everything a single database node needs — 25 modules, 4 349 test cases in 256 files, every
 coverage dimension at or above 95 %.**
 
 Twenty modules that operate on **one node**, in one package. A probe probes its own
@@ -24,7 +24,7 @@ node.health.HealthOrchestrator;
 
 | Module                                    | What it is                                                                                                        | Cases |
 | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ----- |
-| [`core`](./src/core/)                     | The shared base: 40+ types, the provider registry and a monotonic clock.                                          | 616   |
+| [`core`](./src/core/)                     | The shared base: 40+ types, the provider registry and a monotonic clock.                                          | 645   |
 | [`audit`](./src/audit/)                   | Append-only audit log: crash-safe segments, a hash chain per writer, rotation, export, query, verification.       | 313   |
 | [`auth`](./src/auth/)                     | Auth interfaces plus opt-in identity decision primitives (bootstrap, catalog, decision engine, gate).             | 94    |
 | [`autoscaler`](./src/autoscaler/)         | Scaling decisions from multi-dimensional metrics.                                                                 | 180   |
@@ -33,12 +33,12 @@ node.health.HealthOrchestrator;
 | [`chaosengine`](./src/chaosengine/)       | Fault definitions and the scenario runner.                                                                        | 142   |
 | [`circuitbreaker`](./src/circuitbreaker/) | Breaker state per call site.                                                                                      | 23    |
 | [`configwatcher`](./src/configwatcher/)   | Configuration watching and change notification.                                                                   | 132   |
-| [`contract`](./src/contract/)             | One owner for implementation choice: six ordered keys, a refused tie, a replayable decision id.                   | 83    |
+| [`contract`](./src/contract/)             | One owner for implementation choice: six ordered keys, a refused tie, a replayable decision id.                   | 92    |
 | [`control`](./src/control/)               | Thirty-six declared endpoints, thirty-three host-port handlers, a derived OpenAPI document, and an mTLS listener. | 207   |
-| [`extension`](./src/extension/)           | Engine-agnostic extension registry: slot resolution, two-version lease, hot reload via callback ports.            | 241   |
+| [`extension`](./src/extension/)           | Engine-agnostic extension registry: slot resolution, two-version lease, hot reload via callback ports.            | 274   |
 | [`experiment`](./src/experiment/)         | Verification suites: start a run, bound it, poll it, read what it asserted.                                       | 43    |
 | [`governance`](./src/governance/)         | Operator declarations: view policies and quota scopes, durable through one atomic file write.                     | 95    |
-| [`health`](./src/health/)                 | Liveness, readiness and startup probes, awaited, with a bounded deadline.                                         | 146   |
+| [`health`](./src/health/)                 | Liveness, readiness and startup probes, awaited, with a bounded deadline.                                         | 156   |
 | [`logger`](./src/logger/)                 | The `ILogger` port and an in-memory implementation.                                                               | 59    |
 | [`maintenance`](./src/maintenance/)       | VACUUM / ANALYZE / REINDEX scheduling.                                                                            | 401   |
 | [`memoryguard`](./src/memoryguard/)       | Heap-pressure guard.                                                                                              | 13    |
@@ -50,8 +50,8 @@ node.health.HealthOrchestrator;
 | [`security`](./src/security/)             | TLS, RBAC and encryption at rest — the implementation of `auth`.                                                  | 656   |
 | [`slacollector`](./src/slacollector/)     | SLA event collection.                                                                                             | 13    |
 
-**Total: `pnpm coverage` reports 252 files and 4 268 tests, 0 failures** (`test:unit`: 233 files /
-3 936; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
+**Total: `pnpm coverage` reports 256 files and 4 349 tests, 0 failures** (`test:unit`: 237 files /
+4 017; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
 column adds up to the total. `pnpm check:test-counts` reads the runner's JSON report and fails when
 any of these numbers disagrees with it — a number in prose has no compiler, so this gate is that
 compiler.
@@ -103,7 +103,7 @@ the one to read first: it states what the module decides and what it deliberatel
 does not.
 
 ```bash
-npm test              # 252 files, 4 268 tests
+npm test              # 256 files, 4 349 tests
 npm run coverage      # writes coverage/test-report.json, the file check:test-counts reads
 ```
 

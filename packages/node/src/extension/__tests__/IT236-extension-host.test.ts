@@ -10,7 +10,7 @@
  * diagnoses after loading has already paid the cost it was trying to avoid.
  */
 
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -467,5 +467,88 @@ describe('startExtensionHost', () => {
 
       expect(started.started).toHaveLength(1);
     });
+  });
+
+  describe('the split policy is the argument, not the shape of the install', () => {
+    // Three calls, one layout: a package installed twice, both copies readable, and
+    // neither declaring state. Only `failOnAnySplit` separates them — so a boot path
+    // that dropped the flag, or compared it to the wrong literal, answers the same thing
+    // three times and the operator's switch does nothing. The mutation gate reported both
+    // edits to that comparison as survivors until these cases existed.
+    //
+    // The copies are real directories with real manifests, because "readable and declares
+    // nothing" is exactly the state a synthetic probe cannot produce: an unreadable
+    // manifest is a refusal on its own, and every earlier case in this file was about
+    // that refusal.
+    const work = mkdtempSync(join(tmpdir(), 'it236-policy-'));
+    afterAll(() => rmSync(work, { recursive: true, force: true }));
+
+    const copyAt = (dir: string, version: string): void => {
+      const copy = join(dir, 'node_modules', '@acme', 'kit');
+      mkdirSync(copy, { recursive: true });
+      writeFileSync(join(copy, 'package.json'), JSON.stringify({ name: '@acme/kit', version, main: 'index.js' }));
+      writeFileSync(join(copy, 'index.js'), 'export const marker = true;\n');
+    };
+
+    const hostDir = join(work, 'host');
+    const extDir = join(work, 'host', 'ext', 'a');
+    copyAt(hostDir, '1.0.0');
+    copyAt(extDir, '2.0.0');
+    writeFileSync(join(hostDir, 'package.json'), JSON.stringify({ name: '@acme/host', version: '1.0.0' }));
+    mkdirSync(extDir, { recursive: true });
+
+    const splitSubjects = [
+      { declaredBy: '@acme/host', dir: hostDir },
+      { declaredBy: 'writer', dir: extDir },
+    ];
+
+    const boot = (options: { failOnAnySplit?: boolean } = {}) =>
+      startExtensionHost({
+        host,
+        extensions: [],
+        sharedPackages: ['@acme/kit'],
+        subjects: splitSubjects,
+        ...options,
+      });
+
+    it('boots a split that declares nothing when the host did not ask for more', async () => {
+      const started = await boot();
+
+      expect(started.copies?.ok).toBe(true);
+      expect(started.copies?.duplicates).toHaveLength(1);
+    });
+
+    it('refuses the same split when the host asked for any split to fail', async () => {
+      await expect(boot({ failOnAnySplit: true })).rejects.toBeInstanceOf(SharedDependencyCopiesError);
+    });
+
+    it('reads the flag as `true`, not as `not false`', async () => {
+      // `=== true` is the whole predicate, and the literal is what makes an unset option
+      // and an explicit `false` one answer. `=== false` would invert the option: a host
+      // that asked for strictness gets the permissive path and a host that said nothing
+      // gets neither.
+      await expect(boot({ failOnAnySplit: false })).resolves.toMatchObject({ storeScope: 'process' });
+    });
+  });
+
+  it('leaves a registry that arrived with a contract alone when the host states none', async () => {
+    // The boot path binds only when it has something to bind. Calling `bindContract` with
+    // nothing would compare the registry's offer against `undefined` and refuse a boot in
+    // which two parties never disagreed — a host that composes its registry elsewhere and
+    // lets that module own the contract.
+    const offer = {
+      contractId: 'db-node.host' as ContractId,
+      contractVersion: '2.0.0',
+      compatibilityLevel: 'exact' as const,
+      contractEpoch: 7,
+      priorityCeiling: 100,
+    };
+    const providers = new ProviderRegistry({ contract: offer });
+
+    const started = await startExtensionHost({ host, extensions: [], providers });
+
+    expect(started.context.providers).toBe(providers);
+    expect(providers.hostContract).toEqual(offer);
+    expect(started.context.contract).toBeUndefined();
   });
 });

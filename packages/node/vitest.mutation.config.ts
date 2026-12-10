@@ -133,6 +133,30 @@ export default defineConfig({
       // the mutants of that function as NoCoverage — "no test was asked" — rather than
       // as survivors, which is a worse number in the one place numbers are the point.
       'src/extension/__tests__/IT250-the-load-path-reads-the-contract.test.ts',
+      // IT-2026-12-10c: the suites behind the six files that joined the target with the
+      // registry and the boot path. `check:gates` derived this list rather than a person
+      // choosing it: every one of them imports a mutated module and none of them boots a
+      // cluster or a child process, which is the definition of a suite the gate refuses to
+      // let a target leave out. `controller` and `ExtensionContext` share `provider.ts`
+      // because a context is built from a registry, and `copy-evidence` is reached through
+      // the boot path rather than by importing it, so a hand-kept list would have missed
+      // the last two.
+      'src/core/__tests__/IT162-priority-lifecycle.test.ts',
+      'src/core/__tests__/IT231-provider-identity.test.ts',
+      'src/core/__tests__/provider.test.ts',
+      'src/extension/__tests__/IT229-extension-context.test.ts',
+      'src/extension/__tests__/IT236-extension-host.test.ts',
+      'src/extension/__tests__/IT245-guard-reads-the-graph.test.ts',
+      'src/extension/__tests__/IT246-the-runtime-reads-the-declaration.test.ts',
+      'src/extension/__tests__/IT247-the-guard-follows-an-installed-extension.test.ts',
+      'src/health/__tests__/IT235-copy-evidence.test.ts',
+      // IT-2026-12-10c: the cases written against the survivors the six files produced.
+      // Each is named for the answer it pins rather than for the mutant it kills — the
+      // mutant is the reason the sentence exists, not the sentence.
+      'src/contract/__tests__/IT254-the-catalogue-forgets-completely.test.ts',
+      'src/health/__tests__/IT255-the-walk-and-the-merge-judged.test.ts',
+      'src/core/__tests__/IT256-the-registry-judged-line-by-line.test.ts',
+      'src/extension/__tests__/IT257-the-scanner-and-the-refusals-judged.test.ts',
       // IT-242: derived, not curated — every unit-level suite that imports a file in
       // `mutation/targets.mjs`, minus the four declared in
       // `mutation/exclusions.json` (two spawn a child process per case, two are a

@@ -26,6 +26,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`check:artifact-types` — `attw` and `publint` over every published package.** `check-package` reads
+  `dist/` and answers "does every declared entry point exist and import"; it cannot answer whether the
+  *types* resolve under the module setting a consumer uses (an ESM-only package with no `require`
+  condition resolves in `bundler` and fails in `node16-cjs`), or whether the manifest is coherent. The
+  gate derives the package set from the tree rather than listing it — which is how `@agentix-e/db-extension`,
+  a published package no list in this repository had ever named, was found. It runs in the job that has a
+  `dist/`, and its own suite builds throwaway trees so the failing shapes are observed rather than assumed.
+
+### Changed
+
+- **`ProviderRegistry.get()` asks one question.** The refusal and the answer were two branches over two
+  values, `decision.selected === null` and `winner === undefined`, and the second was documented as
+  unreachable — which the mutation gate reported as `NoCoverage`, the honest reading of dead code. The
+  lookup now answers when there is an entry and otherwise builds the refusal in one place
+  (`refusalFor`), chosen by the reason the decision records. Behaviour is identical; the pair can no
+  longer drift apart, because there is one value to ask about.
+
 - **`startExtensionHost({ contract })` states the host's contract to both consumers.** The boot path used
   to build a context with no offer, so `loadExtension` checked nothing and every registration was stamped
   `0.0.0`/epoch 0 — a row the adjudicator would later refuse as foreign. The option is one object
@@ -77,6 +94,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   against a newer prerelease.
 
 ### Fixed
+
+- **`startExtensionHost` passes its options instead of spreading them conditionally.** Five of the eight
+  survivors the boot path produced were `x === undefined ? {} : { x }`, and every one of them was
+  equivalent: replacing the condition with `false` yields `{ x: undefined }`, which the context reads the
+  same way. The options are passed through unchanged, because "absent" and "present but undefined" are
+  the same thing to a constructor that uses `??` — and a branch that cannot be distinguished is a branch
+  that should not be written.
 
 - **A contract id carried a second copy of its version.** `contractId: 'db-node.host@2.0.0'` puts the
   version in the name and in `contractVersion`, so `backward` and `forward` could never apply: every

@@ -103,6 +103,22 @@ export const TARGETS = {
       // not this one: it needs killer suites written against survivors, not thresholds
       // lowered to accommodate them.
       "packages/node/src/contract/adjudicator.ts",
+      // IT-2026-12-10c: the rest of the contract surface the adjudicator exists to
+      // serve. `provider.ts` is where a decision becomes a resolution — it answers
+      // `get()`, stamps rows with the host's epoch, and turns each refusal into a
+      // typed error a caller can catch. `catalog.ts` and `trace.ts` are the two
+      // records an operator reads back: one says what the deployment declared, the
+      // other what it decided and in what order. `host.ts` and `ExtensionContext.ts`
+      // are the boot path that binds an offer to both consumers, and `copy-evidence.ts`
+      // is the probe that decides whether an installed copy is the copy the manifest
+      // named. Every one of them is a comparison a mutant can invert while the suite
+      // stays green, which is the definition of a file this gate exists for.
+      "packages/node/src/core/provider.ts",
+      "packages/node/src/contract/catalog.ts",
+      "packages/node/src/contract/trace.ts",
+      "packages/node/src/extension/host.ts",
+      "packages/node/src/extension/ExtensionContext.ts",
+      "packages/node/src/health/copy-evidence.ts",
     ],
     testConfig: "packages/node/vitest.mutation.config.ts",
     concurrency: 4,

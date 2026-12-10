@@ -2,7 +2,7 @@
   "name": "db-stack",
   "version": "1.1.0",
   "private": true,
-  "description": "AgentiX-E database stack \u2014 node (single-node operations), cluster (Raft consensus) and federation (cross-cluster sync) as a single monorepo",
+  "description": "AgentiX-E database stack — node (single-node operations), cluster (Raft consensus) and federation (cross-cluster sync) as a single monorepo",
   "license": "MIT",
   "packageManager": "pnpm@10.28.2",
   "engines": {
@@ -28,6 +28,7 @@
     "verify": "pnpm check:gates && pnpm check:hooks && pnpm check:english && pnpm check:esm-require && pnpm check:docs-api && pnpm check:doc-examples && pnpm check:public-types && pnpm check:script-bins && pnpm test:scripts && pnpm lint && pnpm format:check && pnpm format:check:repo && pnpm typecheck && pnpm typecheck:tests && pnpm coverage:all && pnpm coverage:gate && pnpm check:test-counts && pnpm check:script-coverage && pnpm check:legacy-names && pnpm e2e",
     "bench:real": "pnpm --filter @agentix-e/db-e2e run bench",
     "check:package": "node scripts/check-package.mjs",
+    "check:artifact-types": "node scripts/check-artifact-types.mjs",
     "check:gates": "node scripts/check-gates.mjs",
     "check:hooks": "node scripts/check-hooks.mjs",
     "check:push-receipt": "node scripts/check-push-receipt.mjs",
@@ -59,12 +60,14 @@
     "prepare": "node scripts/install-hooks.mjs"
   },
   "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.5",
     "@eslint/js": "^10.0.1",
     "@stryker-mutator/core": "10.1.1",
     "@stryker-mutator/vitest-runner": "10.1.1",
     "@vitest/coverage-v8": "3.2.6",
     "eslint": "^10.15.0",
     "prettier": "^3.9.5",
+    "publint": "^0.3.25",
     "tsx": "^4.23.0",
     "turbo": "^2.10.7",
     "typescript": "^5.7.3",

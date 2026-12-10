@@ -495,8 +495,21 @@
     },
     "node": {
       "capMs": 30000,
-      "resolvedOn": "2026-11-23",
-      "entries": []
+      "resolvedOn": "2026-12-10",
+      "entries": [
+        {
+          "file": "packages/node/src/contract/adjudicator.ts",
+          "line": 267,
+          "mutator": "AssignmentOperator",
+          "replacement": "index -= 1",
+          "reason": "Hit limit reached (801/800)",
+          "id": "159",
+          "verdict": "stuck",
+          "detail": "no test reported anything before the cap",
+          "evidence": "30090ms",
+          "tail": "RUN  v3.2.6 /workspace/db-stack/packages/node"
+        }
+      ]
     }
   }
 }
