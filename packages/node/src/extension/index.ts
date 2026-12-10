@@ -55,6 +55,7 @@ export type { FileStoreBackendOptions, StoreBackendErrorCode } from './file-stor
 export { PROCESS_LOCAL_STORE, startExtensionHost } from './host.js';
 export type {
   ExtensionHost,
+  ExtensionHostContract,
   ExtensionHostOptions,
   ExtensionToLoad,
   StartedExtension,

@@ -2,7 +2,7 @@
  * IT-249 — one owner for the question "which implementation serves this name", and
  * for the question that precedes it: "is this declaration one we serve at all".
  *
- * The module publishes five functions and one frozen policy. Everything else it needs
+ * The module publishes six functions and one frozen policy. Everything else it needs
  * is a type from `@agentix-e/db-specs`, so an engine can describe itself in the same
  * vocabulary the host adjudicates in without importing the host.
  *
@@ -13,6 +13,7 @@ export {
   FAIL_CLOSED,
   adjudicate,
   canonicalJson,
+  compareImplIds,
   compatibilityOf,
   contractIdentity,
   decisionIdFor,

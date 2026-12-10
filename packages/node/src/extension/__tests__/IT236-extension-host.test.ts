@@ -15,7 +15,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 
-import { ProviderRegistry } from '../../core/provider.js';
+import type { ContractId } from '@agentix-e/db-specs';
+
+import { ProviderContractMismatchError, ProviderRegistry, token } from '../../core/provider.js';
+import type { ExtensionHostContract } from '../host.js';
 import { ExtensionLoadError, createExtensionContext } from '../ExtensionContext.js';
 import { ExtensionRegistry } from '../ExtensionRegistry.js';
 import { startExtensionHost } from '../host.js';
@@ -303,5 +306,166 @@ describe('startExtensionHost', () => {
 
     await expect(attempt).rejects.toBeInstanceOf(ExtensionLoadError);
     await expect(attempt).rejects.toMatchObject({ code: 'E_EXTENSION_NO_ACTIVATE', extension: '/app/ext/broken.mjs' });
+  });
+
+  describe('the contract the host serves', () => {
+    const contract: ExtensionHostContract = {
+      contractId: 'db-node.host' as ContractId,
+      contractVersion: '2.0.0',
+      compatibilityLevel: 'exact',
+      contractEpoch: 7,
+      priorityCeiling: 100,
+    };
+
+    /**
+     * An extension whose manifest says what the case needs it to say.
+     *
+     * The loader reads the manifest from the resolved root and the source from the entry,
+     * so both are answered from one table — a fake that served every path the same text
+     * would make the manifest the source, and the contract check would be reading the
+     * wrong bytes.
+     */
+    const ioFor = (manifest: unknown, activated: string[] = []) => {
+      const files: Record<string, string> = {
+        '/app/ext/a/package.json': JSON.stringify(manifest),
+        '/app/ext/a/index.mjs': 'export function activate() {}',
+      };
+      return {
+        readSource: async (file: string) => files[file] ?? null,
+        importModule: async () => ({
+          activate: () => {
+            activated.push('/app/ext/a/index.mjs');
+            return { started: true };
+          },
+        }),
+      };
+    };
+
+    const declaring = (overrides: Record<string, string> = {}) => ({
+      name: '@acme/ext',
+      version: '1.0.0',
+      novadb: {
+        contract: {
+          contractId: 'db-node.host',
+          contractVersion: '2.0.0',
+          compatibilityLevel: 'exact',
+          ...overrides,
+        },
+      },
+    });
+
+    it('hands the offer to the context, so an extension can compare its own manifest', async () => {
+      const started = await startExtensionHost({
+        host,
+        extensions: [{ name: 'ext', entry: '/app/ext/a/index.mjs' }],
+        contract,
+        io: ioFor(declaring()),
+      });
+
+      expect(started.context.contract).toEqual(contract);
+    });
+
+    it('loads an extension whose declaration is the contract it serves', async () => {
+      const activated: string[] = [];
+      const started = await startExtensionHost({
+        host,
+        extensions: [{ name: 'ext', entry: '/app/ext/a/index.mjs' }],
+        contract,
+        io: ioFor(declaring(), activated),
+      });
+
+      expect(activated).toEqual(['/app/ext/a/index.mjs']);
+      expect(started.started[0]?.activation).toEqual({ started: true });
+    });
+
+    it('refuses another contract before the extension is evaluated', async () => {
+      const activated: string[] = [];
+      const attempt = startExtensionHost({
+        host,
+        extensions: [{ name: 'ext', entry: '/app/ext/a/index.mjs' }],
+        contract,
+        io: ioFor(declaring({ contractId: 'db-node.sidecar' }), activated),
+      });
+
+      await expect(attempt).rejects.toMatchObject({ code: 'E_EXTENSION_CONTRACT_MISMATCH' });
+      // The claim is the order: a refusal that arrived after `activate` would have the
+      // side effects the check exists to prevent.
+      expect(activated).toEqual([]);
+    });
+
+    it('tells the registry before the first activation, so registrations carry its version', async () => {
+      const providers = new ProviderRegistry();
+      let stamped: { contractVersion: string; contractEpoch: number } | undefined;
+      const io = {
+        readSource: async (file: string) =>
+          file.endsWith('package.json') ? JSON.stringify(declaring()) : 'export function activate() {}',
+        importModule: async () => ({
+          activate: () => {
+            // The shape a host's `activate` has: register, then read back what the
+            // registry says the row is. A binding that happened after the loop would
+            // leave this at `0.0.0`/0 and the decision would refuse the set as foreign.
+            const probe = token<{ id: string }>('it236.probe');
+            providers.register(probe, { id: 'probe' });
+            stamped = {
+              contractVersion:
+                providers.implementations().find((row) => row.token === 'it236.probe')?.contractVersion ?? '',
+              contractEpoch: providers.hostContract?.contractEpoch ?? -1,
+            };
+            return {};
+          },
+        }),
+      };
+
+      await startExtensionHost({
+        host,
+        extensions: [{ name: 'ext', entry: '/app/ext/a/index.mjs' }],
+        providers,
+        contract,
+        io,
+      });
+
+      expect(stamped).toMatchObject({ contractVersion: '2.0.0', contractEpoch: 7 });
+    });
+
+    it('refuses a registry that already serves another contract, rather than deciding on two', async () => {
+      const providers = new ProviderRegistry({
+        contract: { ...contract, contractId: 'db-node.other' as ContractId },
+      });
+
+      const attempt = startExtensionHost({ host, extensions: [], providers, contract, io: ioFor(declaring()) });
+
+      await expect(attempt).rejects.toBeInstanceOf(ProviderContractMismatchError);
+    });
+
+    it('binds an offer that matches the registry’s, because one host states it twice', async () => {
+      const providers = new ProviderRegistry({ contract });
+
+      await startExtensionHost({ host, extensions: [], providers, contract, io: ioFor(declaring()) });
+
+      expect(providers.hostContract).toEqual(contract);
+    });
+
+    it('checks nothing when the host states no contract, which is the version before this one', async () => {
+      const started = await startExtensionHost({
+        host,
+        extensions: [{ name: 'ext', entry: '/app/ext/a/index.mjs' }],
+        io: ioFor({ name: '@acme/ext', version: '1.0.0' }),
+      });
+
+      expect(started.context.contract).toBeUndefined();
+      expect(started.context.providers.hostContract).toBeUndefined();
+      expect(started.started).toHaveLength(1);
+    });
+
+    it('loads an extension that declares nothing when the host said it may', async () => {
+      const started = await startExtensionHost({
+        host,
+        extensions: [{ name: 'ext', entry: '/app/ext/a/index.mjs' }],
+        contract: { ...contract, allowUndeclared: true },
+        io: ioFor({ name: '@acme/ext', version: '1.0.0' }),
+      });
+
+      expect(started.started).toHaveLength(1);
+    });
   });
 });

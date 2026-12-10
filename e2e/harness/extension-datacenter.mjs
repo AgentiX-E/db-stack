@@ -104,6 +104,9 @@ try {
     host: { name: cfg.dc, version: '1.0.0' },
     extensions: [{ name: cfg.extension, entry }],
     store,
+    // Same boot path as a cluster member: when the parent asked the host to state its
+    // contract, the extension is judged from its manifest before `activate` runs.
+    ...(cfg.contract ? { contract: cfg.contract } : {}),
     memberOf: { kind: 'federation', name: cfg.federation ?? 'orders' },
   });
 } catch (error) {

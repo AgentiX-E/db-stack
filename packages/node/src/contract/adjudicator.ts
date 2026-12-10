@@ -274,12 +274,17 @@ function comparePrerelease(left: string, right: string): number {
 function compareIdentifier(left: string, right: string): number {
   const a = /^\d+$/.test(left) ? Number(left) : null;
   const b = /^\d+$/.test(right) ? Number(right) : null;
-  // Numeric identifiers compare numerically and rank below alphanumeric ones.
+  // Numeric identifiers compare numerically and rank below alphanumeric ones. The
+  // remaining case is two alphanumeric identifiers, which compare as strings — and
+  // equality is not special-cased here because the three-way comparison already
+  // answers it: `left === right` is the only input for which neither `<` nor `>`
+  // holds, so a separate guard for it would be a second owner of the same answer
+  // (and a branch no mutant could ever be caught by).
   if (a !== null && b !== null) return a - b;
   if (a !== null) return -1;
   if (b !== null) return 1;
-  if (left === right) return 0;
-  return left < right ? -1 : 1;
+  if (left < right) return -1;
+  return left > right ? 1 : 0;
 }
 
 /**
@@ -355,15 +360,22 @@ export function adjudicate(input: AdjudicationInput): Decision {
   const tied = tiedAtTop(ordered);
   const duplicated = duplicateImplIds(tied);
   const reason = decisiveKey(winner, runnerUp, input.allowTieBreakById === true);
-  // A shared id only makes a decision impossible when the id was needed to make it.
-  // If a numeric key already separates the winner, two rows under one name is a
-  // reporting weakness — the winner is still named by the key that decided — and
-  // refusing it would punish every deployment that never named its registrations.
-  if (reason === 'E_TIE_BROKEN' && duplicated.length > 0) {
-    return complete({ ...base, selected: null, reason: 'E_DUPLICATE_IMPL_ID' });
+
+  // A shared id only makes a decision impossible when the id was the thing left to
+  // decide by. `duplicated` is computed over the **tied** group, and a numeric key
+  // that separated the winner left that group with one row — so a non-empty list
+  // means the set really was tied. Writing the tie first and the duplicate inside it
+  // is the argument, not a rearrangement of it: the condition used to be one
+  // conjunction, which reads as two independent reasons when there is one.
+  if (reason === 'E_TIE_BROKEN') {
+    const refusal: DecisionReason = duplicated.length > 0 ? 'E_DUPLICATE_IMPL_ID' : 'E_TIE_BROKEN';
+    return complete({ ...base, selected: null, reason: refusal });
   }
-  if (reason === 'E_TIE_BROKEN') return complete({ ...base, selected: null, reason });
-  if (reason === 'implId' && duplicated.includes(winner.implId)) {
+  // Past the tie, `reason` is a number or the id — and if it is a number then
+  // `duplicated` is empty, by the same argument. Asked once, this guard can only
+  // fire under `implId`: the winner's own name is in the list, so the decision the
+  // caller opted into would have selected an id that names two rows.
+  if (duplicated.includes(winner.implId)) {
     return complete({ ...base, selected: null, reason: 'E_DUPLICATE_IMPL_ID' });
   }
   return complete({ ...base, selected: winner.implId, reason });
@@ -444,7 +456,7 @@ export function decisionIdFor(fingerprint: DecisionFingerprint): string {
         contractVersion: candidate.contractVersion,
         contractEpoch: candidate.contractEpoch,
       }))
-      .sort((left, right) => compareStrings(left.implId, right.implId)),
+      .sort((left, right) => compareImplIds(left.implId, right.implId)),
     selected: fingerprint.selected,
     reason: fingerprint.reason,
   };
@@ -534,10 +546,27 @@ function compareCandidates(left: DecisionCandidate, right: DecisionCandidate): n
   if (left.effectivePriority !== right.effectivePriority) return right.effectivePriority - left.effectivePriority;
   if (left.configEpoch !== right.configEpoch) return right.configEpoch - left.configEpoch;
   if (left.globalEpoch !== right.globalEpoch) return right.globalEpoch - left.globalEpoch;
-  return compareStrings(left.implId, right.implId);
+  return compareImplIds(left.implId, right.implId);
 }
 
-function compareStrings(left: string, right: string): number {
+/**
+ * The total order over implementation ids: `-1`, `0`, or `1`, and never anything else.
+ *
+ * Published rather than private for the same reason the decision id is derived here:
+ * rule 13 makes this module the one owner of every comparison a contract decision
+ * stands on, and a second sort in a consumer — a page of implementations, a trace
+ * replay — has to produce the same order or the two agree on the rows and disagree on
+ * the sequence. `Array.prototype.sort` also requires all three answers: a comparator
+ * that only ever returned `-1` or `0` would sort correctly on one engine's input
+ * shapes and leave two hosts printing two traces for one decision.
+ *
+ * That last sentence is why this function is exported and directly asserted rather
+ * than only measured through `adjudicate`: the positive branch is invisible to the
+ * sort that consumes it (V8 never asks whether a later element is greater), so a test
+ * that went through `sort` could not tell `1` from `0` — which is exactly what the
+ * mutation gate said before this function was published.
+ */
+export function compareImplIds(left: string, right: string): number {
   if (left < right) return -1;
   return left > right ? 1 : 0;
 }

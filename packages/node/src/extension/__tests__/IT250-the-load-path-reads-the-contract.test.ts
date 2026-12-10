@@ -453,6 +453,19 @@ describe('IT-250 — the ordering a declaration is judged by', () => {
       says: 'against 2.0.0-beta',
     },
     {
+      // The same pair under `exact`, where the *ordering* is what refuses: `beta` and
+      // `alpha` are not compatible by accident of being adjacent, and a comparator that
+      // answered "equal" for a lower identifier would have this row accepted as the
+      // same version.
+      what: 'two alphanumeric identifiers, unequal, refused by exact',
+      declared: '2.0.0-alpha',
+      offered: '2.0.0-beta',
+      level: 'exact',
+      compatible: false,
+      reason: 'E_CONTRACT_MISMATCH',
+      says: 'which accepts only the version the host offers',
+    },
+    {
       what: 'two alphanumeric identifiers, the greater one refused',
       declared: '2.0.0-beta',
       offered: '2.0.0-alpha',
@@ -487,6 +500,29 @@ describe('IT-250 — the ordering a declaration is judged by', () => {
       compatible: true,
       reason: 'backward-compatible',
       says: 'against 2.0.0-alpha.1.2',
+    },
+    {
+      // The two rows above and below are the only inputs on which "is this identifier
+      // equal" can be observed: every other case differs at the first identifier, where
+      // `<` and `>` already answer. An equality that returned `-1` would accept an
+      // extension built against a *newer* prerelease, which is the one direction
+      // `backward` exists to refuse.
+      what: 'identical identifiers, the longer list above the shorter one',
+      declared: '2.0.0-alpha.1',
+      offered: '2.0.0-alpha',
+      level: 'backward',
+      compatible: false,
+      reason: 'E_CONTRACT_MISMATCH',
+      says: 'at or below the offer',
+    },
+    {
+      what: 'identical identifiers, the shorter list below the longer one, refused going forward',
+      declared: '2.0.0-alpha',
+      offered: '2.0.0-alpha.1',
+      level: 'forward',
+      compatible: false,
+      reason: 'E_CONTRACT_MISMATCH',
+      says: 'at or above the offer',
     },
     {
       what: 'two numeric identifiers compared numerically, not as text',

@@ -30,7 +30,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { buildStoreFixtures } from '../harness/extension-fixtures.mjs';
+import { HOST_CONTRACT, buildStoreFixtures } from '../harness/extension-fixtures.mjs';
 import { makeCertificates, makeTempDir, removeTempDir } from '../harness/support';
 
 const MEMBER = join(import.meta.dirname, '..', 'harness', 'extension-member.mjs');
@@ -90,6 +90,9 @@ function startMember(env: Environment, member: string, wall: number, directory?:
     app: env.app,
     extension: 'ext-budget',
     cluster: 'orders',
+    // The boot path is told what the host serves, so the extension is judged from the
+    // manifest the installer wrote before `activate` grants anything.
+    contract: HOST_CONTRACT,
     cert: { key: env.certs.nodes[0]!.key, cert: env.certs.nodes[0]!.cert, ca: env.certs.caPem },
   };
   const child = spawn(process.execPath, [MEMBER], {

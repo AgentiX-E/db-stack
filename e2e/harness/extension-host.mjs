@@ -58,6 +58,11 @@ if (mirrored) await mirrored.hydrate();
 const context = createExtensionContext({
   host: { name: 'e2e-host', version: '1.0.0' },
   ...(mirrored ? { store: mirrored } : {}),
+  // The offer, when the parent asked the host to state one. Every extension in the
+  // fixture set declares it except `ext-alien`, which is the case S12 measures: an
+  // extension is refused because of what its manifest says, in a process that installed
+  // it with `npm`, before the module is evaluated.
+  ...(cfg.contract ? { contract: cfg.contract } : {}),
 });
 const loaded = [];
 const refused = [];

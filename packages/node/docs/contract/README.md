@@ -195,6 +195,20 @@ the deployment does not have.
 promises a *registry*, and comparing two hosts' offers is a question about the agreement,
 not about what they intend to share.
 
+## `compareImplIds(left, right)`
+
+The total order over implementation ids: `-1`, `0`, or `1`.
+
+Published because rule 13 makes this module the single owner of every comparison a
+decision stands on, and because a consumer that prints a page of implementations has to
+order them the way the decision did. It is also the one comparison the `sort` that
+consumes it cannot check for you: V8 never asks whether a later element is greater, so a
+comparator that answered `0` for `left > right` would sort every arrangement these
+suites contain and still be wrong for a caller that compares two ids directly. That is
+why the three answers are asserted in `IT-249` rather than only measured through
+`adjudicate` — the mutation gate reported the positive branch as untested until they
+were.
+
 ## `duplicateImplIds(candidates)`
 
 The ids that appear more than once, in first-seen order.

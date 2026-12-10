@@ -27,7 +27,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import https from 'node:https';
 
-import { buildExtensionFixtures, copiesOf, declarationsOf } from '../harness/extension-fixtures.mjs';
+import { HOST_CONTRACT, buildExtensionFixtures, copiesOf, declarationsOf } from '../harness/extension-fixtures.mjs';
 import { makeCertificates, makeTempDir, removeTempDir } from '../harness/support';
 
 const HOST = join(import.meta.dirname, '..', 'harness', 'extension-host.mjs');
@@ -59,6 +59,8 @@ function startHost(
     hot?: { slot: string; old: { name: string; version: string }; new: { name: string; version: string } };
     /** Read the declaration from the installed copies' manifests instead of the config. */
     declarationSource?: 'manifest';
+    /** State a contract to the loader, as a host that has declared one does. */
+    contract?: boolean;
   } = {},
 ): Promise<Host> {
   const config = {
@@ -71,6 +73,7 @@ function startHost(
     declarationSource: options.declarationSource,
     cert: { key: certs.nodes[0]!.key, cert: certs.nodes[0]!.cert, ca: certs.caPem },
     evidence: declarationsOf(app),
+    ...(options.contract ? { contract: HOST_CONTRACT } : {}),
     // The natural boot call passes nothing at all: what refuses a split then is the
     // `novadb` block the copies publish, which is the claim S11 measures.
     ...(options.declarationSource === 'manifest'
@@ -157,8 +160,11 @@ describe('Shared dependencies across real installs and real processes', () => {
     certs = makeCertificates(2);
     apps = buildExtensionFixtures(dir);
     [split, pinned] = await Promise.all([
-      startHost(apps.split, { rogues: ['ext-rogue', 'ext-deep', 'ext-template'] }),
-      startHost(apps.pinned),
+      // Both hosts state a contract, and every fixture declares it except `ext-alien`:
+      // the positive path is "a real install of a package that declares what the host
+      // serves loads", and the negative one is the rogue in that same list.
+      startHost(apps.split, { rogues: ['ext-rogue', 'ext-deep', 'ext-template', 'ext-alien'], contract: true }),
+      startHost(apps.pinned, { contract: true }),
     ]);
   }, 180_000);
 
@@ -239,6 +245,19 @@ describe('Shared dependencies across real installs and real processes', () => {
     expect(template?.code).toBe('E_EXTENSION_IMPORTS_CORE');
     expect(template?.message).toContain("imports '@agentix-e/db-node/core'");
     expect(template?.message).not.toContain('MODULE_NOT_FOUND');
+  });
+
+  it('S12 — an extension built against another contract is refused before evaluation', () => {
+    // The package is installed, resolvable and syntactically fine: what refuses it is
+    // one field of its manifest. The refusal happens before `importModule`, so the
+    // module never runs in the process that serves the other extensions — which is the
+    // difference between a check and a report.
+    const alien = split.ready.refused.find((entry) => entry.name === 'ext-alien');
+
+    expect(alien?.code).toBe('E_EXTENSION_CONTRACT_MISMATCH');
+    expect(alien?.message).toContain('acme.sidecar@1.0.0');
+    expect(alien?.message).toContain('db-node.host@1.0.0');
+    expect(split.ready.loaded.map((entry) => entry.name)).not.toContain('ext-alien');
   });
 
   it('S6 — the second registration is refused, and the caller learns why', async () => {

@@ -26,8 +26,8 @@ import { dirname } from 'node:path';
 import type { CopyDiagnosis, SharedDeclaration } from '../health/diagnose-copies.js';
 import type { CopySubject, ICopyProbe } from '../health/copy-evidence.js';
 import { assertInstalledCopies } from '../health/copy-evidence.js';
-import type { ProviderRegistry } from '../core/provider.js';
-import type { ExtensionContext, ExtensionIdentity, IExtensionIo } from './ExtensionContext.js';
+import type { ProviderHostContract, ProviderRegistry } from '../core/provider.js';
+import type { ExtensionContext, ExtensionIdentity, HostContractOffer, IExtensionIo } from './ExtensionContext.js';
 import { createExtensionContext, loadExtension } from './ExtensionContext.js';
 import type { ExtensionRegistry } from './ExtensionRegistry.js';
 import type { IExtensionStore } from './shared-store.js';
@@ -51,11 +51,42 @@ export interface ExtensionToLoad {
   readonly entry: string;
 }
 
+/**
+ * The contract the host serves, in both of the vocabularies that ask.
+ *
+ * One object rather than two options because a host that stated its offer to the loader
+ * and its epoch to the registry would be two statements about one thing, and the failure
+ * that produces is silent: extensions judged against `db-node.host@2.0.0` while every
+ * registration they make is stamped at another epoch, so a decision refuses a set that
+ * the loader just admitted. `ProviderHostContract` already extends `ContractOffer` for
+ * the same reason, and this adds the one field the loader reads: whether an extension
+ * that declares nothing may still be loaded.
+ */
+export interface ExtensionHostContract extends ProviderHostContract {
+  /** Load an extension whose manifest declares no contract. Off unless stated. */
+  readonly allowUndeclared?: boolean;
+}
+
 export interface ExtensionHostOptions {
   /** The host process's identity. */
   readonly host: ExtensionIdentity;
   /** Extensions to load, in activation order. */
   readonly extensions: readonly ExtensionToLoad[];
+  /**
+   * The contract this host serves.
+   *
+   * Two consumers, and the order between them is the point: the registry is told
+   * **before** the first extension is evaluated, so the registrations an `activate`
+   * makes are stamped with the host's version and epoch, and the loader is told before
+   * that, so a declaration this host does not serve is refused while it is still a
+   * `package.json` rather than an `activate` that has already opened a pool.
+   *
+   * Omitted means the host states nothing: no declaration is checked and no epoch is
+   * imposed. That is the pre-IT-249 behaviour and it is kept for the hosts that have
+   * not declared one yet — the same reading `createExtensionContext` has always had.
+   */
+  readonly contract?: ExtensionHostContract;
+
   /**
    * The shared packages to resolve. Empty or omitted means no diagnosis runs, and
    * `copies` on the result is `null` — which is different from a clean diagnosis.
@@ -145,7 +176,16 @@ export async function startExtensionHost(options: ExtensionHostOptions): Promise
     ...(options.providers === undefined ? {} : { providers: options.providers }),
     ...(options.registry === undefined ? {} : { extensions: options.registry }),
     ...(options.store === undefined ? {} : { store: options.store }),
+    ...(options.contract === undefined ? {} : { contract: options.contract }),
   });
+
+  // Before the first extension is evaluated, and after the context exists: `activate`
+  // is where a provider is registered, and a registration made before the registry knew
+  // the host's contract is stamped `0.0.0`/epoch 0 — a row that the adjudicator will
+  // later refuse as foreign. `bindContract` refuses a second, different contract, which
+  // is how a registry that was constructed with one and a host that booted with another
+  // stop here rather than after the first decision.
+  if (options.contract !== undefined) context.providers.bindContract(options.contract);
 
   const started: StartedExtension[] = [];
   for (const extension of options.extensions) {

@@ -37,6 +37,21 @@ export interface DeclarationEvidence extends ResolvedCopy {
   readonly declaredRange: string;
 }
 
+/**
+ * The contract the fixture host offers, and the one every fixture extension declares.
+ *
+ * Typed here because the suites pass it straight into a child process's config and back
+ * into `startExtensionHost`: the epoch and the ceiling are part of it, since the boot
+ * path binds this same object to the registry it publishes to.
+ */
+export const HOST_CONTRACT: {
+  readonly contractId: string;
+  readonly contractVersion: string;
+  readonly compatibilityLevel: 'exact' | 'backward' | 'forward' | 'none';
+  readonly contractEpoch: number;
+  readonly priorityCeiling: number;
+};
+
 export function buildExtensionFixtures(root: string): BuiltFixtures;
 export function buildStoreFixtures(root: string): BuiltStoreFixtures;
 export function copiesOf(appDir: string, packageName?: string): ResolvedCopy[];

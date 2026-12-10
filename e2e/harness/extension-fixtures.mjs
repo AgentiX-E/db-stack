@@ -135,6 +135,42 @@ exports.activate = async (context) => {
 `;
 
 /**
+ * S12 — an extension built against a contract this host does not serve.
+ *
+ * The module has no imports and a single export, because the claim is about the *order*
+ * of the refusal: an alien extension is refused while it is still a `package.json`, so
+ * the shipped module is never evaluated and nothing it would have opened exists. A file
+ * that could fail on its own would make the test prove the wrong thing.
+ */
+const ALIEN_INDEX = `'use strict';
+exports.activate = () => ({ alien: true });
+`;
+
+/**
+ * The contract every fixture extension declares, and the one the host offers.
+ *
+ * One constant because the two have to agree: the fixture set exists to measure
+ * dependency layouts and store scopes, not compatibility, so every extension in it is
+ * built against the same host. `ext-alien` is the exception, and it names its contract
+ * explicitly at the call site.
+ */
+export const HOST_CONTRACT = {
+  contractId: 'db-node.host',
+  contractVersion: '1.0.0',
+  compatibilityLevel: 'exact',
+  // The two fields the registry ranks by, present because the boot path binds this same
+  // object: a partial offer would leave every registration stamped at epoch 0 and a
+  // deployment comparing an epoch nobody declared.
+  contractEpoch: 1,
+  priorityCeiling: 100,
+};
+
+const CONTRACT = { contractId: 'db-node.host', contractVersion: '1.0.0', compatibilityLevel: 'exact' };
+
+/** A declaration of some other contract, for the fixture whose whole job is disagreement. */
+const otherContract = (contractId) => ({ contractId, contractVersion: '1.0.0', compatibilityLevel: 'exact' });
+
+/**
  * S14 — one budget, granted once, whichever member asks first.
  *
  * The check is `get` then `set` on purpose: the grant is not a compare-and-set, it is a
@@ -241,6 +277,7 @@ export function buildExtensionFixtures(root) {
         name: `@acme/${name}`,
         version: '1.0.0',
         main: 'index.js',
+        novadb: { contract: CONTRACT },
         dependencies: { '@acme/kit': `file:${kit[kitVersion]}` },
       }),
     );
@@ -251,9 +288,12 @@ export function buildExtensionFixtures(root) {
 
   const writer = extension('ext-writer', '2.0.0');
   const reader = extension('ext-reader', '1.0.0');
-  const standalone = (name, files) => {
+  const standalone = (name, files, contract = CONTRACT) => {
     const dir = join(root, name);
-    write(join(dir, 'package.json'), JSON.stringify({ name: `@acme/${name}`, version: '1.0.0', main: 'index.js' }));
+    write(
+      join(dir, 'package.json'),
+      JSON.stringify({ name: `@acme/${name}`, version: '1.0.0', main: 'index.js', novadb: { contract } }),
+    );
     for (const [file, content] of Object.entries(files)) write(join(dir, file), content);
     pack(dir, tar);
     return join(tar, `acme-${name}-1.0.0.tgz`);
@@ -261,10 +301,14 @@ export function buildExtensionFixtures(root) {
   const rogue = standalone('ext-rogue', { 'index.js': ROGUE_INDEX });
   const deep = standalone('ext-deep', { 'index.js': DEEP_INDEX, 'bridge.js': DEEP_BRIDGE });
   const template = standalone('ext-template', { 'index.js': TEMPLATE_INDEX });
+  const alien = standalone('ext-alien', { 'index.js': ALIEN_INDEX }, otherContract('acme.sidecar'));
 
   const hot = (name, version) => {
     const dir = join(root, name);
-    write(join(dir, 'package.json'), JSON.stringify({ name: `@acme/${name}`, version, main: 'index.js' }));
+    write(
+      join(dir, 'package.json'),
+      JSON.stringify({ name: `@acme/${name}`, version, main: 'index.js', novadb: { contract: CONTRACT } }),
+    );
     write(join(dir, 'index.js'), HOT_INDEX(version));
     pack(dir, tar);
     return join(tar, `acme-${name}-${version}.tgz`);
@@ -278,6 +322,7 @@ export function buildExtensionFixtures(root) {
     '@acme/ext-rogue': `file:${rogue}`,
     '@acme/ext-deep': `file:${deep}`,
     '@acme/ext-template': `file:${template}`,
+    '@acme/ext-alien': `file:${alien}`,
   });
 
   const pinned = installApp(
@@ -322,14 +367,20 @@ export function buildStoreFixtures(root) {
   const writer = packageTarball(
     tar,
     join(root, 'ext-writer'),
-    { name: '@acme/ext-writer', version: '1.0.0', main: 'index.js', dependencies: { '@acme/kit': `file:${kit}` } },
+    {
+      name: '@acme/ext-writer',
+      version: '1.0.0',
+      main: 'index.js',
+      novadb: { contract: CONTRACT },
+      dependencies: { '@acme/kit': `file:${kit}` },
+    },
     { 'index.js': EXTENSION_INDEX },
   );
 
   const budget = packageTarball(
     tar,
     join(root, 'ext-budget'),
-    { name: '@acme/ext-budget', version: '1.0.0', main: 'index.js' },
+    { name: '@acme/ext-budget', version: '1.0.0', main: 'index.js', novadb: { contract: CONTRACT } },
     { 'index.js': BUDGET_INDEX },
   );
 

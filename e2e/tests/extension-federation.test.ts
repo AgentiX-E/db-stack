@@ -28,7 +28,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { buildStoreFixtures } from '../harness/extension-fixtures.mjs';
+import { HOST_CONTRACT, buildStoreFixtures } from '../harness/extension-fixtures.mjs';
 import { makeCertificates, makeTempDir, removeTempDir } from '../harness/support';
 
 const DATACENTER = join(import.meta.dirname, '..', 'harness', 'extension-datacenter.mjs');
@@ -95,6 +95,7 @@ function startDatacenter(dc: string, wall: number, volume: string): Promise<Data
     app,
     extension: 'ext-writer',
     federation: 'orders',
+    contract: HOST_CONTRACT,
     cert: { key: certs.nodes[0]!.key, cert: certs.nodes[0]!.cert, ca: certs.caPem },
   };
   const child = spawn(process.execPath, [DATACENTER], {

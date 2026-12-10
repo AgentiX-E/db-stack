@@ -26,6 +26,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`startExtensionHost({ contract })` states the host's contract to both consumers.** The boot path used
+  to build a context with no offer, so `loadExtension` checked nothing and every registration was stamped
+  `0.0.0`/epoch 0 — a row the adjudicator would later refuse as foreign. The option is one object
+  (`ExtensionHostContract`: the offer plus `contractEpoch`, `priorityCeiling`, `allowUndeclared`) because
+  an offer told to the loader and an epoch told to the registry are two statements about one thing. The
+  registry is bound **before** the first extension is evaluated, so `activate` registers at the host's
+  version; a declaration the host does not serve is refused while it is still a manifest; and a registry
+  that already serves another contract refuses the boot rather than deciding on two. Omitting the option
+  keeps the previous behaviour exactly: nothing is checked.
+- **`compareImplIds(left, right)` in `@agentix-e/db-node/contract`.** The total order over implementation
+  ids, published because rule 13 makes this module the single owner of the comparison a decision stands on,
+  and because the `sort` that consumes it cannot check the positive branch for you: V8 never asks whether a
+  later element is greater, so a comparator that answered `0` for `left > right` sorted every arrangement
+  the suites contain. It is asserted directly in `IT-249` for that reason.
 - **`ProviderRegistry`: `registerScoped`, `decisionFor`, `implementations`, `resolveByCatalog`,
   `resolveByKind`, `usage`, `bindContract`.** The first requires an `implId`, because a registration that
   cannot be named cannot be selected, compared across hosts, or refused by name. `decisionFor` answers the
@@ -46,6 +60,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with `contractsPort` adapting the catalog, the registry and the trace. A refused token becomes a warning
   carrying the reason of its last decision and a pointer to `/control/decisions`, because a refusal that
   only appears in a support ticket is a refusal nobody ran. The surface is forty-two endpoints now.
+
+### Changed
+
+- **The duplicate refusal is one branch instead of a conjunction.** `reason === 'E_TIE_BROKEN' &&
+  duplicated.length > 0` read as two independent reasons when there is only ever one: `duplicated` is
+  computed over the tied group, so a non-empty list *is* the tie. The tie is now the branch and the shared
+  name is its reason, and the second guard no longer asks whether the id decided — a numeric key leaves the
+  tied group with one row, so that guard can only be reached under `implId`. Behaviour is identical; the
+  mutation gate is what showed the old form had two conditions no test could distinguish.
+- **`compareIdentifier` no longer special-cases equality.** `if (left === right) return 0` before a
+  two-way fallback made every equality-boundary mutant equivalent: `left <= right` was unreachable-proof
+  because the guard had already answered. The fallback is three-way now, and two prerequisites that differ
+  only in a shared prefix (`2.0.0-alpha.1` against `2.0.0-alpha`, both directions) are what distinguish the
+  branches — a pair the table did not have, and the case where a wrong answer accepts an extension built
+  against a newer prerelease.
 
 ### Fixed
 

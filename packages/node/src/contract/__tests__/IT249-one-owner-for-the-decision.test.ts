@@ -24,9 +24,11 @@ import {
   FAIL_CLOSED,
   adjudicate,
   canonicalJson,
+  compareImplIds,
   decisionIdFor,
   duplicateImplIds,
   effectivePriority,
+  foreignContractEpochs,
 } from '../index.js';
 
 const CONTRACT = 'novadb.relational.wire@1.0.0' as ContractId;
@@ -215,6 +217,127 @@ describe('adjudicate — a tie is refused, never resolved by registration order'
     expect(decision.candidates).toHaveLength(2);
     expect(decision.reason).toBe('E_DUPLICATE_IMPL_ID');
     expect(duplicateImplIds(decision.candidates)).toEqual(['dup']);
+  });
+});
+
+describe('the keys are ranked in the order they are named', () => {
+  // The id is the last resort of the *trace*, not of the decision. Every case below has
+  // an id order that runs opposite to the key being tested, because the suites that
+  // existed first happened to name their winners `zulu` and their losers `alpha` — so a
+  // comparator that had stopped ranking by priority altogether still selected the name
+  // it was expected to select. These three are the arrangements where the key and the
+  // name disagree, and the decision has to follow the key.
+  it('picks the higher priority even when its id sorts last', () => {
+    expect(adjudicate(input([candidate('alpha', 10), candidate('zeta', 90)])).selected).toBe('zeta');
+  });
+
+  it('picks the higher configEpoch even when its id sorts last', () => {
+    const decision = adjudicate(input([candidate('alpha', 50), candidate('zeta', 50, { configEpoch: 2 })]));
+    expect(decision.selected).toBe('zeta');
+    expect(decision.reason).toBe('configEpoch');
+  });
+
+  it('picks the higher globalEpoch even when its id sorts last', () => {
+    const decision = adjudicate(input([candidate('alpha', 50), candidate('zeta', 50, { globalEpoch: 2 })]));
+    expect(decision.selected).toBe('zeta');
+    expect(decision.reason).toBe('globalEpoch');
+  });
+});
+
+describe('a duplicate name is refused only when the name was what decided', () => {
+  // `duplicated` is computed over the tied group. A row that lost on a number is not
+  // evidence about the winner's name: the decision can still name its winner, so the
+  // refusal would be about a row that did not compete. Each case ties two distinct names
+  // at the top and puts a third row — carrying the winner's name — one key below it.
+  it('ignores a row that lost on priority', () => {
+    const decision = adjudicate(input([candidate('x', 50), candidate('y', 50), candidate('x', 10)]));
+    expect(decision.reason).toBe('E_TIE_BROKEN');
+  });
+
+  it('ignores a row that lost on configEpoch', () => {
+    const decision = adjudicate(
+      input([
+        candidate('x', 50, { configEpoch: 2 }),
+        candidate('y', 50, { configEpoch: 2 }),
+        candidate('x', 50, { configEpoch: 1 }),
+      ]),
+    );
+    expect(decision.reason).toBe('E_TIE_BROKEN');
+  });
+
+  it('ignores a row that lost on globalEpoch', () => {
+    const decision = adjudicate(
+      input([
+        candidate('x', 50, { globalEpoch: 2 }),
+        candidate('y', 50, { globalEpoch: 2 }),
+        candidate('x', 50, { globalEpoch: 1 }),
+      ]),
+    );
+    expect(decision.reason).toBe('E_TIE_BROKEN');
+  });
+});
+
+describe('duplicateImplIds — a name is reported once, however many rows carry it', () => {
+  it('reports a name shared by three rows once', () => {
+    // The list is what the refusal prints. A set with three rows under one name is one
+    // diagnosis, not the same diagnosis twice, and a message that repeated it would read
+    // as three separate mistakes.
+    const three = [candidate('dup', 10), candidate('dup', 10), candidate('dup', 10)];
+    expect(duplicateImplIds(three)).toEqual(['dup']);
+  });
+
+  it('reports every shared name in first-seen order', () => {
+    const rows = [candidate('b', 10), candidate('a', 10), candidate('b', 10), candidate('a', 10)];
+    expect(duplicateImplIds(rows)).toEqual(['b', 'a']);
+  });
+
+  it('reports nothing when every row carries its own name', () => {
+    expect(duplicateImplIds([candidate('a', 10), candidate('b', 10)])).toEqual([]);
+  });
+});
+
+describe('foreignContractEpochs — the epochs the host is not on, named once each', () => {
+  it('drops the host epoch, repeats nothing, and keeps first-seen order', () => {
+    // Repeating the host's own epoch in a refusal would suggest the host is part of the
+    // problem; repeating a foreign one twice would make two candidates look like three.
+    const rows = [
+      candidate('a', 10, { contractEpoch: 8 }),
+      candidate('b', 10),
+      candidate('c', 10, { contractEpoch: 8 }),
+      candidate('d', 10, { contractEpoch: 9 }),
+    ];
+    expect(foreignContractEpochs(rows, EPOCH)).toEqual([8, 9]);
+  });
+
+  it('reports nothing when every candidate shares the host epoch', () => {
+    expect(foreignContractEpochs([candidate('a', 10), candidate('b', 10)], EPOCH)).toEqual([]);
+  });
+});
+
+describe('compareImplIds — the order a trace is printed in, and the one a consumer repeats', () => {
+  // Published because rule 13 makes this module the single owner of the comparison, and
+  // because the sort that consumes it cannot ask the question this table answers: V8
+  // never needs to be told that a later element is greater, so a comparator that
+  // returned `0` for `left > right` would sort every input these suites contain and
+  // still be wrong for the consumer that compares two ids directly.
+  it('answers all three ways, not two', () => {
+    expect(compareImplIds('alpha', 'beta')).toBe(-1);
+    expect(compareImplIds('beta', 'beta')).toBe(0);
+    expect(compareImplIds('beta', 'alpha')).toBe(1);
+  });
+
+  it('is antisymmetric, so two hosts that sorted the same rows print one trace', () => {
+    for (const [left, right] of [
+      ['alpha', 'beta'],
+      ['beta', 'alpha'],
+      ['r9', 'r10'],
+      ['r10', 'r9'],
+      ['same', 'same'],
+    ] as const) {
+      // A sum rather than a negation: `-0` is a different value to `Object.is`, and the
+      // pair of equal ids is in the table on purpose.
+      expect(Math.sign(compareImplIds(left, right)) + Math.sign(compareImplIds(right, left))).toBe(0);
+    }
   });
 });
 

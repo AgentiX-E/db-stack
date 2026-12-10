@@ -368,6 +368,31 @@ leaves every other package's reading intact, and it is how a host states somethi
 tarball whose `novadb` block was stripped). A copy whose manifest cannot be read is refused rather than
 counted as declaring nothing: unknown is not a reassurance.
 
+`contract` is the offer, and it is one object rather than two options because the two consumers have to
+agree: the loader judges each manifest against it, and the registry is **bound to it before the first
+extension is evaluated**, so the rows an `activate` registers carry the host's `contractVersion` and
+`contractEpoch` instead of `0.0.0`/0. A host that stated one offer to the loader and another epoch to the
+registry would admit an extension and then refuse the set it registered. Omitting it keeps the behaviour of
+every host that has not declared one: nothing is checked, and the context carries no `contract`.
+
+```typescript
+await startExtensionHost({
+  host: { name: '@acme/db-host', version: '2.0.0' },
+  extensions: [{ name: 'billing', entry: '/srv/db/ext/billing/index.mjs' }],
+  contract: {
+    contractId: 'db-node.host',
+    contractVersion: '2.0.0',
+    compatibilityLevel: 'exact',
+    contractEpoch: 7,
+    priorityCeiling: 100,
+  },
+});
+// An extension whose manifest declares another id — or nothing at all, unless
+// `allowUndeclared` — is refused with `E_EXTENSION_CONTRACT_MISMATCH` before its
+// module is evaluated. A registry that already serves a different contract refuses
+// the boot instead of deciding on two.
+```
+
 `memberOf` is what makes `storeScope` worth printing. Nothing here knows about Raft or datacenters — it is
 two strings in the host's own vocabulary — but a budget of 60 kept in a process-scoped store is 60 **per
 member**, so a member that hands one out gets `W_SHARED_STORE_PROCESS_LOCAL` instead of a green diagnosis.

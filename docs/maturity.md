@@ -2600,6 +2600,77 @@ refusal split the tie into two reasons. `node`: 4 244 cases in 252 files, 99.71/
 `provider.ts` 99.56/97.43/100/99.56, `adapters.ts` 99.59/96.39/100/99.59. The control surface is
 forty-two endpoints; `e2e/harness/contract.ts` is 100/100/100/100 over the two contract suites.
 
+### IT-252 — the last twenty-one verdicts, and the contract nobody stated at boot
+
+`adjudicator.ts` came out of `IT-251` at 94.39 %: 352 killed, 1 timeout, **21 survivors and no
+`NoCoverage`**. That is the shape a module reaches when its tests were written against its behaviour
+rather than against its decisions: every branch runs, and a fifth of the ways to get it subtly wrong go
+unnoticed. The twenty-one were not one defect. They were five, and each needed a different answer.
+
+**Two conditions no test could distinguish.** `if (reason === 'E_TIE_BROKEN' && duplicated.length > 0)`
+and `if (reason === 'implId' && duplicated.includes(winner.implId))` each drew a survivor, and the reason
+is structural: `duplicated` is computed over the **tied** group, so a non-empty list *is* the tie. The
+conjunction read as two independent conditions when there is only ever one, and the second guard asked
+whether the id decided when a numeric key leaves the tied group with one row. The tail is now the tie
+branch with the duplicate as its reason, and one guard that can only be reached under `implId`. Both
+survivors disappeared with the conditions that produced them — the honest repair for a mutant that is
+unreachable *is to stop writing the unreachable thing*, and the behavioural tests that used to exercise
+the conjunction (`IT249`) went from 47 cases to 60 without any of them changing shape.
+
+**A guard that made every boundary mutant equivalent.** `compareIdentifier` returned `0` for two equal
+identifiers and then fell through to `left < right ? -1 : 1`. Equality was gone by then, so `<=` on the
+fallback could never be observed. The guard is removed and the fallback is three-way, which makes the
+equality cases distinguishable — and the distinguishing input is one the table did not have: two
+prereleases whose identifier lists share a prefix and differ in length (`2.0.0-alpha.1` against
+`2.0.0-alpha`, in **both** directions). A comparator that answered `-1` for equality accepts an extension
+built against a *newer* prerelease, which is the one direction `backward` exists to refuse.
+
+**An engine fact that a sort cannot test.** Five survivors were the body of the id comparator. They survived
+because `Array.prototype.sort` never asks whether a later element is *greater*: V8's binary insertion keeps
+the new element where it is when the comparator answers `0`, so `return left > right ? 1 : 0` is
+observationally `return 0` through every arrangement these suites contain. That was measured rather than
+argued — a descending 20-element list and all 24 permutations of four ids sort correctly under a comparator
+that only ever answers `-1` or `0`. The answer is not to bless the mutants: the three-way contract is what
+a consumer that compares two ids directly depends on, so the comparator is now published
+(`compareImplIds`) and asserted as a table — `-1`, `0`, `1`, and antisymmetry over five pairs including the
+equal one. `Math.sign(a) + Math.sign(b) === 0` rather than a negation, because `-0` is not `0` to
+`Object.is` and the equal pair is in the table on purpose.
+
+**Seven survivors in one predicate.** `tiedAtTop` is three `===` joined by `&&`, and each key needed an
+arrangement where a row that lost on that key — and shares the winner's **name** — must not be read as part
+of the tie. Three cases: a row one priority below, one `configEpoch` below, one `globalEpoch` below. With
+the key's check dropped, the row joins the tied group, its id duplicates the winner's, and the refusal
+becomes `E_DUPLICATE_IMPL_ID` where the answer is `E_TIE_BROKEN`. The same three cases kill the
+`MethodExpression` mutant that returns the whole set as the tied group.
+
+**Three survivors in one comparator.** `compareCandidates` ranks priority, then `configEpoch`, then
+`globalEpoch`, and a mutant that stops ranking by any of them survived because the suites named their
+winners `zulu` and their losers `alpha` — so the id tie-break selected the name the test expected. Three
+cases invert that: the higher number always carries the id that sorts **last**.
+
+**The boot path never said what it served.** `startExtensionHost` built its context with no offer, so
+`loadExtension` checked nothing and every registration an `activate` made was stamped `0.0.0`/epoch 0 — a
+row the adjudicator would later refuse as foreign. The option is one object, `ExtensionHostContract`: the
+offer plus the epoch, the ceiling and `allowUndeclared`. Two consumers, one object, because a host that
+told the loader `db-node.host@2.0.0` and the registry another epoch would admit an extension and then
+refuse the set it registered. The order is the content: the registry is bound **before** the first
+extension is evaluated, the loader reads each manifest before `importModule`, and a registry that already
+serves another contract refuses the boot instead of deciding on two.
+
+**Proof on a real install.** `S12` adds `@acme/ext-alien` to the split app — a real `npm install` of a real
+tarball whose manifest declares `acme.sidecar` — and the host in that suite now states its contract. The
+extension is refused with `E_EXTENSION_CONTRACT_MISMATCH` naming both ids, and the refusal happens before
+`importModule`, so the module never runs in the process that serves the other extensions. Every other
+fixture declares `db-node.host@1.0.0` and loads, which is the migration this iteration owed the harness. The
+cluster and federation members state the same contract through `startExtensionHost`, so the multi-process
+boot paths are measured with it too.
+
+**Numbers.** `adjudicator.ts` is **100.00 %** — 365 killed, 1 timeout, 0 survived, 0 `NoCoverage`, 380
+mutants. The timeout is the loop increment reversed (`index -= 1`), which hangs rather than answers: it is
+detected, and the only cost is the runner's budget. `IT249` 60 cases, `IT250` 59, `IT236` 20, and
+`node`: 4 268 cases in 252 files, 99.71/98.81/99.92/99.71; `adjudicator.ts` 100/100/100/100 and
+`host.ts` 100/100/100/100.
+
 ## The change stream had a simulator at one end and nothing at the other
 
 Every claim this package makes about CDC — ordered delivery, a resumable

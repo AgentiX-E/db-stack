@@ -94,6 +94,10 @@ try {
     host: { name: cfg.member, version: '1.0.0' },
     extensions: [{ name: cfg.extension, entry }],
     ...(store === undefined ? {} : { store }),
+    // The boot path states the contract when the parent asked it to: the extension is
+    // then judged against it from its manifest, in a process that installed it with npm,
+    // before `activate` runs. Omitting it is the pre-IT-249 host, which checks nothing.
+    ...(cfg.contract ? { contract: cfg.contract } : {}),
     memberOf: { kind: 'cluster', name: cfg.cluster ?? 'orders' },
   });
 } catch (error) {
@@ -152,6 +156,9 @@ const server = https.createServer(
         answer(res, 200, {
           member: cfg.member,
           scope: host.storeScope,
+          // What the boot path was told, read back from the context every extension was
+          // handed — the same object, not a second statement of it.
+          contract: host.context.contract?.contractId ?? null,
           warnings: host.warnings,
           held: host.context.store.get('budget'),
           keys: host.context.store.keys(),
