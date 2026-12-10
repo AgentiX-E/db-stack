@@ -41,7 +41,7 @@ class SharedRows implements IStoreBackend {
   }
 }
 
-/** A clock whose wall time is far past `Date.now()`, so the logical counter decides. */
+/** A clock pinned at a wall time of the caller's choosing, so no test depends on the day. */
 const atWall = (nodeId: string, wall: bigint): HLC => new HLC(nodeId, wall);
 
 /**
@@ -61,7 +61,11 @@ const store = (backend: IStoreBackend, clock: HLC): MirroredStore =>
 
 describe('an HLC as a row clock', () => {
   it('issues the stamps the clock issues, under the clock’s own writer', () => {
-    const clock = atWall('dc1', 5_000n);
+    // A wall in the future is what makes two consecutive `next()` calls share one wall:
+    // with a wall in the past `now()` would take `Date.now()` instead, and two calls a
+    // millisecond apart would land on different walls — a test of the machine, not of the
+    // adapter.
+    const clock = atWall('dc1', BEYOND_NOW);
     const rows = hlcRowClock(clock);
 
     const first = rows.next();
