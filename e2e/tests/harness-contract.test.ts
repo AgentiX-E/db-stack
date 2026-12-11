@@ -41,7 +41,9 @@ import {
   probePort,
   removeTempDir,
   waitUntil,
+  withGatewayPeers,
 } from '../harness/support';
+import { Datacenters } from '../harness/federation-dcs';
 
 /** A child that prints one line and then sleeps until it is killed. */
 function spawnSleeper(label = 'sleeper'): ChildNode {
@@ -799,5 +801,103 @@ describe('the multi-process contract harness', () => {
     // gone. Teardown runs in `finally` blocks that may fire twice.
     expect(() => stopMembers(undefined)).not.toThrow();
     expect(() => stopMembers([member])).not.toThrow();
+  });
+});
+
+/**
+ * One peer, or a list of them — and the four ways a list is wrong.
+ *
+ * `withGatewayPeers` is the seam that let a federation of two become a ring of
+ * three without a second copy of the boot code: the suites written before the
+ * third datacenter name `peer`, the child only ever reads `peers`, and the fold
+ * happens once, here. Its refusals matter more than its happy path — a
+ * configuration that names both keys, no peer, or the same datacenter twice is a
+ * suite that would otherwise measure a topology it did not describe.
+ */
+describe('gateway peer list contract', () => {
+  const east = { nodeId: 'dc-east-gw', dc: 'east', host: '127.0.0.1', port: 20_000, transportNodeId: 4 };
+  const west = { nodeId: 'dc-west-gw', dc: 'west', host: '127.0.0.1', port: 20_008, transportNodeId: 5 };
+
+  it('GW.1: folds one `peer` into a list of one, and keeps the rest of the config', () => {
+    const folded = withGatewayPeers({ dc: 'north', listen: { port: 1 }, peer: east });
+
+    expect(folded.peers).toEqual([east]);
+    expect(folded).not.toHaveProperty('peer');
+    expect(folded.dc).toBe('north');
+    expect(folded.listen).toEqual({ port: 1 });
+  });
+
+  it('GW.2: passes a `peers` list through untouched', () => {
+    expect(withGatewayPeers({ dc: 'north', peers: [east, west] }).peers).toEqual([east, west]);
+  });
+
+  it('GW.3: refuses a configuration that names both keys', () => {
+    expect(() => withGatewayPeers({ dc: 'north', peer: east, peers: [west] })).toThrow(/names both `peer` and `peers`/);
+  });
+
+  it('GW.4: refuses a gateway with nothing to replicate to', () => {
+    expect(() => withGatewayPeers({ dc: 'north' })).toThrow(/names no peer/);
+    expect(() => withGatewayPeers({ dc: 'north', peers: [] })).toThrow(/names no peer/);
+  });
+
+  it('GW.5: refuses a repeated node id, naming the datacenter that would answer twice', () => {
+    expect(() => withGatewayPeers({ dc: 'north', peers: [east, { ...west, nodeId: 'dc-east-gw' }] })).toThrow(
+      /repeat the node id dc-east-gw/,
+    );
+  });
+
+  it('GW.6: refuses a repeated address, naming the socket two datacenters would share', () => {
+    expect(() => withGatewayPeers({ dc: 'north', peers: [east, { ...west, port: east.port }] })).toThrow(
+      /repeat the address 127\.0\.0\.1:20000/,
+    );
+  });
+});
+
+/**
+ * A ring that cannot exist is refused before anything is spawned.
+ *
+ * Each of these three refusals stands in front of a real boot: one datacenter is
+ * not a federation, a repeated name would make `side('east')` ambiguous, and a
+ * deferred datacenter that is not in the ring would be named by peers that can
+ * never reach it. They throw synchronously — no port is probed, no directory is
+ * made — which is why a case can assert them without a cluster.
+ */
+describe('federation ring contract', () => {
+  const controlPlane = { antiEntropyIntervalMs: 60_000 };
+
+  it('FR.1: refuses a federation of one datacenter', async () => {
+    await expect(Datacenters.boot({ sides: ['east'], controlPlane, label: 'ring-one' })).rejects.toThrow(
+      /at least two datacenters \(asked for 1\)/,
+    );
+  });
+
+  it('FR.2: refuses a ring that names the same datacenter twice', async () => {
+    await expect(Datacenters.boot({ sides: ['east', 'east'], controlPlane, label: 'ring-dupe' })).rejects.toThrow(
+      /repeats a name: east, east/,
+    );
+  });
+
+  it('FR.3: refuses to defer a datacenter the ring does not contain', async () => {
+    await expect(
+      Datacenters.boot({ sides: ['east', 'west'], late: ['north'], controlPlane, label: 'ring-late' }),
+    ).rejects.toThrow(/the deferred datacenter north is not in the ring \(east, west\)/);
+  });
+});
+
+/**
+ * An unknown datacenter names the ones that exist.
+ *
+ * A boot cannot produce this state — the ring is validated before anything is
+ * spawned — so the fixture is constructed directly with the empty ring that a
+ * mistyped `side('nort')` would look up. The message is the whole point: the
+ * caller's typo and the list it should have used appear in the same sentence.
+ */
+describe('federation ring lookup', () => {
+  it('FR.4: names the datacenters that were built when asked for one that was not', () => {
+    const Fixture = Datacenters as unknown as new (certs: unknown, dcs: unknown[]) => Datacenters;
+    const fixture = new Fixture({}, []);
+
+    expect(fixture.sides).toEqual([]);
+    expect(() => fixture.side('east')).toThrow(/no datacenter named east \(built: \)/);
   });
 });
