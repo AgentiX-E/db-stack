@@ -1539,35 +1539,46 @@ export async function audit(root, options = {}) {
   // and nothing in the tree would have noticed the second half. The fixture list states
   // the expectation for each shape, so the gate reads the list rather than the suite's
   // prose: both directions have to be declared, and the suite has to consult it.
+  //
+  // The rule is driven by either half existing, not by the fixtures alone: a renamed
+  // fixture file used to switch the whole rule off, which is the same defect rule 15 was
+  // fixed for — a check that disappears with the thing it checks.
   const guardFixtures = resolve(root, "e2e/harness/extension-fixtures.mjs");
-  if (existsSync(guardFixtures)) {
-    const declared = [
-      ...readText(guardFixtures).matchAll(
-        /\{\s*name:\s*'([^']+)',\s*expect:\s*'(refused|admitted)'/g,
-      ),
-    ].map((match) => ({ name: match[1], expect: match[2] }));
-    if (declared.length === 0) {
+  const guardSuite = resolve(root, "e2e/tests/extension-guard-reach.test.ts");
+  if (existsSync(guardFixtures) || existsSync(guardSuite)) {
+    const suite = guardSuite;
+    if (!existsSync(guardFixtures)) {
       failures.push(
-        "e2e/harness/extension-fixtures.mjs declares no guard fixture with an expectation — the suite cannot be asked in both directions",
+        "e2e/harness/extension-fixtures.mjs is missing: the guard suite reads GUARD_FIXTURES from it, so the guard is being asked about nothing",
       );
     } else {
-      for (const direction of ["refused", "admitted"]) {
-        if (!declared.some((entry) => entry.expect === direction))
+      const declared = [
+        ...readText(guardFixtures).matchAll(
+          /\{\s*name:\s*'([^']+)',\s*expect:\s*'(refused|admitted)'/g,
+        ),
+      ].map((match) => ({ name: match[1], expect: match[2] }));
+      if (declared.length === 0) {
+        failures.push(
+          "e2e/harness/extension-fixtures.mjs declares no guard fixture with an expectation — the suite cannot be asked in both directions",
+        );
+      } else {
+        for (const direction of ["refused", "admitted"]) {
+          if (!declared.some((entry) => entry.expect === direction))
+            failures.push(
+              `no guard fixture is declared '${direction}' — a guard that is only asked one way can only get stricter`,
+            );
+        }
+        if (!existsSync(suite)) {
           failures.push(
-            `no guard fixture is declared '${direction}' — a guard that is only asked one way can only get stricter`,
+            "e2e/tests/extension-guard-reach.test.ts is missing: nothing asks the guard about the fixtures it declares",
           );
+        } else if (!readText(suite).includes("GUARD_FIXTURES")) {
+          failures.push(
+            "e2e/tests/extension-guard-reach.test.ts does not read GUARD_FIXTURES — a declared expectation nobody asserts is a comment",
+          );
+        }
+        if (verbose) notes.push(`guard fixtures: ${declared.length} declared`);
       }
-      const suite = resolve(root, "e2e/tests/extension-guard-reach.test.ts");
-      if (!existsSync(suite)) {
-        failures.push(
-          "e2e/tests/extension-guard-reach.test.ts is missing: nothing asks the guard about the fixtures it declares",
-        );
-      } else if (!readText(suite).includes("GUARD_FIXTURES")) {
-        failures.push(
-          "e2e/tests/extension-guard-reach.test.ts does not read GUARD_FIXTURES — a declared expectation nobody asserts is a comment",
-        );
-      }
-      if (verbose) notes.push(`guard fixtures: ${declared.length} declared`);
     }
   }
 
@@ -1588,13 +1599,38 @@ export async function audit(root, options = {}) {
           .filter((name) => name.endsWith(".test.ts"))
           .map((name) => ({ name, text: readText(join(testsDir, name)) }))
       : [];
-    for (const harness of readdirSync(harnessDir).filter((name) =>
+    const harnessFiles = readdirSync(harnessDir);
+    // A harness spawned through a helper is spawned. `raft-node.mjs` is started by
+    // `spawnRaftNode` in `support.ts`, which every cluster suite calls; reading only the
+    // suites would call that harness unrun while a dozen suites were running it.
+    const spawnHelpersFor = (harness) =>
+      harnessFiles
+        .filter((name) => /\.(ts|mjs)$/.test(name) && name !== harness)
+        .flatMap((name) =>
+          [
+            ...readText(join(harnessDir, name)).matchAll(
+              /export function (\w+)\(([\s\S]*?)\n\}/g,
+            ),
+          ]
+            .filter(
+              (match) =>
+                match[0].includes(harness) && /\bspawn\s*\(/.test(match[0]),
+            )
+            .map((match) => match[1]),
+        );
+
+    for (const harness of harnessFiles.filter((name) =>
       name.endsWith(".mjs"),
     )) {
       const body = readText(join(harnessDir, harness));
       if (!/compareAndSet\s*[:(]|\.adopt\(/.test(body)) continue;
+      const helpers = spawnHelpersFor(harness);
       const spawned = suites.some(
-        (suite) => suite.text.includes(harness) && /\bspawn\(/.test(suite.text),
+        (suite) =>
+          (suite.text.includes(harness) && /\bspawn\(/.test(suite.text)) ||
+          helpers.some((helper) =>
+            new RegExp(`\\b${helper}\\s*\\(`).test(suite.text),
+          ),
       );
       if (!spawned) {
         failures.push(

@@ -54,19 +54,20 @@ scalable across shards. db-cluster provides the consensus and cluster orchestrat
 layer that sits beneath your storage engine, giving you production-grade Raft consensus
 without reinventing it.
 
-| Feature                 | db-cluster                                                                                                   |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------ |
-| **Consensus**           | Raft with joint consensus (safe membership changes)                                                          |
-| **Durability**          | SQLite-backed WAL with automatic log compaction                                                              |
-| **Sharding**            | Multi-RaftGroup per node, online resharding, strategy-based placement                                        |
-| **High Availability**   | Automatic failover, fencing tokens, adaptive election timeouts                                               |
-| **Linearizable Reads**  | LeaseRead + ReadIndex dual-path for consistent reads                                                         |
-| **Snapshots**           | InstallSnapshot RPC with chunked streaming                                                                   |
-| **Leadership Transfer** | Graceful handoff with NOOP barrier and drain phase                                                           |
-| **Formal Verification** | TLA+ specs for joint consensus elections + log replication                                                   |
-| **Security**            | mTLS transport, circuit-breaker protection, connection pooling                                               |
-| **Observability**       | OTEL distributed tracing, structured logging, Prometheus metrics                                             |
-| **Testing**             | Chaos engineering, Jepsen-style validation, LTS soak tests — the totals in [Testing](#testing) are the run's |
+| Feature                 | db-cluster                                                                                                      |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------- |
+| **Consensus**           | Raft with joint consensus (safe membership changes)                                                             |
+| **Durability**          | SQLite-backed WAL with automatic log compaction                                                                 |
+| **Sharding**            | Multi-RaftGroup per node, online resharding, strategy-based placement                                           |
+| **High Availability**   | Automatic failover, fencing tokens, adaptive election timeouts                                                  |
+| **Linearizable Reads**  | LeaseRead + ReadIndex dual-path for consistent reads                                                            |
+| **Ordered Decisions**   | A decision is a log entry: `RaftDecisionLog` + `DecisionRegister`, engine-agnostic, snapshotted with the engine |
+| **Snapshots**           | InstallSnapshot RPC with chunked streaming                                                                      |
+| **Leadership Transfer** | Graceful handoff with NOOP barrier and drain phase                                                              |
+| **Formal Verification** | TLA+ specs for joint consensus elections + log replication                                                      |
+| **Security**            | mTLS transport, circuit-breaker protection, connection pooling                                                  |
+| **Observability**       | OTEL distributed tracing, structured logging, Prometheus metrics                                                |
+| **Testing**             | Chaos engineering, Jepsen-style validation, LTS soak tests — the totals in [Testing](#testing) are the run's    |
 
 ### What db-cluster is NOT
 
@@ -481,13 +482,13 @@ Every important operation emits structured logs and optional OTEL spans:
 ## Testing
 
 ```bash
-pnpm test                  # 3 258 tests, 253 test files
+pnpm test                  # 3 310 tests, 256 test files
 pnpm coverage              # the same, with per-file coverage gates
 pnpm test:perf             # performance benchmarks on a real 3-node TLS cluster
 pnpm tla-check             # TLA+ model checking
 ```
 
-- **253 test files, 3 258 tests** — unit, integration, boundary, chaos, LTS — 99.36 % lines,
+- **256 test files, 3 310 tests** — unit, integration, boundary, chaos, LTS — 99.36 % lines,
   99.58 % functions, 98.43 % branches, with a per-file floor of 95 %
 - **TLA+ formal verification** — JointConsensus elections + log replication
 - **Jepsen-style validation** — fuzzy register checker + end-state scanning

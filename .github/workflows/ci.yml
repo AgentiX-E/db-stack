@@ -389,6 +389,14 @@ jobs:
         run: pnpm --filter @agentix-e/db-e2e run test:harness
       - name: Raft cluster over mTLS (AC-C1..C6)
         run: pnpm --filter @agentix-e/db-e2e run test:cluster
+      # S31 … S35: the product's own decision log on three processes. The unit suite
+      # measures the register and the integration suite measures one group; only here are
+      # the three members independent OS processes that share nothing but a TLS link, so
+      # "60 once" is a statement about the deployment rather than about one event loop.
+      # Its own step because it asserts a restarted member rebuilding the register, and
+      # that case would read a sibling suite's crash as its own if they shared a slot.
+      - name: One budget across three processes (S31..S35)
+        run: pnpm --filter @agentix-e/db-e2e run test:cluster-decision
       # Own invocation, not a third file in the same vitest process: this suite
       # restarts every node and drives snapshots every 15 entries, and running it
       # beside two other multi-process clusters made the result depend on how many

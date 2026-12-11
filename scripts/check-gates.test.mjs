@@ -2216,7 +2216,7 @@ const GUARD_SUITE = "e2e/tests/extension-guard-reach.test.ts";
 
 const guardTree = (fixtures, suite) =>
   withTree(FILES, async (dir) => {
-    write(dir, GUARD_FIXTURES, fixtures);
+    if (fixtures !== null) write(dir, GUARD_FIXTURES, fixtures);
     if (suite !== null) write(dir, GUARD_SUITE, suite);
     return audit(dir);
   });
@@ -2283,6 +2283,16 @@ test("a declared expectation with no suite is a comment, and the gate says which
   );
 });
 
+test("a suite whose fixture file was renamed is a suite asking about nothing, and the gate says so", async () => {
+  // The rule used to be driven by the fixture file, so renaming it switched the rule off
+  // and the guard went unasked while every gate stayed green.
+  const result = await guardTree(null, SUITE_READS_THE_LIST);
+  assert.match(
+    result.failures.join("\n"),
+    /extension-fixtures\.mjs is missing/,
+  );
+});
+
 test("a suite that stopped reading the list stopped asking the question", async () => {
   const result = await guardTree(
     BOTH_DIRECTIONS,
@@ -2334,6 +2344,31 @@ test("a harness nobody spawns is reported, whatever it implements", async () => 
 test("naming the harness without spawning anything is still a harness nobody runs", async () => {
   const result = await portTree("const harness = 'decision-log-server.mjs';\n");
   assert.match(portFailures(result).join("\n"), /no suite spawns it/);
+});
+
+test("a harness started through a harness helper is started, because the suite calls the helper", async () => {
+  // `raft-node.mjs` is spawned by `spawnRaftNode` in `support.ts`. A rule that read only
+  // the suites would call a harness unrun while a dozen suites were running it.
+  const result = await withTree(FILES, async (dir) => {
+    write(
+      dir,
+      PORT_HARNESS,
+      "export const log = { compareAndSet: (key, expect, next) => ({ key, expect, next }) };\n",
+    );
+    write(
+      dir,
+      "e2e/harness/support.ts",
+      [
+        "export function spawnPortNode(spec: unknown): unknown {",
+        "  return spawn(process.execPath, ['decision-log-server.mjs', String(spec)]);",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    write(dir, PORT_SUITE, "const node = spawnPortNode({ id: 1 });\n");
+    return audit(dir);
+  });
+  assert.deepEqual(portFailures(result), []);
 });
 
 test("a suite that spawns something else does not vouch for this harness", async () => {

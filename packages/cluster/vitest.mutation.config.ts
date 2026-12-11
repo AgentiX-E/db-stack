@@ -78,6 +78,12 @@ export default defineConfig({
       'src/assemblers/control/__tests__/StatusControlPort.test.ts',
       'src/assemblers/control/__tests__/FacesControlPort.test.ts',
       'src/assemblers/control/__tests__/ClusterControlPort.test.ts',
+      // IT-276: the decision layer, judged by the two suites that measure it — the
+      // register's arithmetic and the client's behaviour around it. The integration
+      // suite that runs three TLS groups is deliberately not here: it needs seconds per
+      // case, and a mutant has to be judged in one.
+      'src/__tests__/unit/DecisionRegister.test.ts',
+      'src/__tests__/unit/RaftDecisionLog.test.ts',
       // IT-261: the answers that must not depend on the map's order. The live
       // suite has two groups that tie; three groups is what separates "the lowest
       // boundary" from "the last one read", and a leader without an id is the one

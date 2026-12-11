@@ -177,6 +177,15 @@ export const TARGETS = {
       "packages/cluster/src/assemblers/control/StatusControlPort.ts",
       "packages/cluster/src/assemblers/control/FacesControlPort.ts",
       "packages/cluster/src/assemblers/control/ClusterControlPort.ts",
+      // IT-276: the decision layer. A mutant here is not a slower answer: a flipped
+      // expectation admits the grant that should have lost, a canonicalisation that
+      // stops sorting refuses a write that matches, and a framing that drops the
+      // register restores an empty budget after a snapshot. Each of those is a 180
+      // that no other suite in this repository can see.
+      "packages/cluster/src/consensus/decisions/DecisionCommand.ts",
+      "packages/cluster/src/consensus/decisions/DecisionRegister.ts",
+      "packages/cluster/src/consensus/decisions/DecisionReplica.ts",
+      "packages/cluster/src/consensus/decisions/RaftDecisionLog.ts",
     ],
     testConfig: "packages/cluster/vitest.mutation.config.ts",
     // Raised with the assemblers rather than lowered around them. Every file in

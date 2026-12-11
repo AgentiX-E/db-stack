@@ -27,9 +27,14 @@ import {
   RaftAdapter,
   MemoryStorageEngine,
   EngineBackedReplica,
+  DecisionRegister,
+  RaftDecisionLog,
+  frameDecisions,
   parseFencingToken,
   formatFencingToken,
+  raftAdapterPort,
   stampFencingTokenOnEntry,
+  unframeDecisions,
 } from '@agentix-e/db-cluster';
 
 const RAW = process.env.RAFT_NODE_CONFIG;
@@ -62,6 +67,16 @@ const fencedApplied = [];
  */
 const engine = new MemoryStorageEngine();
 const replica = new EngineBackedReplica({ shardId: 0, engine });
+
+/**
+ * The decision register, and the log that proposes into it.
+ *
+ * A decision is an ordinary entry: the register consumes it before the engine sees it, and
+ * the client half reads its answer from the register once this process has applied the
+ * entry. Three of these processes therefore share one budget without sharing memory — the
+ * only thing between them is the Raft log and a TLS link.
+ */
+const register = new DecisionRegister();
 
 /**
  * Translate this node's command format into the engine's.
@@ -150,16 +165,34 @@ async function main() {
     // differ by every CONFIG/NOOP entry Raft applied without calling the
     // application, and an envelope stamped below the snapshot's own boundary makes
     // the first post-restore apply look like a jump.
-    takeSnapshot: (boundaryIndex) => replica.snapshot(boundaryIndex),
-    installSnapshot: (data) => replica.restore(data),
-    // The engine's own position. The adapter compares it with Raft's at startup and
-    // refuses the node when the engine is behind the log: those entries are already
-    // compacted away, so a node that starts anyway answers reads out of a hole.
-    appliedIndex: () => replica.lastAppliedIndex(),
+    // The register travels in front of the engine's bytes. Without it a node that
+    // installs a snapshot comes back with no decisions, and the next first decision on a
+    // key compares against absence and takes a budget that was already spent.
+    takeSnapshot: async (boundaryIndex) => frameDecisions(register.encode(), await replica.snapshot(boundaryIndex)),
+    installSnapshot: async (data) => {
+      const framed = unframeDecisions(data);
+      if (framed === null) {
+        await replica.restore(data);
+        return;
+      }
+      register.decode(framed.decisions);
+      await replica.restore(framed.engine);
+    },
+    // The highest position this process has applied, engine and decisions together. The
+    // adapter compares it with Raft's at startup and refuses the node when it is behind
+    // the log: those entries are already compacted away, so a node that starts anyway
+    // answers reads out of a hole.
+    appliedIndex: () => Math.max(replica.lastAppliedIndex(), register.state().appliedIndex),
   });
 
   await adapter.init(
     async (data, index, term) => {
+      // A decision is consumed here and never reaches the engine below: the engine's
+      // state is the database, and a decision about a budget is not a row in it.
+      if (register.absorbProposed(data, index ?? 0)) {
+        send({ type: 'applied', nodeId: cfg.id, data });
+        return;
+      }
       applied.push(data);
       // The position and the key together, so a failure can name the index where
       // two nodes stopped agreeing instead of reporting a key count. A count says
@@ -198,6 +231,8 @@ async function main() {
       maxRetryMs: 5000,
     },
   );
+
+  const decisionLog = new RaftDecisionLog({ port: raftAdapterPort(adapter), register });
 
   send({ type: 'ready', nodeId: cfg.id, data: { port: cfg.port } });
 
@@ -314,6 +349,44 @@ async function main() {
         for (const peerId of msg.unblock ?? []) seam.filter.unblock(Number(peerId));
         seam.apply();
         send({ type: 'partition', nodeId: cfg.id, data: { blocked: seam.filter.snapshot().map((b) => b.peerId) } });
+      } else if (msg.cmd === 'decide') {
+        // The whole decision, in the process that will apply it: read through the log,
+        // compute from what it read, compare-and-set. A member that does not order is
+        // refused by the product's own error, which is what the suite asserts on.
+        try {
+          const current = await decisionLog.read(msg.key);
+          const next = msg.mode === 'increment' ? { held: (current?.held ?? 0) + (msg.amount ?? 60) } : msg.next;
+          const outcome = await decisionLog.compareAndSet(msg.key, current, next);
+          send({ type: 'decision', nodeId: cfg.id, data: { ...outcome, read: current ?? null, request: msg.request } });
+        } catch (error) {
+          send({
+            type: 'decision:refused',
+            nodeId: cfg.id,
+            data: { code: error?.code ?? null, message: String(error?.message ?? error), request: msg.request },
+          });
+        }
+      } else if (msg.cmd === 'decision:read') {
+        try {
+          send({
+            type: 'decision',
+            nodeId: cfg.id,
+            data: { read: (await decisionLog.read(msg.key)) ?? null, request: msg.request },
+          });
+        } catch (error) {
+          send({
+            type: 'decision:refused',
+            nodeId: cfg.id,
+            data: { code: error?.code ?? null, message: String(error?.message ?? error), request: msg.request },
+          });
+        }
+      } else if (msg.cmd === 'decision:state') {
+        // This replica's own copy, without asking the log: the answer a follower should
+        // agree with, and the one that proves replication rather than routing.
+        send({
+          type: 'decision:state',
+          nodeId: cfg.id,
+          data: { value: register.value(msg.key) ?? null, request: msg.request, ...register.state() },
+        });
       } else if (msg.cmd === 'status') {
         // `getStatus` refreshes the snapshot view along the way; `getSnapshotMeta`
         // alone is a cache.

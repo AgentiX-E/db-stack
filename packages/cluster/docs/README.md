@@ -1,6 +1,8 @@
 # Cluster package documentation
 
 - [API reference](api-reference.md) — public types and entry points, with signatures.
+- [Ordered decisions](decisions.md) — a budget is a decision, not a row: the register, the log,
+  the refusal, and the snapshot that keeps both.
 - [Access layer](edge.md) — the protocol face, its client and its host: frame wire, named
   refusal codes, bounded queue, drain-then-restart.
 - [User guide](../../../docs/user-guide/cluster.md) — task-oriented guide: consensus, sharding,

@@ -105,6 +105,9 @@ importers:
 
   packages/cluster:
     dependencies:
+      '@agentix-e/db-extension':
+        specifier: workspace:*
+        version: link:../extension
       '@agentix-e/db-node':
         specifier: workspace:*
         version: link:../node

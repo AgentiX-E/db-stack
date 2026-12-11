@@ -110,6 +110,7 @@
     "directory": "packages/cluster"
   },
   "dependencies": {
+    "@agentix-e/db-extension": "workspace:*",
     "@agentix-e/db-node": "workspace:*",
     "@maboke123/raft-core": "^0.2.1",
     "@msgpack/msgpack": "^3.1.3",

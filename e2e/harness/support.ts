@@ -70,6 +70,11 @@ export interface NodeMessage {
     | 'reply'
     | 'state'
     | 'result'
+    // The decision log's answers: an ordered decision, the refusal of a member that does
+    // not order, and what a replica's own register holds without asking the log.
+    | 'decision'
+    | 'decision:refused'
+    | 'decision:state'
     | 'rejected-client';
   nodeId: number | string;
   data?: unknown;

@@ -48,7 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The control port resolves a group name once.** `shardId === null` stood in front of four `getGroup`
   calls, and a mutant that deleted one changed nothing: `getGroup(null)` reads the same map with a key no
   group has. The resolution is one function (`liveGroupOf`), and the partition seam's `shardId === null ||
-  !getGroup(...)` is now the same single question. The checkpoint's group filter compares the name the
+!getGroup(...)` is now the same single question. The checkpoint's group filter compares the name the
   caller gave with the name this node would print, which is the canonical-decimal rule stated where it is
   used rather than in a variable that meant "every group" when it was `null`. `nameOfMember` looks a name
   up by `indexOf`, whose `-1` is `undefined` and therefore already refused. `injectPartition` passes
@@ -77,6 +77,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it reports `distinctIndices` as a set precisely so this inequality is visible.
 
 ### Added
+
+- **A decision is an entry, and the entry decides** (issue #4, P1). The cluster now ships
+  the port the extension layer asks for when a deployment needs an ordered decision
+  rather than a convergent row: `DecisionRegister` evaluates a `cas` from the state it has
+  already applied, `DecisionReplica` puts the register in front of any `IShardReplica`
+  without touching the engine, and `RaftDecisionLog` turns a decision into a log entry and
+  reads its answer back from the register once this member has applied it. A `read` is an
+  entry too — an adapter with no ReadIndex round trip has no other way to answer from the
+  log rather than from a copy — and that cost is stated where the class is documented
+  rather than discovered in a latency graph.
+
+  Two details are the difference between this and a register that happens to be shared.
+  `expectPresent` is written on the wire because JSON cannot tell an absent expectation
+  from an expectation of `null`, and a first decision compared against `null` is a
+  different decision. And the register travels **inside** the engine's snapshot, framed by
+  `frameDecisions`: the register is a function of a log the cluster is allowed to compact,
+  and a node that installs a snapshot without it would come back with every budget at
+  zero and grant it again.
+
+  `raftGroupPort` and `raftAdapterPort` are the two seams — four functions each, so a host
+  that drives `RaftAdapter` directly does not construct a group it has no other use for.
+  `absorbProposed` is the matching seam on the apply side for such a host: the payload it
+  is handed is the proposed JSON, and the envelope inside it is `decisionPayload`.
+
+  Evidence: `IT-276` (44 unit cases, `src/consensus/decisions` at 100/100/100/100),
+  `DecisionLogCluster` (six cases on three real groups over TLS 1.3 with mutual
+  verification: three concurrent grants of 60 produce 60 once, a follower refuses and names
+  the leader, the value survives the leader's death), and `S31`–`S35` in `e2e` (three
+  separate OS processes, the restarted member rebuilding the register from the log,
+  `E_NOT_ORDERED` naming the leader across a real socket). `check-gates` rule 15 grew the
+  indirection that made it fire on a harness started through `spawnRaftNode`, and rule 14
+  now reports a fixture file that was renamed instead of switching itself off.
 
 - **`statusControlPort` and `frameFaceSummary` — C-02 assembled, not hand-written.**
   The status page is read beside C-06 and C-07, so its only real value is agreeing

@@ -4903,3 +4903,61 @@ port — `IDecisionLog` names no transport. A consensus-backed implementation be
 product's answer to "where does ordering happen" is "wherever the deployment already has a replicated log". The
 gate that keeps this honest is rule 15: a harness that implements an ordering or adoption port and no suite
 spawns is a failure, so the cases above cannot quietly stop running.
+## IT-276 — The log that was missing, and the three processes it now answers for
+
+IT-275 ended by naming what it could not claim: the decision log in its cases was supplied by the harness,
+because `IDecisionLog` names no transport. This iteration ships the implementation that claim was waiting
+for — in `packages/cluster`, over the group that already replicates everything else — and measures it three
+times over, at three distances.
+
+**The shape.** A decision is an ordinary log entry. `DecisionRegister` keeps the values a key has been ordered
+to and answers a `cas` from the state it has already applied, so the comparison happens on every replica at
+the same position and nobody has to agree separately. `DecisionReplica` puts the register in front of any
+`IShardReplica`, which is what keeps the layer engine-agnostic: the engine's apply path and snapshot format
+are untouched, and a decision never reaches it. `RaftDecisionLog` is the client half: `read` and
+`compareAndSet` become entries, and the answer is read back from the register once this member has applied
+its own proposal.
+
+| Case   | Where                                      | Ask                                | Answer                                            |
+| ------ | ------------------------------------------ | ---------------------------------- | ------------------------------------------------- |
+| IT-276 | unit                                       | two registers fed the same entries | the same answers, no agreement step               |
+| AC-D1  | three groups, TLS 1.3, mutual verification | three grants of 60 at one instant  | **one applied**, `value` is 60 for all three      |
+| AC-D3  | same                                       | a follower is asked to read        | `E_NOT_ORDERED`, naming the leader                |
+| AC-D6  | same                                       | the leader is stopped              | the new leader still reads 60                     |
+| S31    | three OS processes                         | three grants of 60 at one instant  | **one applied**; all three read the key as absent |
+| S33    | same                                       | a follower over a real socket      | `E_NOT_ORDERED`, naming the leader                |
+| S34    | same                                       | a member is restarted              | the register is rebuilt from the log              |
+
+**Two decisions in the design that are worth their cost, and two that were nearly bugs.**
+
+The first is that a `read` is an entry. It would be cheaper to answer from the local applied value, and that
+is precisely the defect with better latency: a follower's copy is behind by entries it has not applied. The
+adapter exposes no ReadIndex round trip today, so a barrier entry is the correct answer that is available,
+and the cost is stated in the class documentation rather than left to a latency graph.
+
+The second is that the register travels **inside** the engine's snapshot. The register is a function of a log
+that Raft is allowed to truncate; a node that installs a snapshot without it comes back with every budget at
+zero and grants it again — a 60 that becomes 120 after a routine snapshot, which is worse than the defect this
+work began with because it needs no concurrency at all. `frameDecisions` puts the register in front of the
+engine's bytes under a magic of its own, and a snapshot written before this layer existed still restores, engine
+only, so adopting the feature does not cost a deployment its state.
+
+The two that were nearly bugs are the ones a decorator invites. `waitForApplied` polls a replica's watermark,
+and a decision entry consumes an index the engine never sees: a decorator that delegated the watermark would
+have polled forever for an index already applied, and the write that committed would be reported as a timeout.
+And `raft-node.mjs` compares the engine's applied index with Raft's at startup — with decisions in the log, the
+engine is legitimately behind, so the harness reports the higher of the two, or a restarted node refuses
+itself.
+
+**What the gate learned.** Rule 15 fired on `raft-node.mjs` the moment it implemented a decision port, which is
+the rule working: a harness nobody runs is not evidence. It was wrong, and the fix was the rule's, not the
+harness's — a harness started through `spawnRaftNode` is started, and a rule that read only the suites would
+call a harness unrun while a dozen suites were running it. Rule 14 had the mirror-image defect from the other
+direction: it was driven by the fixture file, so renaming that file switched the rule off and the guard went
+unasked while every gate stayed green. It is now driven by either half existing, and a renamed fixture is a
+failure that names the file.
+
+**What this still does not claim.** The federation counterpart — one budget across two sites whose only shared
+thing is a link — is measured (S28) against a harness log and not yet against a product implementation: the
+site's gateway has no decision port. That is the next iteration's subject, and the port it will implement is
+the one this one shipped.

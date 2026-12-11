@@ -61,6 +61,46 @@ export type { LeaderTransferHandlerConfig } from './consensus/extensions/LeaderT
 export { LeaseReadManager } from './consensus/extensions/LeaseReadManager';
 export { ReadIndexManager } from './consensus/extensions/ReadIndexManager';
 export type { ReadIndexRequest } from './consensus/extensions/ReadIndexManager';
+// ── Decisions ordered by the log ──────────────────────────
+// An extension's budget is a decision, not a row: two members that each read 0 and each
+// write 60 have written one row and authorised 120. These exports let the cluster order
+// the decision itself, engine-agnostically: a decision is an entry, the register computes
+// the answer on every replica, and a member that does not order refuses instead of
+// inventing one.
+export {
+  DECISION_ENTRY_TYPE,
+  DECISION_MARKER,
+  DECISION_VERSION,
+  DEFAULT_DECISION_TIMEOUT_MS,
+  DecisionNotOrderedError,
+  DecisionRegister,
+  DecisionReplica,
+  DecisionTimeoutError,
+  NOT_ORDERED,
+  RaftDecisionLog,
+  canonical,
+  decisionPayload,
+  decodeDecision,
+  encodeDecision,
+  frameDecisions,
+  raftAdapterPort,
+  raftGroupPort,
+  sameValue,
+  unframeDecisions,
+  withDecisions,
+} from './consensus/decisions';
+export type {
+  DecisionCommand,
+  DecisionDecodeFailure,
+  DecisionEntryView,
+  DecisionOperation,
+  DecisionProposal,
+  DecisionRegisterState,
+  DecisionReplicationPort,
+  DecisionSnapshot,
+  PendingDecision,
+  RaftDecisionLogOptions,
+} from './consensus/decisions';
 export { FencingManager } from './consensus/fencing/FencingManager';
 export type { FencingConfig, FencingShardStatus, FencingStatus, FenceState } from './consensus/fencing/FencingManager';
 export {
