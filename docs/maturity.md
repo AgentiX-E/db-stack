@@ -4623,3 +4623,60 @@ and no second round.
 `extension-federation` 5 → 7. The federation timeout proofs were re-recorded against the current report —
 16 timeouts read and resolved (6 failed, 10 stuck), 13 stale entries pruned: a proof that names a line that
 moved is a claim about code that no longer exists.
+
+## IT-271 — A snapshot had a sender and no receiver
+
+IT-270 shipped `snapshot()` and called the replication story done. It was half a protocol. The end-to-end
+suite proved the gap by working around it: to make two datacenters converge, the harness built `$novadb.row`
+envelopes from the peer's rows and wrote them into the shared volume by hand, then hydrated again. That run
+proved the envelope was readable. It said nothing about the question a receiver actually asks — does a store
+apply a _peer's_ rows by the rules it applies to its own? — because the harness, not the store, was deciding.
+
+`adopt(rows)` answers it, and the design decision is that it answers with no rule of its own. The refusal
+path in `#accept` was lifted into `#decide`, and both entries now call it:
+
+| Entry             | Where the row comes from                 | Why it is the same function                    |
+| ----------------- | ---------------------------------------- | ---------------------------------------------- |
+| `#accept(key, v)` | the backend — `load`, the feed, a repair | it decodes the envelope and hands the row over |
+| `adopt(rows)`     | another store — a transport carried it   | it hands the row over directly                 |
+
+Two procedures would have been two answers to "which of these writes wins", and two answers drift. The
+symptom would not be a failing test; it would be one key flipping between two sites on every tick, which
+reads as a transport fault and is not one. There is no way to keep two copies of a comparison in agreement
+except by having one copy, so the private step is the whole of the guarantee.
+
+Four consequences follow from the row being a _peer's_, not the backend's, and each is a case:
+
+| Rule                                        | Why it is not optional                                                                          |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| an adopted row is forwarded to this backend | it arrived from outside the cluster; the other members learn of it only through the backend     |
+| forwarded under the sender's stamp          | a stamp describes a write, and re-stamping would claim an order nobody performed                |
+| the clock observes that stamp               | a site whose wall clock is behind would otherwise issue a losing stamp and go quietly read-only |
+| a stamp-less row is adopted, not forwarded  | it has no order for its sender either; inventing one puts an unorderable row on the wire        |
+
+**Measured both ways.** With `adopt` deciding for itself — every row applied — the new suite reports
+**17 failed / 19 passed**, and the two survivors are the empty-list case and the "stamp-less row is not
+forwarded" case, which that mutation does not touch. With only the forwarding guard removed, exactly **1**
+case fails: the one that says an unstamped row must not reach the backend. A test that fails for a whole
+family of reasons is not evidence about the reason you changed.
+
+**What the e2e suite learned to count.** S17b used to assert `adopted: 1` — the number the old harness
+counted, which was rows _re-put_, not rows _applied_. Under `adopt` that number is `0`: every row a's belief
+carried was one b already held, so there was nothing to apply. The interesting number is the one the two
+transports differ in, so the harness now counts conflicts by origin:
+
+| Counter           | Question it answers                                               | S17b |
+| ----------------- | ----------------------------------------------------------------- | ---- |
+| `peerConflicts`   | did the peer send a row this site had already superseded?         | 0    |
+| `repairConflicts` | does this site's own volume hold a row it had already superseded? | 1    |
+
+Zero and one, and the split is the argument: pushing a belief costs the receiver nothing when the belief is
+current, while the volume still carries S17a's loser and read repair removes it in the same tick. The single
+combined number IT-268 recorded (`zero refusals`) was measuring the harness's hand-written envelope, not the
+receiver; it is superseded by these two.
+
+**Numbers.** node **4 422 → 4 442 cases** in 262 → 263 files; coverage 99.73 / 99.73 / 99.92 / 98.93
+before, 99.73 / 99.73 / 99.92 / 98.98 after — the added code is a forwarding loop and a decode, and the
+branch that moved is the one the comparator gave up. `shared-store.ts` itself reads
+**100 / 100 / 100 / 100**. e2e: `extension-federation` stays at 7 cases; S17b's assertion changed from a
+count of writes to a count of decisions.

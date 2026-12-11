@@ -171,6 +171,8 @@ export default defineConfig({
       'src/extension/__tests__/IT269-a-member-may-refuse-a-process-store.test.ts',
       // IT-270: what a store believes — the snapshot a transport pushes.
       'src/extension/__tests__/IT270-what-the-store-believes.test.ts',
+      // IT-271: the receiving half — a peer's rows decided by the store's own rules.
+      'src/extension/__tests__/IT271-a-peer-sends-what-it-believes.test.ts',
       // IT-242: derived, not curated — every unit-level suite that imports a file in
       // `mutation/targets.mjs`, minus the four declared in
       // `mutation/exclusions.json` (two spawn a child process per case, two are a

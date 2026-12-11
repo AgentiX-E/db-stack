@@ -47,6 +47,7 @@ import { join } from 'node:path';
 import {
   FileStoreBackend,
   MirroredStore,
+  rowStamp,
   sharedStore,
   stampClock,
   startExtensionHost,
@@ -155,19 +156,18 @@ const rowOnWire = (row) => ({
 });
 
 /**
- * The envelope a stamped row travels in.
+ * A row as this process receives it: the wire's `null` stamp is the store's `undefined`.
  *
- * This is the backend's contract, not the harness's invention: `MirroredStore` writes
- * exactly this shape (`$novadb.row`, `wall`, `logical`, `by`, `value` or `deleted`), and
- * `decodeRow` reads it back. A real transport writes the same bytes for the same reason —
- * the stamp is what the receiving store orders the row by.
+ * `null` is not a stamp and must not become one. The store reads `undefined` as "written
+ * before stamps existed", adopts it into an empty cell, and never forwards it; a transport
+ * that turned `null` into `0n` would claim every such row was written at the epoch, which
+ * loses to a tombstone from 1970 and to nothing else.
  */
-const envelopeOf = (row) => ({
-  '$novadb.row': 1,
-  wall: row.stamp.wall.toString(),
-  logical: row.stamp.logical,
-  by: row.stamp.by,
-  ...(row.deleted ? { deleted: true } : { value: row.value }),
+const rowFromWire = (row) => ({
+  key: row.key,
+  value: row.deleted ? undefined : row.value,
+  deleted: row.deleted,
+  stamp: row.stamp === null ? undefined : rowStamp(BigInt(row.stamp.wall), row.stamp.logical, row.stamp.by),
 });
 
 /** Fetch a peer datacenter's belief over mutual TLS. */
@@ -301,24 +301,25 @@ const server = https.createServer(
         return;
       }
       case '/adopt': {
-        // The receiving half of a tick: read the peer's belief, write it to this site's
-        // location, hydrate once, flush. One round, and the answer says whether one was
-        // enough.
+        // One anti-entropy round, and the answer says whether one was enough.
+        //
+        // Two sources are read, because a site has two: the peer's belief, which only the
+        // peer can answer, and this site's own location, which can hold a row the site has
+        // already superseded — `S17a` leaves exactly one there. `adopt` decides the peer's
+        // rows by the same procedure `hydrate` uses and forwards the winners under the
+        // sender's stamp; `hydrate` then finds the loser on the volume and repairs it.
         const from = Number(url.searchParams.get('from'));
         const peer = await beliefOf(from);
-        let adopted = 0;
-        for (const row of peer.rows) {
-          // A row without a stamp cannot be ordered, and this transport does not invent
-          // one: it is skipped and counted, so the omission is visible rather than implied.
-          if (row.stamp === null) continue;
-          await backend.put(
-            row.key,
-            envelopeOf({ key: row.key, value: row.value, deleted: row.deleted, stamp: row.stamp }),
-          );
-          adopted += 1;
-        }
         const conflictsBefore = store.conflicts.length;
+        const adopted = store.adopt(peer.rows.map(rowFromWire));
+        // Counted separately, because the two numbers answer two different questions:
+        // a conflict during `adopt` says the peer sent a row this site already superseded
+        // — the cost of pushing a belief that is behind. A conflict during `hydrate` says
+        // the *volume* holds a row this site already superseded — the cost a site pays for
+        // its own history, and the row read repair removes.
+        const peerConflicts = store.conflicts.length - conflictsBefore;
         await store.hydrate();
+        const repairConflicts = store.conflicts.length - conflictsBefore - peerConflicts;
         await store.flush();
         answer(res, 200, {
           dc: cfg.dc,
@@ -328,6 +329,8 @@ const server = https.createServer(
           belief: store.snapshot().map(rowOnWire),
           conflicts: store.conflicts.length,
           newConflicts: store.conflicts.length - conflictsBefore,
+          peerConflicts,
+          repairConflicts,
           pending: store.pendingWrites,
         });
         return;

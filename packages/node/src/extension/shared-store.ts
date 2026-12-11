@@ -313,13 +313,6 @@ interface RowEnvelope {
   readonly deleted?: true;
 }
 
-/** A row, decoded: what it holds and when it was written. */
-interface DecodedRow {
-  readonly value: unknown;
-  readonly tombstone: boolean;
-  readonly stamp: RowStamp | undefined;
-}
-
 const DECIMAL = /^\d+$/u;
 
 /**
@@ -346,6 +339,17 @@ function isEnvelope(value: unknown): value is RowEnvelope {
 }
 
 /**
+ * A row as this store decides about it, whatever shape it arrived in.
+ *
+ * `undefined` is this package's name for "no value" — `set` turns it into a delete — so a
+ * row that carries one is a tombstone however its flag was set. Reading it the other way
+ * would let a malformed row plant a key that `has` reports and `get` cannot answer.
+ */
+function asTombstone(row: StoreRow): StoreRow {
+  return row.deleted || row.value === undefined ? { ...row, deleted: true } : row;
+}
+
+/**
  * A backend value as a row.
  *
  * Three shapes are legal: an envelope; a bare value, which is what a store written
@@ -353,16 +357,17 @@ function isEnvelope(value: unknown): value is RowEnvelope {
  * gone. Only the first carries a stamp, and only a stamped row can outrank a stamped
  * row — which is what stops a bare copy of an old row from resurrecting a deletion.
  */
-function decodeRow(raw: unknown): DecodedRow {
+function decodeRow(key: string, raw: unknown): StoreRow {
   if (isEnvelope(raw)) {
     const stamp = rowStamp(BigInt(raw.wall), raw.logical, raw.by);
-    return raw.deleted === true
-      ? { value: undefined, tombstone: true, stamp }
-      : { value: raw.value, tombstone: false, stamp };
+    return asTombstone({
+      key,
+      value: raw.deleted === true ? undefined : raw.value,
+      stamp,
+      deleted: raw.deleted === true,
+    });
   }
-  return raw === undefined
-    ? { value: undefined, tombstone: true, stamp: undefined }
-    : { value: raw, tombstone: false, stamp: undefined };
+  return asTombstone({ key, value: raw, stamp: undefined, deleted: raw === undefined });
 }
 
 /**
@@ -419,6 +424,29 @@ export interface IStoreSnapshot {
   snapshot(): readonly StoreRow[];
 }
 
+/**
+ * A store that can take a peer's belief.
+ *
+ * The receiving half of `IStoreSnapshot`, and the reason it is an interface of its own:
+ * a transport that only pushes depends on one side, a transport that only pulls on the
+ * other, and neither should have to name the class that implements both.
+ *
+ * The contract is deliberately narrow. An implementation may not decide a peer's row by
+ * a rule of its own — a receiver with a second set of acceptance rules is a receiver that
+ * disagrees with its own hydration, and the disagreement shows up as a row that
+ * oscillates between two sites rather than as an error.
+ */
+export interface IStoreAdoption {
+  /**
+   * Apply a peer's rows, by the same rules this store applies to its own backend.
+   *
+   * Returns how many rows were adopted. A refused row is not an error — it is a row the
+   * peer was behind on — and the refusal is reported through the conflict log when it
+   * represents a write this store made.
+   */
+  adopt(rows: readonly StoreRow[]): number;
+}
+
 /** How a mirrored store is configured. Every field has a defensible default. */
 export interface MirroredStoreOptions {
   /** The order rows are applied in. Defaults to an HLC over the wall clock. */
@@ -465,8 +493,14 @@ const DEFAULT_MAX_CONFLICTS = 64;
  * `hydrate` is a boot value this process is responsible for; if the backend's row is
  * newer it wins, and otherwise the boot value is pushed back. Either way the comparison
  * is the stamp, so "who is newer" is answered rather than assumed.
+ *
+ * **A peer's snapshot is decided by the same rules as the backend.** `adopt` takes rows a
+ * transport carried from another store and hands them to the one decision procedure
+ * `hydrate` uses. A second procedure would be a second opinion about which of two writes
+ * wins — and the two would drift, with the drift showing up as a key that flips between
+ * two sites forever instead of as a failing test.
  */
-export class MirroredStore implements IExtensionStore, IStoreSnapshot {
+export class MirroredStore implements IExtensionStore, IStoreSnapshot, IStoreAdoption {
   /** Rows the host replicated: a write by one member is a row the others read. */
   readonly scope = 'shared' as const;
   readonly #local: SharedStore;
@@ -632,8 +666,8 @@ export class MirroredStore implements IExtensionStore, IStoreSnapshot {
     const rows = await this.#backend.load();
     const doomed: string[] = [];
     for (const [key, raw] of Object.entries(rows)) {
-      const row = decodeRow(raw);
-      if (!row.tombstone || row.stamp === undefined) continue;
+      const row = decodeRow(key, raw);
+      if (!row.deleted || row.stamp === undefined) continue;
       if (compareRowStamps(row.stamp, before) >= 0) continue;
       doomed.push(key);
     }
@@ -664,14 +698,51 @@ export class MirroredStore implements IExtensionStore, IStoreSnapshot {
    */
   snapshot(): readonly StoreRow[] {
     const keys = new Set([...this.#local.keys(), ...this.#stamps.keys()]);
-    return [...keys]
-      .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
-      .map((key) => ({
-        key,
-        value: this.#local.get(key),
-        stamp: this.#stamps.get(key),
-        deleted: !this.#local.has(key),
-      }));
+    return (
+      [...keys]
+        // Two answers, not three: the keys come from a `Set`, so no two of them are equal
+        // and a comparator that reported "same" would be a branch nothing can reach.
+        .sort((left, right) => (left < right ? -1 : 1))
+        .map((key) => ({
+          key,
+          value: this.#local.get(key),
+          stamp: this.#stamps.get(key),
+          deleted: !this.#local.has(key),
+        }))
+    );
+  }
+
+  /**
+   * Take a peer's rows, decided the way this store decides its own.
+   *
+   * A snapshot says what another store believes; this is what makes that belief usable.
+   * Each row goes through `#decide`, the procedure `hydrate` uses, so a peer cannot win a
+   * key here that it would lose through the backend — the two paths are one path.
+   *
+   * An adopted row is also written to this store's own backend, because the row arrived
+   * from outside the cluster: without that write the other members of this cluster never
+   * see it, and the next hydration from the shared location would undo the adoption in
+   * the only way it can — by finding an older row and refusing it.
+   *
+   * A row with no stamp is adopted but not forwarded. It is a value written before stamps
+   * existed, its sender's own boot value; forwarding it would put a row on the wire that
+   * every receiver has to special-case, and inventing a stamp for it would claim an order
+   * nobody performed.
+   *
+   * Returns how many rows were adopted. Refusals are not failures: a refused row is one
+   * the peer was behind on, and `conflicts` holds the writes this store made that it
+   * displaced or that displaced it.
+   */
+  adopt(rows: readonly StoreRow[]): number {
+    let adopted = 0;
+    for (const row of rows) {
+      if (!this.#decide(asTombstone(row))) continue;
+      adopted += 1;
+      const stamp = row.stamp;
+      if (stamp === undefined) continue;
+      this.#enqueue('put', row.key, () => this.#backend.put(row.key, this.#record(row.key, stamp)));
+    }
+    return adopted;
   }
 
   /** Stop following remote changes. Local rows and pending writes are untouched. */
@@ -718,12 +789,31 @@ export class MirroredStore implements IExtensionStore, IStoreSnapshot {
   /**
    * Apply a row from the backend, or refuse it because a greater stamp is held.
    *
+   * `#decide` is the whole rule; this is the shape the feed and the loader hand it.
+   */
+  #accept(key: string, raw: unknown): boolean {
+    return this.#decide(decodeRow(key, raw));
+  }
+
+  /**
+   * Decide one row: apply it, refuse it, and say which.
+   *
+   * The single procedure both `hydrate` and `adopt` go through. A second one — however
+   * similar — would be a second answer to "which of two writes wins", and two answers
+   * drift; the symptom is a key that flips between two sites on every tick, which looks
+   * like a transport bug and is not.
+   *
+   * The row is a `StoreRow`, the type a transport already carries, rather than a private
+   * shape of this method's own: the decision is about a row, and a type that only exists
+   * to be passed here is a second spelling of the same four fields.
+   *
    * The refusal is not silence: if the row disagrees with a value this process wrote,
    * two writers wrote one key without seeing each other, and the value that was
    * refused is the only record of it.
    */
-  #accept(key: string, raw: unknown): boolean {
-    const row = decodeRow(raw);
+  #decide(row: StoreRow): boolean {
+    const { key } = row;
+    const tombstone = row.deleted || row.value === undefined;
     const held = this.#stamps.get(key);
     const newer = compareRowStamps(row.stamp, held) > 0;
     // A row written before stamps existed, and a key this store has no stamp for: there
@@ -731,7 +821,7 @@ export class MirroredStore implements IExtensionStore, IStoreSnapshot {
     const adopt = row.stamp === undefined && held === undefined;
 
     if (!newer && !adopt) {
-      const disagrees = this.#disagrees(key, row);
+      const disagrees = this.#disagrees(key, row, tombstone);
       if (disagrees && held !== undefined) {
         // Read repair. The shared row now holds something this store has already
         // superseded — a peer wrote before it saw the newer row, or a store that was
@@ -748,9 +838,9 @@ export class MirroredStore implements IExtensionStore, IStoreSnapshot {
       return false;
     }
 
-    const displaced = this.#written.has(key) && this.#disagrees(key, row);
+    const displaced = this.#written.has(key) && this.#disagrees(key, row, tombstone);
     const local = { value: this.#local.get(key), stamp: held };
-    if (row.tombstone) this.#local.delete(key);
+    if (tombstone) this.#local.delete(key);
     else this.#local.set(key, row.value);
     if (row.stamp === undefined) {
       this.#stamps.delete(key);
@@ -767,9 +857,9 @@ export class MirroredStore implements IExtensionStore, IStoreSnapshot {
   }
 
   /** Whether an incoming row says something different from what is held. */
-  #disagrees(key: string, row: { readonly value: unknown; readonly tombstone: boolean }): boolean {
-    if (!this.#local.has(key)) return !row.tombstone;
-    if (row.tombstone) return true;
+  #disagrees(key: string, row: StoreRow, tombstone: boolean): boolean {
+    if (!this.#local.has(key)) return !tombstone;
+    if (tombstone) return true;
     return !sameValue(this.#local.get(key), row.value);
   }
 
@@ -777,7 +867,7 @@ export class MirroredStore implements IExtensionStore, IStoreSnapshot {
     key: string,
     resolution: 'local' | 'remote',
     local: { readonly value: unknown; readonly stamp: RowStamp | undefined },
-    row: { readonly value: unknown; readonly tombstone: boolean; readonly stamp: RowStamp | undefined },
+    row: StoreRow,
   ): void {
     const conflict: StoreConflict = {
       key,

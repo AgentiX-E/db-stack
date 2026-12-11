@@ -319,6 +319,8 @@ describe('Two datacenters, one belief', () => {
     belief: Belief['rows'];
     conflicts: number;
     newConflicts: number;
+    peerConflicts: number;
+    repairConflicts: number;
     pending: number;
   }
 
@@ -352,16 +354,24 @@ describe('Two datacenters, one belief', () => {
   it('S17b — one tick from that state converges, and converging changes no belief', async () => {
     const key = 'row:belief';
     const before = await call<Belief>(dcB.port, '/belief');
-    // b pulls a's belief and applies it: one hydrate, one flush, no second round.
+    // b pulls a's belief and applies it: one round, and no second one is needed.
     const adopted = await call<Adopted>(dcB.port, `/adopt?from=${dcA.port}`);
 
     expect(adopted.from).toBe('dc-a');
-    expect(adopted.adopted).toBe(1);
-    expect(adopted.skipped).toBe(0);
+    // Every row that arrived is one b already believed, so none is applied. Pushing the
+    // *volume* instead would have delivered a's older row, which b would refuse while
+    // recording a conflict — the tick would still converge, and it would cost a conflict
+    // per divergence to do it.
+    expect(adopted.adopted).toBe(0);
+    expect(adopted.skipped).toBe(1);
     expect(adopted.pending).toBe(0);
-    // Nothing in the payload was stale, so the receiver refused nothing — which is the
-    // whole difference from pushing the volume, where the loser arrives and is refused.
-    expect(adopted.newConflicts).toBe(0);
+    // The difference between the two transports, as a number: a's belief costs b nothing,
+    // because there is nothing in it b has not seen.
+    expect(adopted.peerConflicts).toBe(0);
+    // And the one conflict this round does record is about the volume, not the peer: a's
+    // older write is still lying there from `S17a`, and b has already superseded it. That
+    // is the row read repair removes, so the cost is paid once rather than per tick.
+    expect(adopted.repairConflicts).toBe(1);
     expect(adopted.belief).toEqual(before.rows);
 
     // And the volume is repaired by the same tick: the loser is gone from the location too.

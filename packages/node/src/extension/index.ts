@@ -42,6 +42,7 @@ export {
 } from './shared-store.js';
 export type {
   IExtensionStore,
+  IStoreAdoption,
   IStoreBackend,
   IStoreSnapshot,
   MirroredStoreOptions,

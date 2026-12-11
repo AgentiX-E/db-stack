@@ -24,6 +24,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Sorted by key, so two stores that believe the same thing produce the same list. Exported with `StoreRow`
   and the `IStoreSnapshot` port that requires nothing else.
 
+- **`MirroredStore.adopt(rows)` — the receiving half of a snapshot.** A transport could send a belief and
+  nothing could take it, so the end-to-end suite wrote `$novadb.row` envelopes into a volume by hand: that
+  proved the envelope was readable and said nothing about whether a receiver applies a peer's rows by the rules
+  it applies to its own. `adopt` hands each row to the same private step `hydrate` uses, so a peer cannot win a
+  key here that it would lose through the backend. An adopted row is written to this store's own backend under
+  the sender's stamp, because it arrived from outside the cluster; the clock observes that stamp, so a site
+  whose wall clock is behind still issues a greater one next. A row with no stamp is adopted and not forwarded.
+  Returns the number adopted — a refusal is a row the peer was behind on, not an error. Exported with the
+  `IStoreAdoption` port, which a transport can require without naming the class that implements it.
+
 ### Changed
 
 - **The import guard reads the name, not the shape of the call.** `scanModule` replaces

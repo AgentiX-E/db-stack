@@ -62,6 +62,27 @@ describe('AC 5 — a snapshot is what the store believes, one row per key', () =
     expect(store.snapshot().map((row) => row.key)).toEqual(['a', 'b', 'c']);
   });
 
+  it('sorts across the two sets it merges, so a tombstone cannot come out after a live row', () => {
+    // The cell's keys are already sorted and the stamps' keys are already sorted, but the
+    // union is not: a key whose value was deleted and a key that was written live in
+    // different sets, and the merge puts the cell's keys first. Without a comparison that
+    // can answer "left is greater", the list comes out in insertion order and a reader
+    // that diffs two beliefs sees every tombstone as a change.
+    // Four keys, two of them tombstones, so the merge has to move rows in both directions:
+    // the live pair (`a`, `d`) leads and the tombstones (`b`, `c`) follow, out of order.
+    const store = storeAt(new MemoryBackend(), 'dc-a', 1_000);
+    store.set('d', 4).set('b', 2).set('a', 1).set('c', 3);
+    store.delete('b');
+    store.delete('c');
+
+    expect(store.snapshot().map((row) => [row.key, row.deleted])).toEqual([
+      ['a', false],
+      ['b', true],
+      ['c', true],
+      ['d', false],
+    ]);
+  });
+
   it('reports a delete as a row with no value, so a peer cannot resurrect it', () => {
     const store = storeAt(new MemoryBackend(), 'dc-a', 1_000);
     store.set('row:pool', 60);

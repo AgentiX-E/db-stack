@@ -10,41 +10,42 @@ anywhere reports the difference.
 
 ## Exports at a glance
 
-| Export                    | Kind     | Purpose                                                              |
-| ------------------------- | -------- | -------------------------------------------------------------------- |
-| `ExtensionContext`        | type     | The host's registries plus the process store                         |
-| `createExtensionContext`  | function | Builds the context; the host passes the instances it owns            |
-| `loadExtension`           | function | Scans, refuses, then activates                                       |
-| `scanModule`              | function | The reader behind `E_EXTENSION_IMPORTS_CORE`: specifiers and mentions |
-| `ExtensionLoadError`      | class    | `code` plus the entry it is about                                    |
-| `CORE_PACKAGE`            | constant | `@agentix-e/db-node`, in one place                                   |
-| `SharedStore`             | class    | Rows shared by every copy in the process                             |
-| `sharedStore`             | function | A process-scoped store, keyed by an identity                         |
-| `SHARED_STORE_KEY`        | constant | The `Symbol.for` key both copies compute                             |
-| `storeKeyFor`             | function | The default key for a host: one cell per host name, no version       |
-| `ExtensionRegistry`       | class    | Two live versions per slot: one active, one retiring                 |
-| `IExtensionStore`         | type     | The store port; `ExtensionStorePort` from `@agentix-e/db-extension`  |
-| `IStoreBackend`           | type     | The host-supplied half of a store that crosses a process             |
-| `MirroredStore`           | class    | Local cell plus write-through, ordered by stamp, failures kept       |
-| `MirroredStoreOptions`    | type     | `clock`, `writer`, `onConflict`, `maxConflicts`                      |
-| `RowStamp`                | type     | When a row was written: `wall`, `logical`, `by`                      |
-| `RowClock`                | type     | `next()` and `observe(stamp)` — what the store asks about order      |
-| `rowStamp`                | function | Builds a stamp                                                       |
-| `compareRowStamps`        | function | Total order; `undefined` (a row from before stamps) is smallest      |
-| `stampClock`              | function | The default clock: a hybrid logical clock over `Date.now()`          |
-| `StoreConflict`           | type     | One write that lost, with both values and which side was kept        |
-| `StoreWriteFailure`       | type     | One write the backend refused: operation, key, error                 |
-| `StoreRow`                | type     | One row a store believes: `key`, `value`, `stamp`, `deleted`         |
-| `IStoreSnapshot`          | type     | `snapshot()` — what a replication transport needs from a store        |
-| `FileStoreBackend`        | class    | The shipped backend: one file per key in a directory                 |
-| `FileStoreBackendOptions` | type     | `directory`, and the quiet window a burst is collected over          |
-| `StoreBackendError`       | class    | `code` (`E_STORE_UNREADABLE`, `E_STORE_UNENCODABLE`) and its subject |
-| `StoreBackendErrorCode`   | type     | The two things a file backend can refuse                             |
-| `startExtensionHost`      | function | Diagnose the layout, build the context, load in order                |
-| `PROCESS_LOCAL_STORE`     | constant | `W_SHARED_STORE_PROCESS_LOCAL`: a member's store cannot leave it     |
-| `ExtensionHost`           | type     | The context, what started, the boot diagnosis, scope, warnings       |
-| `ExtensionHostError`      | class    | A boot the host's own policy refused: `E_SHARED_STORE_PROCESS_LOCAL`  |
-| `StorePolicy`             | type     | `'warn' \| 'require-shared'` — what a member does about its store     |
+| Export                    | Kind     | Purpose                                                                |
+| ------------------------- | -------- | ---------------------------------------------------------------------- |
+| `ExtensionContext`        | type     | The host's registries plus the process store                           |
+| `createExtensionContext`  | function | Builds the context; the host passes the instances it owns              |
+| `loadExtension`           | function | Scans, refuses, then activates                                         |
+| `scanModule`              | function | The reader behind `E_EXTENSION_IMPORTS_CORE`: specifiers and mentions  |
+| `ExtensionLoadError`      | class    | `code` plus the entry it is about                                      |
+| `CORE_PACKAGE`            | constant | `@agentix-e/db-node`, in one place                                     |
+| `SharedStore`             | class    | Rows shared by every copy in the process                               |
+| `sharedStore`             | function | A process-scoped store, keyed by an identity                           |
+| `SHARED_STORE_KEY`        | constant | The `Symbol.for` key both copies compute                               |
+| `storeKeyFor`             | function | The default key for a host: one cell per host name, no version         |
+| `ExtensionRegistry`       | class    | Two live versions per slot: one active, one retiring                   |
+| `IExtensionStore`         | type     | The store port; `ExtensionStorePort` from `@agentix-e/db-extension`    |
+| `IStoreBackend`           | type     | The host-supplied half of a store that crosses a process               |
+| `MirroredStore`           | class    | Local cell plus write-through, ordered by stamp, failures kept         |
+| `MirroredStoreOptions`    | type     | `clock`, `writer`, `onConflict`, `maxConflicts`                        |
+| `RowStamp`                | type     | When a row was written: `wall`, `logical`, `by`                        |
+| `RowClock`                | type     | `next()` and `observe(stamp)` — what the store asks about order        |
+| `rowStamp`                | function | Builds a stamp                                                         |
+| `compareRowStamps`        | function | Total order; `undefined` (a row from before stamps) is smallest        |
+| `stampClock`              | function | The default clock: a hybrid logical clock over `Date.now()`            |
+| `StoreConflict`           | type     | One write that lost, with both values and which side was kept          |
+| `StoreWriteFailure`       | type     | One write the backend refused: operation, key, error                   |
+| `StoreRow`                | type     | One row a store believes: `key`, `value`, `stamp`, `deleted`           |
+| `IStoreSnapshot`          | type     | `snapshot()` — what a replication transport needs from a store         |
+| `IStoreAdoption`          | type     | `adopt(rows)` — the receiving half: a peer's rows, decided locally     |
+| `FileStoreBackend`        | class    | The shipped backend: one file per key in a directory                   |
+| `FileStoreBackendOptions` | type     | `directory`, and the quiet window a burst is collected over            |
+| `StoreBackendError`       | class    | `code` (`E_STORE_UNREADABLE`, `E_STORE_UNENCODABLE`) and its subject   |
+| `StoreBackendErrorCode`   | type     | The two things a file backend can refuse                               |
+| `startExtensionHost`      | function | Diagnose the layout, build the context, load in order                  |
+| `PROCESS_LOCAL_STORE`     | constant | `W_SHARED_STORE_PROCESS_LOCAL`: a member's store cannot leave it       |
+| `ExtensionHost`           | type     | The context, what started, the boot diagnosis, scope, warnings         |
+| `ExtensionHostError`      | class    | A boot the host's own policy refused: `E_SHARED_STORE_PROCESS_LOCAL`   |
+| `StorePolicy`             | type     | `'warn' \| 'require-shared'` — what a member does about its store      |
 | `StoreMembership`         | type     | `{ kind: 'cluster' \| 'federation', name }` — what the host belongs to |
 
 ---
@@ -99,12 +100,12 @@ everything else.
 
 That is still the difference between a guard and a grep. A comment that mentions the package is not a
 literal. A sentence that contains the name — `logger.warn('extensions must not import @agentix-e/db-node')` —
-is not a literal *equal* to it, so it is prose rather than a reach. A dependency named
+is not a literal _equal_ to it, so it is prose rather than a reach. A dependency named
 `@agentix-e/db-node-compat` is a different package. What is refused is a string the module could hand to
 anything, which is a narrower rule than "no mention" and a wider one than "no `require(`".
 
 The boundary this leaves is stated rather than papered over: a specifier computed at runtime is out of scope
-for every scanner, so `` load(`@agentix-e/db-node/${part}`) `` is not a finding. The guard runs before
+for every scanner, so ``load(`@agentix-e/db-node/${part}`)`` is not a finding. The guard runs before
 evaluation, which is what makes the line defensible — the module never gets to compute anything.
 
 `findCoreImport(entry, readSource)` is what the loader runs on the **graph**, not on one file. An extension
@@ -112,10 +113,10 @@ whose entry requires `./bridge.js`, where the bridge reaches the core package, u
 and build a second registry, which is the exact outcome the refusal exists to prevent. The walk follows
 relative specifiers from the entry, up to 256 modules and 16 levels, and stops at two boundaries:
 
-| Boundary                          | Why                                                                                                                              |
-| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| a bare specifier (`@acme/kit`)    | a dependency's imports are that dependency's business, and it cannot hand the extension a registry the extension does not import |
-| a path outside the extension's package | the same rule, one level down: a `../` escape or a nested `node_modules` install is somebody else's module graph            |
+| Boundary                               | Why                                                                                                                              |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| a bare specifier (`@acme/kit`)         | a dependency's imports are that dependency's business, and it cannot hand the extension a registry the extension does not import |
+| a path outside the extension's package | the same rule, one level down: a `../` escape or a nested `node_modules` install is somebody else's module graph                 |
 
 The root is the extension's own package — the nearest ancestor with a manifest — and not "whatever is outside
 `node_modules`", because an installed extension lives inside it: bounding the walk that way read one file for
@@ -299,30 +300,24 @@ refuse the row, and both read as a tombstone on the way back. Write `null` for a
 
 A replication transport has two things it can push, and they are not the same list:
 
-| What you read                      | What it holds                                                                    |
-| ---------------------------------- | -------------------------------------------------------------------------------- |
-| the shared location (`backend.load()`) | a record per write — including writes no store has decided about yet          |
-| `store.snapshot()`                 | one row per key: what this store would answer `get` with, and the stamp that decided it |
+| What you read                          | What it holds                                                                           |
+| -------------------------------------- | --------------------------------------------------------------------------------------- |
+| the shared location (`backend.load()`) | a record per write — including writes no store has decided about yet                    |
+| `store.snapshot()`                     | one row per key: what this store would answer `get` with, and the stamp that decided it |
 
 Pushing the location re-sends rows the receiver has already superseded. It refuses them, which is right, but
 every divergence costs a tick and produces a conflict entry about a write that lost twice. Pushing the
 snapshot sends the belief instead.
 
+The other half of that is `adopt`: the receiver takes the rows and decides them, so a transport never writes
+an envelope itself.
+
 ```typescript
 const rows = store.snapshot();
 // [{ key: 'row:9', value: 'dc1', stamp: { wall: 1000n, logical: 0, by: 'dc1' }, deleted: false }]
 
-for (const row of rows) {
-  if (row.stamp === undefined) continue; // a row from before stamps: nothing to order it by
-  await theirBackend.put(row.key, {
-    '$novadb.row': 1,
-    wall: row.stamp.wall.toString(),
-    logical: row.stamp.logical,
-    by: row.stamp.by,
-    ...(row.deleted ? { deleted: true } : { value: row.value }),
-  });
-}
-await theirStore.hydrate();
+const applied = theirStore.adopt(rows); // 1 — the rows this store had not already superseded
+await theirStore.flush(); // the adopted rows are now on their own backend too
 ```
 
 Three properties make that safe to send:
@@ -334,9 +329,25 @@ Three properties make that safe to send:
 - **The rows are sorted by key**, so two stores that believe the same thing produce the same list. The order is
   not part of the claim; a diff nobody can read is the reason it is stable anyway.
 
+And four properties make `adopt` safe to receive:
+
+- **It is the same procedure `hydrate` uses.** Not a similar one — the same private step. A receiver with a
+  second set of acceptance rules would eventually disagree with its own hydration, and the symptom would be a
+  key that flips between two sites on every tick, which looks like a transport fault and is not.
+- **The clock moves past what arrived.** An adopted stamp is observed, so this store's next write outranks a
+  peer whose wall clock is ahead — a site with a slow clock is never made silently read-only.
+- **The adopted row is written to this store's own backend**, because it arrived from outside the cluster.
+  Without that write the other members never see it, and the next hydration would find only the older row.
+- **A row with no stamp is adopted and not forwarded.** It is a value written before stamps existed; its sender
+  has no order for it either, and inventing one would claim an order nobody performed.
+
+Refusals are not failures and not an error channel: a refused row is one the peer was behind on, the receiver's
+value stands, and if the row disagreed with a write this store made the displacement appears in `conflicts`
+with the value that lost. `IStoreSnapshot` and `IStoreAdoption` are the two ports a transport requires — one
+per direction, so a push-only sender never has to name the receiving side.
+
 The rows are the store's belief, not the location's contents: a write queued but not yet flushed is already
-the belief, and a row this store refused is not. `IStoreSnapshot` is the port a transport can require, and
-`MirroredStore` is the implementation that ships.
+the belief, and a row this store refused is not. `MirroredStore` is the implementation that ships both ports.
 
 ---
 
