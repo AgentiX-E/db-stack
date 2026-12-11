@@ -4511,3 +4511,58 @@ wide enough to fail on a slow machine *and* a product guarantee that the window 
 Both exist now, and `backupArtifact.ts` is a candidate for the mutation target list — it is the
 artefact codec, and its refusals are currently judged only by the four suites that happen to import
 it.
+
+## IT-267 — The storage answered the same question three times
+
+`SqliteStorage.ts` is the only file in this repository whose failure mode is a silently corrupted log,
+and it carried 42 mutation survivors at 92.29 % — the largest single file left in any target. Read one
+at a time they were not forty-two questions. Twenty-six of the mutants stopped existing, because the
+statements that produced them were the same rule stated twice, and **the score moved from 92.29 % to
+98.24 % with nine survivors left to argue** (501 killed, 1 timeout, 0 uncovered).
+
+**What was said twice.**
+
+| Where                                             | What the second copy was                                                                     | Why it could not be falsified                                                                                                                                     |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `stats()`                                         | four statements the class already had accessors for                                          | `MIN()`, `COUNT(*)` and the last row each answer "zero" for an empty table, and the accessors already said so; the fourth — `stmtLastTerm` — had no reader at all |
+| `initialState()`, `stats()`, `getSnapshotIndex()` | three copies of "is the row there, is it JSON, what is it"                                   | a guard dropped by a mutant threw inside the adjacent `try`, which answered `undefined` — the same answer                                                         |
+| `getLogsSince()`                                  | `if (fromIndex > lastIndex) return []`                                                       | the range query answers nothing for an empty range                                                                                                                |
+| `open()`                                          | `existsSync` before `mkdirSync({ recursive: true })`; `handle?.close()` inside `if (handle)` | a recursive mkdir is already idempotent, and the handle had just been proved non-null                                                                             |
+| `scheduleGroupCommit()`                           | `clearTimeout` + `groupCommitTimer = null` before an immediate flush                         | the timer it cancelled fires into an empty queue, where the flush returns without touching the disk                                                               |
+| `flushGroupCommit()`                              | `let batch = []` outside the mutex, assigned inside                                          | the value outside the mutex was one no caller could ever see                                                                                                      |
+| `initStatements()`                                | `if (!this.db) return`                                                                       | its only caller has just assigned the handle                                                                                                                      |
+
+The shared helper is the finding rather than the tidying: `meta<T>(key)` answers "absent" for a row
+that is missing and for a row that is not JSON, which is what all three callers already did with their
+`catch` blocks. Three copies of a rule with an unreachable guard became one copy with a reachable
+optional chain — and the optional chain is a mutant a test can kill, which the guards were not.
+
+**What was reachable and unasked.** An open that never got a handle (the counter must not move); a hook
+that throws `null` (rethrown as itself, not described); an error carrying a code that is not SQLite's
+(handed back untouched); a unit of work that is one sync and never checkpoints inside its own
+transaction; a nested unit; a unit that threw; two group-commit callers inside one window; the timer
+armed before a full batch; an empty database through `stats`, `getSnapshotIndex`, `initialState` and the
+accessors; `persistReady` with nothing in it; `compactLogs` with no pre-truncation hook; and `isOpen`.
+The transaction cases needed a different instrument from the obvious one: `fsync()` inside a write
+transaction is refused by SQLite, the refusal is **logged rather than thrown**, and the final sync of
+the unit still happens — so the count of checkpoint files is identical with and without the batch flag,
+and the assertion that discriminates is "a successful unit of work logs no failure". That was measured
+before it was written: with the flag removed by hand, three writes inside one unit produce three
+`[SqliteStorage] fsync failed: database table is locked` lines.
+
+**The nine survivors, argued.**
+
+| Survivor                                                                    | Why no test can see it                                                                                                                                                                                            |
+| --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `close()`: the checkpoint's `try` emptied, and `'PASSIVE'` replaced by `''` | closing the last connection checkpoints and truncates the WAL by itself; an emptied body or a malformed pragma (whose failure the same `catch` swallows) leaves the same bytes in the same files                  |
+| `scheduleGroupCommit()`: `if (!groupCommitTimer)` forced true               | the replaced timer has the same callback and the old one stays armed, so the flush still happens at the earlier deadline; the only difference is how many `Timeout` handles exist inside a ten-millisecond window |
+| `commitTimer.unref()` removed                                               | it decides whether a pending ten-millisecond timer keeps the _process_ alive, which no assertion inside a running process can observe                                                                             |
+| `stats()`: its own `if (!this.db) throw` forced false                       | the first accessor that needs the handle throws the same `Database not open`; the guard states the precondition, it does not change the answer                                                                    |
+| `compactLogs()`: `target > 0` forced true, and forced to `>= 0`             | with the configured target at zero, `min(snapshotIndex, lastIndex - 0)` deletes exactly the rows `truncateLogsBefore(snapshotIndex)` deletes — the entries beyond the snapshot survive either way                 |
+| `meta()`: `if (!buf)` forced true                                           | `buf.toString()` on `null` throws inside the `try` two lines below, which returns `undefined` — the guard's answer                                                                                                |
+| `meta()`: its `catch { return undefined }` emptied                          | falling off the end of the function returns `undefined` anyway                                                                                                                                                    |
+
+**The one timeout.** A mutant that makes `runAtomically`'s guard always throw is reported as a timeout
+rather than a failure: one suite that calls it retries on a storage failure instead of surfacing it, so
+the mutant deadlocks the run rather than failing a case. That is a fact about the retry path, not about
+this file, and it is recorded in `mutation/timeouts.json` with the run that produced it.

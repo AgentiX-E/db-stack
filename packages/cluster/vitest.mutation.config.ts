@@ -108,6 +108,11 @@ export default defineConfig({
       'src/__tests__/unit/IT161-meta-write-atomic.test.ts',
       'src/__tests__/unit/IT163-compaction-threshold.test.ts',
       'src/__tests__/unit/CompactionConfig.test.ts',
+      // IT-267: what the storage answers when nothing has been written, and what
+      // it does when an open never got a handle. `SqliteStorage.ts` carried 42
+      // survivors; the ones that were questions are asked here, and the ones that
+      // were the same rule stated twice are gone from the file.
+      'src/__tests__/unit/IT267-the-storage-answers-once.test.ts',
       'src/__tests__/unit/describeStorageFailure.test.ts',
       'src/__tests__/unit/IT160-default-failover-timeout.test.ts',
       'src/__tests__/unit/RaftGroup.propose-fencing.test.ts',

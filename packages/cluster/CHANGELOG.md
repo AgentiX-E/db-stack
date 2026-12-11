@@ -9,6 +9,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`SqliteStorage` answers once, in one place.** The file carried 42 mutation survivors at 92.29 %,
+  and read one at a time they were not forty-two questions. `stats()` read four statements the class
+  already had accessors for — `MIN()`, `COUNT(*)`, the last row and its term — so "an empty table is
+  zero, not null" was stated twice and only one copy could be reached; the last of those queries
+  (`stmtLastTerm`) had no reader at all and is gone. `initialState()`, `stats()` and
+  `getSnapshotIndex()` each carried their own "is the row there, is it JSON, what is it" — three
+  copies of a rule whose guard no mutant could falsify, because a dropped guard threw inside the
+  adjacent `try` and answered the same thing; they share one `meta()` now, and the absent row is a
+  value rather than a branch. `getLogsSince()` early-returned on a range the SQL already answers
+  with nothing. `open()` checked `existsSync` before a recursive `mkdirSync`, which is one question
+  asked twice, and closed a handle it had already proved non-null. `scheduleGroupCommit()` cancelled
+  a timer whose flush returns early when the queue is empty, which is a second statement of the same
+  rule. `flushGroupCommit()` declared an empty array outside the mutex and assigned it inside.
+  `initStatements()` guarded a handle its only caller has just assigned. 26 mutants no longer exist.
+
+- **The branches that were reachable and unasked now have cases.** An open that never got a handle
+  (the counter is not decremented, the object is not open); a hook that throws `null` (rethrown as
+  itself, not wrapped); an error carrying a code that is not SQLite's (handed back untouched rather
+  than described as a disk problem); a unit of work that is one sync and never checkpoints inside its
+  own transaction (the refusal is logged, not thrown, so the log is what can see it); a nested unit
+  that joins the outer one; a unit that threw and left the next write syncing; two group-commit
+  callers inside one window sharing one flush; the timer armed before a full batch firing into an
+  empty queue without touching the disk; `stats()`, `getSnapshotIndex()`, `initialState()` and the
+  accessors on a database with nothing in it; `persistReady` with no entries, no payload, no index
+  and no commits; `compactLogs` with no pre-truncation hook; and `isOpen` before, during and after.
+  `SqliteStorage.ts` 92.29 % → **98.24 %**; the nine survivors are argued in `docs/maturity.md`.
+
 - **Two file-system races are one call instead of two.** `fsyncWAL()` asked whether the `-wal` file
   existed and then opened it; a truncating checkpoint between the two answers left the sync logging a
   failure for a database that was fine, and the fix is to open and read the answer — `ENOENT` is the

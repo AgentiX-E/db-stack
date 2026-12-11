@@ -135,7 +135,6 @@ export class SqliteStorage {
   private stmtDeleteLogsBefore: Database.Statement | null = null;
   private stmtDeleteLogsFrom: Database.Statement | null = null;
   private stmtLastLog: Database.Statement | null = null;
-  private stmtLastTerm: Database.Statement | null = null;
   private stmtMinLogIndex: Database.Statement | null = null;
   private stmtCountLogs: Database.Statement | null = null;
   private stmtGetKv: Database.Statement | null = null;
@@ -267,11 +266,11 @@ export class SqliteStorage {
   open(): void {
     if (this.db) return;
 
-    // Ensure parent directory exists
-    const dir = path.dirname(this.filePath);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
+    // A recursive mkdir is already a no-op for a directory that exists, so the
+    // `existsSync` guard that used to stand here answered the same question
+    // twice — and the two answers could disagree, in the direction that loses
+    // the race rather than the open.
+    fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
 
     // The constructor is inside the guarded block: "unable to open database file"
     // is the most common way this fails (a path that is a directory, a read-only
@@ -335,12 +334,12 @@ export class SqliteStorage {
         // statements; a constructor failure leaves both untouched.
         openHandleCount -= 1;
         this.resetStatements();
-      }
-      try {
-        handle?.close();
-      } catch {
-        // The handle may be unusable already; the original error is the one
-        // that explains the failure.
+        try {
+          handle.close();
+        } catch {
+          // The handle may be unusable already; the original error is the one
+          // that explains the failure.
+        }
       }
       // A driver-level I/O failure says "disk I/O error" and nothing else. Every
       // other error here is the caller's (`onOpen` a hook that threw) and is
@@ -383,7 +382,6 @@ export class SqliteStorage {
     this.stmtDeleteLogsBefore = null;
     this.stmtDeleteLogsFrom = null;
     this.stmtLastLog = null;
-    this.stmtLastTerm = null;
     this.stmtMinLogIndex = null;
     this.stmtCountLogs = null;
     this.stmtGetKv = null;
@@ -466,11 +464,11 @@ export class SqliteStorage {
     // is safe because the real atomicity is in flushGroupCommit. Worst
     // case: we schedule a timer slightly early or late.
     if (this.groupCommitQueue.length >= this.groupCommitMaxBatch) {
-      // Batch is full — flush immediately
-      if (this.groupCommitTimer) {
-        clearTimeout(this.groupCommitTimer);
-        this.groupCommitTimer = null;
-      }
+      // A full batch does not wait. The timer armed for an earlier request stays
+      // armed and fires into the queue this flush has already emptied, where the
+      // flush finds nothing to do — so cancelling it here was a second statement
+      // of the same rule, and one no test could falsify: with it and without it,
+      // a burst of fifty is one sync.
       this.flushGroupCommit();
       return;
     }
@@ -488,14 +486,14 @@ export class SqliteStorage {
    * Flush all pending group commit entries with a single fsync.
    */
   private async flushGroupCommit(): Promise<void> {
-    interface QueueEntry {
-      resolve: () => void;
-      reject: (err: Error) => void;
-    }
-    let batch: QueueEntry[] = [];
-    await this._groupCommitMutex.runExclusive(() => {
-      batch = this.groupCommitQueue;
+    // Taking the queue and emptying it is one step, so `runExclusive` answers
+    // with the batch it took. Declaring an empty array outside and assigning it
+    // inside was the same exchange written twice, and the copy outside the
+    // mutex was a value no caller could ever see.
+    const batch = await this._groupCommitMutex.runExclusive(() => {
+      const taken = this.groupCommitQueue;
       this.groupCommitQueue = [];
+      return taken;
     });
 
     if (batch.length === 0) return;
@@ -606,24 +604,17 @@ export class SqliteStorage {
   stats(): StorageStats {
     if (!this.db) throw new Error('Database not open');
 
-    const minIndex = (this.stmtMinLogIndex!.get() as any)?.minIndex ?? 0;
-    const countRow = this.stmtCountLogs!.get() as any;
-    const entryCount = countRow?.count ?? 0;
-    const lastRow = this.stmtLastLog!.get() as any;
-    const lastIndex = lastRow?.lastIndex ?? 0;
-    const lastTermRow = this.stmtLastTerm!.get() as any;
-    const lastTerm = lastTermRow?.term ?? 0;
+    // The four readings below already have accessors, and the accessors already
+    // answer absence with zero. Reading the statements a second time here meant
+    // the same rule — "an empty table is zero, not null" — was stated twice, in
+    // two places that a test could only reach one of.
+    const minIndex = this.getMinIndex();
+    const entryCount = this.countLogs();
+    const lastIndex = this.getLastIndex();
+    const lastTerm = this.getTerm(lastIndex);
 
     const snapshotIndex = this.getSnapshotIndex();
-    const hardStateBuf = this.getKv('hard_state');
-    let hardState: { term: number; vote?: string; commit: number } | undefined;
-    if (hardStateBuf) {
-      try {
-        hardState = JSON.parse(hardStateBuf.toString());
-      } catch {
-        // Ignore parse errors
-      }
-    }
+    const hardState = this.meta<{ term: number; vote?: string; commit: number }>('hard_state');
 
     let fileSize = 0;
     try {
@@ -633,7 +624,7 @@ export class SqliteStorage {
     }
 
     return {
-      minIndex: minIndex || 0,
+      minIndex,
       lastIndex,
       lastTerm,
       snapshotIndex,
@@ -656,31 +647,21 @@ export class SqliteStorage {
 
     // Read hard_state (persisted by persistReady), log entries, and snapshot
     // to reconstruct the full initial state for @maboke123/raft-core bootstrap.
-    const hardStateBuf = this.getKv('hard_state');
-    const metaBuf = this.getKv('snapshot_meta');
-
     const result: any = {};
 
     // 1. Hard state: term, vote, commit
-    if (hardStateBuf) {
-      try {
-        result.hardState = JSON.parse(hardStateBuf.toString());
-      } catch {
-        // Fall through
-      }
+    const hardState = this.meta<{ term: number; vote?: string; commit: number }>('hard_state');
+    if (hardState) {
+      result.hardState = hardState;
     }
 
     // 2. Snapshot metadata
-    if (metaBuf) {
-      try {
-        const meta = JSON.parse(metaBuf.toString()) as RaftSnapshotMeta;
-        result.snapshotIndex = meta.snapshotIndex;
-        result.snapshotTerm = meta.snapshotTerm;
-        if (meta.hardState) {
-          result.hardState = meta.hardState;
-        }
-      } catch {
-        // Fall through
+    const meta = this.meta<RaftSnapshotMeta>('snapshot_meta');
+    if (meta) {
+      result.snapshotIndex = meta.snapshotIndex;
+      result.snapshotTerm = meta.snapshotTerm;
+      if (meta.hardState) {
+        result.hardState = meta.hardState;
       }
     }
 
@@ -731,8 +712,10 @@ export class SqliteStorage {
         this.setKv('snapshot_meta', Buffer.from(JSON.stringify(meta)));
       }
 
-      // Append new log entries
-      if (ready.entries && ready.entries.length > 0) {
+      // Append new log entries. An absent list is no entries and an empty list
+      // is no entries: the loop states both, so the length comparison that used
+      // to stand in the condition was a second way of saying it.
+      if (ready.entries) {
         for (const entry of ready.entries) {
           const index = Number(entry.index);
           const term = Number(entry.term);
@@ -763,8 +746,7 @@ export class SqliteStorage {
     // non-zero (0 means "use the constructor default", per CompactionConfig).
     const threshold = this.compactionConfig?.threshold || this.opts.maxLogSize;
     if (threshold > 0) {
-      const countRow = this.stmtCountLogs!.get() as any;
-      const count = countRow?.count ?? 0;
+      const count = this.countLogs();
       if (count > threshold) {
         const snapshotIdx = this.getSnapshotIndex();
         if (snapshotIdx > 0) {
@@ -822,11 +804,13 @@ export class SqliteStorage {
 
   /**
    * Get all log entries from fromIndex onward.
+   *
+   * A range that is empty is empty: the query answers nothing when `fromIndex`
+   * is past the last index, so the early return that used to stand here was the
+   * SQL statement's own answer, written a second time in TypeScript.
    */
   getLogsSince(fromIndex: number): RaftLogEntry[] {
-    const lastIndex = this.getLastIndex();
-    if (fromIndex > lastIndex) return [];
-    return this.getLogEntries(fromIndex, lastIndex + 1);
+    return this.getLogEntries(fromIndex, this.getLastIndex() + 1);
   }
 
   /**
@@ -871,11 +855,16 @@ export class SqliteStorage {
 
   /**
    * Get the minimum (oldest) log index.
+   *
+   * `MIN(entry_index)` over an empty table is one row holding `null`, so there is
+   * no row to be missing: the accessor that used to be written `row?.minIndex`
+   * asked a question SQL had already answered, and the optional chain could only
+   * ever be taken for a statement that did not return what it declares.
    */
   getMinIndex(): number {
     if (!this.db) return 0;
-    const row = this.stmtMinLogIndex!.get() as any;
-    return row?.minIndex ?? 0;
+    const row = this.stmtMinLogIndex!.get() as { minIndex: number | null };
+    return row.minIndex ?? 0;
   }
 
   /**
@@ -888,11 +877,13 @@ export class SqliteStorage {
 
   /**
    * Count total log entries.
+   *
+   * `COUNT(*)` is likewise one row with zero in it, never no row at all.
    */
   countLogs(): number {
     if (!this.db) return 0;
-    const row = this.stmtCountLogs!.get() as any;
-    return row?.count ?? 0;
+    const row = this.stmtCountLogs!.get() as { count: number };
+    return row.count ?? 0;
   }
 
   // ──────────────────────────────────────────
@@ -945,21 +936,14 @@ export class SqliteStorage {
    * Get the current snapshot index from metadata.
    */
   getSnapshotIndex(): number {
-    const buf = this.getKv('snapshot_index');
-    if (buf) {
-      return Number(buf.toString());
+    const index = this.getKv('snapshot_index');
+    if (index) {
+      return Number(index.toString());
     }
-    // Also check snapshot_meta
-    const metaBuf = this.getKv('snapshot_meta');
-    if (metaBuf) {
-      try {
-        const meta: RaftSnapshotMeta = JSON.parse(metaBuf.toString());
-        return meta.snapshotIndex;
-      } catch {
-        // Ignore
-      }
-    }
-    return 0;
+    // Also check snapshot_meta. A metadata row that is absent is absent: the
+    // question the `if` used to ask is the same one `?.` asks, and this way the
+    // answer is a value rather than a branch two readers had to repeat.
+    return this.meta<RaftSnapshotMeta>('snapshot_meta')?.snapshotIndex ?? 0;
   }
 
   /**
@@ -1053,31 +1037,50 @@ export class SqliteStorage {
   //  Private helpers
   // ──────────────────────────────────────────
 
-  private initStatements(): void {
-    if (!this.db) return;
+  /**
+   * A metadata row, decoded.
+   *
+   * Three readers — `stats()`, `initialState()` and `getSnapshotIndex()` — each
+   * asked the same three questions: is the row there, is it JSON, and what is it
+   * if it is. Written three times, the "is the row there" guard in each copy
+   * could not be falsified: a mutant that dropped it threw inside the adjacent
+   * `try` and answered the same thing. One copy answers once. A row that is
+   * absent and a row that is corrupt are both *absent*, which is what the three
+   * callers already did with their `catch` blocks.
+   */
+  private meta<T>(key: string): T | undefined {
+    const buf = this.getKv(key);
+    if (!buf) return undefined;
+    try {
+      return JSON.parse(buf.toString()) as T;
+    } catch {
+      return undefined;
+    }
+  }
 
-    this.stmtInsertLog = this.db.prepare(
+  private initStatements(): void {
+    // One assertion, not a branch: the only caller has just assigned the handle,
+    // and a guard for a state this class cannot be in is a branch no test can
+    // reach — the one it replaced turned a programming error into a storage that
+    // silently had no statements.
+    const db = this.db!;
+    this.stmtInsertLog = db.prepare(
       'INSERT OR REPLACE INTO raft_log (entry_index, term, type, data, checksum) VALUES (?, ?, ?, ?, ?)',
     );
-    this.stmtGetLog = this.db.prepare(
-      'SELECT entry_index, term, type, data, checksum FROM raft_log WHERE entry_index = ?',
-    );
-    this.stmtGetLogRange = this.db.prepare(
+    this.stmtGetLog = db.prepare('SELECT entry_index, term, type, data, checksum FROM raft_log WHERE entry_index = ?');
+    this.stmtGetLogRange = db.prepare(
       'SELECT entry_index, term, type, data, checksum FROM raft_log WHERE entry_index >= ? AND entry_index < ? ORDER BY entry_index ASC',
     );
-    this.stmtDeleteLogsBefore = this.db.prepare('DELETE FROM raft_log WHERE entry_index <= ?');
-    this.stmtDeleteLogsFrom = this.db.prepare('DELETE FROM raft_log WHERE entry_index >= ?');
-    this.stmtLastLog = this.db.prepare(
-      'SELECT entry_index AS lastIndex FROM raft_log ORDER BY entry_index DESC LIMIT 1',
-    );
-    this.stmtLastTerm = this.db.prepare('SELECT term FROM raft_log ORDER BY entry_index DESC LIMIT 1');
-    this.stmtMinLogIndex = this.db.prepare('SELECT MIN(entry_index) AS minIndex FROM raft_log');
-    this.stmtCountLogs = this.db.prepare('SELECT COUNT(*) AS count FROM raft_log');
-    this.stmtTruncateLogs = this.db.prepare('DELETE FROM raft_log');
+    this.stmtDeleteLogsBefore = db.prepare('DELETE FROM raft_log WHERE entry_index <= ?');
+    this.stmtDeleteLogsFrom = db.prepare('DELETE FROM raft_log WHERE entry_index >= ?');
+    this.stmtLastLog = db.prepare('SELECT entry_index AS lastIndex FROM raft_log ORDER BY entry_index DESC LIMIT 1');
+    this.stmtMinLogIndex = db.prepare('SELECT MIN(entry_index) AS minIndex FROM raft_log');
+    this.stmtCountLogs = db.prepare('SELECT COUNT(*) AS count FROM raft_log');
+    this.stmtTruncateLogs = db.prepare('DELETE FROM raft_log');
 
-    this.stmtGetKv = this.db.prepare('SELECT value FROM raft_kv WHERE key = ?');
-    this.stmtSetKv = this.db.prepare('INSERT OR REPLACE INTO raft_kv (key, value) VALUES (?, ?)');
-    this.stmtDeleteKv = this.db.prepare('DELETE FROM raft_kv WHERE key = ?');
-    this.stmtScanKv = this.db.prepare('SELECT key, value FROM raft_kv WHERE key LIKE ? ORDER BY key');
+    this.stmtGetKv = db.prepare('SELECT value FROM raft_kv WHERE key = ?');
+    this.stmtSetKv = db.prepare('INSERT OR REPLACE INTO raft_kv (key, value) VALUES (?, ?)');
+    this.stmtDeleteKv = db.prepare('DELETE FROM raft_kv WHERE key = ?');
+    this.stmtScanKv = db.prepare('SELECT key, value FROM raft_kv WHERE key LIKE ? ORDER BY key');
   }
 }
