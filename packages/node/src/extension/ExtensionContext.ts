@@ -10,10 +10,9 @@
  *
  * The rule is enforced where it is cheapest — before the module is evaluated. The
  * import is one line in one file and it is statically visible, so `loadExtension`
- * reads the source, scans the specifiers, and refuses the extension that names the
- * core package. A comment that mentions the package is not an import, and a
- * package whose name merely starts the same way is a different package; both are
- * asked about below.
+ * reads the source, reads every string literal in it, and refuses the extension that
+ * names the core package. A comment that mentions the package is not an import, and a
+ * string that is not the package's name is not a reach; both are asked about below.
  *
  * Nothing here knows what an engine is. The context carries objects and a string
  * key/value store; the loader takes its file access and its module import as ports,
@@ -190,12 +189,40 @@ const isCoreSpecifier = (specifier: string): boolean =>
   specifier === CORE_PACKAGE || specifier.startsWith(`${CORE_PACKAGE}/`);
 
 /**
- * The module specifiers a source text names.
+ * What a module's text says about the modules it names.
  *
- * Deliberately not a parser: an import statement is one line and its specifier is a
- * string literal in a handful of fixed positions, so the scanner walks the text,
- * skips comments, and reads a string only when the token before it is `from`,
- * `import`, or the `(` of `require(`/`import(`.
+ * Two answers from one pass, because the guard needs both and the second one is the
+ * reason the guard was wrong: `specifiers` is what the graph walk follows, and
+ * `coreMentions` is every literal that names the core package wherever it appears.
+ */
+export interface ModuleScan {
+  /**
+   * Literals in import position — after `from`, after `import`, or as the first
+   * argument of a call. The graph walk follows these, because a `./bridge.js` in a log
+   * line is a path, not a dependency.
+   */
+  readonly specifiers: readonly string[];
+  /**
+   * Every literal whose whole value is the core package or a subpath of it.
+   *
+   * Wider than `specifiers` on purpose. The first version read a literal only when the
+   * tokens before it spelled `require(` or `import(`, so `load('@agentix-e/db-node/core')`
+   * — a renamed `require`, an aliased binding, a `createRequire` call, `require.resolve` —
+   * loaded the package and built a second registry, which is the state the refusal
+   * exists to prevent. The specifier was never the problem; the callee's name was, and a
+   * callee's name is not a fact about what the module can reach. So the finding is the
+   * name itself: a bare string equal to the package is treated as a reach, and prose
+   * that happens to contain the name is not a literal equal to it.
+   */
+  readonly coreMentions: readonly string[];
+}
+
+/**
+ * Read a module's text for the two things the import guard asks about.
+ *
+ * Deliberately not a parser. The scanner walks the text, skips comments, and reads
+ * every string literal; whether a literal sits in import position decides only whether
+ * the graph walk follows it.
  *
  * A template literal is a string literal when it has no `${`. The first version of this
  * scanner skipped every backtick, which is right for interpolation and wrong for the
@@ -205,10 +232,13 @@ const isCoreSpecifier = (specifier: string): boolean =>
  * scope for every scanner, and pretending otherwise would be a claim this cannot keep.
  *
  * A string that merely looks like an import, in a comment or a variable, is not a
- * specifier — which is the difference between a guard and a grep.
+ * specifier — which is the difference between a guard and a grep. A string that *is* the
+ * core package's name is a finding in either place, because the module holding it can
+ * hand it to anything.
  */
-export function scanModuleSpecifiers(source: string): string[] {
-  const found: string[] = [];
+export function scanModule(source: string): ModuleScan {
+  const specifiers: string[] = [];
+  const coreMentions: string[] = [];
   // Nothing has been read yet, and `undefined` says exactly that. It used to be `''`,
   // which is a token the scanner can never emit — a sentinel written as a value that
   // could have been a token is a comparison that cannot be told from a typo.
@@ -260,7 +290,11 @@ export function scanModuleSpecifiers(source: string): string[] {
       if (!interpolated) {
         const afterFrom = prev === 'from' || prev === 'import';
         const afterCall = prev === '(' && (prevPrev === 'require' || prevPrev === 'import');
-        if (afterFrom || afterCall) found.push(value);
+        if (afterFrom || afterCall) specifiers.push(value);
+        // Position is not consulted here: a literal that *is* the core package's name is
+        // a reach from wherever it stands, because the module holding it can hand it to
+        // anything — including a `require` this scanner has no name for.
+        if (isCoreSpecifier(value)) coreMentions.push(value);
       }
       // A string is a value, not a keyword: nothing read before it may continue into what
       // follows. Clearing the history says that once; pushing a marker token said it with
@@ -283,7 +317,7 @@ export function scanModuleSpecifiers(source: string): string[] {
     index += 1;
   }
 
-  return found;
+  return { specifiers, coreMentions };
 }
 
 /**
@@ -311,6 +345,16 @@ const RELATIVE_SUFFIXES = ['', '.js', '.mjs', '.cjs', '/index.js', '/index.mjs',
 export interface CoreImport {
   readonly file: string;
   readonly specifier: string;
+  /**
+   * How the module names it.
+   *
+   * `specifier` is a literal in import position — the module imports the package, and
+   * the repair is to remove the import. `mention` is a bare string equal to the package's
+   * name somewhere else in the file, which the guard refuses because a call it cannot
+   * recognise would load it; the repair is usually to take the value from the context.
+   * Two sentences because they are two different conversations with the extension author.
+   */
+  readonly via: 'specifier' | 'mention';
 }
 
 /**
@@ -321,6 +365,14 @@ export interface CoreImport {
  * successfully and built its own registry, which is precisely what
  * `E_EXTENSION_IMPORTS_CORE` exists to prevent. Following the relative imports is what
  * makes the refusal about the program rather than about its first line.
+ *
+ * The guard reads the name, not the call. Its first version decided by the two tokens
+ * before the literal — `require(` or `import(` — so an extension that reached the package
+ * through a renamed `require`, an aliased binding, a `createRequire` call or
+ * `require.resolve` was loaded and built its own registry, which issue #3 measured as
+ * `distinct: true`. What a module can reach is not a fact about how its call is spelled:
+ * any literal equal to the package's name is now a finding, and `via` says whether it was
+ * an import or a mention so the message can offer the repair that applies.
  *
  * Three boundaries are deliberate. A **bare specifier** is not followed: a dependency
  * that imports the core package is that dependency's business, and it cannot hand the
@@ -364,8 +416,15 @@ export async function findCoreImport(
     const source = await readSource(file);
     if (source === null) continue;
 
-    for (const specifier of scanModuleSpecifiers(source)) {
-      if (isCoreSpecifier(specifier)) return { file, specifier };
+    const scan = scanModule(source);
+    // A mention is answered before the walk continues: the file already names the package,
+    // and following its own imports afterwards would only find a second way to say so.
+    const mention = scan.coreMentions[0];
+    if (mention !== undefined) {
+      return { file, specifier: mention, via: scan.specifiers.includes(mention) ? 'specifier' : 'mention' };
+    }
+
+    for (const specifier of scan.specifiers) {
       if (!specifier.startsWith('.')) continue;
       if (depth >= MAX_GRAPH_DEPTH) {
         throw new ExtensionLoadError(
@@ -572,6 +631,22 @@ async function assertContractAccepted(
 }
 
 /**
+ * The clause that says how a module reached the core package.
+ *
+ * Two sentences rather than one, because the two cases have different repairs: an import
+ * is removed, and a bare string is usually a value the extension should have taken from
+ * the context it was handed. A single sentence covering both would have to say "names",
+ * which is true of the mention and vague about the import — and the import is the case an
+ * author can fix without being told twice.
+ */
+function describeReach(reach: CoreImport): string {
+  return reach.via === 'specifier'
+    ? `imports '${reach.specifier}'`
+    : `names '${reach.specifier}' as a bare string, which is how a renamed \`require\`, an aliased binding, ` +
+        '`createRequire` and `require.resolve` reach it';
+}
+
+/**
  * Refuse the extension, or activate it with the host's context.
  *
  * The order matters and is asserted: the source is read and the specifiers are
@@ -612,7 +687,7 @@ export async function loadExtension(
     throw new ExtensionLoadError(
       'E_EXTENSION_IMPORTS_CORE',
       entry,
-      `${reach.file} imports '${reach.specifier}' — an extension takes its registries and its shared store ` +
+      `${reach.file} ${describeReach(reach)} — an extension takes its registries and its shared store ` +
         'from the context it is given; constructing its own gives it a second registry that shares nothing ' +
         "with the host's, and nothing reports the difference",
     );

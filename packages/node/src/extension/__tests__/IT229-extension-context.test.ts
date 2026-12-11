@@ -24,7 +24,7 @@ import {
   ExtensionLoadError,
   createExtensionContext,
   loadExtension,
-  scanModuleSpecifiers,
+  scanModule,
 } from '../ExtensionContext.js';
 import { SHARED_STORE_KEY, SharedStore, sharedStore } from '../shared-store.js';
 
@@ -32,6 +32,9 @@ const host = { name: 'db-node-host', version: '2.0.0' };
 
 /** A store under a key of this test's own, so cases cannot see each other's rows. */
 const privateKey = (): symbol => Symbol.for(`IT229.${Math.random().toString(36).slice(2)}`);
+
+/** The literals in import position — what the graph walk follows. */
+const specifiersOf = (source: string): readonly string[] => scanModule(source).specifiers;
 
 describe('the store two copies agree on', () => {
   it('shows a row written through one store to the next one built from the same key', () => {
@@ -151,7 +154,7 @@ describe('what an extension may not do', () => {
       "const d = require('pkg-require');",
     ].join('\n');
 
-    expect(scanModuleSpecifiers(source)).toEqual([
+    expect(specifiersOf(source)).toEqual([
       'pkg-static',
       'pkg-side-effect',
       'pkg-namespace',
@@ -171,26 +174,26 @@ describe('what an extension may not do', () => {
       "import { real } from 'the-only-one';",
     ].join('\n');
 
-    expect(scanModuleSpecifiers(source)).toEqual(['the-only-one']);
+    expect(specifiersOf(source)).toEqual(['the-only-one']);
   });
 
   it('ends a line comment at the end of the text, where there is no newline to find', () => {
     // A file whose last line is a comment has no `\n` after it. The scan must
     // stop at the end of the text rather than searching past it.
-    expect(scanModuleSpecifiers("import { a } from 'kept-a';\n// tail comment, no newline")).toEqual(['kept-a']);
-    expect(scanModuleSpecifiers("// import { a } from 'never-seen'")).toEqual([]);
+    expect(specifiersOf("import { a } from 'kept-a';\n// tail comment, no newline")).toEqual(['kept-a']);
+    expect(specifiersOf("// import { a } from 'never-seen'")).toEqual([]);
   });
 
   it('ends an unterminated block comment at the end of the text', () => {
     // A truncated or malformed file is exactly the input a guard must not loop on.
-    expect(scanModuleSpecifiers("import { a } from 'kept-b';\n/* unterminated")).toEqual(['kept-b']);
-    expect(scanModuleSpecifiers("/* import { a } from 'never-seen'")).toEqual([]);
+    expect(specifiersOf("import { a } from 'kept-b';\n/* unterminated")).toEqual(['kept-b']);
+    expect(specifiersOf("/* import { a } from 'never-seen'")).toEqual([]);
   });
 
   it('reads an escaped quote as part of the specifier rather than as its end', () => {
     // `'pkg-\'quoted'` is one string. A scanner that ends at the backslash-quote
     // sees two specifiers, and the second one is nonsense.
-    expect(scanModuleSpecifiers(String.raw`import { x } from 'pkg-\'quoted';`)).toEqual(["pkg-'quoted"]);
+    expect(specifiersOf(String.raw`import { x } from 'pkg-\'quoted';`)).toEqual(["pkg-'quoted"]);
   });
 
   it('survives a text that ends in the middle of an escape', () => {
@@ -198,7 +201,7 @@ describe('what an extension may not do', () => {
     // is undefined. The scan must stop with what it has read — an unterminated
     // string cannot hide a core import, so reading it is enough — and must not
     // run past the end of the text.
-    expect(scanModuleSpecifiers("import { x } from 'truncated" + '\\')).toEqual(['truncated']);
+    expect(specifiersOf("import { x } from 'truncated" + '\\')).toEqual(['truncated']);
   });
 
   it('refuses an extension that imports the core package, and never imports it', async () => {

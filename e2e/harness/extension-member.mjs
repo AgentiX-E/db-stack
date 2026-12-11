@@ -99,9 +99,20 @@ try {
     // before `activate` runs. Omitting it is the pre-IT-249 host, which checks nothing.
     ...(cfg.contract ? { contract: cfg.contract } : {}),
     memberOf: { kind: 'cluster', name: cfg.cluster ?? 'orders' },
+    // S16: a deployment that will not authorise a budget per member asks the boot path to
+    // refuse instead of warn. Omitted, the host keeps the pre-IT-269 default.
+    ...(cfg.storePolicy ? { storePolicy: cfg.storePolicy } : {}),
   });
 } catch (error) {
-  send({ type: 'error', data: { message: error instanceof Error ? error.message : String(error) } });
+  send({
+    type: 'error',
+    data: {
+      message: error instanceof Error ? error.message : String(error),
+      // The code, not only the sentence: an assertion about a refusal that matches on
+      // prose is an assertion about wording.
+      code: typeof error?.code === 'string' ? error.code : 'E_UNEXPECTED',
+    },
+  });
   process.exit(1);
 }
 

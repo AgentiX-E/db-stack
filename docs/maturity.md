@@ -4566,3 +4566,60 @@ before it was written: with the flag removed by hand, three writes inside one un
 rather than a failure: one suite that calls it retries on a storage failure instead of surfacing it, so
 the mutant deadlocks the run rather than failing a case. That is a fact about the retry path, not about
 this file, and it is recorded in `mutation/timeouts.json` with the run that produced it.
+
+## IT-268 — The guard knew a call by its name
+
+Issue #3 was one sentence with a measurement attached: an extension whose only mention of the core package
+was `load('@agentix-e/db-node/core')` started, built its own `ProviderRegistry`, and reported
+`distinct: true`. The specifier was there the whole time. What the guard could not see was the callee —
+`findCoreImport` decided by the two tokens before the literal, `require(` or `import(`, and `load(` is
+neither.
+
+| Shape                              | Before | Why the scanner missed it                       |
+| ---------------------------------- | ------ | ----------------------------------------------- |
+| `createRequire(__filename)`        | loaded | the token before `(` was `load`                 |
+| `const req = require; req('…')`     | loaded | the token before `(` was `req`                  |
+| `require.resolve('…')`              | loaded | the token before `(` was `resolve`              |
+| a direct import, a bridge, backticks | refused | the only three shapes the scanner was taught   |
+
+**The rule that replaces it is about reach, not spelling**: a literal whose *whole value* is the core package
+or a subpath of it is a finding wherever it stands, because the module holding it can hand it to anything.
+Import position still decides one thing — whether the graph walk follows the literal — which is why
+`scanModule` returns both lists from one pass instead of two functions that could disagree.
+
+The narrowing matters as much as the widening. `logger.warn('extensions must not import @agentix-e/db-node')`
+is prose: a sentence *containing* the name is not a literal equal to it, so it loads. `@agentix-e/db-node-compat`
+is a different package. A mention in a comment is skipped. What is refused is a string the module could pass
+to a loader, and the boundary is stated where it is drawn: a specifier computed at runtime
+(`` load(`@agentix-e/db-node/${part}`) ``) is out of scope for every scanner, and the guard runs before
+evaluation so the module never gets to compute it.
+
+`CoreImport.via` exists so the refusal can say which repair applies — `imports '…'` is removed, `names '…' as
+a bare string` is usually a value that should have come from the context. Two sentences, because they are two
+conversations with the extension author.
+
+**Measured both ways.** With the rule in place, the three new e2e shapes are refused with the file, the
+specifier and the code, and none reports `E_LOADED`. With the rule reverted to the old conditional and the
+package rebuilt, the same suite reports **3 failed / 18 passed** — the three shapes, and nothing else.
+
+**Two capabilities the same measurement asked for.** Issue #3 also asked for a deployment that can refuse a
+store it cannot share, and for a transport that can push what a store believes:
+
+| Addition                                  | Claim it makes                                                                                          | Measured by |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------- | ----------- |
+| `storePolicy: 'require-shared'`           | a member whose store is process-scoped is refused before the first `activate`, with its own error code   | S16a, S16b  |
+| `MirroredStore.snapshot()`                | one row per key, with the stamp that decided it; a tombstone is a row                                    | S17a, S17b  |
+
+S16 runs three real processes over mutual TLS, each booting through `startExtensionHost` with the same
+`memberOf` declaration S14 uses, and every one of them is refused with `E_SHARED_STORE_PROCESS_LOCAL` naming
+the member and the cluster; the positive control — the same policy, a `MirroredStore` — starts and grants 60
+once. S17 puts a loser on the shared volume the way a real deployment does — a writer that was behind
+re-putting the row it still holds — and then shows the two lists a transport can send: the location holds
+`dc-a@1000`, both stores believe `dc-b@2000`, and one tick from that state converges with **zero** refusals
+and no second round.
+
+**Numbers.** node **4 393 → 4 422 cases** in 259 → 262 files; coverage 99.73 / 99.73 / 99.92 / 98.93
+(statements / lines / functions / branches). e2e: `extension-shared-deps` 17 → 21, `extension-cluster` 4 → 6,
+`extension-federation` 5 → 7. The federation timeout proofs were re-recorded against the current report —
+16 timeouts read and resolved (6 failed, 10 stuck), 13 stale entries pruned: a proof that names a line that
+moved is a claim about code that no longer exists.

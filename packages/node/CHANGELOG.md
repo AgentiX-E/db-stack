@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A member can refuse a store that cannot leave its process.** `startExtensionHost` gained
+  `storePolicy: 'require-shared' | 'warn'` (default `'warn'`, which is every host's behaviour until it says
+  otherwise). A member of a cluster or a federation that states `require-shared` and is handed a
+  process-scoped store is refused with `E_SHARED_STORE_PROCESS_LOCAL`, before the first `activate` runs —
+  because the budget is read and registered there. The refusal is an `ExtensionHostError` rather than an
+  `ExtensionLoadError`: no extension is at fault, and the file to open is the host's. The warning it replaces
+  is a sentence an operator reads after three processes have each granted 60.
+
+- **`MirroredStore.snapshot()` — what the store believes, for a transport to push.** One row per key with the
+  stamp that decided it, `deleted: true` for a tombstone, and `stamp: undefined` for a row that predates
+  stamps in the backend. A transport that pushes the shared location sends records no store has decided about
+  yet, so a loser can travel back and cost a tick per divergence; pushing the snapshot sends the belief.
+  Sorted by key, so two stores that believe the same thing produce the same list. Exported with `StoreRow`
+  and the `IStoreSnapshot` port that requires nothing else.
+
+### Changed
+
+- **The import guard reads the name, not the shape of the call.** `scanModule` replaces
+  `scanModuleSpecifiers`: it answers two questions from one pass — `specifiers` (literals in import position,
+  which the graph walk follows) and `coreMentions` (every literal whose whole value is the core package or a
+  subpath of it, wherever it appears). `CoreImport` gained `via: 'specifier' | 'mention'`, and the refusal
+  says which one it was: an import is removed, a bare string is usually a value that should have come from
+  the context. Prose is still not a finding — a sentence containing the name is not a literal equal to it —
+  and neither is a package called `@agentix-e/db-node-compat`.
+
+### Fixed
+
+- **A renamed `require` no longer builds a second registry** (issue #3, G8). `load('@agentix-e/db-node/core')`
+  through a `createRequire` binding, an aliased `require` and `require.resolve` each loaded, built its own
+  `ProviderRegistry` and reported `distinct: true`, because the scanner had decided by the two tokens before
+  the literal. The specifier was never the problem and the callee's name is not a fact about what a module
+  can reach.
+
 ### Fixed
 
 - **Two restores into one directory no longer interleave.** `readDirectoryArtifact` empties the

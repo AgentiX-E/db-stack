@@ -140,6 +140,65 @@ const answer = (res, status, body) => {
   res.end(JSON.stringify(body));
 };
 
+/**
+ * One row as the store believes it, on the wire.
+ *
+ * `stamp` is `null` for a row that predates stamps: the store adopted it because there was
+ * nothing to compare, and a transport that invented a stamp for it would be claiming an
+ * order nobody performed.
+ */
+const rowOnWire = (row) => ({
+  key: row.key,
+  value: row.deleted ? null : row.value,
+  stamp: stampOnWire(row.stamp),
+  deleted: row.deleted,
+});
+
+/**
+ * The envelope a stamped row travels in.
+ *
+ * This is the backend's contract, not the harness's invention: `MirroredStore` writes
+ * exactly this shape (`$novadb.row`, `wall`, `logical`, `by`, `value` or `deleted`), and
+ * `decodeRow` reads it back. A real transport writes the same bytes for the same reason —
+ * the stamp is what the receiving store orders the row by.
+ */
+const envelopeOf = (row) => ({
+  '$novadb.row': 1,
+  wall: row.stamp.wall.toString(),
+  logical: row.stamp.logical,
+  by: row.stamp.by,
+  ...(row.deleted ? { deleted: true } : { value: row.value }),
+});
+
+/** Fetch a peer datacenter's belief over mutual TLS. */
+const beliefOf = (port) =>
+  new Promise((resolve, reject) => {
+    const request = https.get(
+      {
+        host: '127.0.0.1',
+        port,
+        path: '/belief',
+        ca: cfg.cert.ca,
+        cert: cfg.cert.cert,
+        key: cfg.cert.key,
+        minVersion: 'TLSv1.3',
+        servername: 'localhost',
+      },
+      (response) => {
+        const chunks = [];
+        response.on('data', (chunk) => chunks.push(chunk));
+        response.on('end', () => {
+          try {
+            resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+          } catch (error) {
+            reject(error);
+          }
+        });
+      },
+    );
+    request.on('error', reject);
+  });
+
 const server = https.createServer(
   {
     key: cfg.cert.key,
@@ -199,6 +258,80 @@ const server = https.createServer(
           failures: store.failures.length,
         });
         return;
+      case '/belief':
+        // What a transport should send: one row per key, with the stamp that decided it.
+        // The alternative — reading the location — is `/location`, and the difference is the
+        // point of S17.
+        answer(res, 200, { dc: cfg.dc, rows: store.snapshot().map(rowOnWire) });
+        return;
+      case '/location': {
+        // The records on the shared volume, as they stand: a row is written here before the
+        // receiving store has decided about it, which is why a loser can be in this list
+        // while no store believes it.
+        const rows = await backend.load();
+        answer(res, 200, {
+          dc: cfg.dc,
+          rows: Object.entries(rows).map(([key, raw]) => ({
+            key,
+            wall: typeof raw?.wall === 'string' ? raw.wall : null,
+            logical: typeof raw?.logical === 'number' ? raw.logical : null,
+            by: typeof raw?.by === 'string' ? raw.by : null,
+            value: raw?.deleted === true ? null : (raw?.value ?? null),
+            deleted: raw?.deleted === true,
+          })),
+        });
+        return;
+      }
+      case '/replay': {
+        // A writer that was behind, re-putting the row it still holds. It goes through a
+        // real store with an earlier clock, so the record on the volume is well formed and
+        // old — the shape a lagging datacenter produces, and the one a location-based
+        // transport would pick up and re-send.
+        const key = url.searchParams.get('key') ?? 'row:pool';
+        const value = url.searchParams.get('value') ?? cfg.dc;
+        const wall = Number(url.searchParams.get('wall') ?? '1000');
+        const lagging = new MirroredStore(sharedStore(Symbol.for(`EXTENSION_DC_REPLAY.${cfg.dc}`)), backend, {
+          clock: stampClock(cfg.dc, () => wall),
+          writer: cfg.dc,
+        });
+        lagging.set(key, value);
+        await lagging.flush();
+        lagging.close();
+        answer(res, 200, { dc: cfg.dc, key, value, wall });
+        return;
+      }
+      case '/adopt': {
+        // The receiving half of a tick: read the peer's belief, write it to this site's
+        // location, hydrate once, flush. One round, and the answer says whether one was
+        // enough.
+        const from = Number(url.searchParams.get('from'));
+        const peer = await beliefOf(from);
+        let adopted = 0;
+        for (const row of peer.rows) {
+          // A row without a stamp cannot be ordered, and this transport does not invent
+          // one: it is skipped and counted, so the omission is visible rather than implied.
+          if (row.stamp === null) continue;
+          await backend.put(
+            row.key,
+            envelopeOf({ key: row.key, value: row.value, deleted: row.deleted, stamp: row.stamp }),
+          );
+          adopted += 1;
+        }
+        const conflictsBefore = store.conflicts.length;
+        await store.hydrate();
+        await store.flush();
+        answer(res, 200, {
+          dc: cfg.dc,
+          from: peer.dc,
+          adopted,
+          skipped: peer.rows.length - adopted,
+          belief: store.snapshot().map(rowOnWire),
+          conflicts: store.conflicts.length,
+          newConflicts: store.conflicts.length - conflictsBefore,
+          pending: store.pendingWrites,
+        });
+        return;
+      }
       default:
         answer(res, 404, { error: 'not found' });
     }

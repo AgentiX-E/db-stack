@@ -394,6 +394,31 @@ function sameValue(a: unknown, b: unknown, depth = 0): boolean {
   );
 }
 
+/** One row a store believes, with the write that decided it. */
+export interface StoreRow {
+  readonly key: string;
+  readonly value: unknown;
+  /**
+   * The write this store accepted for the key, or `undefined` for a row that predates
+   * stamps in this backend — a boot value, adopted because there was nothing to compare.
+   */
+  readonly stamp: RowStamp | undefined;
+  /** A tombstone: the store believes the key is absent, and this is the write that said so. */
+  readonly deleted: boolean;
+}
+
+/**
+ * A store that can say what it believes.
+ *
+ * What a replication transport needs, and the difference between it and reading the shared
+ * location: a record on the location is a write before the receiving store has decided
+ * about it, so a sender that pushes the location can carry a loser back and pay a tick per
+ * divergence. A snapshot is one row per key — the row this store would answer `get` with.
+ */
+export interface IStoreSnapshot {
+  snapshot(): readonly StoreRow[];
+}
+
 /** How a mirrored store is configured. Every field has a defensible default. */
 export interface MirroredStoreOptions {
   /** The order rows are applied in. Defaults to an HLC over the wall clock. */
@@ -441,7 +466,7 @@ const DEFAULT_MAX_CONFLICTS = 64;
  * newer it wins, and otherwise the boot value is pushed back. Either way the comparison
  * is the stamp, so "who is newer" is answered rather than assumed.
  */
-export class MirroredStore implements IExtensionStore {
+export class MirroredStore implements IExtensionStore, IStoreSnapshot {
   /** Rows the host replicated: a write by one member is a row the others read. */
   readonly scope = 'shared' as const;
   readonly #local: SharedStore;
@@ -618,6 +643,35 @@ export class MirroredStore implements IExtensionStore {
     for (const key of doomed) this.#enqueue('remove', key, () => this.#backend.remove(key));
     await this.flush();
     return doomed.length - (this.#failures.length - failures);
+  }
+
+  /**
+   * What this store believes, one row per key, with the stamp that decided it.
+   *
+   * A transport has two things it can send: the shared location, which holds records
+   * before the receiving store has decided about any of them, and this store's own belief.
+   * Pushing the location re-sends rows the receiver has already superseded — it refuses
+   * them, which is right, but the deployment pays a tick per divergence. Pushing this list
+   * sends the row this store would answer `get` with.
+   *
+   * A tombstone is a row: the store believes the key is absent, and the stamp is why. A
+   * transport that dropped it would let a peer's older value come back, which is the
+   * resurrection `delete` writes a tombstone to prevent.
+   *
+   * Sorted by key, because two stores that believe the same thing should produce the same
+   * list: the order is not part of the claim, but a list ordered by insertion history is a
+   * diff nobody can read.
+   */
+  snapshot(): readonly StoreRow[] {
+    const keys = new Set([...this.#local.keys(), ...this.#stamps.keys()]);
+    return [...keys]
+      .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
+      .map((key) => ({
+        key,
+        value: this.#local.get(key),
+        stamp: this.#stamps.get(key),
+        deleted: !this.#local.has(key),
+      }));
   }
 
   /** Stop following remote changes. Local rows and pending writes are untouched. */

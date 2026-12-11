@@ -1,6 +1,6 @@
 # @agentix-e/db-node
 
-**Everything a single database node needs — 25 modules, 4 393 test cases in 259 files, every
+**Everything a single database node needs — 25 modules, 4 422 test cases in 262 files, every
 coverage dimension at or above 95 %.**
 
 Twenty modules that operate on **one node**, in one package. A probe probes its own
@@ -35,7 +35,7 @@ node.health.HealthOrchestrator;
 | [`configwatcher`](./src/configwatcher/)   | Configuration watching and change notification.                                                                   | 132   |
 | [`contract`](./src/contract/)             | One owner for implementation choice: six ordered keys, a refused tie, a replayable decision id.                   | 92    |
 | [`control`](./src/control/)               | Thirty-six declared endpoints, thirty-three host-port handlers, a derived OpenAPI document, and an mTLS listener. | 208   |
-| [`extension`](./src/extension/)           | Engine-agnostic extension registry: slot resolution, two-version lease, hot reload via callback ports.            | 298   |
+| [`extension`](./src/extension/)           | Engine-agnostic extension registry: slot resolution, two-version lease, hot reload via callback ports.            | 327   |
 | [`experiment`](./src/experiment/)         | Verification suites: start a run, bound it, poll it, read what it asserted.                                       | 43    |
 | [`governance`](./src/governance/)         | Operator declarations: view policies and quota scopes, durable through one atomic file write.                     | 95    |
 | [`health`](./src/health/)                 | Liveness, readiness and startup probes, awaited, with a bounded deadline.                                         | 156   |
@@ -50,8 +50,8 @@ node.health.HealthOrchestrator;
 | [`security`](./src/security/)             | TLS, RBAC and encryption at rest — the implementation of `auth`.                                                  | 656   |
 | [`slacollector`](./src/slacollector/)     | SLA event collection.                                                                                             | 13    |
 
-**Total: `pnpm coverage` reports 259 files and 4 393 tests, 0 failures** (`test:unit`: 240 files /
-4 061; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
+**Total: `pnpm coverage` reports 262 files and 4 422 tests, 0 failures** (`test:unit`: 243 files /
+4 090; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
 column adds up to the total. `pnpm check:test-counts` reads the runner's JSON report and fails when
 any of these numbers disagrees with it — a number in prose has no compiler, so this gate is that
 compiler.
@@ -60,7 +60,7 @@ compiler.
 
 | Measure                                               | Result                                                                                                                                                   |
 | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Coverage — lines / statements / functions / branches  | 99.66 % / 99.66 % / 99.88 % / 98.82 %, every file gated at 95 %                                                                                          |
+| Coverage — lines / statements / functions / branches  | 99.73 % / 99.73 % / 99.92 % / 98.93 %, every file gated at 95 %                                                                                          |
 | Mutation — eighteen files in five modules, gate at 86 | each mutant read against the tests the report attributes to it; the score and the survivor arguments are in [`docs/maturity.md`](../../docs/maturity.md) |
 | Published surface                                     | 22 entry points, 405 exports, 69 documents, and `pnpm check:docs-api` fails if a documented symbol is not exported                                       |
 
@@ -103,7 +103,7 @@ the one to read first: it states what the module decides and what it deliberatel
 does not.
 
 ```bash
-npm test              # 259 files, 4 393 tests
+npm test              # 262 files, 4 422 tests
 npm run coverage      # writes coverage/test-report.json, the file check:test-counts reads
 ```
 

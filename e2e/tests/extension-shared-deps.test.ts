@@ -163,7 +163,10 @@ describe('Shared dependencies across real installs and real processes', () => {
       // Both hosts state a contract, and every fixture declares it except `ext-alien`:
       // the positive path is "a real install of a package that declares what the host
       // serves loads", and the negative one is the rogue in that same list.
-      startHost(apps.split, { rogues: ['ext-rogue', 'ext-deep', 'ext-template', 'ext-alien'], contract: true }),
+      startHost(apps.split, {
+        rogues: ['ext-rogue', 'ext-deep', 'ext-template', 'ext-renamed', 'ext-aliased', 'ext-resolve', 'ext-alien'],
+        contract: true,
+      }),
       startHost(apps.pinned, { contract: true }),
     ]);
   }, 180_000);
@@ -245,6 +248,48 @@ describe('Shared dependencies across real installs and real processes', () => {
     expect(template?.code).toBe('E_EXTENSION_IMPORTS_CORE');
     expect(template?.message).toContain("imports '@agentix-e/db-node/core'");
     expect(template?.message).not.toContain('MODULE_NOT_FOUND');
+  });
+
+  it('S15a — a createRequire binding is refused, and is named as a bare string', () => {
+    // The reach is at module scope in a real install: if the guard let it through, the
+    // module would evaluate, build a second `ProviderRegistry`, and report `via` here.
+    const renamed = split.ready.refused.find((entry) => entry.name === 'ext-renamed');
+
+    expect(renamed?.code).toBe('E_EXTENSION_IMPORTS_CORE');
+    expect(renamed?.message).toMatch(/ext-renamed\/index\.js names '@agentix-e\/db-node\/core' as a bare string/);
+    expect(renamed?.message).not.toContain('MODULE_NOT_FOUND');
+  });
+
+  it('S15b — an aliased require is refused, so the callee’s name is not the rule', () => {
+    const aliased = split.ready.refused.find((entry) => entry.name === 'ext-aliased');
+
+    expect(aliased?.code).toBe('E_EXTENSION_IMPORTS_CORE');
+    expect(aliased?.message).toContain("names '@agentix-e/db-node/core'");
+  });
+
+  it('S15c — require.resolve is refused, where the literal is an argument to a method', () => {
+    const resolve = split.ready.refused.find((entry) => entry.name === 'ext-resolve');
+
+    expect(resolve?.code).toBe('E_EXTENSION_IMPORTS_CORE');
+    expect(resolve?.message).toContain("names '@agentix-e/db-node/core'");
+  });
+
+  it('S15d — no rogue reports having loaded, which is the state the refusals exist for', () => {
+    // `E_LOADED` is what the harness records for an extension that was activated instead
+    // of refused, and it is the only signal in this suite that a guard has a hole: the
+    // shape would otherwise pass every other assertion by never appearing in the list.
+    const rogues = split.ready.refused.map((entry) => entry.name);
+
+    expect(rogues).toEqual([
+      'ext-rogue',
+      'ext-deep',
+      'ext-template',
+      'ext-renamed',
+      'ext-aliased',
+      'ext-resolve',
+      'ext-alien',
+    ]);
+    expect(split.ready.refused.filter((entry) => entry.code === 'E_LOADED')).toEqual([]);
   });
 
   it('S12 — an extension built against another contract is refused before evaluation', () => {

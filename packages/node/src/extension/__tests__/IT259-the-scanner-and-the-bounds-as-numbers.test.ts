@@ -26,7 +26,7 @@ import {
   extensionRoot,
   findCoreImport,
   loadExtension,
-  scanModuleSpecifiers,
+  scanModule,
 } from '../ExtensionContext.js';
 
 const host = { name: '@acme/host', version: '2.0.0' };
@@ -50,19 +50,22 @@ function ioFor(files: Record<string, string>, module: unknown = { activate: () =
 
 const readFrom = (files: Record<string, string>) => async (file: string) => files[file] ?? null;
 
+/** The literals in import position — what the graph walk follows. */
+const specifiersOf = (source: string): readonly string[] => scanModule(source).specifiers;
+
 describe('the scanner looks one character to the left', () => {
   it('reads a specifier whose comment sits between the keyword and the literal', () => {
     // The token before the string is what makes it a specifier, and the token before that
     // is what makes a call. A comment between them is whitespace, so the answer is the
     // same — unless the comment is recorded as a token, which is what a scanner that
     // pushes every `/` it sees would do.
-    expect(scanModuleSpecifiers("import// why\n'@acme/kit';")).toEqual(['@acme/kit']);
+    expect(specifiersOf("import// why\n'@acme/kit';")).toEqual(['@acme/kit']);
   });
 
   it('does not read a multiplication as the start of a block comment', () => {
     // `source[index + 1] === '*'` is the whole test for a block comment; the character
     // *before* the star is what tells one apart, and only a `/` can.
-    expect(scanModuleSpecifiers("const total = a * b;\nimport '@acme/kit';")).toEqual(['@acme/kit']);
+    expect(specifiersOf("const total = a * b;\nimport '@acme/kit';")).toEqual(['@acme/kit']);
   });
 
   it('ends a block comment at its own `*/`, not at a `*/` two characters earlier', () => {
@@ -70,43 +73,43 @@ describe('the scanner looks one character to the left', () => {
     // from two characters *before* the comment would end it at the `/*` and then read the
     // comment's own contents as code — which is how a commented-out core import comes
     // back to life.
-    expect(scanModuleSpecifiers("/*/ import '@agentix-e/db-core' */ import '@acme/kit';")).toEqual(['@acme/kit']);
+    expect(specifiersOf("/*/ import '@agentix-e/db-core' */ import '@acme/kit';")).toEqual(['@acme/kit']);
   });
 
   it('reads a literal that ends at the end of the text, rather than appending what is not there', () => {
     // An unterminated string is a syntax error, and a scanner is not a parser: what it
     // must not do is append the string `undefined` to the specifier it found, which is
     // what indexing one character past the end does.
-    expect(scanModuleSpecifiers("import '@acme/kit")).toEqual(['@acme/kit']);
+    expect(specifiersOf("import '@acme/kit")).toEqual(['@acme/kit']);
   });
 
   it('does not read a division as the start of a block comment', () => {
     // The other half of the same test: `/*` needs a star, and a lone `/` starts nothing.
-    expect(scanModuleSpecifiers("const half = total / 2;\nimport '@acme/kit';")).toEqual(['@acme/kit']);
+    expect(specifiersOf("const half = total / 2;\nimport '@acme/kit';")).toEqual(['@acme/kit']);
   });
 
   it('reads a template that mentions a dollar without interpolating', () => {
-    expect(scanModuleSpecifiers('import(`@acme/kit$`);')).toEqual(['@acme/kit$']);
+    expect(specifiersOf('import(`@acme/kit$`);')).toEqual(['@acme/kit$']);
   });
 
   it('reads a template whose brace is not an interpolation', () => {
-    expect(scanModuleSpecifiers('import(`@acme/{kit}`);')).toEqual(['@acme/{kit}']);
+    expect(specifiersOf('import(`@acme/{kit}`);')).toEqual(['@acme/{kit}']);
   });
 
   it('reads the dollar-brace inside a quoted literal, where it is three characters of text', () => {
-    expect(scanModuleSpecifiers("import '@acme/${name}';")).toEqual(['@acme/${name}']);
+    expect(specifiersOf("import '@acme/${name}';")).toEqual(['@acme/${name}']);
   });
 
   it('does not read an argument as a specifier when the call is not a require or an import', () => {
     // The token before `(` decides, and only `require` or `import` may be on the other
     // side of it. An ordinary call is the case that says so.
-    expect(scanModuleSpecifiers("kit('@acme/kit');")).toEqual([]);
+    expect(specifiersOf("kit('@acme/kit');")).toEqual([]);
   });
 
   it('does not read a literal after `require` as a call when no parenthesis follows it', () => {
     // `require` is a function object, so `require + 'x'` is legal JavaScript that calls
     // nothing. The rule is the parenthesis, not the name.
-    expect(scanModuleSpecifiers("const weird = require + '@acme/kit';")).toEqual([]);
+    expect(specifiersOf("const weird = require + '@acme/kit';")).toEqual([]);
   });
 });
 

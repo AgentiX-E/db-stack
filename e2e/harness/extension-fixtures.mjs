@@ -135,6 +135,41 @@ exports.activate = async (context) => {
 `;
 
 /**
+ * S15 — the same reach, spelled with a callee the scanner has never seen.
+ *
+ * Issue #3 measured this one as loaded and `distinct: true`: the guard decided by the two
+ * tokens before the literal, and `load(` is neither `require(` nor `import(`. The three
+ * shapes below are the three realistic ways a CommonJS package reaches a module without
+ * writing `require(` — `createRequire` for a package that is loaded from ESM, an alias
+ * because the author wanted a shorter name, and `require.resolve` for a path that is
+ * wanted as a value.
+ *
+ * All three run their reach at module scope rather than inside `activate`, which is the
+ * point: the guard runs before evaluation and a real extension does not wait to be asked.
+ */
+const RENAMED_INDEX = `'use strict';
+const { createRequire } = require('node:module');
+const load = createRequire(__filename);
+const core = load('@agentix-e/db-node/core');
+
+exports.activate = () => ({ via: 'createRequire', distinct: new core.ProviderRegistry() });
+`;
+
+const ALIASED_INDEX = `'use strict';
+const req = require;
+const core = req('@agentix-e/db-node/core');
+
+exports.activate = () => ({ via: 'aliased-require', distinct: new core.ProviderRegistry() });
+`;
+
+const RESOLVE_INDEX = `'use strict';
+const spec = require.resolve('@agentix-e/db-node/core');
+const core = require(spec);
+
+exports.activate = () => ({ via: 'require-resolve', distinct: new core.ProviderRegistry() });
+`;
+
+/**
  * S12 — an extension built against a contract this host does not serve.
  *
  * The module has no imports and a single export, because the claim is about the *order*
@@ -301,6 +336,9 @@ export function buildExtensionFixtures(root) {
   const rogue = standalone('ext-rogue', { 'index.js': ROGUE_INDEX });
   const deep = standalone('ext-deep', { 'index.js': DEEP_INDEX, 'bridge.js': DEEP_BRIDGE });
   const template = standalone('ext-template', { 'index.js': TEMPLATE_INDEX });
+  const renamed = standalone('ext-renamed', { 'index.js': RENAMED_INDEX });
+  const aliased = standalone('ext-aliased', { 'index.js': ALIASED_INDEX });
+  const resolve = standalone('ext-resolve', { 'index.js': RESOLVE_INDEX });
   const alien = standalone('ext-alien', { 'index.js': ALIEN_INDEX }, otherContract('acme.sidecar'));
 
   const hot = (name, version) => {
@@ -322,6 +360,9 @@ export function buildExtensionFixtures(root) {
     '@acme/ext-rogue': `file:${rogue}`,
     '@acme/ext-deep': `file:${deep}`,
     '@acme/ext-template': `file:${template}`,
+    '@acme/ext-renamed': `file:${renamed}`,
+    '@acme/ext-aliased': `file:${aliased}`,
+    '@acme/ext-resolve': `file:${resolve}`,
     '@acme/ext-alien': `file:${alien}`,
   });
 

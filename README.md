@@ -131,7 +131,8 @@ e2e/
   harness/            process harness + node/gateway entry points,
                       plus the published-behaviour probes a child process runs
   tests/              real TLS cluster suite (incl. membership change), cross-cluster
-                      sync between two datacenters, and a three-datacenter ring
+                      sync between two datacenters, a three-datacenter ring, and the
+                      extension host suites (real npm installs, real child processes)
   bench/              YCSB against a real cluster
 
 docs/                 external documentation (see the table above)

@@ -161,6 +161,16 @@ export default defineConfig({
       // decisions `provider.ts` takes after a refusal has been worded.
       'src/core/__tests__/IT258-the-answer-and-the-phase.test.ts',
       'src/extension/__tests__/IT259-the-scanner-and-the-bounds-as-numbers.test.ts',
+      // IT-268: the guard reads the name, not the call shape — the three shapes issue #3
+      // measured as loaded, the two sentences a refusal can produce, and the shapes that
+      // must stay legal (a sentence, a lookalike package, a comment, an interpolated
+      // template).
+      'src/extension/__tests__/IT268-the-guard-reads-the-name.test.ts',
+      // IT-269: the store policy — refused before `activate`, warned by default, and a
+      // single node left alone.
+      'src/extension/__tests__/IT269-a-member-may-refuse-a-process-store.test.ts',
+      // IT-270: what a store believes — the snapshot a transport pushes.
+      'src/extension/__tests__/IT270-what-the-store-believes.test.ts',
       // IT-242: derived, not curated — every unit-level suite that imports a file in
       // `mutation/targets.mjs`, minus the four declared in
       // `mutation/exclusions.json` (two spawn a child process per case, two are a

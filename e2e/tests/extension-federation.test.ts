@@ -263,3 +263,111 @@ describe('Two datacenters, one key', () => {
     expect(stateB.writer).toBe('dc-b');
   });
 });
+
+/**
+ * S17 — the transport sends what the store believes, not what the volume holds.
+ *
+ * The hazard is one sentence long: a record on the shared volume is a write *before* the
+ * receiving store has decided about it, so a transport that pushes the volume can carry a
+ * loser back. The store refuses the loser — correctly — and the deployment pays a tick per
+ * divergence, which is the cost `snapshot()` removes by answering with one row per key.
+ *
+ * The measurement needs a volume that holds a loser while both stores believe the winner,
+ * and that state is produced the way a real deployment produces it: a writer that was
+ * behind re-putting the row it still holds.
+ */
+describe('Two datacenters, one belief', () => {
+  let dcA: Datacenter;
+  let dcB: Datacenter;
+  let env: string;
+
+  beforeAll(async () => {
+    env = makeTempDir('ext-belief');
+    const local = makeCertificates(2);
+    const fixtures = buildStoreFixtures(join(env, 'fixtures'));
+    const volume = join(env, 'volume');
+    mkdirSync(volume, { recursive: true });
+    // The suite's `call` reads these two, so the block's own credentials go there rather
+    // than into a second copy of the request code.
+    dir = env;
+    certs = local;
+    app = fixtures.app;
+    dcA = await startDatacenter('dc-a', 1_000, volume);
+    dcB = await startDatacenter('dc-b', 2_000, volume);
+  }, 180_000);
+
+  afterAll(() => {
+    for (const datacenter of [dcA, dcB]) {
+      if (datacenter?.child.exitCode === null) datacenter.child.send?.({ cmd: 'stop' });
+    }
+    if (env) removeTempDir(env);
+  });
+
+  interface Belief {
+    dc: string;
+    rows: Array<{ key: string; value: unknown; stamp: Stamp | null; deleted: boolean }>;
+  }
+  interface Location {
+    dc: string;
+    rows: Array<{ key: string; value: unknown; wall: string | null; by: string | null }>;
+  }
+  interface Adopted {
+    dc: string;
+    from: string;
+    adopted: number;
+    skipped: number;
+    belief: Belief['rows'];
+    conflicts: number;
+    newConflicts: number;
+    pending: number;
+  }
+
+  it('S17a — the volume can hold a loser while both stores believe the winner', async () => {
+    const key = 'row:belief';
+    // a writes first, then b — and b's stamp is greater, so b wins the order and a has not
+    // heard from it. The volume ends on b's row, which is what a's settle will read.
+    await call<Claim>(dcA.port, `/claim?key=${key}&value=dc-a`);
+    await call<Claim>(dcB.port, `/claim?key=${key}&value=dc-b`);
+    // One round on a: it adopts b's row and repairs the volume with the winner.
+    await call<Settled>(dcA.port, `/settle?key=${key}`);
+
+    // Now a writer that was behind re-puts what it still holds. This is the record a
+    // location-based transport would read and send.
+    await call<{ wall: number }>(dcA.port, `/replay?key=${key}&value=dc-a&wall=1000`);
+
+    const location = await call<Location>(dcA.port, '/location');
+    const [onVolume] = location.rows.filter((row) => row.key === key);
+    const beliefA = await call<Belief>(dcA.port, '/belief');
+    const beliefB = await call<Belief>(dcB.port, '/belief');
+
+    // The volume holds the older write; neither store believes it.
+    expect(onVolume?.value).toBe('dc-a');
+    expect(onVolume?.wall).toBe('1000');
+    expect(beliefA.rows.filter((row) => row.key === key)).toEqual([
+      { key, value: 'dc-b', stamp: { wall: '2000', logical: 0, by: 'dc-b' }, deleted: false },
+    ]);
+    expect(beliefB.rows).toEqual(beliefA.rows);
+  });
+
+  it('S17b — one tick from that state converges, and converging changes no belief', async () => {
+    const key = 'row:belief';
+    const before = await call<Belief>(dcB.port, '/belief');
+    // b pulls a's belief and applies it: one hydrate, one flush, no second round.
+    const adopted = await call<Adopted>(dcB.port, `/adopt?from=${dcA.port}`);
+
+    expect(adopted.from).toBe('dc-a');
+    expect(adopted.adopted).toBe(1);
+    expect(adopted.skipped).toBe(0);
+    expect(adopted.pending).toBe(0);
+    // Nothing in the payload was stale, so the receiver refused nothing — which is the
+    // whole difference from pushing the volume, where the loser arrives and is refused.
+    expect(adopted.newConflicts).toBe(0);
+    expect(adopted.belief).toEqual(before.rows);
+
+    // And the volume is repaired by the same tick: the loser is gone from the location too.
+    const location = await call<Location>(dcB.port, '/location');
+    const [onVolume] = location.rows.filter((row) => row.key === key);
+    expect(onVolume?.value).toBe('dc-b');
+    expect(onVolume?.wall).toBe('2000');
+  });
+});

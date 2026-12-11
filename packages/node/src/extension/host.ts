@@ -33,6 +33,35 @@ import type { ExtensionRegistry } from './ExtensionRegistry.js';
 import type { IExtensionStore } from './shared-store.js';
 
 /**
+ * What the boot path does when a member's store cannot leave its process.
+ *
+ * `warn` is the default and the pre-IT-268 behaviour: the host starts, and
+ * `W_SHARED_STORE_PROCESS_LOCAL` says what the deployment now has. `require-shared` is the
+ * deployment's own answer — a member of a cluster that authorises a budget has no business
+ * running on a store that multiplies it, so the boot is refused instead of described.
+ */
+export type StorePolicy = 'warn' | 'require-shared';
+
+/** The codes a boot can refuse with, as distinct from the codes a load can. */
+export type ExtensionHostErrorCode = 'E_SHARED_STORE_PROCESS_LOCAL';
+
+/**
+ * A boot the host's own policy refused.
+ *
+ * Separate from `ExtensionLoadError` because the subject is different: no extension is at
+ * fault, and the file the operator has to open is the host's, not the extension's.
+ */
+export class ExtensionHostError extends Error {
+  constructor(
+    readonly code: ExtensionHostErrorCode,
+    detail: string,
+  ) {
+    super(`${code}: ${detail}`);
+    this.name = 'ExtensionHostError';
+  }
+}
+
+/**
  * What the host is a member of, if anything.
  *
  * Deliberately two strings: this module knows nothing about Raft, quorums or
@@ -116,6 +145,14 @@ export interface ExtensionHostOptions {
    * diagnosis is green while that is true.
    */
   readonly memberOf?: StoreMembership;
+  /**
+   * What to do about a member whose store is process-scoped. Defaults to `warn`.
+   *
+   * `require-shared` turns the warning into a refusal, after the store is known and
+   * before any extension is evaluated: the budget is read and registered in `activate`,
+   * so a host that refuses this has to refuse before the first one runs.
+   */
+  readonly storePolicy?: StorePolicy;
 }
 
 /** A loaded extension, named as the host named it rather than by its path. */
@@ -190,6 +227,19 @@ export async function startExtensionHost(options: ExtensionHostOptions): Promise
   // is how a registry that was constructed with one and a host that booted with another
   // stop here rather than after the first decision.
   if (options.contract !== undefined) context.providers.bindContract(options.contract);
+
+  // After the store exists and before the first `activate`. A member that will not run on
+  // a process-scoped store has to say so while the claim is still a configuration: the
+  // budget is read in `activate`, so a refusal after the first extension ran would be a
+  // refusal of something the host had already registered.
+  if (options.storePolicy === 'require-shared' && options.memberOf !== undefined && context.store.scope === 'process') {
+    throw new ExtensionHostError(
+      'E_SHARED_STORE_PROCESS_LOCAL',
+      `${options.host.name} is a member of ${options.memberOf.kind} '${options.memberOf.name}' and requires a ` +
+        'shared store, but the one it was handed is process-scoped — every member would authorise its own ' +
+        "budget; pass a MirroredStore, or boot with storePolicy 'warn' to accept one budget per member",
+    );
+  }
 
   const started: StartedExtension[] = [];
   for (const extension of options.extensions) {

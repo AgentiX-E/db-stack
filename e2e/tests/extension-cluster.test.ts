@@ -81,7 +81,13 @@ async function prepare(label: string): Promise<Environment> {
 }
 
 /** Spawn one cluster member, wait for its `ready` line, and return it. */
-function startMember(env: Environment, member: string, wall: number, directory?: string): Promise<Member> {
+function startMember(
+  env: Environment,
+  member: string,
+  wall: number,
+  directory?: string,
+  storePolicy?: 'warn' | 'require-shared',
+): Promise<Member> {
   const config = {
     port: 0,
     member,
@@ -93,6 +99,7 @@ function startMember(env: Environment, member: string, wall: number, directory?:
     // The boot path is told what the host serves, so the extension is judged from the
     // manifest the installer wrote before `activate` grants anything.
     contract: HOST_CONTRACT,
+    storePolicy,
     cert: { key: env.certs.nodes[0]!.key, cert: env.certs.nodes[0]!.cert, ca: env.certs.caPem },
   };
   const child = spawn(process.execPath, [MEMBER], {
@@ -129,6 +136,66 @@ function startMember(env: Environment, member: string, wall: number, directory?:
     child.on('exit', (code) => {
       clearTimeout(timer);
       reject(new Error(`${member} exited with ${code}: ${tail.join(' | ')}`));
+    });
+  });
+}
+
+/**
+ * Spawn a member that is expected to refuse its boot, and report what the refusal said.
+ *
+ * A member that starts instead is a failure of the case, not a discrepancy to tolerate:
+ * the port it would have listened on is the thing the refusal exists to prevent, so this
+ * rejects rather than returning a started member.
+ */
+function startRefused(
+  env: Environment,
+  member: string,
+  directory?: string,
+): Promise<{ code: string; message: string }> {
+  const config = {
+    port: 0,
+    member,
+    wall: 1_000,
+    directory,
+    app: env.app,
+    extension: 'ext-budget',
+    cluster: 'orders',
+    contract: HOST_CONTRACT,
+    storePolicy: 'require-shared',
+    cert: { key: env.certs.nodes[0]!.key, cert: env.certs.nodes[0]!.cert, ca: env.certs.caPem },
+  };
+  const child = spawn(process.execPath, [MEMBER], {
+    env: { ...process.env, EXTENSION_MEMBER_CONFIG: JSON.stringify(config) },
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+  });
+
+  const tail: string[] = [];
+  child.stderr?.on('data', (chunk: Buffer) => {
+    tail.push(chunk.toString().trim());
+    if (tail.length > 20) tail.shift();
+  });
+
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(new Error(`${member} neither started nor refused: ${tail.join(' | ')}`));
+    }, 30_000);
+    child.on('message', (message: unknown) => {
+      const typed = message as { type?: string; data?: { code?: string; message?: string } };
+      if (typed.type === 'ready') {
+        clearTimeout(timer);
+        child.kill('SIGKILL');
+        reject(new Error(`${member} started, which is the state the refusal exists to prevent`));
+        return;
+      }
+      if (typed.type === 'error') {
+        clearTimeout(timer);
+        resolve({ code: typed.data?.code ?? 'E_UNEXPECTED', message: typed.data?.message ?? '' });
+      }
+    });
+    child.on('exit', (code) => {
+      clearTimeout(timer);
+      reject(new Error(`${member} exited with ${code} before reporting: ${tail.join(' | ')}`));
     });
   });
 }
@@ -273,4 +340,52 @@ describe('Three members, no replicated store', () => {
       expect(state.failures).toBe(0);
     }
   });
+});
+
+describe('A member that will not run on a process-scoped store', () => {
+  let env: Environment;
+
+  beforeAll(async () => {
+    env = await prepare('ext-cluster-policy');
+  }, 180_000);
+
+  afterAll(() => {
+    if (env) removeTempDir(env.dir);
+  });
+
+  it('S16a — every member without a shared store is refused, and the code is the policy’s', async () => {
+    // Three real processes, each booting through `startExtensionHost` with the same
+    // `memberOf` declaration S14 uses — the only difference is the policy. A member that
+    // started here would be a member that authorises its own 60, which is the defect the
+    // warning describes and this policy refuses.
+    const refusals = await Promise.all(['node-1', 'node-2', 'node-3'].map((member) => startRefused(env, member)));
+
+    for (const [index, refusal] of refusals.entries()) {
+      expect(refusal.code).toBe('E_SHARED_STORE_PROCESS_LOCAL');
+      expect(refusal.message).toContain(`node-${index + 1} is a member of cluster 'orders'`);
+      expect(refusal.message).toContain('process-scoped');
+    }
+  }, 120_000);
+
+  it('S16b — the same policy with a store that can be shared starts, and grants 60 once', async () => {
+    // The positive control: the policy refuses a capability, not the deployment. Two
+    // members, one directory, one grant — the shape S14 measures without the policy.
+    const volume = join(env.dir, 'volume');
+    mkdirSync(volume, { recursive: true });
+    const members = [
+      await startMember(env, 'node-1', 1_000, volume, 'require-shared'),
+      await startMember(env, 'node-2', 2_000, volume, 'require-shared'),
+    ];
+
+    try {
+      expect(members.map((member) => member.scope)).toEqual(['shared', 'shared']);
+      expect(members.flatMap((member) => member.warnings)).toEqual([]);
+
+      const grants = await grantInTurn(env, members);
+      expect(grants.map((grant) => grant.granted)).toEqual([true, false]);
+      expect(grants.map((grant) => grant.held)).toEqual([60, 60]);
+    } finally {
+      stopAll(members);
+    }
+  }, 120_000);
 });

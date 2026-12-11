@@ -31,7 +31,7 @@ import {
   extensionRoot,
   findCoreImport,
   loadExtension,
-  scanModuleSpecifiers,
+  scanModule,
 } from '../ExtensionContext.js';
 
 const host = { name: '@acme/host', version: '2.0.0' };
@@ -54,6 +54,9 @@ function ioFor(files: Record<string, string>, module: unknown = { activate: () =
     importModule: async () => module,
   };
 }
+
+/** The literals in import position — what the graph walk follows. */
+const specifiersOf = (source: string): readonly string[] => scanModule(source).specifiers;
 
 describe('the scanner reads a specifier only where one can be written', () => {
   const cases: ReadonlyArray<{ what: string; source: string; found: readonly string[] }> = [
@@ -98,7 +101,7 @@ describe('the scanner reads a specifier only where one can be written', () => {
 
   for (const { what, source, found } of cases) {
     it(`reads ${what}`, () => {
-      expect(scanModuleSpecifiers(source)).toEqual(found);
+      expect(specifiersOf(source)).toEqual(found);
     });
   }
 });
@@ -167,6 +170,7 @@ describe('the graph walk is bounded, and says which bound it hit', () => {
     expect(await findCoreImport('/ext/index.js', async (file) => files[file] ?? null)).toEqual({
       file: '/ext/bridge.js',
       specifier: '@agentix-e/db-node/core',
+      via: 'specifier',
     });
   });
 });

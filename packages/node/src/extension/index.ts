@@ -16,7 +16,7 @@ export {
   extensionRoot,
   findCoreImport,
   loadExtension,
-  scanModuleSpecifiers,
+  scanModule,
   storeKeyFor,
 } from './ExtensionContext.js';
 export type {
@@ -28,6 +28,7 @@ export type {
   HostContractOffer,
   IExtensionIo,
   LoadedExtension,
+  ModuleScan,
 } from './ExtensionContext.js';
 
 export {
@@ -42,24 +43,28 @@ export {
 export type {
   IExtensionStore,
   IStoreBackend,
+  IStoreSnapshot,
   MirroredStoreOptions,
   RowClock,
   RowStamp,
   StoreConflict,
+  StoreRow,
   StoreWriteFailure,
 } from './shared-store.js';
 
 export { FileStoreBackend, StoreBackendError } from './file-store-backend.js';
 export type { FileStoreBackendOptions, StoreBackendErrorCode } from './file-store-backend.js';
 
-export { PROCESS_LOCAL_STORE, startExtensionHost } from './host.js';
+export { ExtensionHostError, PROCESS_LOCAL_STORE, startExtensionHost } from './host.js';
 export type {
   ExtensionHost,
   ExtensionHostContract,
+  ExtensionHostErrorCode,
   ExtensionHostOptions,
   ExtensionToLoad,
   StartedExtension,
   StoreMembership,
+  StorePolicy,
 } from './host.js';
 
 export { ExtensionRegistry } from './ExtensionRegistry.js';
