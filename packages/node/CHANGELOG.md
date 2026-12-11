@@ -74,6 +74,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A unit case that asserted a build.** `IT-274`'s "this package may name itself" case asserted that
+  `load('@agentix-e/db-node/extension')` does not throw, which is true only where `pnpm build` has run: the
+  unit job builds nothing, so on the runner the case failed with `MODULE_NOT_FOUND` — a red that names the
+  test rather than the assumption behind it. It now asserts the guard's decision (the refusal is not
+  `CoreReachError`) and claims nothing about whether the target exists. `check-gates` rule 16 refuses the
+  shape from a syntax tree rather than a pattern, because the file that most looks like it — `IT-268` — keeps
+  an extension's own source inside a template literal, where nothing is called at all.
+
 - **A renamed `require` no longer builds a second registry** (issue #3, G8). `load('@agentix-e/db-node/core')`
   through a `createRequire` binding, an aliased `require` and `require.resolve` each loaded, built its own
   `ProviderRegistry` and reported `distinct: true`, because the scanner had decided by the two tokens before

@@ -56,6 +56,10 @@
  *  15. a harness that implements an ordering or adoption port is spawned by a suite. The
  *      ports exist because the same question asked twice drifts — `compareAndSet` and
  *      `adopt` — and a harness nobody runs is the cheapest way to have both.
+ *  16. a unit test does not assert that a workspace package loads. The unit job builds
+ *      nothing, so a specifier equal to a package's name resolves to a `dist` the run
+ *      never produced: the case then asserts the artefact, and its verdict depends on
+ *      whether somebody built in the same tree.
  *
  * Usage: node scripts/check-gates.mjs [--verbose]
  */
@@ -63,6 +67,8 @@
 import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { resolve, dirname, join, relative } from "node:path";
+
+import ts from "typescript";
 
 import { findContractComparisons } from "./lib/contract-owner.mjs";
 
@@ -141,6 +147,108 @@ export function readIncludePatterns(text) {
   }
 
   return patterns;
+}
+
+/**
+ * Assertions that a workspace package *loads*, which no unit run can promise.
+ *
+ * The unit job builds nothing, so a specifier equal to a package's name resolves through
+ * that package's `exports` to a `dist` the run never produced. A case that asserts the
+ * load succeeds therefore asserts the artefact rather than the code, and its verdict
+ * depends on whether somebody ran `pnpm build` in the same tree — which is how IT-274
+ * passed where the build had run and failed on the runner with `MODULE_NOT_FOUND`.
+ *
+ * The question is narrow on purpose: a `createRequire` binding, called with a workspace
+ * package's name, inside an assertion that it does not throw. Asserting what the code
+ * *decided* about a resolution (`not CoreReachError`) is a different claim and is not
+ * reported. The file is parsed rather than matched: an extension's own source inside a
+ * template literal contains exactly the shape this looks for, and IT-268 is that file.
+ */
+export function findArtefactAssertions({ source, fileName, workspaceNames }) {
+  const file = ts.createSourceFile(
+    fileName,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  const loaders = new Set();
+  const findings = [];
+
+  const isCreateRequire = (node) => {
+    if (!ts.isCallExpression(node)) return false;
+    const callee = node.expression;
+    if (ts.isIdentifier(callee)) return callee.text === "createRequire";
+    return (
+      ts.isPropertyAccessExpression(callee) &&
+      callee.name.text === "createRequire"
+    );
+  };
+
+  /** The workspace package a callback loads, or `null` when it loads something else. */
+  const loadedPackage = (node) => {
+    let found = null;
+    const search = (child) => {
+      if (found !== null) return;
+      if (
+        ts.isCallExpression(child) &&
+        ts.isIdentifier(child.expression) &&
+        loaders.has(child.expression.text)
+      ) {
+        const argument = child.arguments[0];
+        if (argument !== undefined && ts.isStringLiteralLike(argument)) {
+          const value = argument.text;
+          const match = workspaceNames.find(
+            (name) => value === name || value.startsWith(`${name}/`),
+          );
+          if (match !== undefined) {
+            found = match;
+            return;
+          }
+        }
+      }
+      ts.forEachChild(child, search);
+    };
+    search(node);
+    return found;
+  };
+
+  const visit = (node) => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      node.initializer !== undefined &&
+      isCreateRequire(node.initializer) &&
+      ts.isIdentifier(node.name)
+    ) {
+      loaders.add(node.name.text);
+    }
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === "toThrow" &&
+      ts.isPropertyAccessExpression(node.expression.expression) &&
+      node.expression.expression.name.text === "not"
+    ) {
+      // `expect(subject).not.toThrow()` — the subject is the argument of `expect`, and
+      // `toThrow` carries only its matcher. Reading this call's own arguments was the
+      // first version of the rule, and it reported nothing on the case it was written
+      // for: a matcher list is empty exactly when the assertion is the strong one.
+      const asserted = node.expression.expression.expression;
+      const subject = ts.isCallExpression(asserted)
+        ? asserted.arguments[0]
+        : undefined;
+      const packageName = subject === undefined ? null : loadedPackage(subject);
+      if (packageName !== null) {
+        findings.push({
+          line:
+            file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1,
+          packageName,
+        });
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return findings;
 }
 
 function walk(dir, predicate) {
@@ -1491,6 +1599,36 @@ export async function audit(root, options = {}) {
       if (!spawned) {
         failures.push(
           `e2e/harness/${harness} implements an ordering or adoption port and no suite spawns it — a harness nobody runs is not evidence`,
+        );
+      }
+    }
+  }
+
+  // ── 16. a unit test does not assert that a workspace package loads ──
+  //
+  // The unit job builds nothing: it runs `vitest` over `src`, so a specifier equal to a
+  // workspace package resolves through that package's `exports` to a `dist` the run never
+  // produced. IT-274 shipped one such case — `expect(() => load('@agentix-e/db-node/
+  // extension')).not.toThrow()` — which passed on the machine where `pnpm build` had run
+  // and failed on the runner with `MODULE_NOT_FOUND`, a red that named the test rather
+  // than the assumption. What a unit case can honestly assert about a loader is the
+  // decision (this refusal is not the guard's), never the artefact.
+  const workspaceNames = [...new Set(packages.map((pkg) => pkg.name))];
+  for (const pkg of packages) {
+    const src = join(pkg.dir, "src");
+    if (!existsSync(src)) continue;
+    for (const file of walk(
+      src,
+      (entry) => entry.endsWith(".ts") && entry.includes("/__tests__/"),
+    )) {
+      const findings = findArtefactAssertions({
+        source: readText(file),
+        fileName: file,
+        workspaceNames,
+      });
+      for (const finding of findings) {
+        failures.push(
+          `${toPosix(file)}:${finding.line}: asserts that workspace package '${finding.packageName}' loads — the unit job builds nothing, so this reads a dist that may not exist; assert what the code decided instead`,
         );
       }
     }

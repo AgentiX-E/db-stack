@@ -4856,6 +4856,14 @@ the extension that returns the name as data. The fixtures are real `npm pack` + 
 answers come from a child process over mutual TLS, because the question is about resolution and an in-process
 stub cannot perform a resolution.
 
+**Found by the job that decides, not by the machine that approved.** One of the ten cases asserted that
+`load('@agentix-e/db-node/extension')` does not throw. That is true on a checkout where `pnpm build` has run
+and false on the unit job, which builds nothing: the runner reported `MODULE_NOT_FOUND` for
+`dist/extension/index.js`, a red that named the test rather than the assumption behind it. The case now
+asserts what the guard decided — the refusal is not `CoreReachError` — and says nothing about whether the
+target exists. `check-gates` rule 16 refuses the shape, from a syntax tree rather than a pattern: `IT-268`
+keeps an extension's own source inside a template literal, where the same lines appear and nothing is called.
+
 ## IT-275 — One budget, three members, one ordered decision
 
 IT-273 added the port and the policy; this iteration is the measurement issue #4 asked for, in the shape

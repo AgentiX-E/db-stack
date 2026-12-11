@@ -173,8 +173,20 @@ describe('AC 1 — the guard is installed for one load and removed afterwards', 
       // The guard's boundary is a path prefix, not a list of files: a module inside the
       // package may resolve it, which is what the host's own code does. The extension in
       // the case above is outside, and that is the difference the guard is asked about.
+      //
+      // What this asserts is the guard's answer and not the loader's: the target may not be
+      // built in this run, and `MODULE_NOT_FOUND` is then the truth about a `dist` this
+      // checkout never produced. Either way the refusal must not be the guard's — asking for
+      // an artefact CI does not build is how a case passes on one machine and fails on the
+      // one that decides.
       const load = createRequire(import.meta.url);
-      expect(() => load('@agentix-e/db-node/extension')).not.toThrow();
+      let thrown: unknown;
+      try {
+        load('@agentix-e/db-node/extension');
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).not.toBeInstanceOf(CoreReachError);
     } finally {
       release();
     }

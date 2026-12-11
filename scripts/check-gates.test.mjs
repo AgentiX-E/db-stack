@@ -2342,3 +2342,76 @@ test("a suite that spawns something else does not vouch for this harness", async
   );
   assert.match(portFailures(result).join("\n"), /no suite spawns it/);
 });
+
+/**
+ * Rule 16 — a unit test does not assert that a workspace package loads.
+ *
+ * The unit job builds nothing, so a specifier equal to a package's name resolves through
+ * that package's `exports` to a `dist` the run never produced. The rule reads a syntax
+ * tree rather than a pattern, because the file that most looks like this defect (IT-268)
+ * keeps an extension's own source — `const load = createRequire(...); load('@agentix-e/
+ * db-node/core')` — inside a template literal, where nothing is called at all.
+ */
+const UNIT_TEST = "one/src/__tests__/one.test.ts";
+
+const unitTree = (body) =>
+  withTree(FILES, async (dir) => {
+    write(dir, UNIT_TEST, body);
+    return audit(dir);
+  });
+
+const artefactFailures = (result) =>
+  result.failures.filter((failure) =>
+    failure.includes("asserts that workspace package"),
+  );
+
+test("a case that asserts what the guard decided is not an assertion about a build", async () => {
+  const result = await unitTree(
+    [
+      "const load = createRequire(import.meta.url);",
+      "let thrown: unknown;",
+      "try { load('@scope/one'); } catch (error) { thrown = error; }",
+      "expect(thrown).not.toBeInstanceOf(CoreReachError);",
+      "",
+    ].join("\n"),
+  );
+  assert.deepEqual(artefactFailures(result), []);
+});
+
+test("a case that asserts a workspace package loads asserts a dist, and is reported with its line", async () => {
+  const result = await unitTree(
+    [
+      "const load = createRequire(import.meta.url);",
+      "expect(() => load('@scope/one')).not.toThrow();",
+      "",
+    ].join("\n"),
+  );
+  const [failure] = artefactFailures(result);
+  assert.match(
+    failure,
+    /one\.test\.ts:2: asserts that workspace package '@scope\/one' loads/,
+  );
+});
+
+test("the same call inside a fixture's own source is a string, not a call", async () => {
+  const result = await unitTree(
+    [
+      "const source = `const load = createRequire(import.meta.url);",
+      "const core = load('@scope/one');`;",
+      "expect(source).toContain('load');",
+      "",
+    ].join("\n"),
+  );
+  assert.deepEqual(artefactFailures(result), []);
+});
+
+test("a loader call for a package outside the workspace is somebody else's build", async () => {
+  const result = await unitTree(
+    [
+      "const load = createRequire(import.meta.url);",
+      "expect(() => load('left-pad')).not.toThrow();",
+      "",
+    ].join("\n"),
+  );
+  assert.deepEqual(artefactFailures(result), []);
+});
