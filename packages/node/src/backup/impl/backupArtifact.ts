@@ -258,6 +258,10 @@ async function readLine(
  * engine's state has been touched — except for the file being written when the
  * corruption is found, which is why the caller's engine must treat a rejected
  * restore as "my state is unknown, restore again".
+ *
+ * Two restores into one destination are serialized (`oneAtATime`): replacing is a
+ * destructive operation, and two of them at once leave a directory that is neither
+ * snapshot.
  */
 export async function readDirectoryArtifact(
   source: string,
@@ -265,6 +269,43 @@ export async function readDirectoryArtifact(
   options: { maxManifestBytes?: number } = {},
 ): Promise<RestoreOutcome> {
   const maxManifestBytes = options.maxManifestBytes ?? MAX_MANIFEST_BYTES;
+  return oneAtATime(destination, () => extractInto(source, destination, maxManifestBytes));
+}
+
+/**
+ * One extraction at a time per destination.
+ *
+ * `extractInto` empties the destination before writing it, so two extractions into
+ * one directory interleave: the second `rm` deletes files the first is still
+ * writing, and what is left on disk is neither snapshot. One of them then reports a
+ * failure with a plausible reason ("the file is gone"), and if the interleaving is
+ * unlucky both report success against a mixture — silent corruption with two green
+ * results, which is the worst outcome available.
+ *
+ * Keyed by the destination as the caller named it, because that is what a caller can
+ * be held to: two managers restoring into one directory are making the same mistake
+ * as one manager calling twice, and they meet here. The map holds the *settled*
+ * promise so a later caller chains onto work that has already failed without
+ * inheriting its rejection.
+ */
+const extracting = new Map<string, Promise<unknown>>();
+
+async function oneAtATime<T>(destination: string, work: () => Promise<T>): Promise<T> {
+  const previous = extracting.get(destination) ?? Promise.resolve();
+  const current = previous.then(work, work);
+  const settled = current.catch(() => undefined);
+  extracting.set(destination, settled);
+  try {
+    return await current;
+  } finally {
+    // Only the last caller clears the entry: a third extraction that arrived while
+    // this one ran has already replaced it, and deleting that one would let a
+    // fourth start alongside it.
+    if (extracting.get(destination) === settled) extracting.delete(destination);
+  }
+}
+
+async function extractInto(source: string, destination: string, maxManifestBytes: number): Promise<RestoreOutcome> {
   const handle = await open(source, 'r');
   try {
     const magic = await readLine(handle, 0, maxManifestBytes);

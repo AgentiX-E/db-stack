@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Two restores into one directory no longer interleave.** `readDirectoryArtifact` empties the
+  destination and then writes it, so two extractions into one directory raced: the second `rm`
+  removed files the first was still writing, and the first failed with `ENOENT` on a file that had
+  been there a millisecond earlier — a plausible message about a missing file, which is the shape of
+  a bug that gets blamed on the disk. The unluckier interleaving leaves a directory holding some of
+  each snapshot, with both calls reporting success. Extractions are now serialized per destination
+  (`oneAtATime`), keyed by the destination as the caller named it, and the queue holds the settled
+  promise so a failed extraction does not poison the destination for the next one. CI found this:
+  `Coverage (packages/node)` failed `Section 5: Concurrent BackupManager > Concurrent restore + prune`
+  on a loaded runner with `expected false to be true`.
+
 ### Changed
 
 - **The backup manager's default scratch directory is one it makes for itself.** `workDir` defaulted to

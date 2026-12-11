@@ -4469,3 +4469,45 @@ counter advancing or deleted the resolution of a wait — the runner abandoned i
 it, and a hang is not a wrong answer. The error is `AntiEntropyProtocol.ts:733`, where the mutant
 throws before the suite can judge: the instrument could not ask, which is a third verdict, and
 counting it as either killed or survived would be a claim nobody measured.
+
+## IT-266 — Two restores, one directory
+
+CI found this one. `Coverage (packages/node)` failed `Section 5: Concurrent BackupManager >
+Concurrent restore + prune` on a loaded runner with `expected false to be true` — one of five
+concurrent `restoreFromSnapshot` calls reporting `success: false`. The suite had passed on every
+previous run, which is the signature of a race rather than of a regression.
+
+**The race.** `readDirectoryArtifact` empties the destination and then writes it, because replacing
+is the contract: merging leaves keys the snapshot never had, and a replica that keeps them diverges
+from the cluster it is about to rejoin. Two extractions into one directory therefore interleave in
+the worst possible place — the second `rm` deletes files the first is still writing. The first then
+fails on a file that existed a millisecond earlier, with a message about a missing file, and the
+unluckier ordering leaves a directory holding some of each snapshot while both calls report success.
+Two green results against a state that is neither input is silent corruption, and it is the reason
+this is a defect rather than a flaky test: the test asserted the right property, and the product did
+not have it.
+
+**The fix** is one queue, keyed by the destination as the caller named it — `oneAtATime` in
+`backupArtifact.ts`. The key is the destination string on purpose: two managers restoring into one
+directory are making the same mistake as one manager calling twice, and they meet in the same place.
+The map holds the *settled* promise, so an extraction that arrives while another is failing chains
+onto a rejected promise it does not inherit — a destination lock that stored the live promise would
+turn one corrupt artefact into a directory that can never be restored again, and a failure that
+outlives its cause is worse than the failure. The entry is cleared by the last caller only, so a
+third extraction that arrived during the second is not deleted out from under itself.
+
+**The test asserts the property, not the message** (`IT264-one-restore-at-a-time`). Two artefacts —
+one of 160 files at 64 KB, one of three small files — extracted into one destination: both settle,
+and what is on disk afterwards is exactly the second one, file for file. The big artefact is what
+makes the window real without a stub or a timer: writing it takes long enough that an unsynchronized
+second extraction lands in the middle of it. Reverting the queue makes the case fail with
+`ENOENT: no such file or directory, mkdir …/restore` — the same failure CI reported, reproduced
+locally and deterministically. A second case proves the queue does not poison: a corrupt artefact is
+refused, and the next extraction into that destination succeeds.
+
+**What this says about the gate.** The stress suite that caught it asserts five properties at once
+and had been green for months; nothing in it was wrong. What was missing was a case whose window is
+wide enough to fail on a slow machine *and* a product guarantee that the window cannot be entered.
+Both exist now, and `backupArtifact.ts` is a candidate for the mutation target list — it is the
+artefact codec, and its refusals are currently judged only by the four suites that happen to import
+it.
