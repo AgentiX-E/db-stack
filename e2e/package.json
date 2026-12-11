@@ -29,6 +29,8 @@
     "test:artefact": "vitest run tests/published-artefact.test.ts",
     "test:harness": "vitest run tests/harness-contract.test.ts",
     "test:extension": "vitest run tests/extension-shared-deps.test.ts",
+    "test:extension-guard": "vitest run tests/extension-guard-reach.test.ts",
+    "test:extension-budget": "vitest run tests/extension-budget-concurrency.test.ts",
     "test:extension-cluster": "vitest run tests/extension-cluster.test.ts",
     "test:extension-federation": "vitest run tests/extension-federation.test.ts",
     "test:contract-cluster": "vitest run tests/contract-cluster.test.ts",

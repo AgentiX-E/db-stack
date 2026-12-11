@@ -8,11 +8,15 @@
  * the host's: `get()` returns a different provider, `start()` starts a second set
  * of pools, and nothing anywhere says so.
  *
- * The rule is enforced where it is cheapest — before the module is evaluated. The
- * import is one line in one file and it is statically visible, so `loadExtension`
- * reads the source, reads every string literal in it, and refuses the extension that
- * names the core package. A comment that mentions the package is not an import, and a
- * string that is not the package's name is not a reach; both are asked about below.
+ * The rule is enforced in two places, because the reach has two halves and one mechanism
+ * covers one of them. A literal in import position is refused **before evaluation** — the
+ * import is one line in one file, Node resolves it in a loader this module cannot see, and
+ * `findCoreImport` reads the graph for it. Everything else — a renamed `require`, an
+ * aliased binding, `createRequire`, `require.resolve`, a name assembled from parts — is
+ * refused **at resolution**, by `guardReach`, because a computed specifier is a value and a
+ * value is only decidable when something tries to resolve it. A string that is never
+ * resolved is a value: it is admitted, which is the half issue #4 measured in the other
+ * direction.
  *
  * Nothing here knows what an engine is. The context carries objects and a string
  * key/value store; the loader takes its file access and its module import as ports,
@@ -32,12 +36,20 @@ import { compatibilityOf } from '../contract/adjudicator.js';
 import type { ContractOffer } from '../contract/adjudicator.js';
 import type { ProviderRegistry } from '../core/provider.js';
 import { ProviderRegistry as Registry } from '../core/provider.js';
+import { CORE_PACKAGE } from './core-name.js';
+import { CoreReachError, guardReach } from './reach-guard.js';
 import { ExtensionRegistry } from './ExtensionRegistry.js';
 import type { IExtensionStore } from './shared-store.js';
 import { sharedStore } from './shared-store.js';
 
-/** The package an extension may not import to construct its own registries. */
-export const CORE_PACKAGE = '@agentix-e/db-node';
+/**
+ * The package an extension may not import to construct its own registries.
+ *
+ * Re-exported from its own module because the runtime guard needs the same string and
+ * must not import this one: the loader installs that guard, so a constant here would make
+ * the two modules import each other.
+ */
+export { CORE_PACKAGE } from './core-name.js';
 
 /**
  * The contract a host offers its extensions, plus what it does about one that says
@@ -159,11 +171,18 @@ export class ExtensionLoadError extends Error {
     readonly code: ExtensionLoadErrorCode,
     readonly extension: string,
     detail: string,
-    options?: { cause?: unknown },
+    options?: { cause?: unknown; reach?: CoreImport },
   ) {
     super(`${code}: ${detail}`, options);
     this.name = 'ExtensionLoadError';
+    // Structural rather than parsed out of the sentence: a caller that has to decide what
+    // to do about a refusal should not be reading prose, and the suite that asserts which
+    // guard fired should not be asserting on wording.
+    if (options?.reach !== undefined) this.reach = options.reach;
   }
+
+  /** The reach this load was refused for, when the refusal was one. */
+  readonly reach?: CoreImport;
 }
 
 /** The two side effects loading needs, as ports. */
@@ -205,14 +224,13 @@ export interface ModuleScan {
   /**
    * Every literal whose whole value is the core package or a subpath of it.
    *
-   * Wider than `specifiers` on purpose. The first version read a literal only when the
-   * tokens before it spelled `require(` or `import(`, so `load('@agentix-e/db-node/core')`
-   * — a renamed `require`, an aliased binding, a `createRequire` call, `require.resolve` —
-   * loaded the package and built a second registry, which is the state the refusal
-   * exists to prevent. The specifier was never the problem; the callee's name was, and a
-   * callee's name is not a fact about what the module can reach. So the finding is the
-   * name itself: a bare string equal to the package is treated as a reach, and prose
-   * that happens to contain the name is not a literal equal to it.
+   * Wider than `specifiers` on purpose, and **an observation rather than a verdict**:
+   * these are the literals a reader would point at, and the guard no longer refuses them.
+   * Refusing the name refused a compatibility report, a version string and an error
+   * message along with the reach — and could still be stepped around, because a name
+   * assembled from four literals is not any of these. What a module *reached* is decided
+   * when something resolves it (`guardReach`); what this answers is what a scanner can
+   * honestly see, which is why it stays.
    */
   readonly coreMentions: readonly string[];
 }
@@ -346,15 +364,15 @@ export interface CoreImport {
   readonly file: string;
   readonly specifier: string;
   /**
-   * How the module names it.
+   * Which of the two guards caught it.
    *
-   * `specifier` is a literal in import position — the module imports the package, and
-   * the repair is to remove the import. `mention` is a bare string equal to the package's
-   * name somewhere else in the file, which the guard refuses because a call it cannot
-   * recognise would load it; the repair is usually to take the value from the context.
+   * `specifier` is a literal in import position, refused before evaluation because Node
+   * would resolve it in a loader the runtime guard cannot see. `reach` is a resolution the
+   * runtime caught — a `require`, a renamed binding, `createRequire`, `require.resolve`,
+   * or a name the program assembled — refused at the moment the module would have loaded.
    * Two sentences because they are two different conversations with the extension author.
    */
-  readonly via: 'specifier' | 'mention';
+  readonly via: 'specifier' | 'reach';
 }
 
 /**
@@ -366,13 +384,15 @@ export interface CoreImport {
  * `E_EXTENSION_IMPORTS_CORE` exists to prevent. Following the relative imports is what
  * makes the refusal about the program rather than about its first line.
  *
- * The guard reads the name, not the call. Its first version decided by the two tokens
- * before the literal — `require(` or `import(` — so an extension that reached the package
- * through a renamed `require`, an aliased binding, a `createRequire` call or
- * `require.resolve` was loaded and built its own registry, which issue #3 measured as
- * `distinct: true`. What a module can reach is not a fact about how its call is spelled:
- * any literal equal to the package's name is now a finding, and `via` says whether it was
- * an import or a mention so the message can offer the repair that applies.
+ * This is the **static half** of the guard, and IT-274 narrowed it to what it can
+ * honestly see. Its first version decided by the two tokens before the literal
+ * (`require(`, `import(`) and missed a renamed callee; its second refused any literal
+ * equal to the package's name and therefore refused data, while still missing a name
+ * assembled from parts. What a module *reached* is not a fact about its text, so this walk
+ * now answers one question — is there a literal in import position — and `guardReach`
+ * answers the other at resolution, where the specifier is a value. `via` says which of the
+ * two fired, because the two have different repairs: remove the import, or stop resolving
+ * the package.
  *
  * Three boundaries are deliberate. A **bare specifier** is not followed: a dependency
  * that imports the core package is that dependency's business, and it cannot hand the
@@ -417,12 +437,13 @@ export async function findCoreImport(
     if (source === null) continue;
 
     const scan = scanModule(source);
-    // A mention is answered before the walk continues: the file already names the package,
-    // and following its own imports afterwards would only find a second way to say so.
-    const mention = scan.coreMentions[0];
-    if (mention !== undefined) {
-      return { file, specifier: mention, via: scan.specifiers.includes(mention) ? 'specifier' : 'mention' };
-    }
+    // Only a literal in import position is refused here. A bare string that happens to be
+    // the package's name is a value — a compatibility report, an error message — and the
+    // runtime guard is what decides whether anything was reached. This is the half issue
+    // #4 measured in the other direction: the mention rule refused data and could still be
+    // stepped around by four literals and a `join`.
+    const specifier = scan.specifiers.find((candidate) => isCoreSpecifier(candidate));
+    if (specifier !== undefined) return { file, specifier, via: 'specifier' };
 
     for (const specifier of scan.specifiers) {
       if (!specifier.startsWith('.')) continue;
@@ -642,8 +663,8 @@ async function assertContractAccepted(
 function describeReach(reach: CoreImport): string {
   return reach.via === 'specifier'
     ? `imports '${reach.specifier}'`
-    : `names '${reach.specifier}' as a bare string, which is how a renamed \`require\`, an aliased binding, ` +
-        '`createRequire` and `require.resolve` reach it';
+    : `resolved '${reach.specifier}' at run time, which is how a renamed \`require\`, an aliased binding, ` +
+        '`createRequire`, `require.resolve` and a name assembled from parts reach it';
 }
 
 /**
@@ -683,38 +704,73 @@ export async function loadExtension(
     return text;
   };
   const reach = await findCoreImport(entry, readOnce);
-  if (reach !== null) {
-    throw new ExtensionLoadError(
-      'E_EXTENSION_IMPORTS_CORE',
-      entry,
-      `${reach.file} ${describeReach(reach)} — an extension takes its registries and its shared store ` +
-        'from the context it is given; constructing its own gives it a second registry that shares nothing ' +
-        "with the host's, and nothing reports the difference",
-    );
-  }
+  if (reach !== null) throw refusal(entry, reach);
 
   // After the import guard, because "this extension builds its own registry" is the
   // more specific defect and naming it is more useful than naming a version mismatch
   // the same package may also have. Before evaluation, because that is the whole point.
   await assertContractAccepted(entry, context, readOnce);
 
-  const module = (await importModule(entry)) as Record<string, unknown> | null;
-  const activate = module?.['activate'];
-  if (typeof activate !== 'function') {
-    throw new ExtensionLoadError(
-      'E_EXTENSION_NO_ACTIVATE',
-      entry,
-      `${entry} exports no activate(context) function, so the host has nothing to hand its context to`,
-    );
-  }
-
+  // From here to the end of `activate`, every CommonJS resolution of the core package is
+  // refused — whatever the module calls it. The static rule above sees import statements
+  // and nothing else, which is exactly the half Node resolves in a loader this cannot
+  // reach; the other half is a `require` whose argument is a value, and a value is only
+  // decidable at the moment it is resolved.
+  const release = guardReach();
   try {
-    const activation = await (activate as (given: ExtensionContext) => unknown)(context);
-    return { module, activation };
-  } catch (cause) {
-    const reason = cause instanceof Error ? cause.message : String(cause);
-    throw new ExtensionLoadError('E_EXTENSION_ACTIVATE_FAILED', entry, `${entry} failed to activate: ${reason}`, {
-      cause,
-    });
+    const module = await evaluate(entry, importModule);
+    const activate = module?.['activate'];
+    if (typeof activate !== 'function') {
+      throw new ExtensionLoadError(
+        'E_EXTENSION_NO_ACTIVATE',
+        entry,
+        `${entry} exports no activate(context) function, so the host has nothing to hand its context to`,
+      );
+    }
+
+    try {
+      const activation = await (activate as (given: ExtensionContext) => unknown)(context);
+      return { module, activation };
+    } catch (cause) {
+      // A reach inside `activate` is still a reach: the extension is doing its own
+      // requiring late, which is the shape a load-time check would miss.
+      if (cause instanceof CoreReachError) throw refusal(entry, reached(cause));
+      const reason = cause instanceof Error ? cause.message : String(cause);
+      throw new ExtensionLoadError('E_EXTENSION_ACTIVATE_FAILED', entry, `${entry} failed to activate: ${reason}`, {
+        cause,
+      });
+    }
+  } finally {
+    release();
   }
+}
+
+/** Evaluate a module, turning a reach the runtime caught into the load error for it. */
+async function evaluate(
+  entry: string,
+  importModule: (file: string) => Promise<unknown>,
+): Promise<Record<string, unknown> | null> {
+  try {
+    return (await importModule(entry)) as Record<string, unknown> | null;
+  } catch (cause) {
+    if (cause instanceof CoreReachError) throw refusal(entry, reached(cause));
+    throw cause;
+  }
+}
+
+/** The reach a runtime refusal describes, in the shape the loader reports. */
+function reached(cause: CoreReachError): CoreImport {
+  return { file: cause.from ?? '', specifier: cause.specifier, via: 'reach' };
+}
+
+/** The refusal both guards produce, worded once. */
+function refusal(entry: string, reach: CoreImport): ExtensionLoadError {
+  return new ExtensionLoadError(
+    'E_EXTENSION_IMPORTS_CORE',
+    entry,
+    `${reach.file === '' ? 'a module' : reach.file} ${describeReach(reach)} — an extension takes its registries ` +
+      'and its shared store from the context it is given; constructing its own gives it a second registry that ' +
+      "shares nothing with the host's, and nothing reports the difference",
+    { reach },
+  );
 }

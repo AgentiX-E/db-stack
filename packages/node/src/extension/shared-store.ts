@@ -885,8 +885,7 @@ export class MirroredStore implements IExtensionStore, IStoreSnapshot, IStoreAdo
     if (typeof cause === 'object' && cause !== null && (cause as { code?: unknown }).code === NOT_ORDERED) {
       return new DecisionNotOrderedError(
         key,
-        `this store was asked to order a decision about '${key}' and its log refused: ` +
-          `${cause instanceof Error ? cause.message : String(cause)}`,
+        `this store was asked to order a decision about '${key}' and its log refused: ${refusalText(cause)}`,
         { cause },
       );
     }
@@ -1058,4 +1057,17 @@ export class MirroredStore implements IExtensionStore, IStoreSnapshot, IStoreAdo
       });
     this.#queue.push(task);
   }
+}
+
+/**
+ * What a refusal said, whichever shape it was thrown in.
+ *
+ * An `Error` is the usual case, and a transport written in a hurry throws a plain object
+ * with a `message` — which `String(cause)` renders as `[object Object]`, losing the only
+ * detail an operator could act on.
+ */
+function refusalText(cause: object): string {
+  if (cause instanceof Error) return cause.message;
+  const message = (cause as { message?: unknown }).message;
+  return typeof message === 'string' ? message : String(cause);
 }

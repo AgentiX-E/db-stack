@@ -4803,3 +4803,95 @@ key, and mirroring the value into the cell would make two members' cells agree b
 real. A general distributed lock is out of scope — the ask is one ordered decision per budget. And the guard
 against a dependency that imports the core package and hands the extension an object stays a different control,
 which is the next iteration's subject.
+
+## IT-274 — The guard reads the reach, not the spelling
+
+IT-268 taught the scanner to treat any literal equal to the core package's name as a reach, because deciding by
+the two tokens before it missed a renamed callee. That closed issue #3 and opened the pair issue #4 measured, in
+separate processes with real TLS between them:
+
+| The extension does                                    | IT-268's answer | What a deployment got                                |
+| ----------------------------------------------------- | --------------- | ---------------------------------------------------- |
+| `load(['@agentix-e', 'db-node'].join('/') + '/core')` | admitted        | `ownHas: true`, `hostHas: false` — a second registry |
+| `() => ({ peer: '@agentix-e/db-node' })`              | refused         | an extension that imports nothing fails to boot      |
+
+Two directions of the same defect, and neither is a hole in the scanner's implementation: **text matching can
+only approximate a contract about reach.** A name assembled from four literals is not any literal, and a bare
+string a module never resolves is not a reach. So the enforcement moved to the one place where the question is
+decidable — the moment a module is resolved.
+
+**The design, in two halves.** `guardReach` patches `Module._resolveFilename` for the duration of one load and
+puts Node's own resolver back afterwards; every CommonJS spelling goes through it, including an assembled name,
+`createRequire`, an aliased binding and `require.resolve`. `findCoreImport` keeps the static half, because an
+ESM `import` statement is resolved by a different loader the runtime guard cannot see, and a literal in import
+position is visible before evaluation — which is where a refusal is cheapest. `CoreImport.via` says which fired
+(`specifier` or `reach`), and `ExtensionLoadError.reach` carries the answer structurally, so a caller and a
+suite do not parse prose.
+
+Three properties the cases pin, and each one is a way the arrangement could be wrong:
+
+- **the reach is refused where it stands**, not after the module ran: a fixture that writes a marker after the
+  `load` call never writes it, because the resolver threw;
+- **a reach inside `activate` is still a reach**, and is reported as `E_EXTENSION_IMPORTS_CORE` rather than as a
+  failed activation — the extension ran, and what it did was reach;
+- **the resolver is put back**, so the host's own imports are unaffected, and two overlapping guards do not
+  disarm each other (the counter, not a boolean).
+
+**And the cost of the other half.** `coreMentions` stays as what a scanner can honestly see — an observation —
+and stops being a verdict. `ExtensionSharedDeps`' S15a–S15c changed from "names the package as a bare string" to
+"resolved the package at run time", because the mechanism changed and the sentence with it; a suite asserting
+the old sentence would be asserting a rule the product no longer has.
+
+**What is not claimed, in the one place a reader will look for it.** An ESM `import()` whose specifier is
+computed at run time — `await import(scope + '/core')` in a `.mjs` extension — is out of scope. Node offers no
+per-load ESM hook that can be removed again: `module.register` is process-wide and permanent, and a permanent
+hook would refuse the host's and the other packages' legitimate imports for the life of the process. The
+contract is stated as it is — "no import statement, and no CommonJS resolution at any spelling" — and the
+mitigation for the remainder is a manifest capability, not a better grep.
+
+**Measured across processes.** S29 asks the guard's two directions from one list — `GUARD_FIXTURES`, where each
+entry states `expect: 'refused' | 'admitted'` — and S30 asserts _which_ guard fired for each: `reach` for the
+assembled name and for the reach inside `activate`, `specifier` for the literal import, and nothing at all for
+the extension that returns the name as data. The fixtures are real `npm pack` + `npm install` trees, and the
+answers come from a child process over mutual TLS, because the question is about resolution and an in-process
+stub cannot perform a resolution.
+
+## IT-275 — One budget, three members, one ordered decision
+
+IT-273 added the port and the policy; this iteration is the measurement issue #4 asked for, in the shape
+issue #4 used: **separate processes, real TLS, and the number the deployment issued.**
+
+The suite installs an `IDecisionLog` as its own process behind mutual TLS — `read` and `compareAndSet` are two
+POSTs — and gives each member its own directory. That last decision is the one that makes the measurement
+mean something: with a shared volume, "60" could also be explained by every member reading the same row. With
+one directory each, the only thing they share is the log, so an ordered decision is the only explanation for
+the answer.
+
+| Case | Ask                                         | Answer                                                               |
+| ---- | ------------------------------------------- | -------------------------------------------------------------------- |
+| S25  | three members, three grants of 60 at once   | **60 issued**, ledger 60, at least one caller contended              |
+| S26  | twenty sequential grants of 4, no `hydrate` | **60 issued** (20 × 4 is 80), every decision applied                 |
+| S27  | a member requiring decisions with no log    | refused at boot: `E_SHARED_STORE_NOT_ORDERED`, naming `IDecisionLog` |
+| S28  | two sites, one link, 60 each                | **60 issued**: the second site is told it granted 0                  |
+
+S25 is the case the whole effort exists for. Remove the log and each member computes 60 from its own cell and
+writes 60: the same three processes issue **180** and no store reports a conflict. S26 is the second half of
+issue #4's finding: with the same twenty requests, a `get`-based read-modify-write issued **80** because the
+second request decided on the value the first had already superseded. S28 is the federation claim at the
+decision layer — the two sites share no directory and no cell, only the link — and it is what turns "one budget
+per datacenter" into one budget.
+
+**Two details worth recording, because both are ways this measurement could have lied.**
+
+The first is the log's comparison of _absence_. `expect` crosses the wire as `null` and the log holds
+`undefined`, and `JSON.stringify` of the two is not the same string — so the first comparison on a key was
+refused, which is exactly the comparison a budget makes. The harness now compares through one canonical
+spelling. The second is the ledger: S25, S26 and S28 each get their own log process, because a shared ledger
+would make "60" an arithmetic coincidence rather than a claim.
+
+**What this does not yet claim.** The log in these cases is supplied by the harness, which is the point of the
+port — `IDecisionLog` names no transport. A consensus-backed implementation belongs to `packages/cluster`
+(over the existing Raft group) and its federation counterpart to `packages/federation`, and until those ship the
+product's answer to "where does ordering happen" is "wherever the deployment already has a replicated log". The
+gate that keeps this honest is rule 15: a harness that implements an ordering or adoption port and no suite
+spawns is a failure, so the cases above cannot quietly stop running.

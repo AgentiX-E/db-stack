@@ -76,6 +76,9 @@ for (const name of cfg.extensions ?? []) {
     refused.push({
       name,
       code: error instanceof ExtensionLoadError ? error.code : 'E_UNEXPECTED',
+      // Which guard fired, structurally: S30 asserts this, and an assertion about it
+      // written against the sentence would be an assertion about wording.
+      via: error instanceof ExtensionLoadError ? (error.reach?.via ?? null) : null,
       message: error instanceof Error ? error.message : String(error),
     });
   }
@@ -85,17 +88,27 @@ for (const name of cfg.rogues ?? []) {
   const entry = join(cfg.app, 'node_modules', '@acme', name, 'index.js');
   try {
     await loadExtension(entry, context);
-    refused.push({ name, code: 'E_LOADED', message: 'the rogue extension was loaded' });
+    refused.push({ name, code: 'E_LOADED', via: null, message: 'the rogue extension was loaded' });
   } catch (error) {
     refused.push({
       name,
       code: error instanceof ExtensionLoadError ? error.code : 'E_UNEXPECTED',
+      via: error instanceof ExtensionLoadError ? (error.reach?.via ?? null) : null,
       message: error instanceof Error ? error.message : String(error),
     });
   }
 }
 
 const byName = (name) => loaded.find((entry) => entry.name === name)?.activation;
+
+/** An activation as it can cross the IPC boundary: values, not functions or cycles. */
+const plain = (value) => {
+  try {
+    return JSON.parse(JSON.stringify(value ?? null));
+  } catch {
+    return null;
+  }
+};
 
 // S6 — the duplicate the second copy would produce is refused, and the refusal is
 // reported to the caller that lost rather than only visible to `get()`'s winner.
@@ -260,7 +273,14 @@ server.listen(cfg.port ?? 0, cfg.host ?? '127.0.0.1', () => {
     type: 'ready',
     data: {
       port: server.address().port,
-      loaded: loaded.map((entry) => ({ name: entry.name, version: entry.activation?.version })),
+      // `activation` is included as what survives a wire, because S29 asserts what an
+      // admitted extension *returned* — a suite that only asserted the name would pass
+      // for an extension that activated into nothing.
+      loaded: loaded.map((entry) => ({
+        name: entry.name,
+        version: entry.activation?.version,
+        activation: plain(entry.activation),
+      })),
       refused,
       duplicate,
       diagnosis,

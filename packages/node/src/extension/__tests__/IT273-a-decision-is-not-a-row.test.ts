@@ -97,6 +97,29 @@ class FollowerLog implements IDecisionLog {
   }
 }
 
+/** A member that could read and lost the election before it could write: the other half. */
+class DemotedLog implements IDecisionLog {
+  async read<T>(): Promise<T | undefined> {
+    return undefined;
+  }
+
+  async compareAndSet<T>(): Promise<DecisionOutcome<T>> {
+    throw Object.assign(new Error('quorum lost between the read and the write'), { code: NOT_ORDERED });
+  }
+}
+
+/** A refusal thrown as a plain object, which a transport written in a hurry will do. */
+class PlainRefusalLog implements IDecisionLog {
+  async read<T>(): Promise<T | undefined> {
+    return undefined;
+  }
+
+  async compareAndSet<T>(): Promise<DecisionOutcome<T>> {
+    // eslint-disable-next-line no-throw-literal -- the branch under test is the one that has to survive a refusal that is not an Error
+    throw { code: NOT_ORDERED, message: 'not the ordering member' };
+  }
+}
+
 /** A transport that fell over: not a refusal to order, and not this store's to relabel. */
 class BrokenLog implements IDecisionLog {
   async read<T>(): Promise<T | undefined> {
@@ -288,6 +311,39 @@ describe('AC 3/6 — a log that cannot order says so, and one that is broken is 
     await expect(attempt).rejects.toBeInstanceOf(DecisionNotOrderedError);
     await expect(attempt).rejects.toMatchObject({ code: NOT_ORDERED, key: 'quota:taken' });
     await expect(attempt).rejects.toThrow(/member 2 is not the leader/);
+  });
+
+  it('reports a refusal that arrives at the comparison, not only at the read', async () => {
+    const store = storeWith(new DemotedLog());
+
+    const attempt = store.decide!<number>('quota:taken', () => 1);
+
+    // A member that could read and lost its quorum before the write is the shape a real
+    // deployment produces, and the refusal has to reach the caller as the same error.
+    await expect(attempt).rejects.toBeInstanceOf(DecisionNotOrderedError);
+    await expect(attempt).rejects.toThrow(/quorum lost between the read and the write/);
+  });
+
+  it('describes a refusal that was not thrown as an Error, rather than printing [object Object]', async () => {
+    const store = storeWith(new PlainRefusalLog());
+
+    const attempt = store.decide!<number>('quota:taken', () => 1);
+
+    await expect(attempt).rejects.toBeInstanceOf(DecisionNotOrderedError);
+    await expect(attempt).rejects.toThrow(/not the ordering member/);
+    await expect(attempt).rejects.not.toThrow(/\[object Object\]/);
+  });
+
+  it('falls back to the value itself when the refusal carries no message at all', async () => {
+    const store = storeWith({
+      read: async <T>() => undefined as T | undefined,
+      compareAndSet: async <T>() => {
+        // eslint-disable-next-line no-throw-literal -- same branch, and this one has no message to fall back on
+        throw { code: NOT_ORDERED };
+      },
+    } as IDecisionLog);
+
+    await expect(store.decide!<number>('quota:taken', () => 1)).rejects.toThrow(/refused: \[object Object\]/);
   });
 
   it('lets a transport failure through unchanged, because it is the transport', async () => {

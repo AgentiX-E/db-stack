@@ -118,6 +118,11 @@ export const TARGETS = {
       "packages/node/src/contract/trace.ts",
       "packages/node/src/extension/host.ts",
       "packages/node/src/extension/ExtensionContext.ts",
+      // IT-274: the half of the import guard that is decided at resolution. A mutant
+      // there is not a wrong sentence — it is an extension that loads and builds a second
+      // registry, and the suite has to notice that the reach happened rather than that the
+      // message changed.
+      "packages/node/src/extension/reach-guard.ts",
       "packages/node/src/health/copy-evidence.ts",
     ],
     testConfig: "packages/node/vitest.mutation.config.ts",

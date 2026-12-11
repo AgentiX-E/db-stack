@@ -893,7 +893,7 @@ jobs:
   # only place where the split layout is produced by the installer rather than
   # described by a test.
   e2e-extension:
-    name: E2E — shared dependencies (two copies, one store)
+    name: E2E — shared dependencies (S1–S12, S29–S30)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -908,6 +908,11 @@ jobs:
         run: pnpm build
       - name: Shared dependencies across real installs (S1–S8, S9–S12)
         run: pnpm --filter @agentix-e/db-e2e run test:extension
+      # Issue #4: the reach the scanner cannot see (a name assembled from parts), and the
+      # value the scanner must not refuse. Both answers are about resolution, so both are
+      # measured on installed extensions in a child process.
+      - name: The import guard, both directions (S29–S30)
+        run: pnpm --filter @agentix-e/db-e2e run test:extension-guard
 
   # ── E2E — the store across a datacenter boundary (issue #2, S13) ────
   #
@@ -955,6 +960,30 @@ jobs:
         run: pnpm build
       - name: Three members, one budget (S14)
         run: pnpm --filter @agentix-e/db-e2e run test:extension-cluster
+
+  # ── E2E — one budget, three members, one ordered decision (issue #4) ─────────────
+  #
+  # `IDecisionLog` is a port, so the suite puts an implementation in its own process and
+  # reaches it over mutual TLS: the members share a log and nothing else — each owns its
+  # own directory — which is what makes "60 once" the only explanation for the answer.
+  # S27 boots a member whose policy requires ordered decisions and refuses the store it
+  # was handed; S28 asks two sites the same question over the same link.
+  e2e-extension-budget:
+    name: E2E — one budget across members and sites (S25–S28)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build workspace packages (the host loads the published dist)
+        run: pnpm build
+      - name: Three members and two sites, one budget (S25–S28)
+        run: pnpm --filter @agentix-e/db-e2e run test:extension-budget
 
   # ── The contract's one owner, measured across processes ────────────────────
   #
@@ -1026,6 +1055,7 @@ jobs:
         e2e-federation-control,
         e2e-federation-three-dc,
         e2e-extension,
+        e2e-extension-budget,
         e2e-extension-federation,
         e2e-extension-cluster,
         e2e-contract-cluster,
@@ -1060,6 +1090,7 @@ jobs:
           echo "| e2e-federation-control | ${{ needs.e2e-federation-control.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-federation-three-dc | ${{ needs.e2e-federation-three-dc.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-extension | ${{ needs.e2e-extension.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| e2e-extension-budget | ${{ needs.e2e-extension-budget.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-extension-federation | ${{ needs.e2e-extension-federation.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-extension-cluster | ${{ needs.e2e-extension-cluster.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-contract-cluster | ${{ needs.e2e-contract-cluster.result }} |" >> $GITHUB_STEP_SUMMARY
@@ -1080,6 +1111,7 @@ jobs:
                    "${{ needs.e2e-federation-control.result }}" \
                    "${{ needs.e2e-federation-three-dc.result }}" \
                    "${{ needs.e2e-extension.result }}" \
+                   "${{ needs.e2e-extension-budget.result }}" \
                    "${{ needs.e2e-extension-federation.result }}" \
                    "${{ needs.e2e-extension-cluster.result }}" \
                    "${{ needs.e2e-contract-cluster.result }}" \

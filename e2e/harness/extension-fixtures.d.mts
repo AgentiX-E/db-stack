@@ -26,6 +26,22 @@ export interface BuiltStoreFixtures {
   readonly root: string;
 }
 
+/**
+ * One extension the import guard is asked about, and the answer it must get.
+ *
+ * `expect` is what gate rule 11 reads: a suite that only tested refusals would look
+ * thorough and could only ever get stricter, so both directions are named here rather
+ * than in the suite's prose.
+ */
+export interface GuardFixture {
+  readonly name: string;
+  readonly expect: 'refused' | 'admitted';
+  /** The `via` the refusal must name, or `null` when the fixture is admitted. */
+  readonly via: 'specifier' | 'reach' | null;
+}
+
+export const GUARD_FIXTURES: readonly GuardFixture[];
+
 export interface ResolvedCopy {
   readonly packageName: string;
   readonly version: string;

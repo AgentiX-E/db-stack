@@ -170,6 +170,54 @@ exports.activate = () => ({ via: 'require-resolve', distinct: new core.ProviderR
 `;
 
 /**
+ * S29/S30 — the guard's two directions, at run time.
+ *
+ * `ext-assembled` is issue #4's repro, installed rather than pasted: the name is four
+ * literals and a `join`, so no scanner reports a mention, and the reach happens the moment
+ * the module is evaluated. `ext-late` moves the same reach inside `activate`, which is the
+ * shape a load-time check misses. `ext-data` returns the package's name as a value and
+ * must be admitted — a guard that refuses the name and not the reach is a grep with a
+ * better message.
+ *
+ * The list below is also what gate rule 14 reads: every entry states whether the guard
+ * must refuse it, so a suite that only ever tested refusals fails the build instead of
+ * looking thorough.
+ */
+export const GUARD_FIXTURES = [
+  { name: 'ext-assembled', expect: 'refused', via: 'reach' },
+  { name: 'ext-late', expect: 'refused', via: 'reach' },
+  { name: 'ext-data', expect: 'admitted', via: null },
+];
+
+const ASSEMBLED_INDEX = `'use strict';
+const { createRequire } = require('node:module');
+
+const load = createRequire(__filename);
+const scope = ['@agentix-e', 'db-node'].join('/');
+const core = load(scope + '/core');
+
+exports.activate = (context) => ({
+  // Reached only if nothing refused the resolution: a second registry, sharing nothing
+  // with the host's, which is the state E_EXTENSION_IMPORTS_CORE exists to prevent.
+  distinct: new core.ProviderRegistry() !== context.providers,
+});
+`;
+
+const LATE_INDEX = `'use strict';
+const { createRequire } = require('node:module');
+
+exports.activate = () => {
+  const load = createRequire(__filename);
+  const scope = ['@agentix-e', 'db-node'].join('/');
+  return { core: typeof load(scope + '/core').ProviderRegistry };
+};
+`;
+
+const DATA_INDEX = `'use strict';
+exports.activate = () => ({ peer: '@agentix-e/db-node', range: '^2.0.0', resolved: false });
+`;
+
+/**
  * S12 — an extension built against a contract this host does not serve.
  *
  * The module has no imports and a single export, because the claim is about the *order*
@@ -340,6 +388,9 @@ export function buildExtensionFixtures(root) {
   const aliased = standalone('ext-aliased', { 'index.js': ALIASED_INDEX });
   const resolve = standalone('ext-resolve', { 'index.js': RESOLVE_INDEX });
   const alien = standalone('ext-alien', { 'index.js': ALIEN_INDEX }, otherContract('acme.sidecar'));
+  const assembled = standalone('ext-assembled', { 'index.js': ASSEMBLED_INDEX });
+  const late = standalone('ext-late', { 'index.js': LATE_INDEX });
+  const data = standalone('ext-data', { 'index.js': DATA_INDEX });
 
   const hot = (name, version) => {
     const dir = join(root, name);
@@ -364,6 +415,9 @@ export function buildExtensionFixtures(root) {
     '@acme/ext-aliased': `file:${aliased}`,
     '@acme/ext-resolve': `file:${resolve}`,
     '@acme/ext-alien': `file:${alien}`,
+    '@acme/ext-assembled': `file:${assembled}`,
+    '@acme/ext-late': `file:${late}`,
+    '@acme/ext-data': `file:${data}`,
   });
 
   const pinned = installApp(

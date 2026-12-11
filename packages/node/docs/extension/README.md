@@ -79,7 +79,7 @@ try {
   if (error instanceof ExtensionLoadError) {
     // error.code is one of:
     //   E_EXTENSION_UNREADABLE          the entry could not be read
-    //   E_EXTENSION_IMPORTS_CORE        it names @agentix-e/db-node, directly or one module down
+    //   E_EXTENSION_IMPORTS_CORE        it imports, or resolves, @agentix-e/db-node (error.reach)
     //   E_EXTENSION_GRAPH_TOO_LARGE     its own import graph is too large or too deep to check
     //   E_EXTENSION_CONTRACT_MISMATCH   its manifest declares a contract this host does not serve
     //   E_EXTENSION_NO_ACTIVATE         it exports no activate(context)
@@ -93,22 +93,52 @@ graph walk follows: the literals in import position — after `from`, after `imp
 of a call. `coreMentions` is every literal whose **whole value** is `@agentix-e/db-node` or a subpath of it,
 wherever it appears.
 
-The second list is the one that was missing. The guard used to decide by the two tokens before the literal,
-so an extension that reached the package through `load('@agentix-e/db-node/core')` — a `createRequire`
-binding, an aliased `require`, `require.resolve` — was loaded and built its own registry. What a module can
-reach is not a fact about how its call is spelled, so the name itself is the finding, and the sentence a
-refusal carries says which of the two it was: `imports '…'` for an import, `names '…' as a bare string` for
-everything else.
+The two lists are not two verdicts. **`coreMentions` is an observation, not a refusal.** A literal in import
+position is refused before evaluation, because Node resolves it in a loader the guard cannot see. Everything
+else — a renamed `require`, an aliased binding, `createRequire`, `require.resolve`, a name assembled from
+parts — is refused **at the moment the module is resolved**, which is the only point where the question has an
+answer:
 
-That is still the difference between a guard and a grep. A comment that mentions the package is not a
-literal. A sentence that contains the name — `logger.warn('extensions must not import @agentix-e/db-node')` —
-is not a literal _equal_ to it, so it is prose rather than a reach. A dependency named
-`@agentix-e/db-node-compat` is a different package. What is refused is a string the module could hand to
-anything, which is a narrower rule than "no mention" and a wider one than "no `require(`".
+| The extension does                                    | How it is refused                                         |
+| ----------------------------------------------------- | --------------------------------------------------------- |
+| `import core from '@agentix-e/db-node/core'`          | `findCoreImport`, `via: 'specifier'`, before evaluation   |
+| `const core = load('@agentix-e/db-node/core')`        | `guardReach`, `via: 'reach'`, when `load` resolves        |
+| `load(['@agentix-e', 'db-node'].join('/') + '/core')` | `guardReach`, `via: 'reach'` — no literal to scan         |
+| `() => ({ peer: '@agentix-e/db-node' })` (a value)    | admitted — a string that is never resolved is not a reach |
 
-The boundary this leaves is stated rather than papered over: a specifier computed at runtime is out of scope
-for every scanner, so ``load(`@agentix-e/db-node/${part}`)`` is not a finding. The guard runs before
-evaluation, which is what makes the line defensible — the module never gets to compute anything.
+The last row is the direction issue #4 measured: the name-only rule refused a compatibility report, a version
+string and an error message along with the reach, which is a grep with a better message. The third row is the
+other direction: four literals and a `join` are not any literal, so no scanner sees them, and the module was
+admitted with a second registry the host never consults (`ownHas: true`, `hostHas: false`).
+
+Two mechanisms because the reach has two halves. `findCoreImport` reads the graph — an extension whose entry
+requires `./bridge.js`, where the bridge imports the core package, is refused and the message names the
+bridge. `guardReach` patches Node's CommonJS resolver for the duration of one load and removes it afterwards,
+which is why the host's own imports are not affected and why an extension that reaches inside `activate` is
+still refused. Neither replaces the other: the runtime cannot see an ESM `import` statement, and the scanner
+cannot see a computed specifier.
+
+**The boundary that remains, stated rather than papered over:** an ESM `import()` whose specifier is computed
+at run time — `await import(scope + '/core')` in a `.mjs` extension — is out of scope. Node offers no
+per-load ESM hook that can be removed again (`module.register` is process-wide and permanent), so this release
+does not claim it. The contract is therefore "no import statement, and no CommonJS resolution of the core
+package at any spelling"; an extension that means to break it can still write the ESM form, and the mitigation
+is the manifest capability a future release adds, not a scanner rule.
+
+The static walk still stops at two boundaries:
+
+| Boundary                               | Why                                                                                                                              |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| a bare specifier (`@acme/kit`)         | a dependency's imports are that dependency's business, and it cannot hand the extension a registry the extension does not import |
+| a path outside the extension's package | the same rule, one level down: a `../` escape or a nested `node_modules` install is somebody else's module graph                 |
+
+The root is the extension's own package — the nearest ancestor with a manifest — and not "whatever is outside
+`node_modules`", because an installed extension lives inside it: bounding the walk that way read one file for
+every real install and passed only for fixtures in a temporary directory.
+
+Exceeding the bound is a refusal (`E_EXTENSION_GRAPH_TOO_LARGE`), never a partial approval: "we checked what
+we had time for" is not a guarantee. The walk runs **before** the module is evaluated, so a refused
+extension never reaches its first side effect.
 
 `findCoreImport(entry, readSource)` is what the loader runs on the **graph**, not on one file. An extension
 whose entry requires `./bridge.js`, where the bridge reaches the core package, used to load successfully —

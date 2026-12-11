@@ -49,6 +49,13 @@
  *  13. contract comparison has exactly one owner. Outside the adjudicator no file
  *      compares `contractVersion` or `contractEpoch`, because a second owner is how
  *      two engines end up with two tie-breaks and one of them wins in production.
+ *  14. the import guard is asked in both directions. Every guard fixture states whether
+ *      it must be refused or admitted, and the suite reads that list; a guard that is
+ *      only ever asked about refusals can only get stricter, which is exactly how one
+ *      release managed to refuse data and admit an assembled name at the same time.
+ *  15. a harness that implements an ordering or adoption port is spawned by a suite. The
+ *      ports exist because the same question asked twice drifts — `compareAndSet` and
+ *      `adopt` — and a harness nobody runs is the cheapest way to have both.
  *
  * Usage: node scripts/check-gates.mjs [--verbose]
  */
@@ -1414,6 +1421,79 @@ export async function audit(root, options = {}) {
     failures.push(
       `${toPosix(finding.file)}:${finding.line}: compares contract identity — move it into packages/node/src/contract/adjudicator.ts; a second comparison is a second tie-break`,
     );
+  }
+
+  // ── 14. the import guard is asked in both directions ───────────────
+  //
+  // Issue #4 found one release doing both halves of the same mistake: refusing an
+  // extension that only *returned* the core package's name, and admitting one that
+  // assembled it. A guard that is only ever asked about refusals can only get stricter,
+  // and nothing in the tree would have noticed the second half. The fixture list states
+  // the expectation for each shape, so the gate reads the list rather than the suite's
+  // prose: both directions have to be declared, and the suite has to consult it.
+  const guardFixtures = resolve(root, "e2e/harness/extension-fixtures.mjs");
+  if (existsSync(guardFixtures)) {
+    const declared = [
+      ...readText(guardFixtures).matchAll(
+        /\{\s*name:\s*'([^']+)',\s*expect:\s*'(refused|admitted)'/g,
+      ),
+    ].map((match) => ({ name: match[1], expect: match[2] }));
+    if (declared.length === 0) {
+      failures.push(
+        "e2e/harness/extension-fixtures.mjs declares no guard fixture with an expectation — the suite cannot be asked in both directions",
+      );
+    } else {
+      for (const direction of ["refused", "admitted"]) {
+        if (!declared.some((entry) => entry.expect === direction))
+          failures.push(
+            `no guard fixture is declared '${direction}' — a guard that is only asked one way can only get stricter`,
+          );
+      }
+      const suite = resolve(root, "e2e/tests/extension-guard-reach.test.ts");
+      if (!existsSync(suite)) {
+        failures.push(
+          "e2e/tests/extension-guard-reach.test.ts is missing: nothing asks the guard about the fixtures it declares",
+        );
+      } else if (!readText(suite).includes("GUARD_FIXTURES")) {
+        failures.push(
+          "e2e/tests/extension-guard-reach.test.ts does not read GUARD_FIXTURES — a declared expectation nobody asserts is a comment",
+        );
+      }
+      if (verbose) notes.push(`guard fixtures: ${declared.length} declared`);
+    }
+  }
+
+  // ── 15. a harness that implements a port is spawned by a suite ─────
+  //
+  // The two authorisation-adjacent ports exist because the same question asked twice
+  // drifts: `compareAndSet` orders a decision, `adopt` applies a peer's belief, and each
+  // has a harness that implements it across a process boundary. A harness nobody spawns is
+  // the cheapest way to have both — it type-checks, it reads like evidence, and nothing
+  // ever runs it.
+  const harnessDir = resolve(root, "e2e/harness");
+  const testsDir = resolve(root, "e2e/tests");
+  if (existsSync(harnessDir)) {
+    // No tests directory is not an exemption: it is the state in which every harness is
+    // spawned by nothing, which is the finding this rule exists to make.
+    const suites = existsSync(testsDir)
+      ? readdirSync(testsDir)
+          .filter((name) => name.endsWith(".test.ts"))
+          .map((name) => ({ name, text: readText(join(testsDir, name)) }))
+      : [];
+    for (const harness of readdirSync(harnessDir).filter((name) =>
+      name.endsWith(".mjs"),
+    )) {
+      const body = readText(join(harnessDir, harness));
+      if (!/compareAndSet\s*[:(]|\.adopt\(/.test(body)) continue;
+      const spawned = suites.some(
+        (suite) => suite.text.includes(harness) && /\bspawn\(/.test(suite.text),
+      );
+      if (!spawned) {
+        failures.push(
+          `e2e/harness/${harness} implements an ordering or adoption port and no suite spawns it — a harness nobody runs is not evidence`,
+        );
+      }
+    }
   }
 
   return { failures, notes, packages, turboTasks };

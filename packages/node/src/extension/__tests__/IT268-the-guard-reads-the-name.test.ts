@@ -105,57 +105,45 @@ describe('AC 3.1 — a literal equal to the package is a reach from wherever it 
   });
 });
 
-describe('AC 3.2 — the walk finds a mention as readily as an import', () => {
-  it('reports a renamed call in the entry as a mention', async () => {
-    const reach = await findCoreImport('/ext/index.js', readerOf({ '/ext/index.js': `load('${CORE}');` }));
-
-    expect(reach).toEqual({ file: '/ext/index.js', specifier: CORE, via: 'mention' });
-  });
-
-  it('reports an import as a specifier, which is the other sentence and the other repair', async () => {
+describe('AC 3.2 — the walk answers an import, and says so for a call it cannot see', () => {
+  it('reports an import as a specifier', async () => {
     const source = `import { ProviderRegistry } from '${CORE}';`;
     const reach = await findCoreImport('/ext/index.js', readerOf({ '/ext/index.js': source }));
 
     expect(reach).toEqual({ file: '/ext/index.js', specifier: CORE, via: 'specifier' });
   });
 
-  it('names the bridge that holds the mention, not the entry that led to it', async () => {
+  it("answers nothing for a renamed call, which is the runtime guard's half and not this one", async () => {
+    // The scanner sees the literal — `coreMentions` is exactly that observation — and the
+    // walk deliberately does not treat it as a reach. IT-274 measured why: a string is a
+    // value until something resolves it, and refusing values refused a compatibility
+    // report. The renamed call is refused a moment later, by `guardReach`, and that is
+    // where the case for it lives.
+    const source = `const load = require('node:module').createRequire(__filename);\nload('${CORE}');`;
+
+    expect(scanModule(source).coreMentions).toEqual([CORE]);
+    expect(await findCoreImport('/ext/index.js', readerOf({ '/ext/index.js': source }))).toBeNull();
+  });
+
+  it('answers the bridge that imports it, not the entry that mentioned it', async () => {
     const files = {
-      '/ext/index.js': "const bridge = require('./bridge.js');\nexports.activate = () => bridge;",
-      '/ext/bridge.js': `const load = require('node:module').createRequire(__filename);\nexports.core = load('${CORE}');`,
+      '/ext/index.js': [`const label = '${CORE}';`, "const bridge = require('./bridge.js');"].join('\n'),
+      '/ext/bridge.js': `import { ProviderRegistry } from '${CORE}';`,
     };
 
     expect(await findCoreImport('/ext/index.js', readerOf(files))).toEqual({
       file: '/ext/bridge.js',
       specifier: CORE,
-      via: 'mention',
-    });
-  });
-
-  it('answers the file that names the package before following its own imports', async () => {
-    const files = {
-      '/ext/index.js': [`import './bridge.js';`, `const spec = '${CORE}';`].join('\n'),
-      '/ext/bridge.js': 'export const nothing = 1;',
-    };
-
-    expect(await findCoreImport('/ext/index.js', readerOf(files))).toEqual({
-      file: '/ext/index.js',
-      specifier: CORE,
-      via: 'mention',
+      via: 'specifier',
     });
   });
 });
 
-describe('AC 3.3 — the refusal is before evaluation, and says which case it is', () => {
-  it('refuses a renamed call, names the file and the string, and never imports the module', async () => {
+describe('AC 3.3 — an import is refused before evaluation, and a value is admitted', () => {
+  it('refuses an import, names the file, and never imports the module', async () => {
     const imported = vi.fn(async () => ({ activate: () => undefined }));
     const io = {
-      readSource: async () =>
-        [
-          "import { createRequire } from 'node:module';",
-          'const load = createRequire(import.meta.url);',
-          `load('${CORE}');`,
-        ].join('\n'),
+      readSource: async () => `import { ProviderRegistry } from '${CORE}';\n`,
       importModule: imported,
     };
 
@@ -163,23 +151,23 @@ describe('AC 3.3 — the refusal is before evaluation, and says which case it is
 
     await expect(attempt).rejects.toMatchObject({ code: 'E_EXTENSION_IMPORTS_CORE' });
     await expect(attempt).rejects.toThrow(
-      /E_EXTENSION_IMPORTS_CORE: \/app\/ext\/index\.js names '@agentix-e\/db-node\/core' as a bare string/,
+      /\/app\/ext\/index\.js imports '@agentix-e\/db-node\/core' — an extension takes its registries/,
     );
-    // The refusal is the guard, not a failed import: `createRequire` would have loaded on
-    // Node 22 in a real install, so a case that only asserted the code would pass for the
-    // wrong reason on a machine where the package happens to be resolvable.
     expect(imported).not.toHaveBeenCalled();
   });
 
-  it('still says "imports" for an actual import, so the author is told the right repair', async () => {
+  it('loads an extension that returns the name as data, which is the direction issue #4 measured', async () => {
+    // A compatibility matrix, a version report, an error message that quotes the package:
+    // all of them are values, and a guard that refuses the name and not the reach is a grep
+    // with a better message. The rendered extension is admitted and its activation is used.
     const io = {
-      readSource: async () => `import { ProviderRegistry } from '${CORE}';\n`,
-      importModule: async () => ({ activate: () => undefined }),
+      readSource: async () => `exports.activate = () => ({ peer: '${CORE}' });\n`,
+      importModule: async () => ({ activate: () => ({ peer: CORE }) }),
     };
 
-    await expect(loadExtension('/app/ext/index.js', createExtensionContext({ host }), io)).rejects.toThrow(
-      /\/app\/ext\/index\.js imports '@agentix-e\/db-node\/core' — an extension takes its registries/,
-    );
+    const loaded = await loadExtension('/app/ext/index.js', createExtensionContext({ host }), io);
+
+    expect(loaded.activation).toEqual({ peer: CORE });
   });
 
   it('loads an extension whose only mention of the package is a sentence', async () => {

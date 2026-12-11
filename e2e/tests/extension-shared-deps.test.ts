@@ -35,7 +35,7 @@ const HOST = join(import.meta.dirname, '..', 'harness', 'extension-host.mjs');
 interface Ready {
   port: number;
   loaded: Array<{ name: string; version: string }>;
-  refused: Array<{ name: string; code: string; message: string }>;
+  refused: Array<{ name: string; code: string; via?: 'specifier' | 'reach' | null; message: string }>;
   duplicate: { refused: boolean; code?: string; message?: string };
   diagnosis: { ok: boolean; code?: string; message: string; duplicates: unknown[] };
 }
@@ -250,13 +250,16 @@ describe('Shared dependencies across real installs and real processes', () => {
     expect(template?.message).not.toContain('MODULE_NOT_FOUND');
   });
 
-  it('S15a — a createRequire binding is refused, and is named as a bare string', () => {
+  it('S15a — a createRequire binding is refused, and is named as a resolution at run time', () => {
     // The reach is at module scope in a real install: if the guard let it through, the
     // module would evaluate, build a second `ProviderRegistry`, and report `via` here.
     const renamed = split.ready.refused.find((entry) => entry.name === 'ext-renamed');
 
     expect(renamed?.code).toBe('E_EXTENSION_IMPORTS_CORE');
-    expect(renamed?.message).toMatch(/ext-renamed\/index\.js names '@agentix-e\/db-node\/core' as a bare string/);
+    // IT-274: the sentence changed because the mechanism did. The reach is refused when
+    // it is resolved, not when a string is read, so the message says what happened.
+    expect(renamed?.message).toMatch(/ext-renamed\/index\.js resolved '@agentix-e\/db-node\/core' at run time/);
+    expect(renamed?.via).toBe('reach');
     expect(renamed?.message).not.toContain('MODULE_NOT_FOUND');
   });
 
@@ -264,14 +267,14 @@ describe('Shared dependencies across real installs and real processes', () => {
     const aliased = split.ready.refused.find((entry) => entry.name === 'ext-aliased');
 
     expect(aliased?.code).toBe('E_EXTENSION_IMPORTS_CORE');
-    expect(aliased?.message).toContain("names '@agentix-e/db-node/core'");
+    expect(aliased?.message).toContain("resolved '@agentix-e/db-node/core' at run time");
   });
 
   it('S15c — require.resolve is refused, where the literal is an argument to a method', () => {
     const resolve = split.ready.refused.find((entry) => entry.name === 'ext-resolve');
 
     expect(resolve?.code).toBe('E_EXTENSION_IMPORTS_CORE');
-    expect(resolve?.message).toContain("names '@agentix-e/db-node/core'");
+    expect(resolve?.message).toContain("resolved '@agentix-e/db-node/core' at run time");
   });
 
   it('S15d — no rogue reports having loaded, which is the state the refusals exist for', () => {

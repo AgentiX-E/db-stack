@@ -49,13 +49,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The import guard is enforced where the reach is decidable, and a value is no longer refused.** The
+  name-only rule closed the cases issue #3 measured and left the one issue #4 measured:
+  `['@agentix-e', 'db-node'].join('/')` is not a literal, so the extension was admitted and built a
+  `ProviderRegistry` the host never consults. It also refused data — an extension that returns
+  `{ peer: '@agentix-e/db-node' }` failed to boot. `guardReach` now patches Node's CommonJS resolver for the duration of one load (and removes it
+  afterwards), so a `require`, a renamed binding, `createRequire`, `require.resolve` and an assembled name are
+  refused **at resolution** with `via: 'reach'`; `findCoreImport` keeps the static half — a literal in import
+  position, refused before evaluation with `via: 'specifier'`, because Node resolves it in a loader the runtime
+  guard cannot see. A string that is never resolved is admitted. `ModuleScan.coreMentions` remains as the
+  scanner's observation and is no longer a verdict. `ExtensionLoadError` carries `reach` (`file`, `specifier`,
+  `via`) so a caller and a suite read the answer structurally rather than parsing the sentence. The residual
+  boundary is named in `docs/extension/README.md`: an ESM `import()` whose specifier is computed at run time is
+  out of scope, because Node has no removable per-load ESM hook.
+
 - **The import guard reads the name, not the shape of the call.** `scanModule` replaces
   `scanModuleSpecifiers`: it answers two questions from one pass — `specifiers` (literals in import position,
   which the graph walk follows) and `coreMentions` (every literal whose whole value is the core package or a
   subpath of it, wherever it appears). `CoreImport` gained `via: 'specifier' | 'mention'`, and the refusal
   says which one it was: an import is removed, a bare string is usually a value that should have come from
   the context. Prose is still not a finding — a sentence containing the name is not a literal equal to it —
-  and neither is a package called `@agentix-e/db-node-compat`.
+  and neither is a package called `@agentix-e/db-node-compat`. That second verdict was wrong in the direction
+  issue #4 measured — the entry above replaces it, and the union is `'specifier' | 'reach'`.
 
 ### Fixed
 

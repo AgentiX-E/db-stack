@@ -2204,3 +2204,141 @@ test("an E2E suite no workflow runs is a finding, not a green run", async () => 
     "the rule must pass once a workflow names the suite",
   );
 });
+
+/**
+ * Rule 14 — the import guard is asked in both directions.
+ *
+ * The tree has no `e2e/` directory, so the clean fixture says nothing about this rule;
+ * each case below adds the two files the rule reads and breaks one part of the answer.
+ */
+const GUARD_FIXTURES = "e2e/harness/extension-fixtures.mjs";
+const GUARD_SUITE = "e2e/tests/extension-guard-reach.test.ts";
+
+const guardTree = (fixtures, suite) =>
+  withTree(FILES, async (dir) => {
+    write(dir, GUARD_FIXTURES, fixtures);
+    if (suite !== null) write(dir, GUARD_SUITE, suite);
+    return audit(dir);
+  });
+
+const guardFailures = (result) =>
+  result.failures.filter(
+    (failure) =>
+      failure.includes("guard fixture") ||
+      failure.includes("extension-guard-reach.test.ts"),
+  );
+
+const BOTH_DIRECTIONS = `
+export const GUARD_FIXTURES = [
+  { name: 'ext-assembled', expect: 'refused', via: 'reach' },
+  { name: 'ext-data', expect: 'admitted', via: null },
+];
+`;
+const SUITE_READS_THE_LIST =
+  "import { GUARD_FIXTURES } from '../harness/extension-fixtures.mjs';\n";
+
+test("a fixture list with both directions, and a suite that reads it, is what the rule asks for", async () => {
+  const result = await guardTree(BOTH_DIRECTIONS, SUITE_READS_THE_LIST);
+  assert.deepEqual(guardFailures(result), []);
+});
+
+test("a list that only states refusals fails: a guard asked one way can only get stricter", async () => {
+  const result = await guardTree(
+    "export const GUARD_FIXTURES = [{ name: 'ext-assembled', expect: 'refused', via: 'reach' }];\n",
+    SUITE_READS_THE_LIST,
+  );
+  assert.match(
+    result.failures.join("\n"),
+    /no guard fixture is declared 'admitted'/,
+  );
+});
+
+test("a list that only states admissions fails for the same reason, in the other direction", async () => {
+  const result = await guardTree(
+    "export const GUARD_FIXTURES = [{ name: 'ext-data', expect: 'admitted', via: null }];\n",
+    SUITE_READS_THE_LIST,
+  );
+  assert.match(
+    result.failures.join("\n"),
+    /no guard fixture is declared 'refused'/,
+  );
+});
+
+test("a fixture file with no expectations at all is a list nothing can be asked about", async () => {
+  const result = await guardTree(
+    "export const GUARD_FIXTURES = [];\n",
+    SUITE_READS_THE_LIST,
+  );
+  assert.match(
+    result.failures.join("\n"),
+    /declares no guard fixture with an expectation/,
+  );
+});
+
+test("a declared expectation with no suite is a comment, and the gate says which file is missing", async () => {
+  const result = await guardTree(BOTH_DIRECTIONS, null);
+  assert.match(
+    result.failures.join("\n"),
+    /extension-guard-reach\.test\.ts is missing/,
+  );
+});
+
+test("a suite that stopped reading the list stopped asking the question", async () => {
+  const result = await guardTree(
+    BOTH_DIRECTIONS,
+    "test('nothing', () => {});\n",
+  );
+  assert.match(result.failures.join("\n"), /does not read GUARD_FIXTURES/);
+});
+
+/**
+ * Rule 15 — a harness that implements an ordering or adoption port is spawned by a suite.
+ *
+ * The tree has no `e2e/` directory, so the clean fixture says nothing about this rule;
+ * each case adds one harness and the suite that either does or does not spawn it.
+ */
+const PORT_HARNESS = "e2e/harness/decision-log-server.mjs";
+const PORT_SUITE = "e2e/tests/extension-budget-concurrency.test.ts";
+
+const portTree = (suite) =>
+  withTree(FILES, async (dir) => {
+    write(
+      dir,
+      PORT_HARNESS,
+      "export const log = { compareAndSet: (key, expect, next) => ({ key, expect, next }) };\n",
+    );
+    if (suite !== null) write(dir, PORT_SUITE, suite);
+    return audit(dir);
+  });
+
+const portFailures = (result) =>
+  result.failures.filter((failure) =>
+    failure.includes("implements an ordering or adoption port"),
+  );
+
+test("a suite that spawns the harness is what the rule asks for", async () => {
+  const result = await portTree(
+    "import { spawn } from 'node:child_process';\nconst harness = 'decision-log-server.mjs';\nspawn(process.execPath, [harness]);\n",
+  );
+  assert.deepEqual(portFailures(result), []);
+});
+
+test("a harness nobody spawns is reported, whatever it implements", async () => {
+  const result = await portTree(null);
+  assert.match(
+    portFailures(result).join("\n"),
+    /decision-log-server\.mjs implements an ordering or adoption port and no suite spawns it/,
+  );
+});
+
+test("naming the harness without spawning anything is still a harness nobody runs", async () => {
+  const result = await portTree("const harness = 'decision-log-server.mjs';\n");
+  assert.match(portFailures(result).join("\n"), /no suite spawns it/);
+});
+
+test("a suite that spawns something else does not vouch for this harness", async () => {
+  const result = await portTree(
+    "const other = 'extension-member.mjs';\nspawn(process.execPath, [other]);\n",
+  );
+  assert.match(portFailures(result).join("\n"), /no suite spawns it/);
+});
