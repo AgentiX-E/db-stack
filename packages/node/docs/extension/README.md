@@ -346,6 +346,13 @@ value stands, and if the row disagreed with a write this store made the displace
 with the value that lost. `IStoreSnapshot` and `IStoreAdoption` are the two ports a transport requires — one
 per direction, so a push-only sender never has to name the receiving side.
 
+A write that reaches the backend late publishes itself, not the cell. The queue holds writes, and each one
+carries the stamp and the value it was made with. If a peer's row supersedes the key before the flush, the row
+that lands on the backend is the one this store wrote, under this store's stamp; the next hydration refuses it
+and repairs with the winner, which is one conflict about a write that really was displaced. A queue that read
+the cell when it ran would publish the peer's value under the older stamp — a row nobody wrote, whose order no
+reader can undo.
+
 The rows are the store's belief, not the location's contents: a write queued but not yet flushed is already
 the belief, and a row this store refused is not. `MirroredStore` is the implementation that ships both ports.
 

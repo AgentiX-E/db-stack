@@ -52,7 +52,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the literal. The specifier was never the problem and the callee's name is not a fact about what a module
   can reach.
 
-### Fixed
+- **A queued write publishes the row it wrote, not whatever the cell holds when the flush
+  runs.** `set` returns the store, so the backend call is queued; the closure read the cell at flush
+  time and took its stamp from the write. The two agree unless the key is superseded in between — a
+  peer's row adopted before the flush — and then the volume received the _peer's_ value under this
+  store's older stamp: a row no store ever held. A reader that never saw the winning stamp inherits it
+  and stamps its next write under a value that lost. Every write now goes through `#enqueuePut`,
+  which builds the row when the write is made, so the stamp and the value travel together.
 
 - **Two restores into one directory no longer interleave.** `readDirectoryArtifact` empties the
   destination and then writes it, so two extractions into one directory raced: the second `rm`

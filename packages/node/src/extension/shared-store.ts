@@ -582,7 +582,7 @@ export class MirroredStore implements IExtensionStore, IStoreSnapshot, IStoreAdo
     }
     const stamp = this.#stamp(key);
     this.#local.set(key, value);
-    this.#enqueue('put', key, () => this.#backend.put(key, this.#record(key, stamp)));
+    this.#enqueuePut(key, stamp);
     return this;
   }
 
@@ -595,7 +595,7 @@ export class MirroredStore implements IExtensionStore, IStoreSnapshot, IStoreAdo
     const removed = this.#local.delete(key);
     if (!removed) return false;
     const stamp = this.#stamp(key);
-    this.#enqueue('put', key, () => this.#backend.put(key, this.#record(key, stamp)));
+    this.#enqueuePut(key, stamp);
     return true;
   }
 
@@ -614,7 +614,7 @@ export class MirroredStore implements IExtensionStore, IStoreSnapshot, IStoreAdo
     this.#local.clear();
     for (const key of held) {
       const stamp = this.#stamp(key);
-      this.#enqueue('put', key, () => this.#backend.put(key, this.#record(key, stamp)));
+      this.#enqueuePut(key, stamp);
     }
   }
 
@@ -633,9 +633,9 @@ export class MirroredStore implements IExtensionStore, IStoreSnapshot, IStoreAdo
     }
     for (const [key, stamp] of [...this.#stamps]) {
       if (!this.#written.has(key)) continue;
-      // The value is read at call time, so one replaced between queueing and flushing is
-      // the one that reaches the backend rather than the one that was there at boot.
-      this.#enqueue('put', key, () => this.#backend.put(key, this.#record(key, stamp)));
+      // A boot value this process is responsible for: it goes back under the stamp it was
+      // written with, whether or not the backend had heard of it.
+      this.#enqueuePut(key, stamp);
     }
     // The rows just read are the feed's baseline: a backend that re-read them would
     // silently absorb anything written since `load`, and the local cell would miss it.
@@ -740,7 +740,7 @@ export class MirroredStore implements IExtensionStore, IStoreSnapshot, IStoreAdo
       adopted += 1;
       const stamp = row.stamp;
       if (stamp === undefined) continue;
-      this.#enqueue('put', row.key, () => this.#backend.put(row.key, this.#record(row.key, stamp)));
+      this.#enqueuePut(row.key, stamp);
     }
     return adopted;
   }
@@ -772,18 +772,31 @@ export class MirroredStore implements IExtensionStore, IStoreSnapshot, IStoreAdo
   }
 
   /**
-   * The row to send for a key: the value as it is now, under the stamp it was written by.
+   * The row to send for a key, as the write that produced it left it.
    *
-   * The value is read at the moment of the call, because a row replaced while the queue
-   * was waiting should reach the backend as the row it is. The stamp is the one the write
-   * took, because a stamp describes the write, and a row whose stamp changed without a
-   * write would claim an order nobody performed.
+   * Called when the write is made, not when the write reaches the backend: the stamp and
+   * the value are one row, and building them at two moments produces a row no store ever
+   * held. The shape that separates them is a write queued here and superseded by a peer
+   * before the flush — a queue that re-read the cell would publish the *peer's* value under
+   * this store's older stamp, and a reader that never saw the peer's stamp would inherit an
+   * order nobody performed.
    */
   #record(key: string, stamp: RowStamp): Record<string, unknown> {
     const envelope = { '$novadb.row': 1 as const, wall: stamp.wall.toString(), logical: stamp.logical, by: stamp.by };
     return this.#local.has(key)
       ? { ...envelope, value: this.#local.get(key) }
       : { ...envelope, deleted: true as const };
+  }
+
+  /**
+   * Queue one write, as the row it is.
+   *
+   * Every write goes through here so there is one answer to "what does this write publish",
+   * and it is answered before the queue can be overtaken by anything.
+   */
+  #enqueuePut(key: string, stamp: RowStamp): void {
+    const row = this.#record(key, stamp);
+    this.#enqueue('put', key, () => this.#backend.put(key, row));
   }
 
   /**
@@ -830,7 +843,7 @@ export class MirroredStore implements IExtensionStore, IStoreSnapshot, IStoreAdo
         // row says the same thing, which is what keeps a backend's echo of this store's
         // own write from starting a repair loop.
         const winner = held;
-        this.#enqueue('put', key, () => this.#backend.put(key, this.#record(key, winner)));
+        this.#enqueuePut(key, winner);
       }
       if (this.#written.has(key) && disagrees) {
         this.#noteConflict(key, 'local', { value: this.#local.get(key), stamp: held }, row);

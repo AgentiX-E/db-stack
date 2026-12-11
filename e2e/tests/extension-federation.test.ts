@@ -381,3 +381,182 @@ describe('Two datacenters, one belief', () => {
     expect(onVolume?.wall).toBe('2000');
   });
 });
+
+/**
+ * S24 — two datacenters that share nothing but a transport.
+ *
+ * S13–S17 give both sites one volume, which models the backend the two of them replicate
+ * onto. That arrangement answers the stamp order and the conflict log, and it cannot answer
+ * the question `adopt` exists for: what a site learns from a *peer* rather than from its own
+ * storage. Here each datacenter has its own directory. Nothing crosses between them except
+ * one mTLS request, so a row that arrives was carried, and a row that a third process reads
+ * afterwards was written down by the receiver.
+ *
+ * The clock is the second half of the design. `dc-b` is started at wall 500 and `dc-a` at
+ * 1000, so b is behind the row it adopts. Its next write has to beat 1000 — by the counter,
+ * because its wall clock cannot — or the site is silently read-only: every write it makes
+ * loses to a row that is already on its own volume, and the loser is reported as a conflict
+ * nobody can act on.
+ */
+
+describe('Two datacenters, two backends, one belief', () => {
+  let dcA: Datacenter;
+  let dcB: Datacenter;
+  let dcC: Datacenter | undefined;
+  let env: string;
+
+  beforeAll(async () => {
+    env = makeTempDir('ext-transport');
+    const local = makeCertificates(2);
+    const fixtures = buildStoreFixtures(join(env, 'fixtures'));
+    const volumes = [join(env, 'volume-a'), join(env, 'volume-b')];
+    for (const volume of volumes) mkdirSync(volume, { recursive: true });
+    dir = env;
+    certs = local;
+    app = fixtures.app;
+    dcA = await startDatacenter('dc-a', 1_000, volumes[0]!);
+    dcB = await startDatacenter('dc-b', 500, volumes[1]!);
+  }, 180_000);
+
+  afterAll(() => {
+    for (const datacenter of [dcA, dcB, dcC]) {
+      if (datacenter?.child.exitCode === null) datacenter.child.send?.({ cmd: 'stop' });
+    }
+    if (env) removeTempDir(env);
+  });
+
+  interface Row {
+    key: string;
+    value: unknown;
+    stamp: Stamp | null;
+    deleted: boolean;
+  }
+  interface PeerBelief {
+    dc: string;
+    rows: Row[];
+  }
+  interface Volume {
+    dc: string;
+    rows: Array<{
+      key: string;
+      value: unknown;
+      wall: string | null;
+      logical: number | null;
+      by: string | null;
+      deleted: boolean;
+    }>;
+  }
+  interface Adoption {
+    dc: string;
+    from: string;
+    adopted: number;
+    skipped: number;
+    belief: Row[];
+    peerConflicts: number;
+    repairConflicts: number;
+    pending: number;
+  }
+
+  const rowFor = (belief: PeerBelief, key: string): Row | undefined => belief.rows.find((row) => row.key === key);
+  const onVolume = (volume: Volume, key: string) => volume.rows.find((row) => row.key === key);
+  /** The volume each datacenter was given, so a third process can read the same directory. */
+  const volumeOf = (dc: 'a' | 'b'): string => join(env, `volume-${dc}`);
+
+  it('S24a — a write reaches one site’s volume and neither the other’s storage nor its belief', async () => {
+    const claimed = await call<Claim>(dcA.port, '/claim?key=row:lease&value=dc-a');
+    expect(claimed.local).toBe('dc-a');
+    expect(claimed.failures).toBe(0);
+
+    // The two directories are not the same storage: if they were, this block would be
+    // measuring a shared volume again and the adoption below would be a no-op.
+    const [beliefB, volumeB] = await Promise.all([
+      call<PeerBelief>(dcB.port, '/belief'),
+      call<Volume>(dcB.port, '/location'),
+    ]);
+    expect(beliefB.rows).toEqual([]);
+    expect(volumeB.rows).toEqual([]);
+  });
+
+  it('S24b — adopting a peer’s row applies it and forwards it under the sender’s stamp', async () => {
+    const adopted = await call<Adoption>(dcB.port, `/adopt?from=${dcA.port}`);
+
+    expect(adopted.from).toBe('dc-a');
+    expect(adopted.adopted).toBe(1);
+    expect(adopted.skipped).toBe(0);
+    expect(adopted.pending).toBe(0);
+    // Nothing arrived that b had already superseded, and b's own volume held nothing to
+    // repair: one row crossed one socket in one direction.
+    expect(adopted.peerConflicts).toBe(0);
+    expect(adopted.repairConflicts).toBe(0);
+    expect(adopted.belief).toEqual([
+      { key: 'row:lease', value: 'dc-a', stamp: { wall: '1000', logical: 0, by: 'dc-a' }, deleted: false },
+    ]);
+
+    // And it is on b's own volume, under `dc-a`'s stamp — not b's. A receiver that
+    // re-stamped would be claiming an order its sender performed.
+    const volume = await call<Volume>(dcB.port, '/location');
+    expect(onVolume(volume, 'row:lease')).toEqual({
+      key: 'row:lease',
+      wall: '1000',
+      logical: 0,
+      by: 'dc-a',
+      value: 'dc-a',
+      deleted: false,
+    });
+  });
+
+  it('S24c — a third process reads the forwarded row, and who wrote it, from the volume alone', async () => {
+    // Booted on b's directory and never told about a. Everything it knows it read at boot.
+    dcC = await startDatacenter('dc-c', 100, volumeOf('b'));
+
+    const state = await call<{ rows: Record<string, unknown>; writer: string }>(dcC.port, '/state');
+    expect(state.rows['row:lease']).toBe('dc-a');
+    expect(state.writer).toBe('dc-c');
+
+    const belief = await call<PeerBelief>(dcC.port, '/belief');
+    // The stamp came with the value. A receiver that forwarded the value alone would leave
+    // this site unable to order anything against the row it just learned.
+    expect(belief.rows).toEqual([
+      { key: 'row:lease', value: 'dc-a', stamp: { wall: '1000', logical: 0, by: 'dc-a' }, deleted: false },
+    ]);
+  });
+
+  it('S24d — the site that adopted a stamp issues its next write above it', async () => {
+    // b's wall clock is 500, half of the stamp it adopted. The counter is the only thing
+    // that can make its next stamp greater, and `observe` is what moves it.
+    await call<Claim>(dcB.port, '/claim?key=row:seq&value=dc-b');
+    const beliefB = await call<PeerBelief>(dcB.port, '/belief');
+    expect(rowFor(beliefB, 'row:seq')).toEqual({
+      key: 'row:seq',
+      value: 'dc-b',
+      stamp: { wall: '1000', logical: 1, by: 'dc-b' },
+      deleted: false,
+    });
+
+    // a takes b's row and agrees with it, which is the point: b's write is not refused as
+    // stale, because it is not stale.
+    const adopted = await call<Adoption>(dcA.port, `/adopt?from=${dcB.port}`);
+    expect(adopted.adopted).toBe(1);
+    expect(adopted.skipped).toBe(1);
+    expect(rowFor({ dc: 'dc-a', rows: adopted.belief }, 'row:seq')).toEqual({
+      key: 'row:seq',
+      value: 'dc-b',
+      stamp: { wall: '1000', logical: 1, by: 'dc-b' },
+      deleted: false,
+    });
+  });
+
+  it('S24e — a second tick from a caught-up peer changes nothing and queues no repair', async () => {
+    const before = await call<PeerBelief>(dcB.port, '/belief');
+    const adopted = await call<Adoption>(dcB.port, `/adopt?from=${dcA.port}`);
+
+    expect(adopted.adopted).toBe(0);
+    expect(adopted.skipped).toBe(2);
+    expect(adopted.pending).toBe(0);
+    // Silence, in both directions: the peer sent nothing new, and b's own volume holds
+    // nothing it has superseded — so the tick costs one request and no write.
+    expect(adopted.peerConflicts).toBe(0);
+    expect(adopted.repairConflicts).toBe(0);
+    expect(adopted.belief).toEqual(before.rows);
+  });
+});

@@ -4680,3 +4680,61 @@ before, 99.73 / 99.73 / 99.92 / 98.98 after — the added code is a forwarding l
 branch that moved is the one the comparator gave up. `shared-store.ts` itself reads
 **100 / 100 / 100 / 100**. e2e: `extension-federation` stays at 7 cases; S17b's assertion changed from a
 count of writes to a count of decisions.
+
+## IT-272 — The queue published a row nobody wrote
+
+IT-271 gave `adopt` the store's one decision procedure and left the write path alone. The write path had a
+question of its own that no test asked, because every test flushes before it does anything else: **what does a
+queued write publish when the key is superseded before the flush?**
+
+`set` returns the store, so the backend call is queued, and the closure it queued read the cell **at flush
+time** while taking its stamp from the write. With nothing else touching the key those two moments agree, and
+the arrangement looks like a feature — the comment said so, "a row replaced while the queue was waiting should
+reach the backend as the row it is". One shape separates them, and it is a shape the store now supports on
+purpose: `adopt` applies a peer's row between the write and the flush. The row that reached the volume then
+carried the _peer's value_ under _this store's older stamp_ — a pair no store ever held.
+
+That is not a cosmetic mislabel. Two consequences, both observable, and the second one is the one that matters:
+
+| Who reads the volume              | What it inherits                             | What happens next                                                   |
+| --------------------------------- | -------------------------------------------- | ------------------------------------------------------------------- |
+| a peer, between the two writes    | the value with a stamp that never carried it | it accepts an order nobody performed                                |
+| a peer that boots from the volume | a stamp below the one that decided the key   | its own next write loses to a row it never saw — silently read-only |
+
+The fix is one method rather than six closures: `#enqueuePut` builds the row when the write is made, so the
+stamp and the value travel together. Six call sites became one — `set`, `delete`, `clear`, the boot push-back
+in `hydrate`, `adopt`'s forward and the read repair — which is also the reason the bug existed in six places.
+
+**Measured three ways.** The new suite states the three shapes that separate the two arrangements, and each one
+fails against the old implementation: the superseded write publishes the winner's stamp (**not** `b-wrote` at
+`1000`), two writes in one tick publish two rows (`first` then `second`, not `second` twice), and a peer that
+read the volume between the two writes sees `a-wrote` at `1000` — a row its sender actually issued.
+
+The end-to-end block is the part the unit suite cannot state: **two datacenters with two backends.** S13–S17
+give both sites one shared volume, which is the right model for the backend they replicate onto and answers
+nothing about what a site learns from a _peer_. S24 gives each datacenter its own directory, so the only way a
+row crosses is one mTLS request, and adds a third process that boots afterwards on the receiver's directory:
+
+| Case | Claim                                                                      | Number it reads                            |
+| ---- | -------------------------------------------------------------------------- | ------------------------------------------ |
+| S24a | a write reaches one site's volume and not the other's                      | `beliefB` empty, `volumeB` empty           |
+| S24b | an adopted row is applied and forwarded under the **sender's** stamp       | `adopted 1`, volume `wall 1000 by dc-a`    |
+| S24c | a third process reads the forwarded row, and who wrote it, from the volume | `rows['row:lease'] = 'dc-a'`               |
+| S24d | the adopting site's next write outranks the stamp it adopted               | `1000/1 by dc-b`, and `dc-a` accepts       |
+| S24e | a second tick from a caught-up peer costs one request and no write         | `adopted 0`, zero conflicts of either kind |
+
+S24d is the case the whole block exists for: `dc-b` is started at wall 500, half of the stamp it adopted, so
+its next stamp has to come from the counter — and with `clock.observe` removed, exactly S24d and S24e fail.
+
+**A plan item that the artifacts no longer support.** The roadmap's second item was "the retry path that turns
+a storage failure into a hang — IT-267's one `Timeout`". The report now on disk records
+`SqliteStorage.ts` as **502 killed / 9 survived / 0 timeout**, and `mutation/timeouts.json` has no entry for
+it; `resolve-timeouts --check --target cluster` agrees in both directions (_0 Timeout verdict(s)_, and the
+three proofs it lists as stale belong to `RaftTcpTransport.ts`, from an older single-target run). There is no
+`Timeout` left to explain, so the item is struck rather than carried — a plan that keeps a defect nobody can
+reproduce is a plan that spends its next iteration on nothing.
+
+**Numbers.** node **4 442 → 4 448 cases** in 263 → 264 files; coverage 99.73 / 99.73 / 99.92 / 98.98 before and
+after, `shared-store.ts` **100 / 100 / 100 / 100** both times — the fix moves where a row is built, not whether
+a line runs. e2e `extension-federation` **7 → 12 cases**; the job that runs it is now named for the whole file
+(S13, S17, S24).

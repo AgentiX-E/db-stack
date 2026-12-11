@@ -916,7 +916,7 @@ jobs:
   # that lost has to survive in the conflict log. Two processes because a single process
   # has one cell and one clock and therefore cannot produce the shape at all.
   e2e-extension-federation:
-    name: E2E — extension store across two datacenters (S13)
+    name: E2E — extension store across two datacenters (S13, S17, S24)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -929,7 +929,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Build workspace packages (the host loads the published dist)
         run: pnpm build
-      - name: Two datacenters, one key (S13)
+      - name: Two datacenters, one key and one belief (S13, S17, S24)
         run: pnpm --filter @agentix-e/db-e2e run test:extension-federation
 
   # ── E2E — the store across cluster members (issue #2, S14) ──────────
