@@ -45,6 +45,75 @@ export interface ExtensionHostIdentity {
 }
 
 /**
+ * What one ordered decision came to.
+ *
+ * `applied` is the answer to "may this decision stand": a decision that loses a race is
+ * not an error, it is a caller that has to look at `value` and decide again — and the
+ * value it reads is the one the log ordered, not the one the caller computed.
+ *
+ * `attempts` is how many comparisons it took. One is the uncontended case; a number
+ * above one is two callers that wanted the same key at the same time, which is the fact
+ * a budget's operator wants in a metric rather than in a stack trace.
+ */
+export interface DecisionOutcome<T> {
+  /** Whether the log ordered the value this call proposed. */
+  readonly applied: boolean;
+  /** What the log holds after the call: the proposed value when applied, the winner otherwise. */
+  readonly value: T | undefined;
+  /** Comparisons made. More than one means the decision was contended. */
+  readonly attempts: number;
+}
+
+/**
+ * A log that orders decisions, as distinct from a register that stores rows.
+ *
+ * The distinction is the whole of issue #4. A last-writer-wins register answers "which
+ * of these two writes is the value", and two members that each read `0`, each compute
+ * `60`, and each write `60` have written **one** row: the register converges, reports no
+ * conflict, and the deployment has authorised 120. A budget is not a row, it is a
+ * decision, and a decision needs a place that can say "this one, and not that one".
+ *
+ * Three rules an implementation has to keep, and the reason each one is stated here
+ * rather than left to the implementer:
+ *
+ *   - **`compareAndSet` is atomic with respect to every other caller.** Not "eventually
+ *     consistent" and not "serialised by the store's queue": two calls that overlap may
+ *     not both see the same `expect` and both apply.
+ *   - **A refusal is not an exception.** Losing the comparison returns
+ *     `{ applied: false }` with the winning value; an exception is reserved for "this
+ *     log cannot order anything right now", which is a different statement and the one a
+ *     caller must not mistake for contention.
+ *   - **An implementation that cannot order says so.** A member that is not the leader,
+ *     or a site that has no route to the site that is, throws an error whose `code` is
+ *     `E_NOT_ORDERED` — never a locally invented order, because a local order is the
+ *     defect this interface exists to prevent, spelled with more confidence.
+ *
+ * `expect` is a value rather than a predicate on purpose: a predicate cannot cross a
+ * wire, and the implementations that matter here are on the far side of one.
+ */
+export interface IDecisionLog {
+  /**
+   * The value this log has ordered for a key, read through the log.
+   *
+   * Not a cell read. A store's `get` answers from the copy this process holds, which is
+   * what makes it fast and what makes a decision taken on it wrong; this call has to
+   * reach whatever orders the log, so it is asynchronous and it may fail.
+   */
+  read<T>(key: string): Promise<T | undefined>;
+  /**
+   * Order `next` for `key` exactly when the log's current value is `expect`.
+   *
+   * A missing key is `undefined`, which is also what `read` returns for it, so the first
+   * decision on a key compares against `undefined` rather than against a sentinel.
+   */
+  compareAndSet<T>(
+    key: string,
+    expect: T | undefined,
+    next: T,
+  ): Promise<DecisionOutcome<T>>;
+}
+
+/**
  * The key/value surface an extension may rely on, and nothing more.
  *
  * Synchronous by design: an extension reads and writes while a function of its own
@@ -74,8 +143,36 @@ export interface ExtensionStorePort {
   readonly size: number;
   /** The package versions that have written through this store, in stable order. */
   readonly writers: readonly string[];
-  /** Read a row. Returns `undefined` for a key that was never written. */
+  /**
+   * Read a row from the copy this process holds. Returns `undefined` for a key that was
+   * never written.
+   *
+   * A cell read, and the distinction matters once `scope` is `shared`: this answers with
+   * the value the process last *applied* — from `hydrate`, from a feed, or from a write of
+   * its own — and never reaches the shared location to ask what it holds now. A read used
+   * as the input to a decision is a read that has to be fresh, and freshness here is
+   * `await hydrate()` or a decision through `decide`; a budget computed from `get` without
+   * either is a budget per process, whatever `scope` says.
+   */
   get<T>(key: string): T | undefined;
+  /**
+   * Take one ordered decision about a key: read through the log, compute, compare and set.
+   *
+   * Present only when the host handed out a store that can order decisions — a
+   * `MirroredStore` constructed with an `IDecisionLog`. Absent means this store can
+   * converge rows and cannot order decisions, which is a real difference and not a
+   * missing feature: `undefined` here is what the host's `storePolicy:
+   * 'require-decisions'` refuses at boot rather than discovering at the first grant.
+   *
+   * The callback runs in this process; the comparison happens wherever the log does. That
+   * split is why `compute` takes the value the log read rather than closing over
+   * `store.get`: the value a decision is computed from is the log's, and a callback that
+   * read the cell would reintroduce the defect with better ergonomics.
+   */
+  decide?<T>(
+    key: string,
+    compute: (current: T | undefined) => T,
+  ): Promise<DecisionOutcome<T>>;
   /** Write a row and return this store, so writers can chain. */
   set<T>(key: string, value: T): this;
   /** Whether a row exists, without materialising its value. */

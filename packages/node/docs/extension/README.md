@@ -10,43 +10,45 @@ anywhere reports the difference.
 
 ## Exports at a glance
 
-| Export                    | Kind     | Purpose                                                                |
-| ------------------------- | -------- | ---------------------------------------------------------------------- |
-| `ExtensionContext`        | type     | The host's registries plus the process store                           |
-| `createExtensionContext`  | function | Builds the context; the host passes the instances it owns              |
-| `loadExtension`           | function | Scans, refuses, then activates                                         |
-| `scanModule`              | function | The reader behind `E_EXTENSION_IMPORTS_CORE`: specifiers and mentions  |
-| `ExtensionLoadError`      | class    | `code` plus the entry it is about                                      |
-| `CORE_PACKAGE`            | constant | `@agentix-e/db-node`, in one place                                     |
-| `SharedStore`             | class    | Rows shared by every copy in the process                               |
-| `sharedStore`             | function | A process-scoped store, keyed by an identity                           |
-| `SHARED_STORE_KEY`        | constant | The `Symbol.for` key both copies compute                               |
-| `storeKeyFor`             | function | The default key for a host: one cell per host name, no version         |
-| `ExtensionRegistry`       | class    | Two live versions per slot: one active, one retiring                   |
-| `IExtensionStore`         | type     | The store port; `ExtensionStorePort` from `@agentix-e/db-extension`    |
-| `IStoreBackend`           | type     | The host-supplied half of a store that crosses a process               |
-| `MirroredStore`           | class    | Local cell plus write-through, ordered by stamp, failures kept         |
-| `MirroredStoreOptions`    | type     | `clock`, `writer`, `onConflict`, `maxConflicts`                        |
-| `RowStamp`                | type     | When a row was written: `wall`, `logical`, `by`                        |
-| `RowClock`                | type     | `next()` and `observe(stamp)` — what the store asks about order        |
-| `rowStamp`                | function | Builds a stamp                                                         |
-| `compareRowStamps`        | function | Total order; `undefined` (a row from before stamps) is smallest        |
-| `stampClock`              | function | The default clock: a hybrid logical clock over `Date.now()`            |
-| `StoreConflict`           | type     | One write that lost, with both values and which side was kept          |
-| `StoreWriteFailure`       | type     | One write the backend refused: operation, key, error                   |
-| `StoreRow`                | type     | One row a store believes: `key`, `value`, `stamp`, `deleted`           |
-| `IStoreSnapshot`          | type     | `snapshot()` — what a replication transport needs from a store         |
-| `IStoreAdoption`          | type     | `adopt(rows)` — the receiving half: a peer's rows, decided locally     |
-| `FileStoreBackend`        | class    | The shipped backend: one file per key in a directory                   |
-| `FileStoreBackendOptions` | type     | `directory`, and the quiet window a burst is collected over            |
-| `StoreBackendError`       | class    | `code` (`E_STORE_UNREADABLE`, `E_STORE_UNENCODABLE`) and its subject   |
-| `StoreBackendErrorCode`   | type     | The two things a file backend can refuse                               |
-| `startExtensionHost`      | function | Diagnose the layout, build the context, load in order                  |
-| `PROCESS_LOCAL_STORE`     | constant | `W_SHARED_STORE_PROCESS_LOCAL`: a member's store cannot leave it       |
-| `ExtensionHost`           | type     | The context, what started, the boot diagnosis, scope, warnings         |
-| `ExtensionHostError`      | class    | A boot the host's own policy refused: `E_SHARED_STORE_PROCESS_LOCAL`   |
-| `StorePolicy`             | type     | `'warn' \| 'require-shared'` — what a member does about its store      |
-| `StoreMembership`         | type     | `{ kind: 'cluster' \| 'federation', name }` — what the host belongs to |
+| Export                    | Kind     | Purpose                                                                    |
+| ------------------------- | -------- | -------------------------------------------------------------------------- |
+| `ExtensionContext`        | type     | The host's registries plus the process store                               |
+| `createExtensionContext`  | function | Builds the context; the host passes the instances it owns                  |
+| `loadExtension`           | function | Scans, refuses, then activates                                             |
+| `scanModule`              | function | The reader behind `E_EXTENSION_IMPORTS_CORE`: specifiers and mentions      |
+| `ExtensionLoadError`      | class    | `code` plus the entry it is about                                          |
+| `CORE_PACKAGE`            | constant | `@agentix-e/db-node`, in one place                                         |
+| `SharedStore`             | class    | Rows shared by every copy in the process                                   |
+| `sharedStore`             | function | A process-scoped store, keyed by an identity                               |
+| `SHARED_STORE_KEY`        | constant | The `Symbol.for` key both copies compute                                   |
+| `storeKeyFor`             | function | The default key for a host: one cell per host name, no version             |
+| `ExtensionRegistry`       | class    | Two live versions per slot: one active, one retiring                       |
+| `IExtensionStore`         | type     | The store port; `ExtensionStorePort` from `@agentix-e/db-extension`        |
+| `IStoreBackend`           | type     | The host-supplied half of a store that crosses a process                   |
+| `MirroredStore`           | class    | Local cell plus write-through, ordered by stamp, failures kept             |
+| `MirroredStoreOptions`    | type     | `clock`, `writer`, `onConflict`, `maxConflicts`, `log`, `decisionAttempts` |
+| `RowStamp`                | type     | When a row was written: `wall`, `logical`, `by`                            |
+| `RowClock`                | type     | `next()` and `observe(stamp)` — what the store asks about order            |
+| `rowStamp`                | function | Builds a stamp                                                             |
+| `compareRowStamps`        | function | Total order; `undefined` (a row from before stamps) is smallest            |
+| `stampClock`              | function | The default clock: a hybrid logical clock over `Date.now()`                |
+| `StoreConflict`           | type     | One write that lost, with both values and which side was kept              |
+| `StoreWriteFailure`       | type     | One write the backend refused: operation, key, error                       |
+| `StoreRow`                | type     | One row a store believes: `key`, `value`, `stamp`, `deleted`               |
+| `IStoreSnapshot`          | type     | `snapshot()` — what a replication transport needs from a store             |
+| `IStoreAdoption`          | type     | `adopt(rows)` — the receiving half: a peer's rows, decided locally         |
+| `DecisionNotOrderedError` | class    | `E_NOT_ORDERED`: the log refused to order this decision                    |
+| `NOT_ORDERED`             | constant | The code an implementation uses when it cannot order                       |
+| `FileStoreBackend`        | class    | The shipped backend: one file per key in a directory                       |
+| `FileStoreBackendOptions` | type     | `directory`, and the quiet window a burst is collected over                |
+| `StoreBackendError`       | class    | `code` (`E_STORE_UNREADABLE`, `E_STORE_UNENCODABLE`) and its subject       |
+| `StoreBackendErrorCode`   | type     | The two things a file backend can refuse                                   |
+| `startExtensionHost`      | function | Diagnose the layout, build the context, load in order                      |
+| `PROCESS_LOCAL_STORE`     | constant | `W_SHARED_STORE_PROCESS_LOCAL`: a member's store cannot leave it           |
+| `ExtensionHost`           | type     | The context, what started, the boot diagnosis, scope, warnings             |
+| `ExtensionHostError`      | class    | A boot the host's own policy refused: `E_SHARED_STORE_*`                   |
+| `StorePolicy`             | type     | `'warn'`, `'require-shared'`, `'require-decisions'` — the boot's gate      |
+| `StoreMembership`         | type     | `{ kind: 'cluster' \| 'federation', name }` — what the host belongs to     |
 
 ---
 
@@ -358,6 +360,76 @@ the belief, and a row this store refused is not. `MirroredStore` is the implemen
 
 ---
 
+## A decision is not a row
+
+Everything above orders **values**. Two writes to one key, a total order over their stamps, one of them kept.
+That is the right tool for a register and the wrong tool for a budget, and the difference is measurable: three
+members of a cluster, one `MirroredStore` over one location, and a budget of 60 written as the read-modify-write
+a budget is:
+
+```javascript
+const taken = Number(store.get('quota:taken') ?? 0); // each member reads 0
+const granted = Math.max(0, Math.min(n, 60 - taken)); // each member computes 60
+store.set('quota:taken', taken + granted); // each member writes 60
+```
+
+All three wrote the same row. The register picked one of three equal values, so the rows **converged**, the
+ledger says 60, `conflicts` is empty on every member, and the deployment authorised **180**. Convergence is not
+exclusion, and nothing in a last-writer-wins store can tell the two apart.
+
+`get` is a **cell read**: it answers with the row this process last applied — from `hydrate`, from the feed, or
+from a write of its own — and never asks the location what it holds now. That is correct for a read and wrong
+as the input to a decision, which is why the answer is not "call `hydrate` more often":
+
+| You want                                   | Call                               |
+| ------------------------------------------ | ---------------------------------- |
+| the value this process holds               | `store.get(key)`                   |
+| the rows the shared location holds now     | `await store.hydrate()`            |
+| one decision that the deployment agrees on | `await store.decide(key, compute)` |
+| a value, written once, last writer wins    | `store.set(key, value)`            |
+
+`decide` exists **only** when the store was constructed with a decision log. It reads through the log, computes
+in this process, compares and sets — and retries the whole cycle when it loses, up to `decisionAttempts`
+(8 by default).
+
+```typescript
+import { MirroredStore, sharedStore } from '@agentix-e/db-node/extension';
+import type { IDecisionLog } from '@agentix-e/db-extension';
+
+const store = new MirroredStore(sharedStore(), backend, { log });
+const outcome = await store.decide<number>('quota:taken', (held) => (held ?? 0) + 4);
+// { applied: true, value: 4, attempts: 1 } — `value` is what the log ordered, not what this process held
+```
+
+Four properties, and each one is a place a distributed read-modify-write usually goes wrong:
+
+- **The comparison is atomic and it is the log's.** Not "serialised by the store's queue" and not "eventually
+  consistent": two callers that overlap may not both see the same `expect` and both apply. A log that cannot
+  order — a follower, a site with no route — throws with `code: 'E_NOT_ORDERED'`, which this store rethrows as
+  `DecisionNotOrderedError` carrying the key and the cause. It never invents a local order, because a local
+  order is the defect above spelled with more confidence.
+- **`compute` is a function of its argument.** It runs in this process, it is called again after a lost
+  comparison with the winning value, and it must not read `get`: a decision computed from the cell while it is
+  compared against the log would agree with the log only until the first member wrote.
+- **Losing is an outcome, not an exception.** `{ applied: false }` means the attempt budget ran out under
+  contention; `value` is the value that won and `attempts` is how many comparisons it took. A caller that would
+  rather refuse than queue sets `decisionAttempts: 1` — first writer wins, everyone else is told so.
+- **A decision is not written back as a row.** The log is the source of truth for a decided key, and mirroring
+  the value into the cell would make two members' cells agree by accident and disagree for real. Read a decided
+  key through `decide` (or the log), and observe it wherever the deployment exports the log.
+
+`IDecisionLog` is two methods — `read` and `compareAndSet` — and `expect` is a value rather than a predicate on
+purpose, because a predicate cannot cross a wire. A cluster implements it over its consensus group; a single
+host that takes no decisions passes nothing and loses nothing it had.
+
+The boot path can require the capability. `storePolicy: 'require-decisions'` refuses a host whose store has no
+`decide` with `E_SHARED_STORE_NOT_ORDERED`, before the first `activate` — because the budget is read there, and
+a refusal after the first extension ran would be a refusal of something the host had already registered.
+`'require-shared'` remains the weaker answer: it refuses a process-scoped store, which fixes the row and not
+the decision.
+
+---
+
 ## The backend we ship
 
 `IStoreBackend` is an interface, and an interface with no implementation is not something a host can adopt.
@@ -500,6 +572,19 @@ The refusal is an `ExtensionHostError`, not an `ExtensionLoadError`: no extensio
 operator has to open is the host's. It happens before the first `activate` — the budget is read and registered
 there — and it needs a membership: a single node on a process store has nothing to multiply, so the policy
 does not apply to it.
+
+`require-shared` is the weaker of the two gates, and it is worth being precise about what it does not buy: a
+member that passes it has rows that agree and decisions that do not. The stronger gate asks for the capability
+rather than the scope —
+
+```typescript
+storePolicy: 'require-decisions',
+// E_SHARED_STORE_NOT_ORDERED: node-1 requires ordered decisions (storePolicy
+// 'require-decisions') and the store it was handed cannot take one …
+```
+
+— and it holds for any store, cluster or not: what it reads is whether `store.decide` exists, which is exactly
+"this store was constructed with an `IDecisionLog`".
 
 ---
 

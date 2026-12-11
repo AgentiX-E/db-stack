@@ -33,17 +33,24 @@ import type { ExtensionRegistry } from './ExtensionRegistry.js';
 import type { IExtensionStore } from './shared-store.js';
 
 /**
- * What the boot path does when a member's store cannot leave its process.
+ * What the boot path does when a member's store cannot leave its process, or cannot
+ * order a decision.
  *
  * `warn` is the default and the pre-IT-268 behaviour: the host starts, and
  * `W_SHARED_STORE_PROCESS_LOCAL` says what the deployment now has. `require-shared` is the
  * deployment's own answer — a member of a cluster that authorises a budget has no business
  * running on a store that multiplies it, so the boot is refused instead of described.
+ *
+ * `require-decisions` is the third answer, and it is the one issue #4 measured the need
+ * for: a shared store converges rows and cannot order a decision, so three members over
+ * one `MirroredStore` authorise 180 against a cap of 60 while every row agrees. The gate
+ * asks for the capability rather than for the scope, because scope was never the claim
+ * that had to hold.
  */
-export type StorePolicy = 'warn' | 'require-shared';
+export type StorePolicy = 'warn' | 'require-shared' | 'require-decisions';
 
 /** The codes a boot can refuse with, as distinct from the codes a load can. */
-export type ExtensionHostErrorCode = 'E_SHARED_STORE_PROCESS_LOCAL';
+export type ExtensionHostErrorCode = 'E_SHARED_STORE_PROCESS_LOCAL' | 'E_SHARED_STORE_NOT_ORDERED';
 
 /**
  * A boot the host's own policy refused.
@@ -238,6 +245,23 @@ export async function startExtensionHost(options: ExtensionHostOptions): Promise
       `${options.host.name} is a member of ${options.memberOf.kind} '${options.memberOf.name}' and requires a ` +
         'shared store, but the one it was handed is process-scoped — every member would authorise its own ' +
         "budget; pass a MirroredStore, or boot with storePolicy 'warn' to accept one budget per member",
+    );
+  }
+
+  // The stronger gate, and the one a budget actually needs. A shared store is a promise
+  // about rows: three members over one `MirroredStore` still authorise 180, because the
+  // decision each one took was computed from its own cell and the register then picked one
+  // of three equal values. `decide` is the capability that closes it, so the refusal is
+  // stated in those terms — a member that requires ordered decisions and was handed a store
+  // that has none is refused before `activate`, not at its first grant.
+  if (options.storePolicy === 'require-decisions' && context.store.decide === undefined) {
+    throw new ExtensionHostError(
+      'E_SHARED_STORE_NOT_ORDERED',
+      `${options.host.name} requires ordered decisions (storePolicy 'require-decisions') and the store it was ` +
+        `handed cannot take one: it has no decision log, so a read-modify-write of two members' rows converges ` +
+        'as values and multiplies as decisions. Pass a MirroredStore constructed with an IDecisionLog — a ' +
+        "cluster's consensus-backed log — or boot with storePolicy 'require-shared' to accept rows that agree " +
+        'while decisions do not',
     );
   }
 

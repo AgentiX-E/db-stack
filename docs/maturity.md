@@ -4738,3 +4738,68 @@ reproduce is a plan that spends its next iteration on nothing.
 after, `shared-store.ts` **100 / 100 / 100 / 100** both times — the fix moves where a row is built, not whether
 a line runs. e2e `extension-federation` **7 → 12 cases**; the job that runs it is now named for the whole file
 (S13, S17, S24).
+## IT-273 — A decision is not a row
+
+IT-271 and IT-272 made the store agree about **values**: a snapshot carries a belief, `adopt` decides it by the
+one procedure `hydrate` uses, and the queue publishes the write it was made with. Every one of those is about
+two writes to one key, ordered by a stamp. Issue #4 then measured the thing that ordering cannot do.
+
+Three members of a cluster, one `MirroredStore` over one shared location, and a budget of 60 written the way the
+extension README recommended writing a shared row:
+
+```js
+const taken = Number(context.store.get("quota:taken") ?? 0);
+const granted = Math.max(0, Math.min(n, 60 - taken));
+context.store.set("quota:taken", taken + granted);
+```
+
+| Phase                         | Requests              | issued  | ledger   | conflicts |
+| ----------------------------- | --------------------- | ------- | -------- | --------- |
+| sequential, stale cells       | 20 × 4, one at a time | **80**  | 40/40/40 | 0/1/1     |
+| sequential, `hydrate()` first | 20 × 4, one at a time | 60      | 60/60/60 | 1/1/0     |
+| concurrent, stale cells       | 60 × 3 at one instant | **180** | 60/60/60 | 0/0/0     |
+| concurrent, `hydrate()` first | 60 × 3 at one instant | **180** | 60/60/60 | 0/0/0     |
+| concurrent, leader only       | 60 × 3                | 60      | 60/60/60 | 0/0/0     |
+
+Two facts, and they are not the same fact. `get` is a **cell read** — refreshed by `hydrate`, by the feed and by
+this process's own writes, and never by `get` itself — so a second member decides on the value it booted with.
+And even with a fresh read, three members each compute `60` and each write `60`: the register does what a
+last-writer-wins register does, picks one of three equal values, and **reports no conflict**, because
+`#noteConflict` fires when two _values_ disagree and three decisions that compute the same number are one write
+to a register. Convergence is not exclusion, and the only alert a deployment could have raised is silent in
+exactly the case that matters.
+
+**The design.** A port rather than a lock service, because the ask is one ordered decision per budget:
+
+- `IDecisionLog` is `read` and `compareAndSet(key, expect, next)`. `expect` is a **value**, not a predicate,
+  because the implementations that matter are across a wire and a predicate cannot travel. Atomicity is the
+  implementation's obligation and it is stated as one: two overlapping calls may not both see the same `expect`
+  and both apply.
+- `MirroredStore` takes the log as `log` and defines `decide` **only** when it has one. The capability _is_ the
+  method: the boot policy reads `store.decide !== undefined`, so there is no second spelling of "this store can
+  order" that could disagree with the one the caller uses.
+- `decide(key, compute)` reads through the log, computes here, compares and sets there, and retries the whole
+  cycle on a lost comparison up to `decisionAttempts`. `compute` is called again with the winning value, which
+  is why it must be a function of its argument: a `compute` that read `get` would decide from the cell while
+  being compared against the log, and the two would agree only until the first member wrote.
+- `{ applied: false }` is an outcome. A log that _cannot_ order — a follower, a site with no route — throws
+  `code: 'E_NOT_ORDERED'`, which the store rethrows as `DecisionNotOrderedError` carrying the key and the cause.
+  It never substitutes a local order, because a local order is the defect above spelled with more confidence.
+- `storePolicy: 'require-decisions'` refuses a boot whose store has no `decide` with
+  `E_SHARED_STORE_NOT_ORDERED`, before the first `activate`. `'require-shared'` stays as the weaker gate: it
+  refuses a process-scoped store, which fixes the row and not the decision.
+
+**The cases that tell the two apart.** The unit suite's first case is the one that fails if `decide` ever reads
+the cell: the log holds `100`, the process holds `7`, and a decision of `+4` must answer `104`. The second is
+the budget itself — two concurrent grants of 60 over one log — and it asserts the **comparison log** as well as
+the total: `undefined -> 60`, then the loser's proposal refused against a value it never saw, then its retry at
+`60 -> 0` with the second client told it granted nothing. That middle line is the 180 issue #4 measured,
+visible as a lost compare instead of a converged row. Three further cases state the refusals: `E_NOT_ORDERED` as
+a typed error that keeps the cause, a transport failure that is **not** relabelled as a refusal to order, and
+an attempt budget that ends in `{ applied: false, value: <winner> }` rather than in a hang.
+
+**What is not claimed.** A decision is not written back as a row: the log is the source of truth for a decided
+key, and mirroring the value into the cell would make two members' cells agree by accident and disagree for
+real. A general distributed lock is out of scope — the ask is one ordered decision per budget. And the guard
+against a dependency that imports the core package and hands the extension an object stays a different control,
+which is the next iteration's subject.

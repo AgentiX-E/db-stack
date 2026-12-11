@@ -23,7 +23,7 @@
  * @module @agentix-e/db-node/extension/shared-store
  */
 
-import type { ExtensionStorePort } from '@agentix-e/db-extension';
+import type { DecisionOutcome, ExtensionStorePort, IDecisionLog } from '@agentix-e/db-extension';
 
 /** Process-wide key. Versioned: a future shape must not read the current one. */
 export const SHARED_STORE_KEY: symbol = Symbol.for('@agentix-e/db-node/shared-store.v1');
@@ -461,9 +461,53 @@ export interface MirroredStoreOptions {
   readonly onConflict?: (conflict: StoreConflict) => void;
   /** How many conflicts to keep. Older ones are dropped and counted; default 64. */
   readonly maxConflicts?: number;
+  /**
+   * The log that orders decisions, when this deployment has one.
+   *
+   * Present is what makes `decide` exist on the store, and its absence is a fact rather
+   * than a default: a register can converge rows, and no register can order a decision.
+   * A cluster passes a decision log over its consensus group; a single host that takes no
+   * decisions passes nothing and loses nothing it had.
+   */
+  readonly log?: IDecisionLog;
+  /**
+   * How many comparisons one `decide` may make before it reports the decision as lost.
+   *
+   * Not a retry count for a failure — a lost comparison is a normal outcome under
+   * contention, and 8 is enough that a burst of 180 concurrent grants settles without any
+   * of them being told "no" for no reason. A deployment that would rather refuse than
+   * queue lowers it to 1, which is exactly "first writer wins, everyone else is refused".
+   */
+  readonly decisionAttempts?: number;
 }
 
 const DEFAULT_MAX_CONFLICTS = 64;
+const DEFAULT_DECISION_ATTEMPTS = 8;
+
+/** The code an implementation uses when it cannot order anything right now. */
+export const NOT_ORDERED = 'E_NOT_ORDERED';
+
+/**
+ * A decision this store could not take an order for.
+ *
+ * Two causes, and they are one class because the caller's answer is the same: retry
+ * where the deployment says ordering happens, or refuse the decision. The `cause` is the
+ * implementation's own error — a follower's `E_NOT_ORDERED`, a transport's timeout — kept
+ * rather than flattened, because the operator needs to know which.
+ */
+export class DecisionNotOrderedError extends Error {
+  /** The code an implementation and a caller both grep for. */
+  readonly code = NOT_ORDERED;
+
+  constructor(
+    readonly key: string,
+    detail: string,
+    options?: { cause?: unknown },
+  ) {
+    super(`${NOT_ORDERED}: ${detail}`, options);
+    this.name = 'DecisionNotOrderedError';
+  }
+}
 
 /**
  * A store that reads and writes locally and replicates through a backend.
@@ -499,6 +543,13 @@ const DEFAULT_MAX_CONFLICTS = 64;
  * `hydrate` uses. A second procedure would be a second opinion about which of two writes
  * wins — and the two would drift, with the drift showing up as a key that flips between
  * two sites forever instead of as a failing test.
+ *
+ * **A row is not a decision, and this class says so.** Everything above orders *values*:
+ * two writes to one key, and a total order that picks one. That is the wrong tool for a
+ * budget, and issue #4 measured it: three members that each read `0`, each compute `60`
+ * and each write `60` have written one row, so the register converges, reports no
+ * conflict, and the deployment has authorised 180. `decide` is the other path — it exists
+ * only when the deployment passed an `IDecisionLog`, and it never computes from `get`.
  */
 export class MirroredStore implements IExtensionStore, IStoreSnapshot, IStoreAdoption {
   /** Rows the host replicated: a write by one member is a row the others read. */
@@ -518,6 +569,19 @@ export class MirroredStore implements IExtensionStore, IStoreSnapshot, IStoreAdo
   readonly #conflicts: StoreConflict[] = [];
   #conflictsDropped = 0;
   #unsubscribe: (() => void) | null = null;
+  readonly #log: IDecisionLog | undefined;
+  readonly #decisionAttempts: number;
+
+  /**
+   * Take one ordered decision about a key, or `undefined` when this store has no log.
+   *
+   * Defined only when the store was constructed with an `IDecisionLog`, because the
+   * property *is* the capability: a host's `storePolicy: 'require-decisions'` asks whether
+   * the store it is about to hand out has this, and an answer computed from anything else
+   * — a flag, a scope, a version — would be a second spelling of the same question with a
+   * way to disagree with this one.
+   */
+  readonly decide?: <T>(key: string, compute: (current: T | undefined) => T) => Promise<DecisionOutcome<T>>;
 
   constructor(local: SharedStore, backend: IStoreBackend, options: MirroredStoreOptions = {}) {
     this.#local = local;
@@ -529,6 +593,9 @@ export class MirroredStore implements IExtensionStore, IStoreSnapshot, IStoreAdo
     this.#clock = options.clock ?? stampClock(this.#writer);
     this.#maxConflicts = options.maxConflicts ?? DEFAULT_MAX_CONFLICTS;
     this.#onConflict = options.onConflict;
+    this.#log = options.log;
+    this.#decisionAttempts = options.decisionAttempts ?? DEFAULT_DECISION_ATTEMPTS;
+    if (this.#log !== undefined) this.decide = (key, compute) => this.#takeDecision(key, compute);
   }
 
   get size(): number {
@@ -564,6 +631,17 @@ export class MirroredStore implements IExtensionStore, IStoreSnapshot, IStoreAdo
     return this.#writer;
   }
 
+  /**
+   * Read the row this process holds.
+   *
+   * A **cell read**, and the sentence belongs here rather than only in the docs: the cell
+   * is filled by `hydrate`, by the backend's feed, and by this process's own writes, and
+   * nothing about a `get` asks the shared location what it holds now. That is the right
+   * answer for a read and the wrong input for a decision — three members that each `get`
+   * a budget, each compute a grant and each `set` the total have authorised three budgets
+   * and written one row. `decide` is the call that reads through the log; `hydrate` is the
+   * call that refreshes the cell; `get` is neither.
+   */
   get<T>(key: string): T | undefined {
     return this.#local.get<T>(key);
   }
@@ -749,6 +827,70 @@ export class MirroredStore implements IExtensionStore, IStoreSnapshot, IStoreAdo
   close(): void {
     this.#unsubscribe?.();
     this.#unsubscribe = null;
+  }
+
+  /**
+   * Read through the log, compute, compare and set — until the decision stands or the
+   * attempt budget is spent.
+   *
+   * `compute` is called again after a lost comparison, with the value that won, so it has
+   * to be a function of its argument and nothing else. A `compute` that read `get` would
+   * be a decision computed from the cell, which is the defect: the loop would then compare
+   * and set on the *log's* value while computing from another, and the two would agree
+   * only until the first member wrote.
+   *
+   * The comparison is a value rather than a predicate because the log may be across a
+   * transport, and the retry lives here rather than in the log because "how patient this
+   * caller is" is the caller's policy — one deployment refuses a contended grant and
+   * another queues it, on the same log.
+   */
+  async #takeDecision<T>(key: string, compute: (current: T | undefined) => T): Promise<DecisionOutcome<T>> {
+    let current = (await this.#readOrdered<T>(key)) as T | undefined;
+    for (let attempt = 1; attempt <= this.#decisionAttempts; attempt += 1) {
+      const next = compute(current);
+      const outcome = await this.#order(key, current, next);
+      if (outcome.applied) return { applied: true, value: outcome.value, attempts: attempt };
+      current = outcome.value as T | undefined;
+    }
+    return { applied: false, value: current, attempts: this.#decisionAttempts };
+  }
+
+  /** `log.read`, with a refusal to order reported as this store's own error. */
+  async #readOrdered<T>(key: string): Promise<T | undefined> {
+    try {
+      return await (this.#log as IDecisionLog).read<T>(key);
+    } catch (cause) {
+      throw this.#notOrdered(key, cause);
+    }
+  }
+
+  /** One comparison, with the same treatment of a log that cannot order. */
+  async #order<T>(key: string, expect: T | undefined, next: T): Promise<DecisionOutcome<T>> {
+    try {
+      return await (this.#log as IDecisionLog).compareAndSet<T>(key, expect, next);
+    } catch (cause) {
+      throw this.#notOrdered(key, cause);
+    }
+  }
+
+  /**
+   * The error a caller sees when the log refused to order.
+   *
+   * Only a refusal is translated. A transport failure is the transport's to report, and
+   * wrapping it would hide the one detail an operator needs; `E_NOT_ORDERED` is the code
+   * an implementation uses for "I am not the place where ordering happens", which is a
+   * different sentence and the one a caller can act on.
+   */
+  #notOrdered(key: string, cause: unknown): unknown {
+    if (typeof cause === 'object' && cause !== null && (cause as { code?: unknown }).code === NOT_ORDERED) {
+      return new DecisionNotOrderedError(
+        key,
+        `this store was asked to order a decision about '${key}' and its log refused: ` +
+          `${cause instanceof Error ? cause.message : String(cause)}`,
+        { cause },
+      );
+    }
+    return cause;
   }
 
   #follow(baseline?: Readonly<Record<string, unknown>>): void {

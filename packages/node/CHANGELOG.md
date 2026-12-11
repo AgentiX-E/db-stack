@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`IDecisionLog`, `MirroredStore.decide`, and the gate that requires them.** A register orders _values_ and
+  cannot order a _decision_, which issue #4 measured with three processes and TLS between them: three members,
+  one `MirroredStore` over one location, a budget of 60 — each member read `0`, each computed `60`, each wrote
+  `60`. The rows converged, every `conflicts` list was empty, and the deployment authorised **180**. The port is
+  `IDecisionLog` (`read`, and an atomic `compareAndSet` whose `expect` is a value so it can cross a wire);
+  `MirroredStore` takes one as `log` and exposes `decide(key, compute)` **only** when it has one — reading
+  through the log, computing locally, comparing and setting, and retrying on a lost comparison up to
+  `decisionAttempts` (8). `{ applied: false }` is an outcome, not an exception; a log that cannot order throws
+  `code: 'E_NOT_ORDERED'`, which the store rethrows as `DecisionNotOrderedError` with the key and the cause.
+  `storePolicy: 'require-decisions'` refuses a boot whose store has no `decide` with
+  `E_SHARED_STORE_NOT_ORDERED`, before the first `activate`. `IExtensionStore.get` now states what it always
+  was — a cell read, never a fresh one — because that sentence is the difference between 60 and 180.
+
 - **A member can refuse a store that cannot leave its process.** `startExtensionHost` gained
   `storePolicy: 'require-shared' | 'warn'` (default `'warn'`, which is every host's behaviour until it says
   otherwise). A member of a cluster or a federation that states `require-shared` and is handed a

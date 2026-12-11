@@ -175,6 +175,9 @@ export default defineConfig({
       'src/extension/__tests__/IT271-a-peer-sends-what-it-believes.test.ts',
       // IT-272: the row the queue writes — the stamp and the value are one write.
       'src/extension/__tests__/IT272-the-queue-carries-the-write.test.ts',
+      // IT-273: the decision, as distinct from the row — the log read that a `get` would
+      // get wrong, the comparison loop, and the two ways a log can refuse to order.
+      'src/extension/__tests__/IT273-a-decision-is-not-a-row.test.ts',
       // IT-242: derived, not curated — every unit-level suite that imports a file in
       // `mutation/targets.mjs`, minus the four declared in
       // `mutation/exclusions.json` (two spawn a child process per case, two are a

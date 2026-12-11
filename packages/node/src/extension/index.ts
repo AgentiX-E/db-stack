@@ -32,6 +32,8 @@ export type {
 } from './ExtensionContext.js';
 
 export {
+  NOT_ORDERED,
+  DecisionNotOrderedError,
   SHARED_STORE_KEY,
   MirroredStore,
   SharedStore,
