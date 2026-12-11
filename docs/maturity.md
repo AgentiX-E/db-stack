@@ -4338,7 +4338,10 @@ ordinary state after a truncating checkpoint. The assertion now states the prope
 sync, no close, no error line — and a new case makes a permission failure loud, because only `ENOENT`
 means "there is no WAL".
 
-**Eight findings remain open, and each is argued rather than fixed.**
+**Seven findings remain open, and each is argued rather than fixed.** The eighth — the write in
+`S3StorageBackend` — closed with the fixture that fed it: the optional-peer case passed `/tmp/unused` to
+`download` to show the refusal happens before any file is touched, and that path was the taint the suite
+traced into the write. A relative name says the same thing and has no directory to pre-create.
 
 | Alert | Why the code is what it should be |
 | ----- | -------------------------------- |
