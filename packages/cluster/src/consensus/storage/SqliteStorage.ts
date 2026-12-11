@@ -525,19 +525,26 @@ export class SqliteStorage {
    */
   fsyncWAL(): void {
     if (!this.db) throw new Error('Database not open');
+    // Opened rather than checked and then opened: a checkpoint can remove the WAL
+    // between the two calls, and the failure that produced was an error line about
+    // a database that was fine. A WAL that is not there is the ordinary case after
+    // a truncating checkpoint, so it returns quietly; every other reason is logged.
+    const walPath = this.filePath + '-wal';
+    let fd: number;
     try {
-      // First, fsync the WAL file itself
-      const walPath = this.filePath + '-wal';
-      if (fs.existsSync(walPath)) {
-        const fd = fs.openSync(walPath, 'r');
-        try {
-          fs.fsyncSync(fd);
-        } finally {
-          fs.closeSync(fd);
-        }
+      fd = fs.openSync(walPath, 'r');
+    } catch (err: unknown) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        logger.error(`[SqliteStorage] WAL fsync failed: ${getErrorMessage(err)}`);
       }
+      return;
+    }
+    try {
+      fs.fsyncSync(fd);
     } catch (err: unknown) {
       logger.error(`[SqliteStorage] WAL fsync failed: ${getErrorMessage(err)}`);
+    } finally {
+      fs.closeSync(fd);
     }
   }
 

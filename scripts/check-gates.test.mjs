@@ -34,6 +34,7 @@ import {
   readIncludePatterns,
   report,
   run,
+  unrunSuites,
   vitestFilterPaths,
 } from "./check-gates.mjs";
 
@@ -2128,5 +2129,78 @@ test("a script that compares contract identity is a second owner like any other"
   assert.match(
     comparing.failures.join("\n"),
     /scripts\/compare\.mjs:1: compares contract identity/,
+  );
+});
+
+test("unrunSuites answers the scripts no workflow names, and is not fooled by a prefix", () => {
+  const scripts = {
+    test: "vitest run tests/",
+    "test:federation": "vitest run tests/federation.test.ts",
+    "test:federation-control": "vitest run tests/federation-control.test.ts",
+    "test:cluster": "vitest run tests/cluster.test.ts",
+    build: "tsc",
+  };
+
+  // `test:federation` is a prefix of `test:federation-control`: a substring match
+  // would report the shorter suite as run because the longer one is.
+  assert.deepEqual(
+    unrunSuites(
+      scripts,
+      "run: pnpm --filter @agentix-e/db-e2e run test:federation-control",
+    ),
+    ["test:federation", "test:cluster"],
+  );
+  // Plain `test` and non-test scripts are not this rule's business.
+  assert.ok(!unrunSuites(scripts, "").includes("test"));
+  assert.ok(!unrunSuites(scripts, "").includes("build"));
+  assert.deepEqual(unrunSuites({}, "anything"), []);
+  assert.deepEqual(unrunSuites(undefined, "anything"), []);
+});
+
+test("an E2E suite no workflow runs is a finding, not a green run", async () => {
+  const withE2e = (workflow) => ({
+    ...FILES,
+    "pnpm-workspace.yaml": "packages:\n  - one\n  - e2e\n",
+    ".github/workflows/ci.yml": workflow,
+    "e2e/package.json": JSON.stringify({
+      name: "@agentix-e/db-e2e",
+      novadb: {
+        contract: {
+          contractId: "e2e",
+          contractVersion: "1.0.0",
+          compatibilityLevel: "exact",
+          scope: "process",
+          ownedBy: "@agentix-e/db-e2e",
+        },
+      },
+      scripts: {
+        test: "vitest run tests/",
+        "test:federation": "vitest run tests/federation.test.ts",
+      },
+    }),
+    "e2e/tsconfig.json": "{}\n",
+    "e2e/vitest.config.ts":
+      "export default { test: { include: ['tests/**/*.ts'] } };\n",
+  });
+
+  const declared = "jobs:\n  build:\n    steps:\n      - run: pnpm run build\n";
+
+  const missing = await withTree(withE2e(declared), (dir) => audit(dir));
+  assert.ok(
+    missing.failures.some((failure) =>
+      failure.includes('the E2E suite "test:federation" is declared'),
+    ),
+    "a declared suite nobody runs must fail the gate",
+  );
+
+  const named = await withTree(
+    withE2e(
+      `${declared}      - run: pnpm --filter @agentix-e/db-e2e run test:federation\n`,
+    ),
+    (dir) => audit(dir),
+  );
+  assert.ok(
+    !named.failures.some((failure) => failure.includes("the E2E suite")),
+    "the rule must pass once a workflow names the suite",
   );
 });

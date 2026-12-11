@@ -92,8 +92,11 @@ export function replaceFile(path, updated) {
       done = true;
       fs.writeFileSync(path, original);
       fs.utimesSync(path, new Date(), new Date(mtimeMs));
+      // `rmSync` without `force` throws for a missing file and the restore is a
+      // cleanup path: asking first would only add a window in which the answer
+      // can change before it is used.
       for (const suffix of [".replay.bak", ".replay.json"]) {
-        if (fs.existsSync(path + suffix)) fs.unlinkSync(path + suffix);
+        fs.rmSync(path + suffix, { force: true });
       }
     },
   };

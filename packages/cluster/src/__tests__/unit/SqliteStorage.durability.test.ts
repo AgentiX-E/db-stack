@@ -62,6 +62,8 @@ const probe = vi.hoisted(() => ({
   closes: 0,
   /** When set, the next fsyncs fail the way a full or failing disk would. */
   failFsync: false,
+  /** When set, `openSync` throws this code before it reaches the file system. */
+  failOpenCode: null as string | null,
 }));
 
 vi.mock('fs', async (importOriginal) => {
@@ -70,6 +72,11 @@ vi.mock('fs', async (importOriginal) => {
     ...actual,
     openSync: vi.fn((p: string, flags: string) => {
       probe.opens.push({ p: String(p), flags: String(flags) });
+      if (probe.failOpenCode !== null) {
+        const refused = new Error(`open refused: ${probe.failOpenCode}`) as NodeJS.ErrnoException;
+        refused.code = probe.failOpenCode;
+        throw refused;
+      }
       return actual.openSync(p, flags);
     }),
     fsyncSync: vi.fn((fd: number) => {
@@ -102,6 +109,7 @@ function resetProbe(): void {
   probe.fsyncs = 0;
   probe.closes = 0;
   probe.failFsync = false;
+  probe.failOpenCode = null;
 }
 
 /** How many times the main database file was opened for a fsync. */
@@ -391,11 +399,35 @@ describe('SqliteStorage — when the bytes are forced out', () => {
     expect(probe.fsyncs).toBe(1);
     expect(probe.closes).toBe(1);
 
-    // Without a WAL there is nothing to sync, and nothing to complain about.
+    // Without a WAL there is nothing to sync, and nothing to complain about. The
+    // open is still attempted and still fails: a WAL removed by a truncating
+    // checkpoint is the ordinary state, so the missing file is answered by the
+    // open's own `ENOENT` rather than by a check another writer could invalidate.
     fs.rmSync(`${p}-wal`, { force: true });
     resetProbe();
+    mockLogger.error.mockClear();
     expect(() => storage.fsyncWAL()).not.toThrow();
-    expect(probe.opens).toEqual([]);
+    expect(probe.opens.map((opened) => opened.p)).toEqual([`${p}-wal`]);
+    expect(probe.fsyncs).toBe(0);
+    expect(probe.closes).toBe(0);
+    expect(mockLogger.error).not.toHaveBeenCalled();
+
+    storage.close();
+  });
+
+  it('AC 38.5: a WAL the process may not open is reported, not silently skipped', () => {
+    const storage = new SqliteStorage({ file: p });
+    storage.open();
+    mockLogger.error.mockClear();
+
+    // Only `ENOENT` means "there is no WAL". A permission or a descriptor
+    // shortage is a sync that did not happen, and an operator who is not told
+    // about it loses the last commits in the log on the next crash.
+    probe.failOpenCode = 'EACCES';
+
+    expect(() => storage.fsyncWAL()).not.toThrow();
+    expect(mockLogger.error).toHaveBeenCalledWith(expect.stringContaining('WAL fsync failed'));
+    expect(probe.fsyncs).toBe(0);
 
     storage.close();
   });

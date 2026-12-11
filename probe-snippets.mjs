@@ -2,10 +2,10 @@ import {
   readFileSync,
   readdirSync,
   existsSync,
-  mkdirSync,
+  mkdtempSync,
   writeFileSync,
-  rmSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import ts from "typescript";
 
@@ -40,9 +40,10 @@ const BLOCK = /```(?:ts|typescript)\n([\s\S]*?)```/g;
 const IMPORT =
   /^[ \t]*import\s+(?:type\s+)?[\s\S]*?from\s*['"][^'"]+['"];?[ \t]*$/gm;
 
-const out = "/tmp/snippet-probe";
-rmSync(out, { recursive: true, force: true });
-mkdirSync(out, { recursive: true });
+// `mkdtemp` rather than a fixed name under `/tmp`: the probe writes files a
+// second run must not find already there, and a directory nobody else can name
+// cannot be pre-created — which is also why nothing has to be removed first.
+const out = mkdtempSync(join(tmpdir(), "snippet-probe-"));
 
 const written = [];
 for (const file of files) {

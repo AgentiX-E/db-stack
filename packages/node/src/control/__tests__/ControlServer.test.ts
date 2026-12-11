@@ -142,6 +142,34 @@ describe('what the listener does with a request', () => {
     expect(answer.status).toBe(200);
   });
 
+  it('keeps a query parameter named __proto__ out of the prototype chain', async () => {
+    const server = await listening({
+      port: 0,
+      authorize: readOnly,
+      handlers: {
+        'C-01': (context) => ({
+          body: {
+            // The parameter is a parameter: it arrives as an own key...
+            own: Object.prototype.hasOwnProperty.call(context.query, '__proto__'),
+            value: context.query['__proto__'],
+            // ...and the map it arrives in has nothing above it to reach.
+            prototype: Object.getPrototypeOf(context.query),
+          },
+        }),
+      },
+    });
+
+    const answer = await call(server.port!, {
+      path: '/control/health?__proto__=polluted&constructor=boom',
+    });
+
+    expect(answer.status).toBe(200);
+    expect(answer.json).toMatchObject({ own: true, value: 'polluted', prototype: null });
+    // The write did not reach a shared prototype, so no object gained the key.
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(Object.prototype).not.toHaveProperty('polluted');
+  });
+
   it('fails closed when no authorization port is registered', async () => {
     const server = await listening({ port: 0 });
     const answer = await call(server.port!, { path: '/control/health' });

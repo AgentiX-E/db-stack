@@ -690,6 +690,27 @@ export async function audit(root, options = {}) {
     }
   }
 
+  // A suite nobody runs is not a gate. The end-to-end package declares one script per
+  // suite and the workflows name them one at a time, so a new suite used to mean a new
+  // file and a green run that measured nothing — the same shape as a job the summary
+  // does not wait for. The rule reads the scripts and the workflow text rather than a
+  // list of its own, so it cannot fall behind either.
+  {
+    const e2e = packages.find(
+      (candidate) => candidate.name === "@agentix-e/db-e2e",
+    );
+    // A tree without the package is a tree this rule has nothing to say about: the
+    // fixture in `check-gates.test.mjs` is one, and a rule that failed there would be
+    // asserting the shape of this repository rather than the property under test.
+    if (e2e) {
+      for (const script of unrunSuites(e2e.scripts, expandedWorkflowText)) {
+        failures.push(
+          `the E2E suite "${script}" is declared by ${relative(root, e2e.dir)}/package.json but no workflow runs it — a suite nobody runs cannot fail`,
+        );
+      }
+    }
+  }
+
   const mutationConfigPath = resolve(root, "stryker.config.mjs");
   if (!existsSync(mutationConfigPath)) {
     failures.push(
@@ -1445,6 +1466,28 @@ export function declaredJobs(workflowText) {
   return [...text.slice(jobs.index).matchAll(/^ {2}([a-zA-Z][\w-]*):\s*$/gm)]
     .map((match) => match[1])
     .filter((name) => name !== "ci-summary");
+}
+
+/**
+ * Which `test:*` scripts no workflow names.
+ *
+ * The commands are `pnpm --filter … run test:<name>`, so the match is on
+ * `run <name>` followed by whitespace or the end of the line — a prefix match
+ * would let `run test:cluster` stand in for `test:cluster-control-plane`, which
+ * is exactly the false pass this rule exists to remove.
+ *
+ * @param {Record<string, string>} scripts
+ * @param {string} workflowText
+ * @returns {string[]}
+ */
+export function unrunSuites(scripts, workflowText) {
+  const text = String(workflowText);
+  return Object.keys(scripts ?? {})
+    .filter((name) => name.startsWith("test:"))
+    .filter((name) => {
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return !new RegExp(`run ${escaped}(?=\\s|$)`).test(text);
+    });
 }
 
 export function isEntryPoint(entry, moduleUrl = import.meta.url) {

@@ -137,6 +137,20 @@ function segmentsOf(path: string): string[] {
 }
 
 /**
+ * An empty query map with no prototype.
+ *
+ * A query string names properties, and a caller is free to name `__proto__` or
+ * `constructor`. On an ordinary object that assignment reaches the prototype
+ * chain, so one request would either write into a shared prototype or read a
+ * built-in function as though it were a filter value. A map with nothing above
+ * it has nowhere for such a name to go: both names arrive as ordinary keys, and
+ * a handler that asks for a parameter it was not given still reads `undefined`.
+ */
+function emptyQuery(): Record<string, string> {
+  return Object.create(null) as Record<string, string>;
+}
+
+/**
  * Decode a query string, or `null` when an escape is malformed.
  *
  * A malformed escape cannot name a filter, and silently dropping it would turn
@@ -144,8 +158,8 @@ function segmentsOf(path: string): string[] {
  */
 function queryOf(instance: string): Record<string, string> | null {
   const index = instance.indexOf('?');
-  if (index < 0) return {};
-  const query: Record<string, string> = {};
+  if (index < 0) return emptyQuery();
+  const query = emptyQuery();
   for (const pair of instance.slice(index + 1).split('&')) {
     if (pair.length === 0) continue;
     const equals = pair.indexOf('=');

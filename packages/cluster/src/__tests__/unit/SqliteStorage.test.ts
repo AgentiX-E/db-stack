@@ -67,12 +67,16 @@ vi.mock('fs', async (importOriginal) => {
   };
 });
 
+/**
+ * A database path in a directory this process made and only it can name.
+ *
+ * `mkdtemp` rather than a timestamp-and-random suffix: `Math.random` is not a
+ * name an attacker has to guess correctly twice, and the file is created inside
+ * whatever directory the suffix selects — which is the shape of the symlink
+ * problem CodeQL reports. A directory the OS named has no such shape.
+ */
 function tmpDb(label: string): string {
-  const dir = path.join(
-    os.tmpdir(),
-    `sqlite-storage-test-${label}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-  );
-  fs.mkdirSync(dir, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `sqlite-storage-test-${label}-`));
   return path.join(dir, 'raft.db');
 }
 

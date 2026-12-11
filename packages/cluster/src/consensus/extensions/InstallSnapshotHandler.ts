@@ -256,17 +256,23 @@ export class InstallSnapshotHandler {
   ): AsyncGenerator<InstallSnapshotRequest> {
     const size = chunkSize ?? this.config.chunkSize;
 
-    if (!fs.existsSync(snapshotPath)) {
-      throw new Error(`Snapshot file not found: ${snapshotPath}`);
+    // One call, not three: existence, kind and open used to be separate questions
+    // about the same path, and the file between them was free to change — the
+    // handle this loop reads could have belonged to a different file than the one
+    // whose size was measured. The descriptor is the answer to all three.
+    let fd: number;
+    try {
+      fd = fs.openSync(snapshotPath, 'r');
+    } catch (cause) {
+      throw new Error(`Snapshot file not found: ${snapshotPath}`, { cause });
     }
-
-    const stats = fs.statSync(snapshotPath);
+    const stats = fs.fstatSync(fd);
     if (!stats.isFile()) {
       // A directory (or device) has a size but never yields snapshot bytes;
       // failing here keeps callers from believing they streamed a snapshot.
+      fs.closeSync(fd);
       throw new Error(`Snapshot path is not a regular file: ${snapshotPath}`);
     }
-    const fd = fs.openSync(snapshotPath, 'r');
     const fileSize = stats.size;
     let offset = 0;
     let chunkIndex = 0;

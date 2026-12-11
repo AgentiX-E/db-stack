@@ -20,7 +20,10 @@ import * as os from 'os';
 
 // ── Helpers ────────────────────────────────────────────────
 
-const TEST_ROOT = path.join(os.tmpdir(), 'b4-snapshot-test-' + Date.now());
+// `mkdtemp` rather than a timestamp: a name derived from the clock is still a name
+// another local process can predict and pre-create, and this root holds the only
+// copy of the snapshots under test.
+const TEST_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'b4-snapshot-test-'));
 
 function tmpDir(...parts: string[]): string {
   const dir = path.join(TEST_ROOT, ...parts);

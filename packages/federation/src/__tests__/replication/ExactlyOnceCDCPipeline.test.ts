@@ -17,7 +17,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest';
 import { ExactlyOnceCDCPipeline, type ExactlyOnceCDCPipelineConfig } from '../../replication/ExactlyOnceCDCPipeline';
-import { existsSync, readFileSync, mkdirSync, rmSync } from 'fs';
+import { existsSync, mkdtempSync, readFileSync, mkdirSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import * as path from 'path';
 import type { ITransport } from '../../interfaces/transport/ITransport';
@@ -35,10 +35,12 @@ import { HLC } from '../../hlc/HLC';
  * read as `ENOENT … cdc-checkpoint.json` or LMDB's `Attempting to setup locks`.
  * Both look like product bugs and neither is one.
  */
-const TEST_DIR = path.join(tmpdir(), `db-federation-cdc-${process.pid}`);
+const TEST_DIR = mkdtempSync(path.join(tmpdir(), 'db-federation-cdc-'));
 
 function cleanDir(): void {
-  if (existsSync(TEST_DIR)) rmSync(TEST_DIR, { recursive: true });
+  // `force` rather than a check: the directory is this process's own and always
+  // there, so an existence test would only add a window before the removal.
+  rmSync(TEST_DIR, { recursive: true, force: true });
   mkdirSync(TEST_DIR, { recursive: true });
 }
 

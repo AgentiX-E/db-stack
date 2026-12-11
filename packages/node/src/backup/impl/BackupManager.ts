@@ -46,6 +46,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -77,6 +78,11 @@ export interface BackupManagerOptions {
    * so a 200 GB database needs 200 GB of scratch space. A manager that streamed the
    * capture straight into the bucket would need none, and would also be unable to
    * compute the digest the bucket's contents are checked against.
+   *
+   * Defaults to a private directory this process creates with `mkdtemp` under the
+   * system temp directory — not the system temp directory itself, whose predictable
+   * paths a local process could pre-create as symlinks. Naming a directory takes
+   * over that decision.
    */
   workDir?: string;
   /** Clock, injectable so a test can name a timestamp without racing one. */
@@ -330,7 +336,9 @@ export class BackupManager implements IBackupManager {
   private readonly storage: IStorageBackend;
   private readonly retention: IBackupRetentionPolicy;
   private readonly prefix: string;
-  private readonly workDir: string;
+  private readonly configuredWorkDir: string | undefined;
+  /** The private scratch directory, created the first time one is needed. */
+  private scratchDir: string | null = null;
   private readonly clock: () => Date;
   private readonly snapshots: Map<string, BackupMetadata> = new Map();
   private readonly damaged: Map<string, string> = new Map();
@@ -357,8 +365,27 @@ export class BackupManager implements IBackupManager {
     this.storage = storage;
     this.retention = retention;
     this.prefix = options.prefix ?? 'backups';
-    this.workDir = options.workDir ?? tmpdir();
+    this.configuredWorkDir = options.workDir;
     this.clock = options.clock ?? (() => new Date());
+  }
+
+  /**
+   * The directory a capture is staged in, created on first use.
+   *
+   * A caller who names a directory keeps it — the choice of volume is theirs, and
+   * the artefact has to fit on it. The default is not the system temp directory:
+   * a staging path there is `<snapshotId>.artifact` under a path every local
+   * process can name, so another process could leave a symlink at that path for
+   * this one's write to follow. `mkdtemp` produces a directory nobody can predict,
+   * with mode 0700, so the staging file has neither a pre-creatable path nor a
+   * readable one. Created lazily because a manager that never takes a backup
+   * should not leave a directory behind.
+   */
+  private workDirPath(): string {
+    if (this.scratchDir === null) {
+      this.scratchDir = this.configuredWorkDir ?? mkdtempSync(join(tmpdir(), 'db-stack-backup-'));
+    }
+    return this.scratchDir;
   }
 
   /**
@@ -417,10 +444,10 @@ export class BackupManager implements IBackupManager {
       return !this.snapshots.has(id) || this.stamps.get(id) !== stampOf(entry);
     });
     if (stale.length === 0) return;
-    await mkdir(this.workDir, { recursive: true });
+    await mkdir(this.workDirPath(), { recursive: true });
     await eachLimited(stale, INVENTORY_CONCURRENCY, async (entry) => {
       const id = inventoryIdOf(prefix, entry.key) as string;
-      const local = join(this.workDir, `${id}.record.reading`);
+      const local = join(this.workDirPath(), `${id}.record.reading`);
       this.stamps.set(id, stampOf(entry));
       try {
         await this.storage.download(entry.key, local);
@@ -473,7 +500,7 @@ export class BackupManager implements IBackupManager {
    */
   private async writeRecord(snapshot: BackupMetadata): Promise<void> {
     const key = inventoryKey(this.prefix, snapshot.snapshotId);
-    const local = join(this.workDir, `${snapshot.snapshotId}.record.writing`);
+    const local = join(this.workDirPath(), `${snapshot.snapshotId}.record.writing`);
     try {
       await writeFile(local, serializeRecord(snapshot));
       const { size } = await stat(local);
@@ -621,7 +648,7 @@ export class BackupManager implements IBackupManager {
    */
   async createBackup(options: CreateBackupOptions): Promise<BackupResult> {
     const id = `snap-${this.clock().getTime().toString(36)}-${(sequence += 1).toString(36)}-${randomUUID().slice(0, 8)}`;
-    const staging = join(this.workDir, `${id}.artifact`);
+    const staging = join(this.workDirPath(), `${id}.artifact`);
     const key = `${this.prefix}/${options.type}/${id}.artifact`;
     // The manager's own clock, like every other timestamp it writes. A budget measured on
     // `Date.now()` is a budget a test cannot spend: the capture and the upload are timed by
@@ -650,7 +677,7 @@ export class BackupManager implements IBackupManager {
         if (base !== null) snapshot.parentSnapshotId = base.snapshotId;
       }
 
-      await mkdir(this.workDir, { recursive: true });
+      await mkdir(this.workDirPath(), { recursive: true });
       const capture = await this.source.capture(staging);
       if (deadline !== null && this.clock().getTime() > deadline) {
         throw new Error(`the capture took longer than ${options.timeoutMs} ms`);
@@ -820,9 +847,9 @@ export class BackupManager implements IBackupManager {
     const links = replayChain === null ? [snapshot] : chain;
     const staged: string[] = [];
     try {
-      await mkdir(this.workDir, { recursive: true });
+      await mkdir(this.workDirPath(), { recursive: true });
       for (const link of links) {
-        const path = join(this.workDir, `${link.snapshotId}.restore.artifact`);
+        const path = join(this.workDirPath(), `${link.snapshotId}.restore.artifact`);
         staged.push(path);
         await this.storage.download(link.location, path);
         const wrong = await this.verifyArtefact(link, path, options);
@@ -1023,9 +1050,9 @@ export class BackupManager implements IBackupManager {
         reason: 'no completed snapshot to rehearse',
       };
     }
-    const path = join(this.workDir, `${oldest.snapshotId}.horizon.artifact`);
+    const path = join(this.workDirPath(), `${oldest.snapshotId}.horizon.artifact`);
     try {
-      await mkdir(this.workDir, { recursive: true });
+      await mkdir(this.workDirPath(), { recursive: true });
       await this.storage.download(oldest.location, path);
       const wrong = await this.verifyArtefact(oldest, path);
       if (wrong !== null) {

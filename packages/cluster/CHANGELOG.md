@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Two file-system races are one call instead of two.** `fsyncWAL()` asked whether the `-wal` file
+  existed and then opened it; a truncating checkpoint between the two answers left the sync logging a
+  failure for a database that was fine, and the fix is to open and read the answer — `ENOENT` is the
+  ordinary "no WAL" case and returns quietly, every other reason is reported. `InstallSnapshotHandler`
+  asked the same question three ways (exists, kind, open) about a path another writer was free to replace,
+  so the descriptor it streamed could have belonged to a different file than the size it measured; one
+  `openSync` plus `fstatSync` on that descriptor answers all three. `fs.statSync` on the path is gone with
+  it.
+
 - **The control port resolves a group name once.** `shardId === null` stood in front of four `getGroup`
   calls, and a mutant that deleted one changed nothing: `getGroup(null)` reads the same map with a key no
   group has. The resolution is one function (`liveGroupOf`), and the partition seam's `shardId === null ||

@@ -36,18 +36,23 @@ function send(message) {
 
 /** Replay the corpus exactly as the pure harness does, independently. */
 function replay(corpus, mutate) {
-  const state = Object.create(null);
+  // A `Map` rather than an object: the keys come from the corpus, which is the
+  // thing under test, and a key named `__proto__` on a plain object would reach
+  // the prototype instead of the state. The digest is the same either way —
+  // keys sorted, values length-prefixed — so independence is kept without
+  // handing the corpus an interpreter-level write primitive.
+  const state = new Map();
   for (const op of corpus) {
-    if (op.kind === 'put') state[op.key] = op.value;
-    else if (op.kind === 'delete') delete state[op.key];
+    if (op.kind === 'put') state.set(op.key, op.value);
+    else if (op.kind === 'delete') state.delete(op.key);
   }
   if (mutate) {
-    const keys = Object.keys(state);
-    if (keys.length > 0) state[keys[0]] = `${state[keys[0]]}-mutant`;
+    const first = state.keys().next();
+    if (!first.done) state.set(first.value, `${state.get(first.value)}-mutant`);
   }
   const hash = createHash('sha256');
-  for (const key of Object.keys(state).sort()) {
-    const value = state[key];
+  for (const key of [...state.keys()].sort()) {
+    const value = state.get(key);
     hash.update(`${key.length}:${key}${value.length}:${value}`);
   }
   return { digest: hash.digest('hex'), applied: corpus.length };

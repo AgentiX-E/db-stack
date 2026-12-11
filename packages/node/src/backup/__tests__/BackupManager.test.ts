@@ -48,8 +48,17 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { createReadStream, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import {
+  createReadStream,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 
@@ -92,6 +101,19 @@ function passthrough(overrides: Partial<IStorageBackend>): IStorageBackend {
     health: storage.health.bind(storage),
     getUsageBytes: storage.getUsageBytes.bind(storage),
     ...overrides,
+  };
+}
+
+/** The real source, with its capture destination recorded — the path is the assertion. */
+function recordingSource(seen: string[]): IBackupSource {
+  const real = new DirectoryBackupSource(dataDir);
+  return {
+    name: real.name,
+    capture: (destination) => {
+      seen.push(destination);
+      return real.capture(destination);
+    },
+    restore: (source) => real.restore(source),
   };
 }
 
@@ -768,7 +790,7 @@ describe('AC 95 — the two decisions behind a delete', () => {
 });
 
 describe('AC 95 — the defaults a caller does not pass', () => {
-  it('BM.30: a manager built with no options uses the temp directory, the default prefix, and the wall clock', async () => {
+  it('BM.30: a manager built with no options uses the default prefix and the wall clock', async () => {
     const bare = new BackupManager(
       new DirectoryBackupSource(dataDir),
       storage,
@@ -780,6 +802,38 @@ describe('AC 95 — the defaults a caller does not pass', () => {
     // The wall clock, not a fixed instant: the snapshot is dated within the window
     // this case has been running.
     expect(Math.abs(Date.now() - new Date(snapshot.createdAt).getTime())).toBeLessThan(60_000);
+  });
+
+  it('BM.32: with no workDir, staging happens in a private directory the manager makes for itself', async () => {
+    const staged: string[] = [];
+    const bare = new BackupManager(
+      recordingSource(staged),
+      storage,
+      new RetentionPolicyEvaluator({ maxFullSnapshots: 10, maxTotalBytes: 0 }),
+    );
+    expect((await bare.createBackup({ type: 'full' })).success).toBe(true);
+
+    const directory = dirname(staged[0]!);
+    // Not the system temp root: a staging name there is one any local process can
+    // guess and pre-create as a symlink for this write to follow.
+    expect(directory).not.toBe(tmpdir());
+    expect(basename(directory)).toMatch(/^db-stack-backup-/);
+    // `mkdtemp` creates it 0700, so the staging file is not readable by another user.
+    expect(statSync(directory).mode & 0o777).toBe(0o700);
+
+    // Per manager, not per process: a second manager's directory has a different name,
+    // so neither can be targeted in advance.
+    const second: string[] = [];
+    const other = new BackupManager(
+      recordingSource(second),
+      storage,
+      new RetentionPolicyEvaluator({ maxFullSnapshots: 10, maxTotalBytes: 0 }),
+    );
+    await other.createBackup({ type: 'full' });
+    expect(dirname(second[0]!)).not.toBe(directory);
+
+    rmSync(directory, { recursive: true, force: true });
+    rmSync(dirname(second[0]!), { recursive: true, force: true });
   });
 
   it('BM.31: compareLsn answers zero for two equal positions and for two equal strings', () => {

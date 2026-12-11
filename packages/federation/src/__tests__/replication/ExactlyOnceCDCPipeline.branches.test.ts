@@ -15,7 +15,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest';
 import { ExactlyOnceCDCPipeline, type ExactlyOnceCDCPipelineConfig } from '../../replication/ExactlyOnceCDCPipeline';
-import { mkdirSync, rmSync, existsSync } from 'fs';
+import { existsSync, mkdtempSync, mkdirSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import * as path from 'path';
 import type { ITransport } from '../../interfaces/transport/ITransport';
@@ -24,10 +24,12 @@ import { HLC } from '../../hlc/HLC';
 
 // Scoped to this process so a concurrent run on the same machine cannot delete
 // this run's LMDB files. See the note in ExactlyOnceCDCPipeline.test.ts.
-const TEST_DIR = path.join(tmpdir(), `db-federation-cdc-branches-${process.pid}`);
+const TEST_DIR = mkdtempSync(path.join(tmpdir(), 'db-federation-cdc-branches-'));
 
 function cleanDir(): void {
-  if (existsSync(TEST_DIR)) rmSync(TEST_DIR, { recursive: true });
+  // `force` rather than a check: the directory is this process's own and always
+  // there, so an existence test would only add a window before the removal.
+  rmSync(TEST_DIR, { recursive: true, force: true });
   mkdirSync(TEST_DIR, { recursive: true });
 }
 

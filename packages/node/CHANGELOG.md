@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The backup manager's default scratch directory is one it makes for itself.** `workDir` defaulted to
+  `os.tmpdir()`, and the artefact is staged there as `<snapshotId>.artifact` — a name derived from the
+  snapshot id, in a directory every local process can name, which is the shape of the symlink a write
+  follows. The default is now `mkdtempSync(join(tmpdir(), 'db-stack-backup-'))`, created on first use so a
+  manager that never takes a backup leaves nothing behind, and mode 0700 so the staging file is not
+  readable either. A caller who names a directory still owns that decision; the capture has to fit on the
+  volume they chose.
+- **The control listener's query map has no prototype.** A query parameter is a property name a caller
+  chose, and `__proto__` or `constructor` on an ordinary object reaches the prototype chain instead of the
+  map: one request could write into a shared prototype, or read a built-in function where a filter value
+  was expected. `queryOf` builds an `Object.create(null)` record, so both names arrive as ordinary keys
+  and a parameter nobody sent still reads `undefined`.
+
 - **`ProviderRegistry` answers with the row the decision was taken from.** A decision names an id, and two
   rows may share one — the adjudicator separates them by priority and then names the id they both carry — so
   the lookup that used to search the sorted candidates for that id is gone. The pairing is built once, where
