@@ -4304,3 +4304,67 @@ unreachable `?? ''` at the call site):**
 | `if (!(peerId in state)) return` → `true` | the write is idempotent and the file's content is unchanged; only the mtime moves, and asserting on an mtime is asserting on the filesystem |
 | `readFileSync(path, 'utf8')` → `''` | an empty encoding throws, the `catch` answers `{}`, and every caller reads a cursor it cannot see as "start from zero" — which is the same answer the mutant produces |
 | `parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)` → `true` | an array spread produces `{'0': …}`, which names no peer; every read of it answers `null` |
+
+## IT-263 — A name the code did not choose
+
+The second CodeQL suite (`security-extended`) opened 25 findings on the tree, and read one at a time
+they were four classes. Three of them were the same mistake: **a path or a property name that came from
+outside**, used where the code had assumed it chose the name itself.
+
+| Class | Count | What it was | What it is now |
+| ----- | ----- | ----------- | -------------- |
+| `js/insecure-temporary-file` | 16 | fourteen test roots and directories named from a label, a pid or a timestamp under `/tmp`, plus `BackupManager`'s default of `os.tmpdir()` itself | `mkdtemp` where the directory is made; the backup default is a `db-stack-backup-` directory the manager creates on first use, mode 0700 |
+| `js/remote-property-injection` | 3 | the control listener's query map was `{}`, so `__proto__=x` reached the prototype chain; the differential worker replayed a corpus into `state[op.key]` | `Object.create(null)` for the query map, a `Map` for the replay state |
+| `js/file-system-race` | 5 | `fsyncWAL` and `InstallSnapshotHandler` each asked two or three questions about one path and used the answers as if the file could not change; `replaceFile`'s restore asked before unlinking | open-then-answer (one descriptor, `fstat` on it), `rmSync(..., { force: true })` |
+| `js/file-access-to-http` | 1 | `push-commit.mjs` sends the commit message it was given to the API | unchanged; the file is the developer's own |
+
+**The one that was a product defect.** `BackupManager` had `this.workDir = options.workDir ?? tmpdir()`,
+and every artefact is staged as `<snapshotId>.artifact` — a name derived from the snapshot id, inside a
+directory every local process can name. A manager built with no options therefore wrote into a shared
+directory under a predictable name. The default is `mkdtempSync(join(tmpdir(), 'db-stack-backup-'))`,
+created lazily so a manager that never takes a backup leaves nothing, and 0700 so the staging file is
+not readable either. `BM.32` asserts the recorded capture destination: not `tmpdir()`, a
+`db-stack-backup-` basename, mode 0700, and a second manager gets a different one.
+
+**The query map.** `queryOf` built `{}` and assigned `query[decodeURIComponent(name)]`. A query string
+names properties, and `__proto__` on an ordinary object reaches the prototype chain: one request could
+write into a shared prototype, or read a built-in function where a filter value was expected. The map is
+`Object.create(null)` now, and the case asserts three things at once — the parameter arrives as an own
+key, the map's prototype is `null`, and no object gained the key.
+
+**A case that asserted the mechanism.** `AC 38.5` said of a missing WAL: *nothing is opened*. That was
+true of `existsSync` followed by `openSync`, and false of the fix, which opens and treats `ENOENT` as the
+ordinary state after a truncating checkpoint. The assertion now states the property — one attempt, no
+sync, no close, no error line — and a new case makes a permission failure loud, because only `ENOENT`
+means "there is no WAL".
+
+**Eight findings remain open, and each is argued rather than fixed.**
+
+| Alert | Why the code is what it should be |
+| ----- | -------------------------------- |
+| `ControlServer.ts:169` (remote property injection) | the map has no prototype, so there is nothing above it for a name to reach; the case above is the evidence. The query map must be keyed by the caller's names — that is what a query string is — so no rewrite removes the pattern, only the exposure |
+| `test-utils.ts:58` (insecure temporary file) | the lease is written with `flag: 'wx'`, which fails when the path exists — and a symlink exists — so a pre-created name makes the *claim* fail and the allocator tries the next port. The directory is keyed by pid on purpose: worker threads of one process must see each other's leases |
+| `push-commit.mjs:170` (file access to HTTP) | the request body is the commit message the developer passed to the command |
+| `mutant-edit.mjs:86` (file-system race) | re-applying a mutant rewrites the file the report names and restores it afterwards; the read and the write are the operation |
+| `FileAuditStore.test.ts:564`, `AC80-durable-write.test.ts:195`, `replay-mutant.test.mjs:229` (file-system race) | assertions after a removal the test itself performed, and in `AC80` a local `RecordingFileSystem` whose method name the query read as `fs` |
+
+**The four federation files, re-measured.**
+
+| File | Score | Killed | Timeout | Survived | Uncovered | Error |
+| ---- | ----- | ------ | ------- | -------- | --------- | ----- |
+| `AntiEntropy.ts` | 95.21 % | 288 | 10 | 12 | 3 | 0 |
+| `DCSplitBrainDetector.ts` | 94.79 % | 199 | 1 | 11 | 0 | 0 |
+| `AntiEntropyProtocol.ts` | 99.12 % | 332 | 6 | 3 | 0 | 1 |
+| `cdcAck.ts` | 97.67 % | 42 | 0 | 1 | 0 | 0 |
+
+The survivor count is the number `2026-10d` recorded, which is the finding: the list did not move. The
+seventeen timeouts are the class the node and cluster targets were cleaned of — a counted loop whose
+counter is mutated, or a wait whose resolution the edit deleted — and they are not survivors because a
+hang is not a wrong answer. The single **error** (`AntiEntropyProtocol.ts:734`) is a mutant the suite
+threw under before it could judge, which is a third verdict: the instrument could not ask, and counting
+it as either killed or survived would be a claim nobody measured.
+
+**A suite no job runs.** `check-gates` gained the rule the previous iteration's finding implied: every
+`test:*` script of `@agentix-e/db-e2e` must be named by a workflow. The match is `run <script>` with a
+boundary after the name, because a prefix match would let `run test:cluster` stand in for
+`test:cluster-control-plane` — a false pass of exactly the kind the rule exists to remove.

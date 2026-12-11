@@ -61,7 +61,10 @@ describe('S3StorageBackend — optional peer dependencies', () => {
     await expect(backend.delete('backups/a')).rejects.toThrow(REFUSAL);
     await expect(backend.list('backups/')).rejects.toThrow(REFUSAL);
     await expect(backend.getUsageBytes()).rejects.toThrow(REFUSAL);
-    await expect(backend.download('backups/a', '/tmp/unused')).rejects.toThrow(REFUSAL);
+    // A destination that names nothing: the refusal happens while the peer is
+    // resolved, so no path is opened — and a path under `/tmp` would be one a local
+    // process could pre-create for a write this case is asserting never happens.
+    await expect(backend.download('backups/a', 'never-written')).rejects.toThrow(REFUSAL);
   });
 
   it('AC-S3P 4: the refusal is the backend’s own message, with the loader error kept as its cause', async () => {
