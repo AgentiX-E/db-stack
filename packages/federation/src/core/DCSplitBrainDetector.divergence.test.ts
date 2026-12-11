@@ -172,6 +172,31 @@ describe('DCSplitBrainDetector — when two chains are actually diverged', () =>
   });
 });
 
+describe('DCSplitBrainDetector — the datacenter that never spoke for itself', () => {
+  it('fences two peers without a chain of its own', () => {
+    // Every other case feeds a chain for this detector's own datacenter as well.
+    // A detector that starts late — or one whose own heartbeat is the frame that
+    // is lost — has peers with chains and no chain of its own, and it is still
+    // the process that decides who loses the write.
+    const d = makeDetector();
+    const seen = captureEvents(d);
+
+    feedChain(d, 'dc-A', 101, 4);
+    feedChain(d, 'dc-B', 100, 8);
+
+    const event = seen.at(-1)!;
+    expect(event.divergedDcs).toContain('dc-0');
+    expect(event.divergedDcs).toEqual(expect.arrayContaining(['dc-A', 'dc-B']));
+    expect(event.winningDc).toBe('dc-A');
+    // The winner is one of the two that spoke; a fence on a datacenter with no
+    // evidence at all would be a fence on nothing.
+    expect(['dc-A', 'dc-B']).toContain(event.winningDc);
+    expect(event.losingDcs).toEqual(expect.arrayContaining(['dc-0', 'dc-B']));
+    expect(event.losingDcs).not.toContain('dc-A');
+    d.stop();
+  });
+});
+
 describe('DCSplitBrainDetector — the shape of a silence', () => {
   /**
    * The clock these cases measure against.

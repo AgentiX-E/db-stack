@@ -839,15 +839,75 @@ export function spawnFenceWriter(config: Record<string, unknown>, label: string)
 
 /** Spawn one federation gateway process (Raft member + federation stack). */
 export function spawnGateway(config: Record<string, unknown>, label: string): ChildNode {
-  assertGatewayConfig(config);
+  const normalised = withGatewayPeers(config);
+  assertGatewayConfig(normalised);
   const child = spawn(process.execPath, [join(HARNESS_DIR, 'federation-gateway.mjs')], {
     env: {
       ...process.env,
-      FEDERATION_GATEWAY_CONFIG: JSON.stringify(config),
+      FEDERATION_GATEWAY_CONFIG: JSON.stringify(normalised),
     },
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   });
   return new ChildNode(label, child);
+}
+
+/** One datacenter this gateway trades frames with. */
+export interface GatewayPeer {
+  nodeId: string;
+  dc: string;
+  host: string;
+  port: number;
+  transportNodeId: number;
+}
+
+/**
+ * Rewrite `peer` (one) into `peers` (a list), so the gateway process has one
+ * shape to read.
+ *
+ * A three-datacenter federation is not a different protocol — it is the same one
+ * with a longer list — and the place that difference must *not* live is two
+ * copies of the boot code. The suites written before the third DC name `peer`,
+ * and they keep working: the parent folds the singular into the plural here, and
+ * the child only ever iterates.
+ *
+ * Ambiguity is refused rather than resolved. A configuration carrying both keys
+ * is a suite that changed its mind mid-edit, and picking one silently is how a
+ * case ends up measuring a topology it did not describe.
+ *
+ * @throws when both keys are present, when the list is empty, or when two peers
+ *   share a node id or an address — each of which would make "the other DC"
+ *   name two datacenters at once.
+ */
+export function withGatewayPeers(config: Record<string, unknown>): Record<string, unknown> {
+  const { peer, peers, ...rest } = config as {
+    peer?: GatewayPeer;
+    peers?: GatewayPeer[];
+  } & Record<string, unknown>;
+
+  if (peer !== undefined && peers !== undefined) {
+    throw new Error('gateway config names both `peer` and `peers`; it must name one or the other');
+  }
+
+  const list = peers ?? (peer === undefined ? [] : [peer]);
+  if (list.length === 0) {
+    throw new Error('gateway config names no peer: a gateway with nothing to replicate to is not a federation');
+  }
+
+  const ids = new Set<string>();
+  const addresses = new Set<string>();
+  for (const entry of list) {
+    if (ids.has(entry.nodeId)) {
+      throw new Error(`gateway peers repeat the node id ${entry.nodeId}: one datacenter would answer twice`);
+    }
+    const address = `${entry.host}:${entry.port}`;
+    if (addresses.has(address)) {
+      throw new Error(`gateway peers repeat the address ${address}: two datacenters would be the same socket`);
+    }
+    ids.add(entry.nodeId);
+    addresses.add(address);
+  }
+
+  return { ...rest, peers: list };
 }
 
 /** Outbox keys the gateway owns: a suite that sets them is configuring nothing. */

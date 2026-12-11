@@ -211,14 +211,16 @@ async function main() {
     // restored from an older backup has to be able to say which one it is.
     epoch: cfg.epoch,
     listen: { host: cfg.listen.host, port: cfg.listen.port },
-    peers: [
-      {
-        nodeId: cfg.peer.nodeId,
-        host: cfg.peer.host,
-        port: cfg.peer.port,
-        transportNodeId: cfg.peer.transportNodeId,
-      },
-    ],
+    // Every peer this gateway knows, in the order the suite listed them. The
+    // parent normalises a single `peer` into a list of one, so this file only
+    // ever answers the general question — a datacenter that trades frames with
+    // two others is the same code path as one that trades with a single peer.
+    peers: cfg.peers.map((peer) => ({
+      nodeId: peer.nodeId,
+      host: peer.host,
+      port: peer.port,
+      transportNodeId: peer.transportNodeId,
+    })),
     tls: {
       cert: cfg.federationCert.cert,
       key: cfg.federationCert.key,
@@ -277,15 +279,16 @@ async function main() {
   const replicationConfig = {
     nodeId: cfg.nodeId,
     dc: cfg.dc,
-    targets: [
-      {
-        nodeId: cfg.peer.nodeId,
-        dc: cfg.peer.dc,
-        address: `${cfg.peer.host}:${cfg.peer.port}`,
-        topology: 'cross-dc',
-        maxBackoffSeconds: 1,
-      },
-    ],
+    // One target per peer, so the outbox has an independent queue per
+    // datacenter: a peer that is down parks its own entries and the others keep
+    // flowing, which is the property a three-DC topology exists to measure.
+    targets: cfg.peers.map((peer) => ({
+      nodeId: peer.nodeId,
+      dc: peer.dc,
+      address: `${peer.host}:${peer.port}`,
+      topology: 'cross-dc',
+      maxBackoffSeconds: 1,
+    })),
     curveDir: cfg.outboxDir,
     tickMs: 50,
     batchSize: 100,

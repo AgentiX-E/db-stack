@@ -101,8 +101,11 @@ export function parseAck(payload: Uint8Array, messageId: string): CdcAckVerdict 
     return { ok: false, error: `the acknowledgement for ${messageId} is not JSON` };
   }
 
+  // A JSON primitive is not asked about: `"done".ok`, `(7).ok` and `false.ok` are
+  // all `undefined`, so the comparison below answers for them too. `null` is the
+  // one value that has to be named, because reading a property of it throws.
   const body = parsed as { ok?: unknown; error?: unknown } | null;
-  if (body !== null && typeof body === 'object' && body.ok === false) {
+  if (body !== null && body.ok === false) {
     return {
       ok: false,
       error: typeof body.error === 'string' ? body.error : `the peer refused ${messageId}`,

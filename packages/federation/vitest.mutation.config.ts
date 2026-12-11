@@ -83,6 +83,11 @@ export default defineConfig({
       // a value of the wrong type. This file asks the rule once, where it now
       // lives, and asks it with text where a number was expected.
       'src/replication/IT260-the-wire-refusals.test.ts',
+      // IT-264: the four questions the run asked and nobody answered — a `null`
+      // body that `typeof` calls an object, a tree node with one child, a sweep
+      // timer that must not hold the process open, and the strategy name the
+      // anti-entropy path hands the resolver.
+      'src/replication/IT264-the-edges-of-a-bucket.test.ts',
       // IT-224: the one infinity JSON *text* can carry and `JSON.stringify`
       // cannot write. The unit file builds its broken frames with
       // `JSON.stringify`, which turns `Infinity` into `null` — an input the

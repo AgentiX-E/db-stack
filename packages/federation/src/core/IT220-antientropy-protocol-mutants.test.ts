@@ -331,6 +331,30 @@ describe('AntiEntropyProtocol — the schedule it owns', () => {
     }
   });
 
+  it('does not clear a timer it never set', () => {
+    // `stop()` guards `clearInterval` with the handle it holds, and Node ignores
+    // `clearInterval(null)` — a caller that supplies the timer does not. The
+    // detector had the same guard and the same gap (IT-228); this is the other
+    // class in the package that owns an interval.
+    const real = globalThis.clearInterval;
+    const cleared: unknown[] = [];
+    globalThis.clearInterval = ((handle: unknown) => {
+      cleared.push(handle);
+    }) as unknown as typeof clearInterval;
+
+    try {
+      const protocol = protocolOver(silentTransport().transport, new Store(), {
+        nodeId: 'dc-a',
+        targets: ['dc-b'],
+        intervalMs: 1_000,
+      });
+      protocol.stop();
+      expect(cleared).toEqual([]);
+    } finally {
+      globalThis.clearInterval = real;
+    }
+  });
+
   it('abandons an outstanding round trip when it is stopped', async () => {
     vi.useFakeTimers();
     const { transport } = silentTransport();
@@ -555,6 +579,41 @@ describe('AntiEntropyProtocol — where one frame ends and the next begins', () 
     expect(scans).toBeGreaterThanOrEqual(2);
     expect(a.protocol.getStatus().pushesSent).toBe(0);
     expect(a.protocol.getStatus().pushEntriesSent).toBe(0);
+  });
+
+  it('sends nothing for a bucket that emptied while answering a summary', async () => {
+    // The other direction of the same race. `answerSummary` names the buckets it
+    // must push from a digest it has just built, and then reads each one: a write
+    // that landed in between could have emptied it. The sweep's own guard was
+    // asked (`emptied between the digest and the read`); this is the inbound path,
+    // where the frame would be an empty push to a peer that asked for something it
+    // cannot get.
+    const registry = `it220-${Math.random().toString(36).slice(2)}`;
+    const a = node('dc-a', registry, ['dc-b']);
+    const b = node('dc-b', registry, ['dc-a']);
+
+    const keys = keysInBucket('answer', 2, prefixOf('answer-0000', 2), 2);
+    for (const key of keys) a.store.put(key, `v-${key}`);
+
+    // The sweep is a scheduled duty: `sweep()` on a protocol that was never
+    // started is the unit-test call, and it does not send.
+    a.protocol.start();
+    b.protocol.start();
+
+    let scans = 0;
+    a.store.onScan = () => {
+      scans += 1;
+      // First scan: the digest this side answers with. Second: the bucket it has
+      // just promised to push.
+      if (scans > 1) a.store.data.clear();
+    };
+
+    await b.protocol.sweep();
+    await tick();
+
+    expect(scans).toBeGreaterThanOrEqual(2);
+    expect(a.protocol.getStatus().pushesSent).toBe(0);
+    expect(b.protocol.getStatus().entriesApplied).toBe(0);
   });
 });
 

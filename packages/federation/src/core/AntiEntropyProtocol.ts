@@ -37,6 +37,7 @@ import type { TransportMessage } from '../interfaces/transport/TransportMessage'
 import type { InboundMessage } from '../interfaces/transport/InboundMessage';
 import type { DatasetDigest } from '../interfaces/replication/IAntiEntropy';
 import type { HLC } from '../hlc/HLC';
+import { reasonOf } from './reason';
 import type { AntiEntropy, DataEntry, DigestExchange, MerklePeer } from '../replication/AntiEntropy';
 import type { RemoteDatasetView } from '../replication/ConvergenceAudit';
 import type {
@@ -249,7 +250,7 @@ export class AntiEntropyProtocol {
       const local = await this.antiEntropy.buildDigest(this.config.shardId);
       this.selfRoot = local.root;
     } catch (err: unknown) {
-      this.lastError = describe(err);
+      this.lastError = reasonOf(err);
     } finally {
       this.sweeping = false;
     }
@@ -375,7 +376,7 @@ export class AntiEntropyProtocol {
           this.settleProbe(messageId, null);
         })
         .catch((err: unknown) => {
-          this.lastError = describe(err);
+          this.lastError = reasonOf(err);
           this.settleProbe(messageId, null);
         });
     });
@@ -499,7 +500,7 @@ export class AntiEntropyProtocol {
           this.settle(messageId, null);
         })
         .catch((err: unknown) => {
-          this.lastError = describe(err);
+          this.lastError = reasonOf(err);
           this.settle(messageId, null);
         });
     });
@@ -558,7 +559,7 @@ export class AntiEntropyProtocol {
           this.settleFetch(messageId, null);
         })
         .catch((err: unknown) => {
-          this.lastError = describe(err);
+          this.lastError = reasonOf(err);
           this.settleFetch(messageId, null);
         });
     });
@@ -599,7 +600,7 @@ export class AntiEntropyProtocol {
         await this.sendPushTo(msg.sourcePeerId, body.shardId, prefix);
       }
     } catch (err: unknown) {
-      this.lastError = describe(err);
+      this.lastError = reasonOf(err);
     }
   }
 
@@ -626,7 +627,7 @@ export class AntiEntropyProtocol {
       this.entriesSkipped += outcome.skipped;
       this.conflicts += outcome.conflicts;
     } catch (err: unknown) {
-      this.lastError = describe(err);
+      this.lastError = reasonOf(err);
     }
   }
 
@@ -645,7 +646,7 @@ export class AntiEntropyProtocol {
       if (sent) this.repliesSent += 1;
       else this.lastError = `the transport refused a probe reply for ${msg.sourcePeerId}`;
     } catch (err: unknown) {
-      this.lastError = describe(err);
+      this.lastError = reasonOf(err);
     }
   }
 
@@ -699,7 +700,7 @@ export class AntiEntropyProtocol {
         this.lastError = `the transport refused a fetch reply for ${msg.sourcePeerId}`;
       }
     } catch (err: unknown) {
-      this.lastError = describe(err);
+      this.lastError = reasonOf(err);
     }
   }
 
@@ -714,13 +715,11 @@ export class AntiEntropyProtocol {
   }
 
   private async sendPushTo(peerId: string, shardId: string, prefix: string): Promise<void> {
-    const entries = await this.antiEntropy.entriesInBucket(prefix);
-    if (entries.length === 0) {
-      // The bucket changed between the digest and this read. Not an error: the
-      // next sweep compares again, and an empty push would tell the peer nothing.
-      return;
-    }
-    await this.sendPush(peerId, shardId, prefix, entries);
+    // A bucket that emptied between the digest and this read needs no guard: an
+    // empty list sends no frame, so `sendPush` is already the answer. The guard
+    // this replaced said the same thing twice, and the second copy is the one a
+    // reader has to check against the first.
+    await this.sendPush(peerId, shardId, prefix, await this.antiEntropy.entriesInBucket(prefix));
   }
 
   // ── Bookkeeping ──
@@ -752,8 +751,4 @@ export class AntiEntropyProtocol {
     clearTimeout(waiter.timer);
     waiter.resolve(answer);
   }
-}
-
-function describe(err: unknown): string {
-  return err instanceof Error ? `${err.name}: ${err.message}` : String(err);
 }

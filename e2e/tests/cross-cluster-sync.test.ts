@@ -19,7 +19,7 @@
 
 import { afterAll, describe, expect, it } from 'vitest';
 import tls from 'node:tls';
-import { TwoDatacenters } from '../harness/federation-dcs';
+import { Datacenters } from '../harness/federation-dcs';
 import { waitUntil } from '../harness/support';
 
 /**
@@ -29,11 +29,11 @@ import { waitUntil } from '../harness/support';
  * same one, and the part that must not drift is its election asymmetry — see
  * `harness/federation-dcs.ts`.
  */
-let tx: TwoDatacenters;
+let tx: Datacenters;
 
 describe('Cross-cluster sync over mTLS (two real clusters)', () => {
   it('boots two independent 3-node clusters with a federation gateway each', async () => {
-    tx = await TwoDatacenters.boot({
+    tx = await Datacenters.boot({
       label: 'cross-cluster',
       // The production intervals: this suite is about the replication path, and a
       // shortened control-plane interval would only add frames to the cases.

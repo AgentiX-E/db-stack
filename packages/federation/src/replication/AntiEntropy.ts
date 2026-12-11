@@ -42,6 +42,7 @@ import type {
 } from '../interfaces/replication/IAntiEntropy';
 import type { IHLCTimestamp } from '../interfaces/hlc/IHLCTimestamp';
 import { makeHLC } from '../hlc/HLC';
+import { reasonOf } from '../core/reason';
 import { ConflictResolver, type ConflictValue } from './ConflictResolver';
 
 // ── Types ──
@@ -158,7 +159,10 @@ export function bucketPrefix(key: string, depth: number): string {
   const hex = createHash('sha256').update(key).digest('hex');
   let bits = '';
   for (let i = 0; i < depth; i += 1) {
-    const nibble = Number.parseInt(hex[i >> 2] ?? '0', 16);
+    // `charAt` rather than an index: it answers the empty string past the end,
+    // which parses to `NaN` and shifts to a zero bit — the same answer the `?? '0'`
+    // this replaces gave, without a branch for a case `MAX_DEPTH` already rules out.
+    const nibble = Number.parseInt(hex.charAt(i >> 2), 16);
     bits += (nibble >> (3 - (i & 3))) & 1 ? '1' : '0';
   }
   return bits;
@@ -175,10 +179,15 @@ function lowest(a: string, b: string): string {
   return a.localeCompare(b) <= 0 ? a : b;
 }
 
-/** The larger of two keys, treating the empty string as "this subtree is empty". */
+/**
+ * The larger of two keys, treating the empty string as "this subtree is empty".
+ *
+ * The empty string needs no guard here, and the two this function used to carry
+ * were dead code: `''` sorts before every other key, so `'' <= b` and the
+ * comparison below already answers `b`. `lowest` cannot say the same — there the
+ * empty side would *win* — which is why the guards belong to it alone.
+ */
 function highest(a: string, b: string): string {
-  if (a === '') return b;
-  if (b === '') return a;
   return a.localeCompare(b) >= 0 ? a : b;
 }
 
@@ -240,7 +249,7 @@ export class AntiEntropy implements IAntiEntropy {
       // symptom an operator needs to see, and `catch(() => {})` was how it
       // stayed invisible.
       void this.syncAll().catch((err: unknown) => {
-        this._lastError = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+        this._lastError = reasonOf(err);
       });
     }, cfg.intervalMs);
     this.timer.unref?.();
@@ -352,9 +361,12 @@ export class AntiEntropy implements IAntiEntropy {
   /**
    * Compute SHA-256 of a bucket's contents.
    *
-   * The prefix leads the hash so that the same entry set cannot be reported as
-   * agreement when it moved: without it, a value that left bucket `01` for `10`
-   * would leave both buckets' contents looking equal to a peer's.
+   * The prefix leads the hash because a leaf is addressed by it: `diff` matches
+   * leaves by prefix and compares what is inside, so the hash is of a bucket *at*
+   * a prefix rather than of a bucket. No digest `buildDigest` produces can tell
+   * the two apart — a key's bucket is a function of the key, so two buckets cannot
+   * hold the same entry set — and the line is kept because removing it changes
+   * every root a peer compares against.
    *
    * The key and the value, and nothing else. The clock is deliberately not hashed,
    * because a digest that included it could never report agreement between two
@@ -622,7 +634,7 @@ export class AntiEntropy implements IAntiEntropy {
       try {
         results.push(await this.syncWith(peerId, shardId));
       } catch (err: unknown) {
-        this._lastError = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+        this._lastError = reasonOf(err);
       }
     }
     return results;

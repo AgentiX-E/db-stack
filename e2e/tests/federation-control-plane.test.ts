@@ -25,7 +25,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { TwoDatacenters } from '../harness/federation-dcs';
+import { Datacenters } from '../harness/federation-dcs';
 import { waitUntil } from '../harness/support';
 
 /** Entries per snapshot chunk, small enough that a transfer is several chunks. */
@@ -33,10 +33,10 @@ const CHUNK_SIZE = 3;
 /** Keys a joining datacenter has to receive. */
 const DATASET = 60;
 
-let tx: TwoDatacenters;
+let tx: Datacenters;
 
 beforeAll(async () => {
-  tx = await TwoDatacenters.boot({
+  tx = await Datacenters.boot({
     label: 'control-plane',
     controlPlane: {
       // The sweep is the suite's, not a timer's. A case that says "and then one
@@ -110,7 +110,9 @@ describe('Federation control plane over mTLS (two real datacenters)', () => {
     // One sweep. The divergent bucket is pushed, and the repair lands in the
     // receiving datacenter's cluster as well as in its replica map.
     await tx.east.gateway.request('sweep', {}, 'swept', 60_000);
-    const [eastAfter, westAfter] = await tx.waitForConvergence('cp:undeclared', 'only-east', 60_000);
+    const converged = await tx.waitForConvergence('cp:undeclared', 'only-east', 60_000);
+    const eastAfter = converged.get('east')!;
+    const westAfter = converged.get('west')!;
 
     expect(eastAfter.protocols.antiEntropy!.pushesSent).toBeGreaterThanOrEqual(1);
     expect(westAfter.protocols.antiEntropy!.pushesReceived).toBeGreaterThanOrEqual(1);

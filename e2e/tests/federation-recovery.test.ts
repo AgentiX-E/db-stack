@@ -22,7 +22,7 @@
  *          first successful delivery — was unreachable once the queue emptied
  *          into the dead letter queue.
  *
- * Both federation suites boot through `TwoDatacenters`. This file used to carry
+ * Both federation suites boot through `Datacenters`. This file used to carry
  * its own copy of the boot sequence — a third cluster builder, a third gateway
  * configuration — on the argument that the two suites drove different failure
  * stories. The argument was wrong about what was duplicated: the part that must
@@ -34,13 +34,13 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { type GatewayStatus, TwoDatacenters } from '../harness/federation-dcs';
+import { type GatewayStatus, Datacenters } from '../harness/federation-dcs';
 import { waitUntil } from '../harness/support';
 
-let tx: TwoDatacenters;
+let tx: Datacenters;
 
 beforeAll(async () => {
-  tx = await TwoDatacenters.boot({
+  tx = await Datacenters.boot({
     label: 'federation-recovery',
     controlPlane: {
       // The recovery story is replication's. A 60 s sweep cannot be the thing that

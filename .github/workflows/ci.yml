@@ -569,6 +569,40 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # ── E2E: three datacenters ────────────────────────────────────────
+  #
+  # Three real 3-node Raft groups and three gateways, each holding an outbound
+  # mTLS connection to both of the others: twelve processes and nine sockets, no
+  # shared memory. The third datacenter is not a third copy of the second — it is
+  # what makes a per-target outbox queue observable, because with two peers
+  # "parked" and "down" are the same statement. Its own job for the same reason
+  # the control-plane suite has one: the election and retry timings only mean
+  # anything on a machine that is not also running something else.
+  e2e-federation-three-dc:
+    name: E2E — federation with three real DCs (mTLS ring)
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build workspace packages (E2E loads the published dist)
+        run: pnpm build
+      - name: A ring of three datacenters, one of them down (AC-F13..F16)
+        run: pnpm --filter @agentix-e/db-e2e run test:three-dc
+      - name: Upload E2E logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-federation-three-dc-logs
+          path: e2e/**/*.log
+          retention-days: 7
+          if-no-files-found: ignore
+
   # ── E2E: the operations layer in real processes ───────────────────
   #
   # A durability recipe is only ever observed by a process that died, so the
@@ -990,6 +1024,7 @@ jobs:
         e2e-cluster,
         e2e-federation,
         e2e-federation-control,
+        e2e-federation-three-dc,
         e2e-extension,
         e2e-extension-federation,
         e2e-extension-cluster,
@@ -1023,6 +1058,7 @@ jobs:
           echo "| e2e-cluster | ${{ needs.e2e-cluster.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-federation | ${{ needs.e2e-federation.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-federation-control | ${{ needs.e2e-federation-control.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| e2e-federation-three-dc | ${{ needs.e2e-federation-three-dc.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-extension | ${{ needs.e2e-extension.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-extension-federation | ${{ needs.e2e-extension-federation.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-extension-cluster | ${{ needs.e2e-extension-cluster.result }} |" >> $GITHUB_STEP_SUMMARY
@@ -1042,6 +1078,7 @@ jobs:
                    "${{ needs.coverage-gate.result }}" \
                    "${{ needs.e2e-cluster.result }}" "${{ needs.e2e-federation.result }}" \
                    "${{ needs.e2e-federation-control.result }}" \
+                   "${{ needs.e2e-federation-three-dc.result }}" \
                    "${{ needs.e2e-extension.result }}" \
                    "${{ needs.e2e-extension-federation.result }}" \
                    "${{ needs.e2e-extension-cluster.result }}" \

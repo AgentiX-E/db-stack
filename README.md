@@ -130,7 +130,8 @@ packages/federation/
 e2e/
   harness/            process harness + node/gateway entry points,
                       plus the published-behaviour probes a child process runs
-  tests/              real TLS cluster suite (incl. membership change), cross-cluster sync
+  tests/              real TLS cluster suite (incl. membership change), cross-cluster
+                      sync between two datacenters, and a three-datacenter ring
   bench/              YCSB against a real cluster
 
 docs/                 external documentation (see the table above)
@@ -144,8 +145,10 @@ the packages needs.
 
 - **Real, not simulated.** Cluster tests spawn OS processes that speak TLS 1.3 with
   mutual certificate verification. Federation tests run two independent clusters and
-  replicate between them over a real TLS link. A node that is killed is a real process
-  that dies; a certificate signed by a foreign CA is really rejected.
+  replicate between them over a real TLS link — and a third suite runs _three_, so that
+  "this peer is down" and "the outbox is parked" are separable facts. A node that is
+  killed is a real process that dies; a certificate signed by a foreign CA is really
+  rejected.
 - **Coverage is a floor, per dimension.** Lines, statements, functions and branches are
   each gated at ≥ 95% per package, and implementation directories are _not_ excluded
   from measurement.

@@ -9,6 +9,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`highest()` no longer carries two guards that could not fire.** The empty string sorts before
+  every key, so `'' <= b` and the comparison already answers `b`; the guards were a copy of
+  `lowest()`'s rule, and only `lowest()` needs them — there the empty side would _win_. Four mutants
+  lived in the dead branches, and they survived for the only reason a dead branch can: nothing could
+  reach them.
+- **`DCSplitBrainDetector.stop()` no longer clears `expiredDcs`.** The field is read only for a
+  datacenter in `remoteHeartbeats`, which `stop()` has already cleared, and the arrival path deletes
+  the id before recording a new chain — so an entry left behind is a name nothing looks up.
+- **Three copies of `reasonOf` are one module.** `AntiEntropyProtocol`, `HeartbeatProtocol` and
+  `SnapshotBootstrap` each carried an identical `describe(err)`; `AntiEntropy` carried a fourth copy
+  inline, on a timer, where its non-`Error` branch was reachable by nothing a suite could drive and
+  was reported as uncovered. The helper is `core/reason.ts` now, and one case pins both shapes: an
+  `Error` keeps its name, anything else is stringified.
+- **`parseAck` no longer asks whether a parsed body is an object.** A JSON primitive has no `ok`
+  property to compare with `false` — `"done".ok`, `(7).ok` and `false.ok` are all `undefined` — so
+  the clause answered the same question the comparison does. `null` is still named, because reading a
+  property of it throws.
+- **`sendPushTo` no longer guards an empty bucket.** An empty list sends no frame, so `sendPush` is
+  already the answer; the guard was the same statement twice.
+- **`bucketPrefix` reads its nibble with `charAt`.** Past the end of the digest it answers the empty
+  string, which parses to `NaN` and shifts to a zero bit — the same answer the `?? '0'` gave, minus a
+  branch for a case `MAX_DEPTH` already rules out.
+
+### Added
+
+- **The ring, and the two questions a pair cannot ask.** `e2e/harness/federation-dcs.ts` builds a
+  datacenter ring (`sides`, `late`) rather than exactly two, and `withGatewayPeers()` folds a single
+  `peer` into a `peers` list in one place, so the gateway process reads one shape whether it has one
+  peer or two. `e2e/tests/federation-three-dc.test.ts` runs three real 3-node Raft groups over mTLS
+  and asserts what two datacenters cannot: a third datacenter's outage parks only its own queue, and
+  it is caught up by members that never stopped. It is a CI job of its own
+  (`e2e-federation-three-dc`), and `check-gates` refuses an E2E suite no workflow names.
+- **`IT264-the-edges-of-a-bucket.test.ts`** — a JSON `null` body, a tree node with one child, a sweep
+  timer that must not hold the process open, a sweep timer that must not be cleared when there is
+  none, the `'lww'` strategy passed by name, and the two shapes a `catch` may be given.
+
 - **The three frame codecs state each rule once.** The anti-entropy, bootstrap and heartbeat decoders each
   carried their own copy of "an object, a count, a clock, an entry", and a mutation run scored 52 survivors
   across the three copies — the same two findings counted three times. Every copy also wrote

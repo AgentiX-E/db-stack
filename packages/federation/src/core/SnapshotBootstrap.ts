@@ -27,6 +27,7 @@
 import { randomUUID } from 'crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import type { ITransport } from '../interfaces/transport/ITransport';
+import { reasonOf } from './reason';
 import type { InboundMessage } from '../interfaces/transport/InboundMessage';
 import type { HLC } from '../hlc/HLC';
 import type { AntiEntropy, DataEntry } from '../replication/AntiEntropy';
@@ -466,7 +467,7 @@ export class SnapshotBootstrap {
         // only correct recovery is another snapshot, and the receiver is the only
         // party that can start one.
         complete = false;
-        this.lastError = `handoff from ${body.highWaterMark} failed: ${describe(err)}`;
+        this.lastError = `handoff from ${body.highWaterMark} failed: ${reasonOf(err)}`;
         break;
       }
 
@@ -674,7 +675,7 @@ export class SnapshotBootstrap {
   private enqueue(transferId: string, task: () => Promise<void>): void {
     const previous = this.serial.get(transferId) ?? Promise.resolve();
     const chained = previous.then(task).catch((err: unknown) => {
-      this.lastError = describe(err);
+      this.lastError = reasonOf(err);
     });
     this.serial.set(transferId, chained);
     void chained.finally(() => {
@@ -794,12 +795,9 @@ export class SnapshotBootstrap {
       // A cursor that cannot be written costs a slower resume, not a failed
       // transfer: the chunks are idempotent and the sender serves from whatever
       // index the next request names.
-      this.lastError = `could not persist the bootstrap cursor: ${describe(err)}`;
+      this.lastError = `could not persist the bootstrap cursor: ${reasonOf(err)}`;
     }
   }
 }
 
 /** A reason, from whatever was thrown: a store may reject with a plain string. */
-function describe(err: unknown): string {
-  return err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-}

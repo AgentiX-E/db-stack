@@ -136,7 +136,11 @@ export class DCSplitBrainDetector {
     // decides the verdict.
     this.dcHlcChains.clear();
     this.activeSplitBrains.clear();
-    this.expiredDcs.clear();
+    // `expiredDcs` is deliberately not cleared. It is only ever read for a
+    // datacenter in `remoteHeartbeats`, which is cleared above, and the arrival
+    // path deletes the id before recording a new chain — so an entry left here
+    // is a name nothing looks up, and clearing it was a statement about the
+    // field rather than about the silence.
     this.emitter.removeAllListeners();
   }
 

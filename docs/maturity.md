@@ -4371,3 +4371,101 @@ it as either killed or survived would be a claim nobody measured.
 `test:*` script of `@agentix-e/db-e2e` must be named by a workflow. The match is `run <script>` with a
 boundary after the name, because a prefix match would let `run test:cluster` stand in for
 `test:cluster-control-plane` — a false pass of exactly the kind the rule exists to remove.
+
+## IT-264 — The third datacenter
+
+Two datacenters cannot tell two facts apart. With one peer, "the outbox is parked" and "the peer is
+down" are the same sentence, and a suite that asserts either is asserting the other. A third
+datacenter separates them: the queues are per target, so a datacenter that is out parks its own
+entries while the other two keep trading, and a datacenter that was absent is caught up by members
+that never stopped.
+
+The harness was written for exactly two. `TwoDatacenters` built one cluster per side, named the peer
+as a single object, and the gateway process read `cfg.peer`. None of that was a decision — it was the
+shape of the first suite — and the fix was not a second class for a third peer: it was to ask the
+general question everywhere.
+
+| Where | Before | Now |
+| ----- | ------ | --- |
+| `spawnGateway` | passed the configuration through, one `peer` or nothing | `withGatewayPeers()` folds `peer` into `peers`, refuses both, refuses an empty list, and refuses a repeated node id or address — each of which would make "the other DC" name two datacenters at once |
+| `federation-gateway.mjs` | `peers: [ {…cfg.peer} ]`, `targets: [ {…cfg.peer} ]` | `cfg.peers.map(…)` in both places: one peer is a list of one, and the process has one shape to read |
+| `federation-dcs.ts` | `TwoDatacenters`, `east`/`west` fields, `certs = makeCertificates(5)` | `Datacenters`: sides named by the caller, certificates and ports derived from the ring (`makeCertificates(3 + sides.length)`), and `late: ['north']` builds a datacenter without starting it |
+| `waitForConvergence` | both sides, both views | every side, both views — a convergence check that stopped at two would pass while the third was behind, which is the failure a ring exists to expose |
+
+**The ring, measured.** Five cases in `e2e/tests/federation-three-dc.test.ts`, over three real 3-node
+Raft groups and three gateways: twelve processes, nine sockets, mTLS with mutual certificate
+verification.
+
+| Case | What it asserts |
+| ---- | --------------- |
+| boot | three independent 3-node clusters, each gateway leading its own group, both followers alive in each |
+| AC-F13 | a write in DC-East is committed state in DC-West **and** DC-North — in each local cluster's applied state and in each federation store |
+| AC-F14 | with DC-North stopped, East↔West keep trading; East's queue for North is the only one holding (`pending['dc-north-gw'] > 0`, `pending['dc-west-gw'] === 0`, no dead letters); when North returns it converges **without anything else being restarted**, including the key written before the outage |
+| AC-F15 | each gateway holds a link to both of its peers (`peersConnected === 2`, `connectedPeers` naming both) — the structural difference from a pair |
+| AC-F16 | three concurrent writes to one key, one per datacenter, converge to a single value in all three clusters and all three federation stores; the assertion is agreement, not which clock won |
+
+The job is its own CI entry (`e2e-federation-three-dc`), and `check-gates` would have refused the
+iteration if it were not: the previous iteration's rule reads every `test:*` script of
+`@agentix-e/db-e2e` against the workflow text, so a suite that exists and is never run is a finding
+rather than a green run. That is the rule doing its job on the first suite written after it.
+
+## IT-265 — The guards nothing could reach
+
+The four federation files the previous iteration re-measured stood at 96.70 % with 27 survivors. Read
+one at a time, the survivors were not twenty-seven questions: they were **seven statements the code
+made twice**, and the second copy could not be falsified. Deleting the copy is not a test; it is the
+fix — the same finding this project has made three times now, one level further in.
+
+| Where | What it said twice | Why the copy could not fire |
+| ----- | ------------------ | --------------------------- |
+| `AntiEntropy.highest()` | two guards for the empty string, copied from `lowest()` | `''` sorts before every key, so `'' <= b` and the comparison already answers `b`. Only `lowest()` needs them — there the empty side would win |
+| `DCSplitBrainDetector.stop()` | `expiredDcs.clear()` beside `remoteHeartbeats.clear()` | the set is read only for a datacenter in `remoteHeartbeats`, and the arrival path deletes the id before recording a chain |
+| `cdcAck.parseAck()` | `typeof body === 'object'` beside `body.ok === false` | `"done".ok`, `(7).ok` and `false.ok` are all `undefined`, so a primitive answers the same question; `null` is the only value that has to be named, because reading a property of it throws |
+| `AntiEntropyProtocol.sendPushTo()` | a guard for an empty bucket beside `sendPush(…, [])` | an empty list runs no iteration and sends no frame, so the guard and the call answer identically |
+| `AntiEntropy.bucketPrefix()` | `?? '0'` for a nibble `MAX_DEPTH` already bounds | `charAt` past the end answers the empty string, which parses to `NaN` and shifts to a zero bit |
+| `reasonOf` ×4 | one `err instanceof Error ? … : String(err)` in three modules and once inline | the inline copy ran on a timer, where its non-`Error` branch was reachable by nothing a suite could drive. It is one module now, with one case that pins both shapes |
+
+**What the tests were missing.** Fifteen mutants were reachable and nothing asked about them. They are
+asked now in the three places the answers belong, rather than in a new file about mutation testing:
+
+| Case | The question | File |
+| ---- | ------------ | ---- |
+| `parseAck` on `null`, `"done"`, `7`, `{"ok":false}`, `{"ok":false,"error":{…}}` | what a confirmation may say, and what a refusal without a reason says | `IT264-the-edges-of-a-bucket` |
+| `findDiffRanges` on a node with one child | the walk follows the child that exists instead of calling the parent a leaf; every node `buildTree` makes has two children or none, so only a caller could ask | same |
+| the sweep timer's `unref()`, and `stop()` before `start()` | a background sweep must not hold the process open, and a stop with no timer must not clear one | same |
+| the `'lww'` strategy, by name | the resolver is told which policy the caller wanted rather than assumed to know | same |
+| a summary answered for a bucket that emptied in between | the inbound repair path, where the sweep's own guard had been asked but this one had not | `IT220-antientropy-protocol-mutants` |
+| two peers diverged while this datacenter never spoke | the winner loop visits its own id with no chain, and the guard is what keeps it from reading one | `DCSplitBrainDetector.divergence` |
+
+**Measured twice on the same commit** (the second run to confirm the first was not a scheduling
+artefact — identical numbers).
+
+| File | Before | After | Killed | Timeout | Survived | No coverage | Error |
+| ---- | ------ | ----- | ------ | ------- | -------- | ----------- | ----- |
+| `AntiEntropy.ts` | 95.21 % | **98.68 %** | 290 | 8 | 3 | 1 | 0 |
+| `DCSplitBrainDetector.ts` | 94.79 % | **95.24 %** | 199 | 1 | 10 | 0 | 0 |
+| `AntiEntropyProtocol.ts` | 99.12 % | **100 %** | 328 | 7 | 0 | 0 | 1 |
+| `cdcAck.ts` | 97.67 % | **100 %** | 38 | 0 | 0 | 0 | 0 |
+| **four files** | **96.70 %** | **98.42 %** | **855** | **16** | **13** | **1** | **1** |
+
+**The thirteen that remain are argued, not deferred.**
+
+| Mutant | Why it is equivalent |
+| ------ | -------------------- |
+| `lowest` / `highest`: `<=` → `<`, `>=` → `>` | the two keys are equal in the only case the operators differ, and then both branches return the same string |
+| `hashEntries`: `hasher.update(prefix)` deleted | no digest `buildDigest` produces can tell the two apart — a key's bucket is a function of the key, so two buckets cannot hold the same entry set. Kept because removing it changes every root a peer compares against, and the comment above it now says that rather than the stronger claim it used to make |
+| `DCSplitBrainDetector` 184: the chain starts as `['Stryker was here']` | the junk entry is pushed out of the last-three window before the heuristic is asked, and inside it reads as `undefined` — "not advancing", the same verdict as a chain too short to judge |
+| 192 ×2: the trim runs at the boundary | `splice(0, chain.length - max)` with `length === max` removes nothing, and with `length < max` the count is negative and also removes nothing |
+| 317: `dcIds.length < 2` → `false` | with one chain the pair loop has no pairs to visit, and the `divergedDcs.size >= 2` check downstream is the same answer |
+| 322: `i < dcIds.length` → `i <=` | the extra iteration reads `dcIds[len]` → `undefined` → no chain → no pair comparison; the verdict is the one the loop already had |
+| 350 ×2: `chain.length > 0` → `true`, and `>= 0` | the chain is never empty here (a chain is created with its first heartbeat) and a length is never negative, so both clauses reduce to the `chain` check |
+| 354: `compareHLC(…) > 0` → `>= 0` | `compareHLC` breaks a `wallTime`/`logical` tie by `nodeId`, and the two sides carry their own `dcId` — deliberately, per the comment above it — so it cannot return zero for two different datacenters |
+| 376 ×2: the losing-set filter dropped | the winner's key is written twice with the same event, and a map has one value for a key |
+| `AntiEntropy` 251: the timer's `catch` body emptied | `syncAll` catches per peer and does not reject, so the outer catch guards an unhandled rejection rather than a path an input reaches |
+| `AntiEntropyProtocol` 733: `settle()` without its waiter guard | both call sites check the waiter first and `stop()` iterates the keys it is settling; the guard is what a third caller would need |
+
+**Sixteen timeouts and one error, and neither is a survivor.** A timeout is an edit that stopped a loop
+counter advancing or deleted the resolution of a wait — the runner abandoned it rather than judging
+it, and a hang is not a wrong answer. The error is `AntiEntropyProtocol.ts:733`, where the mutant
+throws before the suite can judge: the instrument could not ask, which is a third verdict, and
+counting it as either killed or survived would be a claim nobody measured.

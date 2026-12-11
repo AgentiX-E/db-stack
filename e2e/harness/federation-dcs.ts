@@ -1,15 +1,22 @@
 /**
- * Two datacenters, booted the way production is.
+ * A ring of datacenters, booted the way production is.
  *
  * Each DC is a real 3-member Raft group over mutually-authenticated TLS, and one
  * federation gateway process that is member 1 of that group and the DC's
- * federation peer. Nothing is shared between the two DCs except a CA and a
- * socket: the only path a byte can take from one to the other is the
+ * federation peer. Nothing is shared between any two DCs except a CA and a
+ * socket: the only path a byte can take from one to another is the
  * `TcpSecureTransport` connection the gateway opens.
+ *
+ * Two datacenters are the default and three are the interesting case: with two,
+ * every peer is the only peer and a gateway that fails to reach it has nothing
+ * else to do. With three, "the outbox is parked" and "this peer is down" stop
+ * being the same statement — the queues are per target, and the suite can tell
+ * the difference. Nothing in the boot sequence is written for a particular
+ * count: the sides are named by the caller and the peer list is derived.
  *
  * Why the boot sequence lives here
  * --------------------------------
- * Both federation acceptance suites need it, and a second copy would drift. The
+ * Every federation acceptance suite needs it, and a second copy would drift. The
  * part that must not drift is the election asymmetry: the gateway is given a
  * 400 ms election timeout against its followers' 2.5 s, so it wins the first
  * election deterministically. That asymmetry is load-bearing — the inbound apply
@@ -19,7 +26,7 @@
  */
 
 import { join } from 'node:path';
-import type { ChildNode, ClusterNodeSpec } from './support';
+import type { ChildNode, ClusterNodeSpec, GatewayPeer } from './support';
 import {
   getFreePorts,
   makeCertificates,
@@ -31,7 +38,7 @@ import {
 } from './support';
 import type { TestClusterCerts } from '@agentix-e/db-cluster/testing';
 
-export type Side = 'east' | 'west';
+export type Side = 'east' | 'west' | 'north';
 
 type Certificates = TestClusterCerts['nodes'][number];
 
@@ -174,6 +181,23 @@ export interface BootOptions {
   dlqScanIntervalMs?: number;
   /** Temp-directory label, so a failure names the suite that produced it. */
   label: string;
+  /**
+   * The datacenters to build, in boot order. Default: `['east', 'west']`.
+   *
+   * A federation of one datacenter is refused: every property this harness boots
+   * for — replication, anti-entropy, convergence — is a statement about the
+   * relationship between two of them.
+   */
+  sides?: Side[];
+  /**
+   * Datacenters to build but leave down, so a scenario can add one to a running
+   * federation.
+   *
+   * Built rather than booted: the ports, certificates and peer lists of a
+   * late-joining DC are fixed before anything starts, which is what lets the
+   * existing members name it in their own peer lists while it is still dark.
+   */
+  late?: Side[];
 }
 
 /** One datacenter: its gateway, its followers, and the specs that build them. */
@@ -189,81 +213,126 @@ export class Datacenter {
   ) {}
 }
 
-export class TwoDatacenters {
+/**
+ * The datacenters, and the processes that make them.
+ *
+ * Named for the general case because the boot sequence is the general case: a
+ * method here that reads "both" would be wrong for a ring of three, and a second
+ * class for the third DC would be the copy this file exists to prevent.
+ */
+export class Datacenters {
   private readonly processes: ChildNode[] = [];
   private readonly dirs: string[] = [];
+  private readonly bySide = new Map<Side, Datacenter>();
 
   private constructor(
     readonly certs: TestClusterCerts,
-    readonly east: Datacenter,
-    readonly west: Datacenter,
-  ) {}
+    datacenters: Datacenter[],
+  ) {
+    for (const dc of datacenters) this.bySide.set(dc.label, dc);
+  }
+
+  /** The datacenters, in boot order. */
+  get sides(): Side[] {
+    return [...this.bySide.keys()];
+  }
+
+  /** The first and second datacenter, for suites that were written for two. */
+  get east(): Datacenter {
+    return this.side('east');
+  }
+
+  get west(): Datacenter {
+    return this.side('west');
+  }
+
+  side(label: Side): Datacenter {
+    const dc = this.bySide.get(label);
+    if (!dc) {
+      throw new Error(`no datacenter named ${label} (built: ${this.sides.join(', ')})`);
+    }
+    return dc;
+  }
 
   /**
-   * Boot both DCs and wait until each gateway leads its own group.
+   * Build every DC and start all but the ones the caller deferred.
    *
-   * Returns only when both are ready: a case that starts writing before this
-   * resolves is racing the election, and the failure it produces is a
-   * replication timeout that says nothing about replication.
+   * Returns only when each started gateway leads its own group: a case that
+   * starts writing before this resolves is racing the election, and the failure
+   * it produces is a replication timeout that says nothing about replication.
    */
-  static async boot(options: BootOptions): Promise<TwoDatacenters> {
-    const certs = makeCertificates(5);
+  static async boot(options: BootOptions): Promise<Datacenters> {
+    const sides = options.sides ?? ['east', 'west'];
+    if (sides.length < 2) {
+      throw new Error(`a federation needs at least two datacenters (asked for ${sides.length})`);
+    }
+    if (new Set(sides).size !== sides.length) {
+      throw new Error(`the datacenter list repeats a name: ${sides.join(', ')}`);
+    }
+    const late = new Set(options.late ?? []);
+    for (const deferred of late) {
+      if (!sides.includes(deferred)) {
+        throw new Error(`the deferred datacenter ${deferred} is not in the ring (${sides.join(', ')})`);
+      }
+    }
+
+    // Three members per group share one certificate each, and each gateway has
+    // its own: the count follows the ring rather than a number chosen for two.
+    const certs = makeCertificates(3 + sides.length);
     const baseDir = makeTempDir(options.label);
 
-    const raftPorts = await getFreePorts(6);
-    const fedPorts = await getFreePorts(2);
+    const raftPorts = await getFreePorts(sides.length * 3);
+    const fedPorts = await getFreePorts(sides.length);
 
-    const east = buildCluster('east', baseDir, raftPorts.slice(0, 3), certs);
-    const west = buildCluster('west', baseDir, raftPorts.slice(3, 6), certs);
+    const built = sides.map((side, index) => ({
+      side,
+      index,
+      cluster: buildCluster(side, baseDir, raftPorts.slice(index * 3, index * 3 + 3), certs),
+    }));
 
-    const eastDc = new Datacenter(
-      'east',
-      east.specs,
-      gatewayConfig(
-        {
-          side: 'east',
-          transportNodeId: 4,
-          cert: certs.nodes[3]!,
-          self: east.gateway,
-          peer: { nodeId: 'dc-west-gw', dc: 'west', host: '127.0.0.1', port: fedPorts[1]!, transportNodeId: 5 },
-          controlPlane: options.controlPlane,
-          outbox: options.outbox,
-          dlqScanIntervalMs: options.dlqScanIntervalMs,
-        },
-        fedPorts[0]!,
-      ),
-      fedPorts[0]!,
-    );
-    const westDc = new Datacenter(
-      'west',
-      west.specs,
-      gatewayConfig(
-        {
-          side: 'west',
-          transportNodeId: 5,
-          cert: certs.nodes[4]!,
-          self: west.gateway,
-          peer: { nodeId: 'dc-east-gw', dc: 'east', host: '127.0.0.1', port: fedPorts[0]!, transportNodeId: 4 },
-          controlPlane: options.controlPlane,
-          outbox: options.outbox,
-          dlqScanIntervalMs: options.dlqScanIntervalMs,
-        },
-        fedPorts[1]!,
-      ),
-      fedPorts[1]!,
-    );
+    const datacenters = built.map(({ side, index, cluster }) => {
+      const peers = built
+        .filter((other) => other.side !== side)
+        .map((other) => ({
+          nodeId: `dc-${other.side}-gw`,
+          dc: other.side,
+          host: '127.0.0.1',
+          port: fedPorts[other.index]!,
+          transportNodeId: 4 + other.index,
+        }));
 
-    const fixture = new TwoDatacenters(certs, eastDc, westDc);
+      return new Datacenter(
+        side,
+        cluster.specs,
+        gatewayConfig(
+          {
+            side,
+            transportNodeId: 4 + index,
+            cert: certs.nodes[3 + index]!,
+            self: cluster.gateway,
+            peers,
+            controlPlane: options.controlPlane,
+            outbox: options.outbox,
+            dlqScanIntervalMs: options.dlqScanIntervalMs,
+          },
+          fedPorts[index]!,
+        ),
+        fedPorts[index]!,
+      );
+    });
+
+    const fixture = new Datacenters(certs, datacenters);
     fixture.dirs.push(baseDir);
 
-    await fixture.start('east');
-    await fixture.start('west');
+    for (const dc of datacenters) {
+      if (!late.has(dc.label)) await fixture.start(dc.label);
+    }
     return fixture;
   }
 
   /** Spawn one DC's processes and wait for its gateway to lead. */
   async start(side: Side): Promise<void> {
-    const dc = this[side];
+    const dc = this.side(side);
     const gateway = spawnGateway(dc.config, `${dc.label}-gateway`);
     this.processes.push(gateway);
     dc.gateway = gateway;
@@ -297,7 +366,7 @@ export class TwoDatacenters {
 
   /** Take one whole datacenter down — gateway and followers. */
   async stop(side: Side): Promise<void> {
-    const dc = this[side];
+    const dc = this.side(side);
     await dc.gateway.terminate();
     await dc.gateway.waitForExit();
     for (const follower of dc.followers) {
@@ -307,7 +376,7 @@ export class TwoDatacenters {
   }
 
   async status(side: Side): Promise<GatewayStatus> {
-    return this[side].gateway.status<GatewayStatus>();
+    return this.side(side).gateway.status<GatewayStatus>();
   }
 
   /** Poll until one side's committed state holds `key = value`. */
@@ -318,32 +387,39 @@ export class TwoDatacenters {
         return status.state[key] === value ? status : undefined;
       },
       timeoutMs,
-      `${this[side].label} to converge on ${key}=${value}`,
+      `${this.side(side).label} to converge on ${key}=${value}`,
       250,
     );
   }
 
   /**
-   * Poll until both sides agree, in both views of the same key.
+   * Poll until every side agrees, in both views of the same key.
    *
    * Both views, because they can disagree: `state` is what the local cluster
    * committed and `localValues` is what the federation layer holds. A repair that
    * lands in one and not the other is state a restart forgets, and an assertion
    * on either alone cannot see the difference.
+   *
+   * Every side, not the two the suite happened to name: with three datacenters a
+   * convergence check that stopped at two would pass while the third was still
+   * behind, which is precisely the failure a ring exists to expose.
    */
-  async waitForConvergence(key: string, value: string, timeoutMs = 60_000): Promise<[GatewayStatus, GatewayStatus]> {
+  async waitForConvergence(key: string, value: string, timeoutMs = 60_000): Promise<Map<Side, GatewayStatus>> {
     return waitUntil(
       async () => {
-        const [east, west] = await Promise.all([this.status('east'), this.status('west')]);
-        const agreed =
-          east.localValues[key] === value &&
-          west.localValues[key] === value &&
-          east.state[key] === value &&
-          west.state[key] === value;
-        return agreed ? ([east, west] as [GatewayStatus, GatewayStatus]) : undefined;
+        const statuses = new Map<Side, GatewayStatus>();
+        // Sequential rather than `Promise.all`: a ring of three asks three
+        // processes at once, and the answer that matters is the one from the
+        // member that has *not* converged — which a burst of three requests can
+        // make the gateway answer from before the write it is being asked about.
+        for (const side of this.sides) statuses.set(side, await this.status(side));
+        const agreed = [...statuses.values()].every(
+          (status) => status.localValues[key] === value && status.state[key] === value,
+        );
+        return agreed ? statuses : undefined;
       },
       timeoutMs,
-      `both DCs to hold ${key}=${value} in the cluster and the federation layer`,
+      `${this.sides.join(', ')} to hold ${key}=${value} in the cluster and the federation layer`,
       250,
     );
   }
@@ -360,7 +436,8 @@ interface GatewayOptions {
   cert: Certificates;
   /** The member the gateway hosts: always member 1 of the group built here. */
   self: ClusterNodeSpec;
-  peer: { nodeId: string; dc: string; host: string; port: number; transportNodeId: number };
+  /** Every other datacenter's gateway, as this one must reach it. */
+  peers: GatewayPeer[];
   controlPlane: Record<string, unknown>;
   outbox?: { retryWindowMs: number; retryBackoffMaxMs: number };
   dlqScanIntervalMs?: number;
@@ -373,7 +450,7 @@ function gatewayConfig(opts: GatewayOptions, listenPort: number): Record<string,
     dc: opts.side,
     transportNodeId: opts.transportNodeId,
     listen: { host: '127.0.0.1', port: listenPort },
-    peer: opts.peer,
+    peers: opts.peers,
     dataDir: self.dataDir,
     outboxDir: join(self.dataDir, 'outbox'),
     stateFile: join(self.dataDir, 'gateway-state.json'),

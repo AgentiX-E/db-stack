@@ -30,6 +30,7 @@
 
 import { randomUUID } from 'crypto';
 import type { ITransport } from '../interfaces/transport/ITransport';
+import { reasonOf } from './reason';
 import type { InboundMessage } from '../interfaces/transport/InboundMessage';
 import type { HLC } from '../hlc/HLC';
 import type { DCSplitBrainDetector } from './DCSplitBrainDetector';
@@ -187,13 +188,13 @@ export class HeartbeatProtocol {
           if (await this.transport.send(frame)) delivered += 1;
           else this.lastError = `the transport refused a heartbeat for ${target}`;
         } catch (err: unknown) {
-          this.lastError = describe(err);
+          this.lastError = reasonOf(err);
         }
       }
     } catch (err: unknown) {
       // The detector could not produce a heartbeat. Recorded rather than thrown:
       // this runs on a timer, and a rejection here has no caller to receive it.
-      this.lastError = describe(err);
+      this.lastError = reasonOf(err);
       return delivered;
     }
 
@@ -262,8 +263,4 @@ export class HeartbeatProtocol {
       lastError: this.lastError,
     };
   }
-}
-
-function describe(err: unknown): string {
-  return err instanceof Error ? `${err.name}: ${err.message}` : String(err);
 }
