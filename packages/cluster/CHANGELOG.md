@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The control port resolves a group name once.** `shardId === null` stood in front of four `getGroup`
+  calls, and a mutant that deleted one changed nothing: `getGroup(null)` reads the same map with a key no
+  group has. The resolution is one function (`liveGroupOf`), and the partition seam's `shardId === null ||
+  !getGroup(...)` is now the same single question. The checkpoint's group filter compares the name the
+  caller gave with the name this node would print, which is the canonical-decimal rule stated where it is
+  used rather than in a variable that meant "every group" when it was `null`. `nameOfMember` looks a name
+  up by `indexOf`, whose `-1` is `undefined` and therefore already refused. `injectPartition` passes
+  `durationMs` through instead of choosing between two call shapes that the callee reads identically.
+  `ClusterControlPort.ts` 94.68 % → **99.17 %**; the two survivors are argued in `docs/maturity.md`.
+
 - **The contract id is a name, not a name and a version.** `contractId` was `db-cluster.raft@2.1.0`, which carries a
   second copy of `contractVersion` — and the compatibility levels are decided on the version, so an id with
   a version in it makes every `backward`/`forward` pair read as two different contracts. It is now

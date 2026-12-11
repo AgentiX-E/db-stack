@@ -207,6 +207,11 @@ export const TARGETS = {
       // only evidence the tests do.
       "packages/federation/src/replication/AntiEntropy.ts",
       "packages/federation/src/replication/antientropyFrames.ts",
+      // The rule the three codecs used to state separately: what an object, a
+      // count, a clock and an entry are on the wire. Judged here because this is
+      // where a frame that accepts `"5"` for a sequence number is decided, and
+      // because three copies of a rule is three places to forget one.
+      "packages/federation/src/replication/wire.ts",
       "packages/federation/src/replication/bootstrapFrames.ts",
       "packages/federation/src/core/AntiEntropyProtocol.ts",
       "packages/federation/src/core/HeartbeatProtocol.ts",

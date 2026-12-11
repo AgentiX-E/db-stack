@@ -33,6 +33,7 @@
 import type { TransportMessage } from '../interfaces/transport/TransportMessage';
 import type { IHLCTimestamp } from '../interfaces/hlc/IHLCTimestamp';
 import type { DCHeartbeat } from './DCSplitBrainDetector';
+import { isFiniteNumber, isIntegerAtLeast, readClock, readObject } from '../replication/wire';
 
 /** The `TransportMessage.type` of a datacenter heartbeat. */
 export const HEARTBEAT_TYPE = 'fed_heartbeat';
@@ -88,37 +89,24 @@ export function buildHeartbeatFrame(
  * split brain because a frame could not be parsed.
  */
 export function decodeHeartbeat(payload: Uint8Array): HeartbeatBody | null {
-  if (payload.byteLength === 0) return null;
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(new TextDecoder().decode(payload));
-  } catch {
-    return null;
-  }
-
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-  const body = parsed as Record<string, unknown>;
+  const body = readObject(payload);
+  if (!body) return null;
 
   if (typeof body.dcId !== 'string' || body.dcId.length === 0) return null;
   if (typeof body.nodeId !== 'string' || body.nodeId.length === 0) return null;
-  if (typeof body.seq !== 'number' || !Number.isInteger(body.seq) || body.seq < 1) return null;
-  if (typeof body.sentAt !== 'number' || !Number.isFinite(body.sentAt)) return null;
-  if (typeof body.appliedCount !== 'number' || !Number.isFinite(body.appliedCount)) return null;
+  if (!isIntegerAtLeast(body.seq, 1)) return null;
+  if (!isFiniteNumber(body.sentAt)) return null;
+  if (!isFiniteNumber(body.appliedCount)) return null;
 
-  const hlc = body.hlc;
-  if (hlc === null || typeof hlc !== 'object') return null;
-  const clock = hlc as Record<string, unknown>;
-  if (typeof clock.wallTime !== 'number' || !Number.isFinite(clock.wallTime)) return null;
-  if (typeof clock.logical !== 'number' || !Number.isInteger(clock.logical)) return null;
-  if (typeof clock.nodeId !== 'string') return null;
+  const hlc = readClock(body.hlc);
+  if (!hlc) return null;
 
   return {
     dcId: body.dcId,
     nodeId: body.nodeId,
     seq: body.seq,
     sentAt: body.sentAt,
-    hlc: { wallTime: clock.wallTime, logical: clock.logical, nodeId: clock.nodeId },
+    hlc,
     appliedCount: body.appliedCount,
   };
 }

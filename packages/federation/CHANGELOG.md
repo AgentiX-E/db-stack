@@ -9,6 +9,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The three frame codecs state each rule once.** The anti-entropy, bootstrap and heartbeat decoders each
+  carried their own copy of "an object, a count, a clock, an entry", and a mutation run scored 52 survivors
+  across the three copies — the same two findings counted three times. Every copy also wrote
+  `typeof x === 'number'` in front of `Number.isInteger(x)` or `Number.isFinite(x)`, which is the same rule
+  twice: those predicates answer `false` for every non-number, so the clause in front of them was the half a
+  mutant could delete without changing an answer. The rule now lives in `replication/wire.ts`
+  (`isRecord`, `isInteger`, `isIntegerAtLeast`, `isFiniteNumber`, `isCursor`, `readClock`, `readEntry`,
+  `readObject`); the copies are gone, so the denominator shrank from 442 mutants to 391 and all 391 are
+  killed. A fetch page's cursor is now *derived* (`more ? last : null`) and compared against the peer's
+  claim, which is what gives the field its type without a third check; `decodeBootstrapFrame` accepts
+  `string | undefined` and the call site's unreachable `?? ''` is gone; `totalChunks < 1` is gone because a
+  total below every index is refused by the index comparison that already followed it.
+- **A snapshot cursor is read through the reader that already tolerates a missing file.** `readResume`
+  validated six fields inside its own `try`, and every failure returned the same `null` the `catch` did —
+  so six guards were unobservable, because deleting one produced a `TypeError` the `catch` converted into
+  the same answer. The read now goes through `readAllResume`, which answers `{}` for a cursor it cannot
+  parse, and `persistResume` / `clearResume` share one read-modify-write (`updateResume`) instead of
+  stating "this node keeps no cursor file" twice. `phase: 'done'` is gone from the transfer type: it was
+  assigned immediately before the transfer left `inbound`, so no reader could ever see it.
+
+### Added
+
+- **`SnapshotBootstrapStatus.pendingChains`.** The number of per-transfer chains that have not settled. A
+  chain that outlives its transfer keeps one settled promise per transfer for ever, and every other counter
+  reports that as healthy — the work did happen and did finish. The field is what makes the cleanup
+  observable, and the three-phase acceptance case now waits for it to reach zero.
+
 - **The contract id is a name, not a name and a version.** `contractId` was `db-federation.cross-dc@2.0.0`, which carries a
   second copy of `contractVersion` — and the compatibility levels are decided on the version, so an id with
   a version in it makes every `backward`/`forward` pair read as two different contracts. It is now

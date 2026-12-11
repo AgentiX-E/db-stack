@@ -26,6 +26,7 @@ import { dirname, join, resolve } from "node:path";
 
 import {
   audit,
+  declaredJobs,
   expandMatrix,
   expandWorkflow,
   isEntryPoint,
@@ -1368,6 +1369,106 @@ test("ci-summary must enforce every job it waits for", async () => {
 
   assert.ok(
     failures.some((f) => f.includes("ci-summary") && f.includes("audit")),
+    failures.join("\n"),
+  );
+});
+
+test("an exclusions file that cannot be read is a finding, not a crash", async () => {
+  // `--prune` and `--record` rewrite this file, so the gate reads it before it
+  // trusts it. An unreadable file must name itself rather than throw out of the
+  // audit and leave every later rule unmeasured.
+  const { failures } = await withTree(
+    { ...FILES, "mutation/exclusions.json": "{ this is not json" },
+    (dir) => audit(dir),
+  );
+
+  assert.ok(
+    failures.some((f) => f.includes("mutation/exclusions.json cannot be read")),
+    failures.join("\n"),
+  );
+});
+
+test("declaredJobs reads the jobs section and nothing else", () => {
+  // The reading the rule stands on. A two-space key before `jobs:` is an event
+  // name; a two-space key inside a job is a field of that job; and the summary is
+  // never a job that has to wait for itself.
+  assert.deepEqual(
+    declaredJobs("jobs:\n  build:\n    steps: []\n  test:\n    steps: []\n"),
+    ["build", "test"],
+  );
+  assert.deepEqual(
+    declaredJobs("name: CI\non:\n  push:\n    branches: [master]\n"),
+    [],
+  );
+  assert.deepEqual(declaredJobs("jobs:\n  ci-summary:\n    steps: []\n"), []);
+  // A comment indented like a job must not become one: the gate strips comments
+  // before it reads, because `#  something:` is prose.
+  assert.deepEqual(
+    declaredJobs("jobs:\n  #  retired:\n  build:\n    steps: []\n"),
+    ["build"],
+  );
+});
+
+test("a workflow with no jobs block is read as no jobs, not as a crash", async () => {
+  // `on:` is the first key and `jobs:` never appears. The gate must answer "nothing
+  // declared" rather than slicing from index -1 and reading the whole file as a job
+  // list — the shape that would report every event name as an ungated job.
+  const { failures } = await withTree(
+    {
+      ...FILES,
+      ".github/workflows/ci.yml":
+        "name: CI\non:\n  push:\n    branches: [master]\n",
+    },
+    (dir) => audit(dir),
+  );
+
+  assert.ok(
+    !failures.some((f) => f.includes("ci-summary never waits")),
+    failures.join("\n"),
+  );
+});
+
+test("a tree with no ci.yml declares no jobs", async () => {
+  // The other half of the same read: no workflow file at all. A gate that assumed
+  // one would throw on every tree that keeps its workflows elsewhere.
+  const withoutCi = { ...FILES };
+  delete withoutCi[".github/workflows/ci.yml"];
+  const { failures } = await withTree(withoutCi, (dir) => audit(dir));
+
+  assert.ok(
+    !failures.some((f) => f.includes("ci-summary never waits")),
+    failures.join("\n"),
+  );
+});
+
+test("ci-summary must wait for every job, or the job cannot fail it", async () => {
+  // The direction that had no gate. `control-plane`, `projection-contract` and
+  // `e2e-federation-control` each ran on every push and each was absent from
+  // `needs` — so each could be red while the required check was green.
+  const workflow =
+    "jobs:\n" +
+    "  build:\n" +
+    "    steps:\n" +
+    "      - run: pnpm run build\n" +
+    "  orphan:\n" +
+    "    steps:\n" +
+    "      - run: pnpm run build\n" +
+    "  ci-summary:\n" +
+    "    if: always()\n" +
+    "    needs: [build]\n" +
+    "    steps:\n" +
+    "      - run: |\n" +
+    '          echo "| build | ${{ needs.build.result }} |"\n' +
+    '          for r in "${{ needs.build.result }}"; do\n' +
+    '            if [ "$r" = "failure" ]; then exit 1; fi\n' +
+    "          done\n";
+  const { failures } = await withTree(
+    { ...FILES, ".github/workflows/ci.yml": workflow },
+    (dir) => audit(dir),
+  );
+
+  assert.ok(
+    failures.some((f) => f.includes("ci-summary") && f.includes("orphan")),
     failures.join("\n"),
   );
 });

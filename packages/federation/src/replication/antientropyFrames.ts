@@ -39,6 +39,7 @@ import type { TransportMessage } from '../interfaces/transport/TransportMessage'
 import type { IHLCTimestamp } from '../interfaces/hlc/IHLCTimestamp';
 import type { DatasetDigest } from '../interfaces/replication/IAntiEntropy';
 import type { DataEntry } from '../replication/AntiEntropy';
+import { isCursor, isFiniteNumber, isIntegerAtLeast, isRecord, readEntry, readObject } from './wire';
 
 /** The `TransportMessage.type` of a digest request or its answer. */
 export const AE_SUMMARY_TYPE = 'fed_ae_summary';
@@ -288,7 +289,7 @@ export function buildFetchReply(
  * key in a divergence report.
  */
 export function decodeFetch(payload: Uint8Array): FetchBody | null {
-  const parsed = parseObject(payload);
+  const parsed = readObject(payload);
   if (!parsed) return null;
   const kind = parsed.kind;
   if (kind !== 'request' && kind !== 'reply') return null;
@@ -296,16 +297,16 @@ export function decodeFetch(payload: Uint8Array): FetchBody | null {
 
   if (kind === 'request') {
     const afterKey = parsed.afterKey;
-    if (afterKey !== null && typeof afterKey !== 'string') return null;
+    if (!isCursor(afterKey)) return null;
     const limit = parsed.limit;
-    if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1) return null;
+    if (!isIntegerAtLeast(limit, 1)) return null;
     return { kind, shardId: parsed.shardId, prefix: parsed.prefix, afterKey, limit };
   }
 
   if (!Array.isArray(parsed.entries)) return null;
   const entries: DataEntry[] = [];
   for (const raw of parsed.entries) {
-    const entry = decodeEntry(raw);
+    const entry = readEntry(raw);
     if (!entry) return null;
     entries.push(entry);
   }
@@ -316,10 +317,14 @@ export function decodeFetch(payload: Uint8Array): FetchBody | null {
   }
   const more = parsed.more === true;
   const last = entries.length > 0 ? entries[entries.length - 1]!.key : null;
-  const nextAfterKey = parsed.nextAfterKey;
-  if (nextAfterKey !== null && typeof nextAfterKey !== 'string') return null;
-  if (more && nextAfterKey !== last) return null;
-  if (!more && nextAfterKey !== null) return null;
+  // The cursor is derived, not echoed: a page that says more follows continues at
+  // the key it ended on, and a page that says nothing follows has none. The
+  // comparison below is against that derivation, which is also what gives the
+  // field its type — a peer's cursor is only ever the string it ended on or
+  // `null`, and anything else fails the comparison without needing a third check
+  // to say so.
+  const nextAfterKey = more ? last : null;
+  if (parsed.nextAfterKey !== nextAfterKey) return null;
 
   return { kind, shardId: parsed.shardId, prefix: parsed.prefix, entries, more, nextAfterKey };
 }
@@ -336,7 +341,7 @@ export function decodeFetch(payload: Uint8Array): FetchBody | null {
  * that never lined up.
  */
 export function decodeSummary(payload: Uint8Array): SummaryBody | null {
-  const parsed = parseObject(payload);
+  const parsed = readObject(payload);
   if (!parsed) return null;
 
   const kind = parsed.kind;
@@ -358,14 +363,14 @@ export function decodeSummary(payload: Uint8Array): SummaryBody | null {
 
 /** Read a push body. Entries that cannot be read are dropped, not invented. */
 export function decodePush(payload: Uint8Array): PushBody | null {
-  const parsed = parseObject(payload);
+  const parsed = readObject(payload);
   if (!parsed) return null;
   if (typeof parsed.shardId !== 'string' || typeof parsed.prefix !== 'string') return null;
   if (!Array.isArray(parsed.entries)) return null;
 
   const entries: DataEntry[] = [];
   for (const raw of parsed.entries) {
-    const entry = decodeEntry(raw);
+    const entry = readEntry(raw);
     if (!entry) return null;
     entries.push(entry);
   }
@@ -375,24 +380,13 @@ export function decodePush(payload: Uint8Array): PushBody | null {
 
 // ── Field readers ──
 
-function parseObject(payload: Uint8Array): Record<string, unknown> | null {
-  if (payload.byteLength === 0) return null;
-  try {
-    const parsed: unknown = JSON.parse(new TextDecoder().decode(payload));
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-    return parsed as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-}
-
 function decodeDigest(raw: unknown): DatasetDigest | null {
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const input = raw as Record<string, unknown>;
+  if (!isRecord(raw)) return null;
+  const input = raw;
   if (typeof input.shardId !== 'string') return null;
   if (typeof input.root !== 'string') return null;
-  if (typeof input.total !== 'number' || !Number.isFinite(input.total)) return null;
-  if (typeof input.depth !== 'number' || !Number.isInteger(input.depth) || input.depth < 1) return null;
+  if (!isFiniteNumber(input.total)) return null;
+  if (!isIntegerAtLeast(input.depth, 1)) return null;
   if (!Array.isArray(input.leaves)) return null;
   // A complete tree has exactly 2 ** depth leaves — AntiEntropy.ts emits one
   // for every bucket, empty ones included. Fewer leaves (notably `[]`) means a
@@ -403,10 +397,10 @@ function decodeDigest(raw: unknown): DatasetDigest | null {
 
   const leaves: DatasetDigest['leaves'] = [];
   for (const rawLeaf of input.leaves) {
-    if (rawLeaf === null || typeof rawLeaf !== 'object') return null;
-    const leaf = rawLeaf as Record<string, unknown>;
+    if (!isRecord(rawLeaf)) return null;
+    const leaf = rawLeaf;
     if (typeof leaf.prefix !== 'string' || typeof leaf.hash !== 'string') return null;
-    if (typeof leaf.count !== 'number' || !Number.isInteger(leaf.count) || leaf.count < 0) return null;
+    if (!isIntegerAtLeast(leaf.count, 0)) return null;
     // The prefix is the only field that makes two digests comparable; one that is
     // the wrong length is a digest this node cannot line up with its own.
     if (leaf.prefix.length !== input.depth) return null;
@@ -419,24 +413,5 @@ function decodeDigest(raw: unknown): DatasetDigest | null {
     root: input.root,
     total: input.total,
     leaves,
-  };
-}
-
-function decodeEntry(raw: unknown): DataEntry | null {
-  if (raw === null || typeof raw !== 'object') return null;
-  const entry = raw as Record<string, unknown>;
-  if (typeof entry.key !== 'string' || typeof entry.value !== 'string') return null;
-  if (typeof entry.nodeId !== 'string') return null;
-  const hlc = entry.hlc;
-  if (hlc === null || typeof hlc !== 'object') return null;
-  const clock = hlc as Record<string, unknown>;
-  if (typeof clock.wallTime !== 'number' || !Number.isFinite(clock.wallTime)) return null;
-  if (typeof clock.logical !== 'number' || !Number.isInteger(clock.logical)) return null;
-  if (typeof clock.nodeId !== 'string') return null;
-  return {
-    key: entry.key,
-    value: entry.value,
-    hlc: { wallTime: clock.wallTime, logical: clock.logical, nodeId: clock.nodeId },
-    nodeId: entry.nodeId,
   };
 }

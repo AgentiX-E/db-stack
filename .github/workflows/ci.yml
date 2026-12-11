@@ -967,6 +967,10 @@ jobs:
       - name: Two datacenters, one decision (F1–F4)
         run: pnpm --filter @agentix-e/db-e2e run test:contract-federation
 
+  # Every job that asserts something is in `needs`, because a job the summary does
+  # not need cannot fail it: `control-plane` (36 endpoints over mTLS),
+  # `projection-contract` (P1-P8) and `e2e-federation-control` (AC-F10..F12 across two
+  # real datacenters) were each running and each invisible to the required check.
   ci-summary:
     name: CI summary
     if: always()
@@ -975,6 +979,8 @@ jobs:
         typecheck,
         quality,
         unit,
+        control-plane,
+        projection-contract,
         audit-acceptance,
         engine-conformance,
         integration,
@@ -983,6 +989,7 @@ jobs:
         coverage-gate,
         e2e-cluster,
         e2e-federation,
+        e2e-federation-control,
         e2e-extension,
         e2e-extension-federation,
         e2e-extension-cluster,
@@ -1005,6 +1012,8 @@ jobs:
           echo "| typecheck | ${{ needs.typecheck.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| quality | ${{ needs.quality.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| unit | ${{ needs.unit.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| control-plane | ${{ needs.control-plane.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| projection-contract | ${{ needs.projection-contract.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| audit-acceptance | ${{ needs.audit-acceptance.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| engine-conformance | ${{ needs.engine-conformance.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| integration | ${{ needs.integration.result }} |" >> $GITHUB_STEP_SUMMARY
@@ -1013,6 +1022,7 @@ jobs:
           echo "| coverage-gate | ${{ needs.coverage-gate.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-cluster | ${{ needs.e2e-cluster.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-federation | ${{ needs.e2e-federation.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| e2e-federation-control | ${{ needs.e2e-federation-control.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-extension | ${{ needs.e2e-extension.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-extension-federation | ${{ needs.e2e-extension-federation.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-extension-cluster | ${{ needs.e2e-extension-cluster.result }} |" >> $GITHUB_STEP_SUMMARY
@@ -1025,11 +1035,13 @@ jobs:
           echo "| mutation | ${{ needs.mutation.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| security | ${{ needs.security.result }} |" >> $GITHUB_STEP_SUMMARY
           for r in "${{ needs.typecheck.result }}" "${{ needs.quality.result }}" "${{ needs.unit.result }}" \
+                   "${{ needs.control-plane.result }}" "${{ needs.projection-contract.result }}" \
                    "${{ needs.audit-acceptance.result }}" \
                    "${{ needs.engine-conformance.result }}" "${{ needs.integration.result }}" \
                    "${{ needs.coverage.result }}" "${{ needs.coverage-e2e.result }}" \
                    "${{ needs.coverage-gate.result }}" \
                    "${{ needs.e2e-cluster.result }}" "${{ needs.e2e-federation.result }}" \
+                   "${{ needs.e2e-federation-control.result }}" \
                    "${{ needs.e2e-extension.result }}" \
                    "${{ needs.e2e-extension-federation.result }}" \
                    "${{ needs.e2e-extension-cluster.result }}" \

@@ -11,10 +11,13 @@
 # not need `dist/`. A build would have to succeed first, which would make a compile error
 # hide a security finding — and the typecheck job already owns "does it compile".
 #
-# The query suite is the default `security` one, not `security-extended`. The difference
-# is not severity but noise: extended adds queries that flag patterns this repository uses
-# deliberately (a `Symbol.for` registry, a dynamic `import()` of a host-supplied entry),
-# and a first baseline that arrives with a hundred alerts is a baseline nobody reads.
+# Two suites, two categories. The default `security` suite is the baseline that gates a
+# pull request: its findings are the ones a reviewer must answer. `security-extended` adds
+# queries whose precision is lower and whose coverage is wider — the data-flow queries that
+# turn "we shipped two injection bugs" into a pattern a scanner can name. It runs in its own
+# analysis, under its own category, so widening the net cannot drown the baseline: an alert
+# from `security` and an alert from `security-extended` are told apart by the rule id, and
+# a new query in the pack reaches this tree on the weekly schedule without a commit.
 
 name: CodeQL
 
@@ -37,9 +40,19 @@ concurrency:
 
 jobs:
   analyze:
-    name: Analyze (javascript-typescript)
+    name: Analyze (${{ matrix.suite }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: security
+            queries: ""
+            category: /language:javascript-typescript
+          - suite: security-extended
+            queries: security-extended
+            category: /language:javascript-typescript/security-extended
     permissions:
       # `security-events: write` uploads the SARIF; `actions: read` lets the action
       # read the workflow run it belongs to, which is how a scheduled run finds its
@@ -55,8 +68,11 @@ jobs:
         with:
           languages: javascript-typescript
           build-mode: none
+          # Empty means the pack's default suite; the extended run names its own and
+          # keeps a separate category so the two baselines never merge.
+          queries: ${{ matrix.queries }}
 
       - name: Analyze
         uses: github/codeql-action/analyze@v3
         with:
-          category: "/language:javascript-typescript"
+          category: ${{ matrix.category }}

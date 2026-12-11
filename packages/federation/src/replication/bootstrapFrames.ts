@@ -39,6 +39,7 @@
 import type { TransportMessage } from '../interfaces/transport/TransportMessage';
 import type { IHLCTimestamp } from '../interfaces/hlc/IHLCTimestamp';
 import type { DataEntry } from '../replication/AntiEntropy';
+import { isIntegerAtLeast, readEntry, readObject } from './wire';
 
 /** The `TransportMessage.type` of a receiver asking to be brought up to date. */
 export const BOOTSTRAP_REQUEST_TYPE = 'bootstrap_request';
@@ -62,7 +63,11 @@ export const BOOTSTRAP_FRAME_TYPES: readonly string[] = [
 
 /** True when this frame type belongs to the bootstrap family. */
 export function isBootstrapFrame(type: string | undefined): boolean {
-  return type !== undefined && BOOTSTRAP_FRAME_TYPES.includes(type);
+  // `some` rather than `includes` for the type check: `includes(undefined)` is
+  // `false` on its own, so the guard that used to stand in front of it was a
+  // second statement of the same rule and a mutation run could delete it without
+  // changing an answer.
+  return BOOTSTRAP_FRAME_TYPES.some((frame) => frame === type);
 }
 
 /**
@@ -220,7 +225,14 @@ export type BootstrapFrame =
   | { type: typeof HANDOFF_TYPE; body: HandoffEntryBody }
   | { type: typeof HANDOFF_END_TYPE; body: HandoffEndBody };
 
-export function decodeBootstrapFrame(type: string, payload: Uint8Array): BootstrapFrame | null {
+/**
+ * The `type` is `string | undefined` because that is what a received frame
+ * carries: a message with no type at all is not a frame of this family, and the
+ * `default` branch already says so. The call site used to coalesce with `?? ''`
+ * for the type system's sake, which made an unreachable branch — the empty string
+ * is not a bootstrap type either.
+ */
+export function decodeBootstrapFrame(type: string | undefined, payload: Uint8Array): BootstrapFrame | null {
   const body = readObject(payload);
   if (!body) return null;
   if (typeof body.transferId !== 'string' || body.transferId.length === 0) return null;
@@ -228,8 +240,8 @@ export function decodeBootstrapFrame(type: string, payload: Uint8Array): Bootstr
 
   switch (type) {
     case BOOTSTRAP_REQUEST_TYPE: {
-      if (!isIndex(body.nextChunk)) return null;
-      if (!isLsn(body.fromLsn)) return null;
+      if (!isIntegerAtLeast(body.nextChunk, 0)) return null;
+      if (!isIntegerAtLeast(body.fromLsn, 0)) return null;
       return {
         type,
         body: {
@@ -241,10 +253,12 @@ export function decodeBootstrapFrame(type: string, payload: Uint8Array): Bootstr
       };
     }
     case BOOTSTRAP_CHUNK_TYPE: {
-      if (!isIndex(body.chunkIndex)) return null;
-      if (!isIndex(body.totalChunks) || body.totalChunks < 1) return null;
+      if (!isIntegerAtLeast(body.chunkIndex, 0)) return null;
+      // One rule, not two: a total below one is below every index, so the
+      // `chunkIndex >= totalChunks` check below already refuses it.
+      if (!isIntegerAtLeast(body.totalChunks, 1)) return null;
       if (body.chunkIndex >= body.totalChunks) return null;
-      if (!isLsn(body.snapshotLsn)) return null;
+      if (!isIntegerAtLeast(body.snapshotLsn, 0)) return null;
       if (!Array.isArray(body.entries)) return null;
       const entries: DataEntry[] = [];
       for (const raw of body.entries) {
@@ -265,20 +279,20 @@ export function decodeBootstrapFrame(type: string, payload: Uint8Array): Bootstr
       };
     }
     case BOOTSTRAP_DONE_TYPE: {
-      if (!isLsn(body.highWaterMark)) return null;
+      if (!isIntegerAtLeast(body.highWaterMark, 0)) return null;
       return {
         type,
         body: { transferId: body.transferId, shardId: body.shardId, highWaterMark: body.highWaterMark },
       };
     }
     case HANDOFF_TYPE: {
-      if (!isLsn(body.lsn)) return null;
+      if (!isIntegerAtLeast(body.lsn, 0)) return null;
       const entry = readEntry(body.entry);
       if (!entry) return null;
       return { type, body: { transferId: body.transferId, shardId: body.shardId, lsn: body.lsn, entry } };
     }
     case HANDOFF_END_TYPE: {
-      if (!isLsn(body.lastLsn)) return null;
+      if (!isIntegerAtLeast(body.lastLsn, 0)) return null;
       // Absent is `true`: a build that predates this field always finished, and
       // reading it as incomplete would have every older peer trigger a full
       // re-bootstrap on every handoff.
@@ -296,42 +310,4 @@ export function decodeBootstrapFrame(type: string, payload: Uint8Array): Bootstr
     default:
       return null;
   }
-}
-
-function readObject(payload: Uint8Array): Record<string, unknown> | null {
-  if (payload.byteLength === 0) return null;
-  try {
-    const parsed: unknown = JSON.parse(new TextDecoder().decode(payload));
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-    return parsed as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-}
-
-function isIndex(value: unknown): value is number {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
-}
-
-function isLsn(value: unknown): value is number {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
-}
-
-function readEntry(raw: unknown): DataEntry | null {
-  if (raw === null || typeof raw !== 'object') return null;
-  const entry = raw as Record<string, unknown>;
-  if (typeof entry.key !== 'string' || typeof entry.value !== 'string') return null;
-  if (typeof entry.nodeId !== 'string') return null;
-  const hlc = entry.hlc;
-  if (hlc === null || typeof hlc !== 'object') return null;
-  const clock = hlc as Record<string, unknown>;
-  if (typeof clock.wallTime !== 'number' || !Number.isFinite(clock.wallTime)) return null;
-  if (typeof clock.logical !== 'number' || !Number.isInteger(clock.logical)) return null;
-  if (typeof clock.nodeId !== 'string') return null;
-  return {
-    key: entry.key,
-    value: entry.value,
-    hlc: { wallTime: clock.wallTime, logical: clock.logical, nodeId: clock.nodeId },
-    nodeId: entry.nodeId,
-  };
 }

@@ -77,6 +77,12 @@ export default defineConfig({
       // loop no counter would report as an error.
       'src/replication/IT222-bootstrap-frame-refusals.test.ts',
       'src/core/heartbeatFrame.test.ts',
+      // IT-260: the wire. Three decoders carried the same validation, so 52
+      // survivors in this target were the same two findings counted three times:
+      // a clause `Number.isInteger` already answered, and a rule never asked with
+      // a value of the wrong type. This file asks the rule once, where it now
+      // lives, and asks it with text where a number was expected.
+      'src/replication/IT260-the-wire-refusals.test.ts',
       // IT-224: the one infinity JSON *text* can carry and `JSON.stringify`
       // cannot write. The unit file builds its broken frames with
       // `JSON.stringify`, which turns `Infinity` into `null` — an input the

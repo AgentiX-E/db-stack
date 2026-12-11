@@ -30,6 +30,7 @@ import type { ITransport } from '../interfaces/transport/ITransport';
 import type { InboundMessage } from '../interfaces/transport/InboundMessage';
 import type { HLC } from '../hlc/HLC';
 import type { AntiEntropy, DataEntry } from '../replication/AntiEntropy';
+import { isIntegerAtLeast, isRecord } from '../replication/wire';
 import {
   BOOTSTRAP_CHUNK_TYPE,
   BOOTSTRAP_DONE_TYPE,
@@ -115,7 +116,7 @@ interface InboundTransfer {
   entriesApplied: number;
   /** Handoff entries applied by this transfer alone, not the running total. */
   handoffApplied: number;
-  phase: 'snapshot' | 'handoff' | 'done';
+  phase: 'snapshot' | 'handoff';
   startedAt: number;
   updatedAt: number;
 }
@@ -166,6 +167,16 @@ export interface SnapshotBootstrapStatus {
   handoffSkipped: number;
   requestsSent: number;
   completed: TransferReport[];
+  /**
+   * Per-transfer chains that have not settled yet.
+   *
+   * A frame is claimed when it arrives and its work is queued, so this is the
+   * number of transfers whose last frame is still being applied. It is in the
+   * status because a chain that outlives its transfer is a leak nothing else
+   * reports: the map would keep one settled promise per transfer for ever, and
+   * every counter would still be right.
+   */
+  pendingChains: number;
   lastError: string | null;
 }
 
@@ -350,6 +361,7 @@ export class SnapshotBootstrap {
       handoffSkipped: this.handoffSkipped,
       requestsSent: this.requestsSent,
       completed: this.completed.map((report) => ({ ...report })),
+      pendingChains: this.serial.size,
       lastError: this.lastError,
     };
   }
@@ -627,7 +639,10 @@ export class SnapshotBootstrap {
       return;
     }
 
-    transfer.phase = 'done';
+    // No phase is stored for "done": the transfer leaves `inbound` a few lines
+    // below, and a value nobody can read is a value no test can hold the code to.
+    // What survives the transfer is the report pushed here, whose `completedAt` is
+    // the same fact stated where a reader can see it.
     transfer.highWaterMark = Math.max(transfer.highWaterMark, body.lastLsn);
 
     this.completed.push({
@@ -680,63 +695,73 @@ export class SnapshotBootstrap {
     else this.lastError = `the transport refused a bootstrap request for ${peerId}`;
   }
 
-  /** Read the persisted cursor for a peer, if it is still usable. */
+  /**
+   * Read the persisted cursor for a peer, if it is still usable.
+   *
+   * The file is read through `readAllResume`, which answers `{}` for a cursor that
+   * does not exist or cannot be parsed. That removes the `try` this method used to
+   * wrap itself in — and with it six guards whose only observable effect was to be
+   * inside a block where every failure already returned `null`: a mutant that
+   * deleted one produced a `TypeError` the catch then turned into the same `null`.
+   */
   private readResume(peerId: string): { transferId: string; nextChunk: number } | null {
     const path = this.config.resumeStatePath;
     if (!path) return null;
 
-    try {
-      const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'));
-      if (parsed === null || typeof parsed !== 'object') return null;
-      const entry = (parsed as Record<string, unknown>)[peerId];
-      if (entry === null || typeof entry !== 'object') return null;
-      const record = entry as Record<string, unknown>;
-      if (typeof record.transferId !== 'string') return null;
-      if (typeof record.nextChunk !== 'number' || !Number.isInteger(record.nextChunk)) return null;
-      if (record.nextChunk < 0) return null;
+    const entry = this.readAllResume(path)[peerId];
+    if (!isRecord(entry)) return null;
+    if (typeof entry.transferId !== 'string') return null;
+    if (!isIntegerAtLeast(entry.nextChunk, 0)) return null;
 
-      // A cursor is a claim about a store: "chunks 0..n-1 are already in it". A
-      // store that did not survive the process makes that claim false, and honouring
-      // it leaves the receiver with everything after chunk n and nothing before —
-      // a transfer that finishes and reports `complete` over a hole. The instance
-      // that wrote the cursor is the only one that can vouch for it, so a cursor
-      // written by another process is ignored unless the caller has said its store
-      // is durable (`resumeAcrossRestarts`).
-      if (this.config.resumeAcrossRestarts !== true && record.instanceId !== this.instanceId) {
-        this.lastError =
-          `a bootstrap cursor for ${peerId} was written by another process: ` +
-          'starting from chunk 0, because this one cannot vouch for the chunks it skips';
-        return null;
-      }
-
-      return { transferId: record.transferId, nextChunk: record.nextChunk };
-    } catch {
-      // No file yet, or one this build cannot read. Starting from zero is correct
-      // in both cases; it is only slower.
+    // A cursor is a claim about a store: "chunks 0..n-1 are already in it". A
+    // store that did not survive the process makes that claim false, and honouring
+    // it leaves the receiver with everything after chunk n and nothing before —
+    // a transfer that finishes and reports `complete` over a hole. The instance
+    // that wrote the cursor is the only one that can vouch for it, so a cursor
+    // written by another process is ignored unless the caller has said its store
+    // is durable (`resumeAcrossRestarts`).
+    if (this.config.resumeAcrossRestarts !== true && entry.instanceId !== this.instanceId) {
+      this.lastError =
+        `a bootstrap cursor for ${peerId} was written by another process: ` +
+        'starting from chunk 0, because this one cannot vouch for the chunks it skips';
       return null;
     }
+
+    return { transferId: entry.transferId, nextChunk: entry.nextChunk };
   }
 
   private persistResume(transfer: InboundTransfer): void {
-    const path = this.config.resumeStatePath;
-    if (!path) return;
-
-    const current = this.readAllResume(path);
-    current[transfer.peerId] = {
+    this.updateResume(transfer.peerId, {
       transferId: transfer.transferId,
       nextChunk: transfer.expected,
       instanceId: this.instanceId,
-    };
-    this.writeResume(path, current);
+    });
   }
 
   private clearResume(peerId: string): void {
+    this.updateResume(peerId, null);
+  }
+
+  /**
+   * Write one peer's cursor, or remove it, in one read-modify-write.
+   *
+   * One guard, not two: "this node keeps no cursor file" is a single fact, and the
+   * two copies of it meant a mutation run scored the same rule twice. A removal of
+   * a peer that is not in the file writes nothing, so the file's mtime is not a
+   * lie about a transfer that never started.
+   */
+  private updateResume(peerId: string, record: Record<string, unknown> | null): void {
     const path = this.config.resumeStatePath;
     if (!path) return;
-    const current = this.readAllResume(path);
-    if (!(peerId in current)) return;
-    delete current[peerId];
-    this.writeResume(path, current);
+
+    const state = this.readAllResume(path);
+    if (record === null) {
+      if (!(peerId in state)) return;
+      delete state[peerId];
+    } else {
+      state[peerId] = record;
+    }
+    this.writeResume(path, state);
   }
 
   /**

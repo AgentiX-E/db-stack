@@ -82,6 +82,24 @@ describe('cluster control port — partition endpoints', () => {
     expect(filter.snapshot()).toEqual([]);
   });
 
+  it('cuts a member when this node has no id of its own yet', async () => {
+    // A node that has registered its group but not yet joined the Raft group has no id, and
+    // the topology has to say so rather than invent one: `members.self` is `null`, and a
+    // fallback that picked a number would make the port refuse to cut a peer because it
+    // believed the peer was itself.
+    const filter = new PeerFilter();
+    const port = clusterControlPort({
+      manager: managerDouble({ 1: groupDouble([1, 2, 3], null as unknown as number) }),
+      members,
+      partitions: () => ({ filter, apply: () => {} }),
+    });
+
+    const receipt = await port.injectPartition!({ groupId: '1', targets: ['node-1'] });
+
+    expect(receipt.applied).toBe(true);
+    expect(filter.snapshot()).toHaveLength(1);
+  });
+
   it('refuses the whole request when one name is not a member', async () => {
     const filter = new PeerFilter();
     const port = clusterControlPort({

@@ -4241,3 +4241,66 @@ this repository is tested on and load-bearing only on Windows.
 | `extension/ExtensionContext.ts` | 90.53 % (38 survived) | **99.01 %** — 379 mutants, 20 recorded aborts, 4 survived (the equivalents above) |
 | node, the two files' coverage | — | 100 / 100 / 100 / 100 |
 | node, the suite | 4 349 cases in 256 files | **4 389 cases in 258 files**, 99.73 / 98.96 / 99.92 / 99.73 |
+
+## IT-260 — The wire, stated once instead of three times
+
+**The finding.** The three frame codecs — anti-entropy, bootstrap, heartbeat — each carried their own
+copy of "an object, a count, a clock, an entry". Fifty-two of the federation target's 101 survivors were
+in those copies, and reading them by kind produced two findings rather than fifty-two:
+
+| The second statement | Where it stood | Why it could not decide anything |
+| -------------------- | -------------- | -------------------------------- |
+| `typeof x === 'number'` before `Number.isInteger(x)` | every count in every codec | `Number.isInteger` answers `false` for every non-number, so the `typeof` clause was the half a mutant could delete without changing an answer |
+| `typeof x === 'number'` before `Number.isFinite(x)` | every duration in every codec | `Number.isFinite` is `false` for `"5"`, `null` and `NaN`; the clause in front of it was a restatement |
+| `Array.isArray(parsed)` in three `parse` helpers | all three | a JSON array has no `kind`, no `shardId` and no `entries`, so every caller refused one field by field |
+| `x === null \|\| typeof x !== 'object'` | clock, entry, digest, leaf | the same two-clause predicate, four times, each copy scored separately |
+| `nextAfterKey !== null && typeof nextAfterKey !== 'string'` | the fetch page | both comparisons that followed it already refused anything that was neither the page's last key nor `null` |
+
+**What was done about it.** The rule is now `wire.ts`: `isRecord`, `isInteger`, `isIntegerAtLeast`,
+`isFiniteNumber`, `isCursor`, `readClock`, `readEntry`, `readObject`. The duplicates are gone, so the
+denominator shrank as well — 442 mutants became 391 for the three codecs — and every one of the 391 is
+killed. A rule stated once is asked once, and the question is now put with a value of the wrong *type*
+rather than only of the wrong *shape*: `"5"` for a sequence number, `1e999` for a send time, `0` for a
+depth whose leaf count then matches, a `kind` from another family carrying this one's fields.
+
+## IT-261 — The control port, and the third group
+
+**Four copies of one guard.** `shardId === null` stood in front of every `getGroup` call, and a mutant
+that deleted one changed nothing: `getGroup(null)` reads the same map with a key no group has. The
+resolution is one function now (`liveGroupOf`), and the two survivors it still carries are argued below.
+
+**The tie-break needed a third group.** `held < boundary || (held === boundary && id < reported)` was
+asked only with two groups that tie, and with a mutant that drops the *second* half of the conjunction
+the answer of a two-group case is still the lower boundary. Three groups separated the rules; a case
+where a later group is *higher* but sorts *first* separated the conjunction's first half.
+
+**Two equivalents, and they are the whole remaining list.**
+
+| Mutant | Why it cannot be observed |
+| ------ | ------------------------- |
+| `shardId === null ? undefined : manager.getGroup(shardId)` → `false` | the guarded call reads the same map with a key no group has, and answers `undefined`; making the difference visible would mean making `getGroup` throw on a value its type forbids |
+| `id < reported` → `id <= reported` | a map yields each id once, so the two comparisons select the same group on every input |
+
+## IT-262 — The snapshot cursor, and a phase nobody could read
+
+**A value no test could hold the code to.** `transfer.phase = 'done'` was assigned immediately before
+the transfer left `inbound`, so `'done'` was never observable — the type no longer carries it. What
+replaces it is `pendingChains` in the status: the number of per-transfer chains that have not settled.
+A chain that outlives its transfer is a leak every other counter reports as healthy, because the work did
+happen and did finish.
+
+**A `try` that hid six guards.** `readResume` validated six fields inside its own `try`, and every
+failure returned the same `null` the `catch` did — so a mutant that deleted a guard produced a
+`TypeError` the `catch` converted into the same answer. The read now goes through `readAllResume`, which
+answers `{}` for a cursor it cannot parse, and the six guards are asked outside it.
+
+**Five survivors remain in `SnapshotBootstrap.ts` (97.92 %, one `NoCoverage` removed by dropping the
+unreachable `?? ''` at the call site):**
+
+| Mutant | Why it is equivalent or unreachable |
+| ------ | ----------------------------------- |
+| `this.serial.get(id) === chained` → `true` | the second enqueue for the same transfer has already replaced the entry, so the delete removes a promise that is not the one that settled; observable only if two chains for one transfer overlap, which the frame handler's claiming order rules out |
+| `if (!path) return null` → `false` | `readAllResume` answers `{}` for a path that cannot be read, and `{}[peerId]` is not a record |
+| `if (!(peerId in state)) return` → `true` | the write is idempotent and the file's content is unchanged; only the mtime moves, and asserting on an mtime is asserting on the filesystem |
+| `readFileSync(path, 'utf8')` → `''` | an empty encoding throws, the `catch` answers `{}`, and every caller reads a cursor it cannot see as "start from zero" — which is the same answer the mutant produces |
+| `parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)` → `true` | an array spread produces `{'0': …}`, which names no peer; every read of it answers `null` |

@@ -1254,6 +1254,10 @@ describe('SnapshotBootstrap — what each side counted', () => {
       frame(HANDOFF_END_TYPE, 'dc-a', 'dc-b', { transferId, shardId: 'default', lastLsn: 3, complete: true }),
     );
     await waitFor(() => receiver.bootstrap.getStatus().completed.length === 1, 3_000, 'the completion');
+    // A transfer's chain must not outlive the transfer. The map holds one settled
+    // promise per transfer otherwise — a leak every other counter would report as
+    // healthy, because the work did happen and did finish.
+    await waitFor(() => receiver.bootstrap.getStatus().pendingChains === 0, 3_000, 'the chain to settle');
 
     expect(receiver.bootstrap.getStatus().completed[0]).toMatchObject({
       transferId,

@@ -78,6 +78,11 @@ export default defineConfig({
       'src/assemblers/control/__tests__/StatusControlPort.test.ts',
       'src/assemblers/control/__tests__/FacesControlPort.test.ts',
       'src/assemblers/control/__tests__/ClusterControlPort.test.ts',
+      // IT-261: the answers that must not depend on the map's order. The live
+      // suite has two groups that tie; three groups is what separates "the lowest
+      // boundary" from "the last one read", and a leader without an id is the one
+      // state a real election never leaves behind long enough to observe.
+      'src/assemblers/control/__tests__/IT261-the-control-port-answers-once.test.ts',
       // The same file has two other halves: the partition members and the drill
       // members are spread into the port only when the host supplies them, and
       // these suites are the only place those branches are reached.

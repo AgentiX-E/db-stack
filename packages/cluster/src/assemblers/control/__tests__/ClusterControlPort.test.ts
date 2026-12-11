@@ -91,6 +91,7 @@ function followerManager(options: {
     getTerm: async () => 4,
     isLeader: async () => options.isLeader ?? true,
     getProgress: async () => ({ commit: 7, applied: 7, lastLog: 7 }),
+    getApplyFailure: () => null,
   };
   return {
     getLocalShardIds: () => [1],
@@ -250,6 +251,23 @@ describe('the cluster control port over a live node', () => {
     });
     expect(detail!.commitIndex).toBe(progress.commit);
     expect(detail!.appliedIndex).toBe(progress.applied);
+  });
+
+  it('AC-C2b: a follower reports itself as a follower, and every other member as a peer', async () => {
+    // The replica row's `state` is the field a page colours, and the only case the
+    // single-voter cluster in AC-C2 cannot produce is the one where this node is not the
+    // leader — a follower holds every entry in its own log exactly like a leader does, and
+    // the page has to say which of the two an operator is looking at.
+    const following = followerManager({ leader: 1, self: 2, voters: [1, 2, 3], peerPort: 6_600, isLeader: false });
+    const detail = await clusterControlPort({ manager: following }).group!('1');
+
+    expect(detail!.leaderId).toBe('node-1');
+    expect(detail!.replicas.map((replica) => `${replica.replicaId}:${replica.state}`)).toEqual([
+      'node-2:follower',
+      'node-1:peer',
+      'node-3:peer',
+    ]);
+    expect(detail!.replicas.filter((replica) => replica.nextIndex !== null)).toEqual([]);
   });
 
   it('AC-C3: a group this node does not own is absent, and only canonical ids name one', async () => {

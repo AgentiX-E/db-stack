@@ -170,6 +170,8 @@ export function clusterControlPort(options: ClusterControlOptions): ClusterPort 
   const localGroups = (): ReadonlyArray<readonly [number, RaftGroup]> =>
     manager.getLocalShardIds().map((shardId) => [shardId, manager.getGroup(shardId)!] as const);
 
+  const liveGroup = (groupId: string): RaftGroup | undefined => liveGroupOf(manager, groupId);
+
   const groups = async (): Promise<readonly GroupSummary[]> => {
     const summaries: GroupSummary[] = [];
     for (const [shardId, live] of localGroups()) {
@@ -190,9 +192,7 @@ export function clusterControlPort(options: ClusterControlOptions): ClusterPort 
   };
 
   const group = async (groupId: string): Promise<GroupDetail | null> => {
-    const shardId = shardIdOf(groupId);
-    if (shardId === null) return null;
-    const live = manager.getGroup(shardId);
+    const live = liveGroup(groupId);
     if (!live) return null;
 
     const members = await membersOf(live);
@@ -248,9 +248,7 @@ export function clusterControlPort(options: ClusterControlOptions): ClusterPort 
   };
 
   const leader = async (groupId: string): Promise<LeaderInfo | null> => {
-    const shardId = shardIdOf(groupId);
-    if (shardId === null) return null;
-    const live = manager.getGroup(shardId);
+    const live = liveGroup(groupId);
     if (!live) return null;
 
     const members = await membersOf(live);
@@ -304,8 +302,10 @@ export function clusterControlPort(options: ClusterControlOptions): ClusterPort 
   };
 
   const checkpoint = async (groupId?: string): Promise<CheckpointReport | null> => {
-    const named = groupId === undefined ? null : shardIdOf(groupId);
-    const shards = groupId === undefined ? localGroups() : localGroups().filter(([id]) => id === named);
+    // The filter compares the name the caller gave with the name this node would
+    // print for the group, which is the same rule `shardIdOf` applies: `"01"` is
+    // not `"1"`, and a name no group prints is absent rather than "every group".
+    const shards = groupId === undefined ? localGroups() : localGroups().filter(([id]) => String(id) === groupId);
 
     let taken = false;
     let boundary = Number.POSITIVE_INFINITY;
@@ -467,8 +467,7 @@ function partitionMembers(options: ClusterControlOptions): Pick<ClusterPort, 'in
 
   const controller = new PartitionController({
     topologyOf: async (groupId) => {
-      const shardId = shardIdOf(groupId);
-      const live = shardId === null ? undefined : manager.getGroup(shardId);
+      const live = liveGroupOf(manager, groupId);
       if (!live) return null;
       const members = await membersOfGroup(live);
       const ids = [...members.voters, ...members.learners];
@@ -479,20 +478,14 @@ function partitionMembers(options: ClusterControlOptions): Pick<ClusterPort, 'in
         members: ids.map((id, at) => ({ id, name: names[at]! })),
       };
     },
-    seamOf: (groupId) => {
-      const shardId = shardIdOf(groupId);
-      return shardId === null || !manager.getGroup(shardId) ? null : seamOf(groupId);
-    },
+    seamOf: (groupId) => (liveGroupOf(manager, groupId) ? seamOf(groupId) : null),
   });
 
   return {
-    injectPartition: async (request) => {
-      const injection =
-        request.durationMs === undefined
-          ? await controller.inject(request.groupId, request.targets)
-          : await controller.inject(request.groupId, request.targets, request.durationMs);
-      return injection;
-    },
+    // Three arguments, always: `inject` reads `undefined` as "no expiry", which is
+    // exactly what an absent `durationMs` means, so the branch that chose between
+    // two call shapes chose the same call.
+    injectPartition: (request) => controller.inject(request.groupId, request.targets, request.durationMs),
     removePartition: (partitionId) => controller.remove(partitionId),
   };
 }
@@ -522,12 +515,27 @@ function nameOfMember(
   index: number,
   members: readonly number[],
 ): string {
-  const at = members.indexOf(index);
-  if (at >= 0) {
-    const named = options.members?.(groupId, members)[at];
-    if (typeof named === 'string' && named.length > 0) return named;
-  }
+  // `indexOf` answers -1 for a member the group does not have, and `[-1]` is
+  // `undefined`, which the type check below refuses — so the guard that used to
+  // stand in front of the lookup was the lookup's own answer.
+  const named = options.members?.(groupId, members)[members.indexOf(index)];
+  if (typeof named === 'string' && named.length > 0) return named;
   return `node-${index}`;
+}
+
+/**
+ * The group a control-plane name names, or `undefined`.
+ *
+ * A name this node cannot read and a group it does not own are the same answer to
+ * a caller — absent — so both are resolved here. Four separate
+ * `if (shardId === null) return null` guards each had to be paired with the
+ * `getGroup` call behind them, and a mutant that deleted the guard changed
+ * nothing: `getGroup(null)` reads the same map with a key no group has. One
+ * resolution states the rule; four were a rule and three restatements of it.
+ */
+function liveGroupOf(manager: ClusterControlManager, groupId: string): RaftGroup | undefined {
+  const shardId = shardIdOf(groupId);
+  return shardId === null ? undefined : manager.getGroup(shardId);
 }
 
 /**

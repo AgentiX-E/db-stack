@@ -667,6 +667,25 @@ export async function audit(root, options = {}) {
             );
           }
         }
+
+        // The other direction, and the one that had no gate: a job the summary
+        // does not wait for cannot fail it, however red it is. `control-plane`,
+        // `projection-contract` and `e2e-federation-control` each ran on every
+        // push and each was invisible to the required check, which is the shape of
+        // a gate that exists and does not gate.
+        // Only ci.yml, and only its `jobs:` section: a two-space key before it is an
+        // event name, and the other workflow files have jobs of their own that this
+        // summary is not the gate for.
+        const ciPath = resolve(workflowDir, "ci.yml");
+        for (const job of existsSync(ciPath)
+          ? declaredJobs(readText(ciPath))
+          : []) {
+          if (!needed.has(job)) {
+            failures.push(
+              `ci-summary never waits for "${job}", so a failing "${job}" leaves the required check green`,
+            );
+          }
+        }
       }
     }
   }
@@ -1408,6 +1427,26 @@ export async function run(root = ROOT, options) {
 }
 
 /** Whether this module was started as the program. */
+/**
+ * The jobs `ci.yml` declares, in the order they appear.
+ *
+ * Only the `jobs:` section counts: a two-space key before it is an event name, and
+ * a two-space key inside a job is a field of that job. Exported because the rule it
+ * serves — every job must be in the summary's `needs` — is only as good as this
+ * reading, and a reading is a thing to test rather than to trust.
+ */
+export function declaredJobs(workflowText) {
+  const text = String(workflowText)
+    .split("\n")
+    .filter((line) => !line.trimStart().startsWith("#"))
+    .join("\n");
+  const jobs = text.match(/^jobs:\s*$/m);
+  if (!jobs) return [];
+  return [...text.slice(jobs.index).matchAll(/^ {2}([a-zA-Z][\w-]*):\s*$/gm)]
+    .map((match) => match[1])
+    .filter((name) => name !== "ci-summary");
+}
+
 export function isEntryPoint(entry, moduleUrl = import.meta.url) {
   return entry ? moduleUrl === pathToFileURL(entry).href : false;
 }
