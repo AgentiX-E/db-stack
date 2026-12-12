@@ -25,6 +25,7 @@
  */
 
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import Module from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
@@ -61,14 +62,26 @@ const write = (file: string, text: string): string => {
   return file;
 };
 
-/** One resolution, as the guard's own call site makes it. */
-const resolveFrom = (request: string, from: string | undefined): string =>
-  (Module as unknown as { _resolveFilename: (r: string, p?: unknown) => string })._resolveFilename(request, {
-    filename: from,
-  });
+/**
+ * One resolution, made from a real module.
+ *
+ * `createRequire` rather than a hand-built `{ filename }` parent, because that is the parent
+ * Node itself passes: a plain object has no module identity, and the resolver answers a
+ * *relative* request from one with `MODULE_NOT_FOUND` — a difference this case found on a
+ * runner after passing on the machine it was written on.
+ *
+ * The file is realpath'd first so the parent matches the roots the guard registered, which are
+ * real paths: a temporary directory reached through a symlink is one directory as given and
+ * another as resolved.
+ */
+const resolveFrom = (request: string, from: string): string => createRequire(realpathSync(from)).resolve(request);
+
+/** A resolution with no parent at all, which is the caller the guard cannot attribute. */
+const resolveUnattributed = (request: string): string =>
+  (Module as unknown as { _resolveFilename: (r: string, p?: unknown) => string })._resolveFilename(request, undefined);
 
 /** What a resolution answered: the path, or the error it threw. */
-function attempt(request: string, from: string | undefined): { resolved?: string; threw?: unknown } {
+function attempt(request: string, from: string): { resolved?: string; threw?: unknown } {
   try {
     return { resolved: resolveFrom(request, from) };
   } catch (threw) {
@@ -106,12 +119,18 @@ describe('AC 1 — the same package named three ways is one reach', () => {
   });
 
   it('refuses a relative path, including a `..` that leaves the extension', () => {
+    // The target is built inside the case's own workspace rather than computed across trees:
+    // the claim is "a `..` that leaves the extension root is still a reach", and a relative
+    // path from a temporary directory to this checkout is a claim about where CI clones the
+    // repository, which is not what this case is about.
     const root = workspace();
-    const from = write(join(root, 'index.cjs'), '');
+    const second = join(root, 'second');
+    write(join(second, 'package.json'), JSON.stringify({ name: '@agentix-e/db-node', version: '2.0.0' }));
+    const target = write(join(second, 'dist', 'core', 'index.js'), 'exports.x = 1;\n');
+    const from = write(join(root, 'ext', 'index.cjs'), '');
     const release = guardReach(from);
     try {
-      const escape = relative(root, INSIDE);
-      expect(escape.startsWith('..')).toBe(true);
+      const escape = '../second/dist/core/index.js';
 
       const { threw } = attempt(escape, from);
 
@@ -119,8 +138,10 @@ describe('AC 1 — the same package named three ways is one reach', () => {
       // The request is what the author deletes and the target is what the operator reads:
       // a relative path is unreadable without the file it resolved from.
       expect((threw as CoreReachError).specifier).toBe(escape);
-      expect((threw as CoreReachError).target).toBe(INSIDE);
-      expect((threw as CoreReachError).message).toBe(`${from} resolved '${escape}' at run time, which is ${INSIDE}`);
+      expect((threw as CoreReachError).target).toBe(realpathSync(target));
+      expect((threw as CoreReachError).message).toBe(
+        `${from} resolved '${escape}' at run time, which is ${realpathSync(target)}`,
+      );
     } finally {
       release();
     }
@@ -254,7 +275,13 @@ describe('AC 2 — the guard asks who is calling', () => {
     const root = workspace();
     const release = guardReach(write(join(root, 'index.cjs'), ''));
     try {
-      const nothing = attempt(INSIDE, undefined);
+      const nothing = ((): { resolved?: string; threw?: unknown } => {
+        try {
+          return { resolved: resolveUnattributed(INSIDE) };
+        } catch (threw) {
+          return { threw };
+        }
+      })();
 
       // No parent is not "an extension that hid its file": a resolution with no parent has no
       // extension root to belong to, and refusing it would refuse a caller the guard cannot
