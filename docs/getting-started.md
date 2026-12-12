@@ -12,7 +12,7 @@ If you would rather read the model first, start with [concepts.md](concepts.md).
 
 | Requirement | Why |
 |---|---|
-| Node.js ≥ 20.11 | The packages are ESM-only and use `node:test`-era APIs |
+| Node.js ≥ 20.11 | The packages are ESM-only and use `node:test`-era APIs. **22.15+** for the extension host's full isolation: the guard that refuses a computed `import()` of the core package from inside an extension uses `module.registerHooks()`, which does not exist on 20.x or on 22.13; `esmGuardInstalled()` tells you which half your process has |
 | A POSIX shell | The examples use `openssl`-free certificate generation, but the tooling assumes POSIX paths |
 | Ability to listen on three loopback ports | The nodes talk over real TCP sockets, not memory |
 

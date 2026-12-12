@@ -75,7 +75,23 @@ vi.mock('../../consensus/core/RaftGroup', () => ({
       if (!this._readHandler) throw new Error('no read handler');
       return this._readHandler(request);
     }
+    /**
+     * The read path this group would resolve to. Stated as the real group states it:
+     * an installed handler means SQL has no meaning here, and the manager is expected
+     * to refuse before it asks for a proof.
+     */
+    readPath() {
+      if (this._readHandler) return { kind: 'engine' };
+      return { kind: 'sql', port: { query: async () => ['legacy-sql'] } };
+    }
     async read() {
+      // The real group refuses here, and this stand-in has to refuse the same way or
+      // the cases below would pass for a reason the product does not have.
+      if (this._readHandler) {
+        throw new Error(
+          `RaftGroup ${this.shardId} has an engine read handler installed; use readBytes() instead of SQL read()`,
+        );
+      }
       return ['legacy-sql'];
     }
     isReadQuorumReached() {

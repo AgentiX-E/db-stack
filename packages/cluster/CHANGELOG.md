@@ -9,6 +9,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The SQL read path states the port it needs, and checks it first.** `RaftGroup.read()` ended in
+  `(this.replica as any).query(sql, params)`. A replica without that method produced
+  `TypeError: this.replica.query is not a function` — no shard, no reason, no remedy — and
+  `RaftGroupManager.proposeRead()` reached it only after asking for a read proof and waiting for
+  the proven index to be applied.
+
+  The port is now an optional, structural `SqlReadPort`:
+
+  ```ts
+  interface SqlReadPort {
+    sqlQuery(sql: string, params?: any[]): Promise<any[]>;
+  }
+  ```
+
+  It is **`sqlQuery`, not `query`**, because `EngineBackedReplica` already exposes
+  `query(request: Buffer): Promise<Buffer>` — the engine's opaque wire port. Two dialects, two
+  names: the first version of the check tested `typeof replica.query === 'function'`, and the
+  multi-process suite caught it by reporting an engine-backed shard as SQL-capable. A SQL string
+  handed to that engine was answered as an engine request instead of being refused.
+
+  `RaftGroup.readPath()` returns one of three arrangements (`engine`, `sql`, `none`) and is consumed
+  by `read()`, `readBytes()` and `proposeRead()`, so they cannot disagree. A shard that cannot
+  serve a read is refused with `ReadPathUnavailableError` (code `E_READ_PATH_UNAVAILABLE`, fields
+  `shardId` and `reason`: `engine-handler-installed`, `no-sql-port`, `no-read-handler`).
+  `proposeRead()` now checks the path **before** the barrier, so a group with no SQL port is
+  refused without a quorum contact.
+
+  **Migration.** A replica that implemented `query(sql, params)` for the legacy path should rename
+  the method to `sqlQuery`. No implementation of that shape existed in this repository or in
+  `EngineBackedReplica`; the cast meant the legacy path never worked against a real replica.
+  `RaftGroupManager.read()` no longer performs its own handler check — the group's resolver is the
+  single owner — and its error message now comes from `ReadPathUnavailableError`.
+
 - **`RaftAdapter.readBarrier()` returns a `ReadProof`, not nothing.** It used to be
   `async (): Promise<void>` with an empty body commented "@maboke123/raft-core guarantees
   linearizable reads natively", while `docs/getting-started.md`, `docs/user-guide/cluster.md`

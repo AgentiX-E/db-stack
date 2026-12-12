@@ -5274,3 +5274,78 @@ which is the only record that ever existed.
 after a refusal; it can make the refusal honest, keep the record where the decision was taken, and document the
 recovery as a read. `S52`–`S53` measure that the record is there and that the retry that would have cost a
 second grant does not happen by default.
+
+## IT-284 — The read path that named its port, and the dialect it was not
+
+`RaftGroup.read()` ended in `(this.replica as any).query(sql, params)`. Three defects lived inside that one
+cast, and each was invisible to a different test:
+
+| Defect | Why nothing caught it |
+| --- | --- |
+| A replica without `query` produced `TypeError: this.replica.query is not a function` | No unit case asserted the *error*; the only SQL case installed a fake `query` |
+| `IShardReplica` never declared `query` | The cast said so, and a type is only checked at the boundary someone writes |
+| `proposeRead()` asked for a proof before asking whether the group could read | The fake group answered `read()` happily, so the order never mattered |
+
+The fix is a resolver and an error, not another cast. `resolveReadPath()` answers `engine`, `sql` or `none`;
+`ReadPathUnavailableError` names `engine-handler-installed`, `no-sql-port` or `no-read-handler`; and
+`read()`, `readBytes()` and `proposeRead()` all consume the same answer, so they cannot disagree.
+
+**The multi-process suite then found a fourth defect the unit suite could not.** The first version of the guard
+checked `typeof replica.query === 'function'`. `EngineBackedReplica` has exactly that method — taking
+`Buffer` and returning `Buffer`, the engine's opaque wire port. So an engine-backed shard reported itself as
+SQL-capable, and `proposeRead('SELECT 1')` would have handed a statement to an engine that answers bytes. `S57`
+reported `kind: 'sql'` for a replica that had never implemented SQL. The port was renamed to `sqlQuery` and the
+case was pinned in the unit suite, where it is cheap to keep.
+
+| Case | Setup | What it asserts |
+| --- | --- | --- |
+| `S54` | three SQL replicas over mTLS, a 1 s lease | ten reads answer the newest committed value, each takes exactly one proof, and the commit index does not move |
+| `S55` | two of three processes killed, read after the lease expires | `E_READ_NOT_PROVEN` / `no-quorum` after one proof; the leader does not answer from its own copy |
+| `S56` | a follower that has applied the entry | the read answers its own engine's state, takes **no** proof, and reports `readQuorum` 1 |
+| `S57` | a shard whose replica offers no SQL port | `E_READ_PATH_UNAVAILABLE` / `no-sql-port` with **zero** barrier calls |
+
+**Why the lease is 1 s against a 4 s election.** "The lease expired and the leader has not" is the state `S55`
+needs to stand in. With the default ticks both timers are a second apart and a loaded runner reorders them; with
+`electionTick: 40` at 100 ms, the window is three seconds wide and the case measures the lease rather than the
+scheduler.
+
+**What this still does not claim.** A follower read that is linearizable. `S56` is a stale read by design —
+`readQuorum <= 1` is the policy that permits it — and no closed-timestamp path exists yet to make a follower
+read both cheap and current.
+
+## IT-285 — The ESM half is a hook, and the sentence that said it could not be
+
+Issue #6 arrived with a harness and four measurements, and the first one is a documentation defect with a
+security consequence: the guard's own page said "the CJS half is enforced and the ESM half is not", and the
+CommonJS half was not enforced either — a `.cjs` extension whose only reach is `await import(scope + '/core')`
+was admitted. An ESM resolution never passes through `Module._resolveFilename`, whatever file the caller is.
+
+| Claim on the page | What it actually said |
+| --- | --- |
+| "Node offers no per-load ESM hook that can be removed again (`module.register` is process-wide and permanent)" | `module.register` (v20.6) is the asynchronous, deprecated one. `module.registerHooks()` (v22.15 / v23.5) is synchronous, in-thread, and sees `import()` and `require` |
+| "the CJS half is enforced" | it was enforced for *CommonJS resolutions*; a CommonJS extension can still make an ESM resolution |
+| "the boot diagnosis reports the two copies" | only when the host declared `sharedPackages`; `copies` was `null` otherwise, which reads as clean |
+
+**The fix is a second installation of the same rule, not a new one.** `guardReach()` registers one `resolve`
+hook that asks the two questions the CommonJS guard already asks — who is asking, and which package the
+resolution landed in — and `releaseReachGuard()` turns it into a pass-through rather than pretending a
+registration can be removed. The caller check is what makes a permanent install safe in both halves; it always
+was.
+
+| Case | Setup | What it asserts |
+| --- | --- | --- |
+| `S58` / `ext-import-computed-esm` | an extension with `type: module` whose only reach is `await import(scope + '/core')` | refused with `E_EXTENSION_IMPORTS_CORE`, `via: reach` |
+| `S59` / `ext-import-computed-cjs` | the same line in a CommonJS extension | refused, by one mechanism serving both halves |
+| `IT285.1`–`IT285.9` | the hook driven directly | installed once, refused from an extension, admitted from the package, the deployment, and a non-file URL; two extensions told apart by the separator; release stops the decision and re-arming restores it |
+| `IT285.10` | `registerHooks` deleted | nothing installed, `esmGuardInstalled()` false, the CommonJS half still on |
+
+**The runtime floor moved with it, and that required a measurement.** `registerHooks` does not exist on 22.13.1,
+which is the version CI pinned for a reason its own comment states: coverage drifted between 22.13.1 and
+22.23.4. Raising the pin to 22.15.1 without re-measuring would have been the same mistake in the other
+direction. Measured on 22.15.1: node **99.72** lines / 99.92 functions / 98.98 branches with **no** file below
+95, cluster **99.42 / 99.66 / 98.47**. The drift did not reappear, and the pin moved.
+
+**What this still does not claim.** A hoisted dependency. `R32` in issue #6 shows why the obvious predicate
+cannot work — the edge is ESM → CJS, `module.parent` is unset, so walking the parent chain stops at the helper
+and never reaches the extension — and the answer there is the layout diagnosis, which now runs by default
+rather than on request.

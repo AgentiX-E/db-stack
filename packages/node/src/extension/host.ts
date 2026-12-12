@@ -31,6 +31,7 @@ import type { ExtensionContext, ExtensionIdentity, HostContractOffer, IExtension
 import { createExtensionContext, loadExtension } from './ExtensionContext.js';
 import type { ExtensionRegistry } from './ExtensionRegistry.js';
 import type { IExtensionStore } from './shared-store.js';
+import { CORE_PACKAGE } from './core-name.js';
 
 /**
  * What the boot path does when a member's store cannot leave its process, or cannot
@@ -124,8 +125,10 @@ export interface ExtensionHostOptions {
   readonly contract?: ExtensionHostContract;
 
   /**
-   * The shared packages to resolve. Empty or omitted means no diagnosis runs, and
-   * `copies` on the result is `null` — which is different from a clean diagnosis.
+   * The shared packages to resolve. **Omitted means `[CORE_PACKAGE]`**, because a host that
+   * loads extensions can hold two copies of this package and the diagnosis is the only thing
+   * that reports it; an explicit `[]` turns the diagnosis off, and `copies` is then `null` —
+   * which is different from a clean diagnosis and is why the default is not "empty".
    */
   readonly sharedPackages?: readonly string[];
   /** What those packages declare about themselves. */
@@ -203,7 +206,10 @@ export const PROCESS_LOCAL_STORE = 'W_SHARED_STORE_PROCESS_LOCAL';
  * the same text they would get from `loadExtension` alone.
  */
 export async function startExtensionHost(options: ExtensionHostOptions): Promise<ExtensionHost> {
-  const packages = options.sharedPackages ?? [];
+  // The package every extension is refused at run time is the package a host can silently
+  // hold twice: `copies` reporting `null` while two registries exist is the state issue #6
+  // measured as opt-in. The default names it; `[]` remains the way to say "do not look".
+  const packages = options.sharedPackages ?? [CORE_PACKAGE];
   const copies =
     packages.length === 0
       ? null

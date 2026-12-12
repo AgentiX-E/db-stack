@@ -397,8 +397,9 @@ to a shard's handler. Once `read` is installed, the SQL read APIs
 (`RaftGroup.read`, `RaftGroupManager.read` and `proposeRead`, on both the leader
 and follower branches) fail loudly and point at `readBytes` — a SQL string is
 not a valid request for an opaque engine, and handing it to one used to bypass
-the installed handler. With no handler installed these SQL APIs keep their
-legacy behaviour unchanged. Once `forward` is installed, `_execOnLeader`, the
+the installed handler. With no handler installed these SQL APIs answer through
+the replica's SQL port (below), and refuse by name when the replica has none.
+Once `forward` is installed, `_execOnLeader`, the
 follower branch of `proposeBatch` and the string-shard forwarding path hand the
 **whole entry** to the engine, so a non-SQL payload is no longer dropped.
 `isLocalLeader` defines locality on the `propose`, `proposeAndWait`,
@@ -407,6 +408,62 @@ port; when only `forward` is installed without a resolver, locality falls back
 to the PG-port map as it does on `propose`, so a local leader is never forwarded
 to itself. Omitting a callback keeps the corresponding legacy behaviour. Call
 both setters before `start()`.
+
+### The read path: engine bytes, SQL rows, or nothing
+
+A shard answers reads in exactly one of three ways, and `RaftGroup.readPath()`
+returns which:
+
+```typescript
+type ReadPath =
+  | { kind: 'engine' }
+  | { kind: 'sql'; port: SqlReadPort }
+  | { kind: 'none'; reason: 'engine-handler-installed' | 'no-sql-port' | 'no-read-handler' };
+
+interface SqlReadPort {
+  sqlQuery(sql: string, params?: any[]): Promise<any[]>;
+}
+```
+
+An installed engine handler wins over a SQL port: it is the operator's statement
+that the engine speaks its own wire format, and reaching past it into SQL would
+silently bypass it. Otherwise a replica that implements `sqlQuery()` is read
+through it; a replica that implements neither is `none` / `no-sql-port`.
+
+The port is called `sqlQuery`, **not** `query`, because `EngineBackedReplica`
+already exposes `query(request: Buffer): Promise<Buffer>` — the engine's opaque
+wire port, where the bytes are the engine's own format and SQL text is not a
+valid request. Two dialects, two names: a port that reused `query` would be
+indistinguishable from the opaque one by feature detection, and a SQL string
+handed to `EngineBackedReplica.query()` is answered as an engine request rather
+than refused. `isSqlReadable(replica)` is the one check, and `resolveReadPath()`
+is the one decision; `readPath()`, `read()`, `readBytes()` and `proposeRead()`
+all consume it, so they cannot disagree.
+
+`proposeRead()` checks the read path **before** it asks the group for a proof.
+That order is the fix for a measured defect: a group with a lease but no SQL
+port used to take the barrier, wait for the proven index to be applied, and only
+then reach a `TypeError` from a cast. Now it is refused with
+`ReadPathUnavailableError` / `no-sql-port` and no quorum contact at all.
+
+A replica that speaks SQL, in full:
+
+```typescript
+class MyReplica implements IShardReplica, SqlReadPort {
+  constructor(private readonly engine: { execute(sql: string, params?: any[]): Promise<any[]> }) {}
+
+  async apply(entry: ApplyEntry): Promise<void> {
+    /* write the committed entry into the engine */
+  }
+  async sqlQuery(sql: string, params?: any[]): Promise<any[]> {
+    return this.engine.execute(sql, params);
+  }
+  // …snapshot, restore, dataSize, indices
+}
+```
+
+The middleware never parses the statement or a row; `sqlQuery` returns what the
+engine returns.
 
 ### `ShardStateMachine`
 
@@ -2224,6 +2281,29 @@ class ReadNotProvenError extends Error {
 }
 ```
 
+### `ReadPathUnavailableError`
+
+Thrown by every SQL read entry point when the shard cannot serve the read that was
+asked of it. The three reasons are separate facts because the remedies differ:
+installing a handler is not the same fix as registering a SQL port, and asking for
+bytes from a shard with no handler is not the same mistake as asking for rows from a
+shard with only an engine port.
+
+```typescript
+class ReadPathUnavailableError extends Error {
+  readonly code: 'E_READ_PATH_UNAVAILABLE';
+  constructor(shardId: number, reason: ReadPathAbsence);
+  readonly shardId: number;
+  readonly reason: ReadPathAbsence;
+}
+```
+
+| `reason`                   | Thrown by                                 | Remedy                                                        |
+| -------------------------- | ----------------------------------------- | ------------------------------------------------------------- |
+| `engine-handler-installed` | `read()`, `proposeRead()`                 | Use `readBytes()`; the engine speaks its own format           |
+| `no-sql-port`              | `read()`, `proposeRead()`                 | Implement `sqlQuery()`, or install a handler and read bytes   |
+| `no-read-handler`          | `readBytes()`                             | Call `setReadHandler()`, or read SQL through `read()`         |
+
 ### `ConsensusRole`
 
 The three Raft roles: `ConsensusRole.Follower`, `ConsensusRole.Candidate`,
@@ -2237,6 +2317,7 @@ The three Raft roles: `ConsensusRole.Follower`, `ConsensusRole.Candidate`,
 | `Membership` / `MembershipChange` / `MembershipChangeResult`                             | Voters, learners, the change being proposed, and whether it committed                                                                                                                                     |
 | `QuorumHealth`                                                                           | Window size, majority, whether a quorum was heard inside it, and which peers were not                                                                                                                     |
 | `ReadProof` / `ReadProofAbsence`                                                         | Whether a node may answer a read locally, the index to reach first, and the five reasons it may not                                                                                                       |
+| `ReadPath` / `ReadPathAbsence` / `SqlReadPort`                                            | Which of the three read arrangements a shard has — engine bytes, a SQL port, or neither — and why                                                                                                          |
 | `CommittedEntry`                                                                         | `{ index, term, data }` — a log position and its payload                                                                                                                                                  |
 | `ApplyEntry`                                                                             | The entry shape a replica applies, including the idempotency `msgId`                                                                                                                                      |
 | `EngineIOHooks` / `EngineReadHandler` / `EntryForwardHandler` / `LeaderLocalityResolver` | Engine-supplied read, forward and locality callbacks that carry opaque bytes without SQL or PG-port assumptions                                                                                           |

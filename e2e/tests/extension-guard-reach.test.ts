@@ -29,6 +29,10 @@
  *        refused — the guard is a lifetime, and a window is the defect issue #5 measured
  *   S47  the deployment's own application still resolves the package with the guard
  *        installed, so a permanent patch has no collateral a deployment notices
+ *   S58  a computed `import()` in an **ES module** extension is refused — the half the page
+ *        used to say was out of reach
+ *   S59  the same line in a **CommonJS** extension is refused — the half the page said was
+ *        enforced while an ESM resolution walked past it
  *
  * The `reach` answer is the one this iteration adds, and the late fixture is why it is a
  * run-time guard rather than a load-time check: `ext-late` reaches from inside `activate`,
@@ -172,6 +176,29 @@ describe('S29 — both directions, from the one list the gate reads', () => {
     // A compatibility report, a version string, an error message that quotes the package:
     // all of them are values. The guard refuses the reach, not the name.
     expect(activation).toEqual({ peer: '@agentix-e/db-node', range: '^2.0.0', resolved: false });
+  });
+});
+
+describe('S58–S59 — the ESM half, in both extension flavours', () => {
+  it('S58: refuses a computed import() in an ES module extension', () => {
+    // `module.registerHooks` sees `import()` as well as `require`, which is the fact the page
+    // used to deny: this specifier is assembled at run time, so nothing static can refuse it,
+    // and an ESM resolution never passes through `Module._resolveFilename`.
+    const refused = host.ready.refused.find((entry) => entry.name === 'ext-import-computed-esm');
+
+    expect(refused?.code).toBe('E_EXTENSION_IMPORTS_CORE');
+    expect(refused?.via).toBe('reach');
+    expect(refused?.message).toMatch(/import-computed-esm\/index\.js resolved '@agentix-e\/db-node\/core'/);
+  });
+
+  it('S59: refuses the same line in a CommonJS extension', () => {
+    // The case issue #6 measured as admitted while the documentation said the CommonJS half
+    // was enforced: the file is `.js` under a CommonJS manifest, and its reach is still ESM.
+    const refused = host.ready.refused.find((entry) => entry.name === 'ext-import-computed-cjs');
+
+    expect(refused?.code).toBe('E_EXTENSION_IMPORTS_CORE');
+    expect(refused?.via).toBe('reach');
+    expect(refused?.message).toMatch(/import-computed-cjs\/index\.js resolved '@agentix-e\/db-node\/core'/);
   });
 });
 

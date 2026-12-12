@@ -19,10 +19,19 @@
  *
  * IPC contract
  * ------------
- *   parent → node : { cmd: 'propose', data } | { cmd: 'stop' }
+ *   parent → node : { cmd: 'propose', data } | { cmd: 'proposeRead', sql, params }
+ *                   { cmd: 'readPath' } | { cmd: 'stop' }
  *   node → parent : { type: 'ready', data: { controlPort, peerPort, pid } }
  *                   { type: 'proposed', data: { index, term } }
+ *                   { type: 'read', data: { rows, proof, barrierCalls, progress } }
+ *                   { type: 'readPath', data }
  *                   { type: 'error', data } | { type: 'stopped' }
+ *
+ * The replica is selectable. `engine` (the default) installs a `MemoryStorageEngine`
+ * behind `EngineBackedReplica`, which is the arrangement the durability and control
+ * cases need, and which makes the SQL path refuse by design. `sql` registers a
+ * `SqlReplica` over SQLite, whose `query()` is the port `proposeRead()` answers
+ * through — the arrangement IT-284 measures, previously measured only against a fake.
  */
 
 import { mkdirSync } from 'node:fs';
@@ -33,6 +42,8 @@ import { clusterControlPort, statusControlPort } from '@agentix-e/db-cluster/ass
 import { ControlServer, auditStorePort, errorCataloguePort } from '@agentix-e/db-node/control';
 import { MetricsRegistry } from '@agentix-e/db-node/metrics';
 import { FileAuditStore } from '@agentix-e/db-node/audit';
+
+import { SqlReplica } from './sql-replica.mjs';
 
 const RAW = process.env.MANAGER_NODE_CONFIG;
 if (!RAW) {
@@ -66,6 +77,8 @@ let commitGauge;
 let audit;
 /** The replica whose envelope C-20 corrupts on purpose. */
 let replica;
+/** Read proofs this process has asked the quorum for. See `readBarrierProbe`. */
+let readBarrierCalls = 0;
 /**
  * What C-14's `restore` field reports, decided by this process rather than assumed.
  *
@@ -137,7 +150,10 @@ async function main() {
 
   manager = new RaftGroupManager(NO_OUTBOX, cfg.tickMs ?? 50);
   manager.setSharedTransport(transport);
-  replica = new EngineBackedReplica({ shardId: SHARD_ID, engine: new MemoryStorageEngine() });
+  replica =
+    cfg.replica === 'sql'
+      ? new SqlReplica({ shardId: SHARD_ID, file: join(cfg.dataDir, `shard-${SHARD_ID}-state.db`) })
+      : new EngineBackedReplica({ shardId: SHARD_ID, engine: new MemoryStorageEngine() });
   /**
    * The boot path C-14 talks about.
    *
@@ -161,9 +177,34 @@ async function main() {
     })),
     cfg.id,
     // Durable by default: a log in memory would make the restart cases meaningless.
-    { storagePath: join(cfg.dataDir, `shard-${SHARD_ID}.db`), useInMemoryStorage: false },
+    {
+      storagePath: join(cfg.dataDir, `shard-${SHARD_ID}.db`),
+      useInMemoryStorage: false,
+      // Only a deployment that asks for a lease gets one: a read that proved itself is
+      // a different claim from a read of local state, and the cases state which they
+      // are measuring. `electionTick` is exposed for the same reason in reverse: a
+      // lease that expires well inside the election window is what makes "the lease
+      // expired, the leader has not" a measurable state rather than a race.
+      ...(typeof cfg.readLeaseMs === 'number' ? { readLeaseMs: cfg.readLeaseMs } : {}),
+      ...(typeof cfg.electionTick === 'number' ? { electionTick: cfg.electionTick } : {}),
+    },
   );
   await manager.start();
+
+  /**
+   * How many times this process asked the quorum for a read proof.
+   *
+   * Wrapped rather than replaced: the adapter's own method still decides. The counter
+   * exists because the ordering claim in IT-284 is "no barrier before the port check",
+   * and a claim about order needs an event log — an error alone cannot distinguish
+   * "refused before the proof" from "refused after it".
+   */
+  const readBarrierProbe = manager.getGroup(SHARD_ID).getRaftAdapter();
+  const readBarrier = readBarrierProbe.readBarrier.bind(readBarrierProbe);
+  readBarrierProbe.readBarrier = async () => {
+    readBarrierCalls += 1;
+    return readBarrier();
+  };
 
   /**
    * C-28's source: the registry this process increments as it does its work.
@@ -317,10 +358,68 @@ process.on('message', async (message) => {
         throw error;
       }
     } else if (message.cmd === 'read') {
-      // The engine's own read path, not a map this harness keeps: a drill that
+      // The replica's own read path, not a map this harness keeps: a drill that
       // compared its history against a copy would be judging the copy.
-      const response = await replica.query(Buffer.from(JSON.stringify({ op: 'get', key: message.key }), 'utf8'));
-      send({ type: 'read', data: { key: message.key, value: JSON.parse(response.toString('utf8')).value ?? null } });
+      if (cfg.replica === 'sql') {
+        const rows = await replica.sqlQuery('SELECT value FROM kv WHERE key = ?', [message.key]);
+        send({ type: 'read', data: { key: message.key, value: rows[0]?.value ?? null } });
+      } else {
+        const response = await replica.query(Buffer.from(JSON.stringify({ op: 'get', key: message.key }), 'utf8'));
+        send({ type: 'read', data: { key: message.key, value: JSON.parse(response.toString('utf8')).value ?? null } });
+      }
+    } else if (message.cmd === 'proposeRead') {
+      /**
+       * The SQL read path, through the manager the control plane also fronts.
+       *
+       * `proposeRead` is what a host holding a SQL engine calls; on the SQL replica
+       * this process registered, the statement is executed by SQLite over state the
+       * apply loop built. The answer carries the barrier count and the progress the
+       * node had reached, so a caller can assert that a read committed nothing and
+       * that a refusal happened before the proof rather than after it.
+       */
+      const group = manager.getGroup(SHARD_ID);
+      if (!group) throw new Error(`shard ${SHARD_ID} is not served by this node`);
+      const before = await group.getProgress();
+      const barrierBefore = readBarrierCalls;
+      try {
+        const answer = await manager.proposeRead(SHARD_ID, message.sql, message.params);
+        const after = await group.getProgress();
+        send({
+          type: 'readAnswer',
+          data: {
+            rows: answer.rows,
+            quorumResult: answer.quorumResult,
+            proof: null,
+            barrierCalls: readBarrierCalls - barrierBefore,
+            commitBefore: before.commit,
+            commitAfter: after.commit,
+            appliedAfter: after.applied,
+          },
+        });
+      } catch (error) {
+        send({
+          type: 'readRefused',
+          data: {
+            code: error?.code ?? null,
+            name: error?.name ?? null,
+            reason: error?.reason ?? null,
+            message: String(error?.message ?? error),
+            barrierCalls: readBarrierCalls - barrierBefore,
+            commitBefore: before.commit,
+          },
+        });
+      }
+    } else if (message.cmd === 'leader') {
+      const group = manager.getGroup(SHARD_ID);
+      if (!group) throw new Error(`shard ${SHARD_ID} is not served by this node`);
+      send({ type: 'leader', data: { isLeader: await group.isLeader(), leader: await group.getLeader() } });
+    } else if (message.cmd === 'readPath') {
+      // What the group says it can answer, in the group's own words: the resolver is
+      // the product's, and a harness that re-derived it could disagree with it.
+      const group = manager.getGroup(SHARD_ID);
+      if (!group) throw new Error(`shard ${SHARD_ID} is not served by this node`);
+      const path = group.readPath();
+      send({ type: 'readPath', data: { kind: path.kind, reason: path.reason ?? null } });
     } else if (message.cmd === 'applied') {
       // The position the engine says it has reached, which is the only number a
       // test may compare against a commit index: a log position is not an applied one.
@@ -342,6 +441,9 @@ process.on('message', async (message) => {
       await server?.stop().catch(() => undefined);
       await manager?.stop().catch(() => undefined);
       await transport?.stop().catch(() => undefined);
+      // Only the SQL replica owns a file handle; closing it flushes WAL and lets the
+      // suite delete the data directory without racing a live connection.
+      replica?.close?.();
       send({ type: 'stopped' });
       setTimeout(() => process.exit(0), 50);
     }

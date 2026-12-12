@@ -45,6 +45,12 @@ export interface NodeMessage {
     | 'replicated'
     | 'conflict'
     | 'read'
+    // The SQL read path's two answers: rows with the proof context, or the named
+    // refusal (`E_READ_NOT_PROVEN`, `E_READ_PATH_UNAVAILABLE`) with the barrier count
+    // that shows whether a proof was attempted before the refusal.
+    | 'readAnswer'
+    | 'readRefused'
+    | 'readPath'
     | 'membership'
     | 'written'
     | 'done'
@@ -761,6 +767,22 @@ export interface ManagerNodeSpec {
   readonly cert: { cert: string; key: string; ca: string };
   readonly peers: Array<{ id: number; host: string; port: number }>;
   readonly tickMs?: number;
+  /**
+   * Which state machine this process registers.
+   *
+   * `engine` (default) installs an `EngineBackedReplica`, whose SQL path refuses by
+   * design. `sql` installs a SQLite-backed `SqlReplica` whose `query()` is the port
+   * `proposeRead()` answers through — the arrangement IT-284 measures over TLS.
+   */
+  readonly replica?: 'engine' | 'sql';
+  /** The lease `proposeRead()` may rely on. Absent means `no-lease`. */
+  readonly readLeaseMs?: number;
+  /**
+   * Election timeout in ticks. Exposed so a case can make the election window much
+   * longer than the lease: "the lease expired and the leader has not" is otherwise a
+   * race between two timers a loaded runner can reorder.
+   */
+  readonly electionTick?: number;
 }
 
 /**

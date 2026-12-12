@@ -15,6 +15,7 @@
 import { ApplyFailure, RaftAdapter, RaftConfig, ShardSnapshotMeta } from './RaftAdapter';
 import type { RaftTcpTransportConfig } from '../transport/RaftTcpTransport';
 import { IShardReplica, ApplyEntry } from '../../interfaces/IShardReplica';
+import { ReadPathUnavailableError, resolveReadPath, type ReadPath } from './ReadPath';
 import type { EngineReadHandler } from '../../interfaces/EngineIO';
 import { IOutboxWriter, OutboxRecord } from '../../interfaces/IOutboxWriter';
 import { SqliteStorage } from '../storage/SqliteStorage';
@@ -1200,6 +1201,19 @@ export class RaftGroup {
   }
 
   /**
+   * How this shard answers reads: through the engine handler, through a SQL port, or
+   * through neither.
+   *
+   * One resolver for every read entry point, so `read()`, `readBytes()` and the
+   * manager's `proposeRead()` cannot disagree about what this shard can do. The
+   * disagreement — a proof taken for a group that could not read — is what IT-284
+   * removed.
+   */
+  readPath(): ReadPath {
+    return resolveReadPath(this.replica, Boolean(this._readHandler));
+  }
+
+  /**
    * Evaluate an opaque read against local applied state.
    *
    * Fails loudly when no engine handler is installed. Falling back to the
@@ -1207,10 +1221,11 @@ export class RaftGroup {
    * missing registration into an apparently valid data error.
    */
   async readBytes(request: Buffer): Promise<Buffer> {
-    if (!this._readHandler) {
-      throw new Error(`RaftGroup ${this.shardId} has no read handler installed`);
+    const path = this.readPath();
+    if (path.kind !== 'engine') {
+      throw new ReadPathUnavailableError(this.shardId, 'no-read-handler');
     }
-    return this._readHandler(request);
+    return this._readHandler!(request);
   }
 
   async read(sql: string, params?: any[]): Promise<any[]> {
@@ -1219,9 +1234,16 @@ export class RaftGroup {
     // a SQL string to an engine that cannot parse it and would silently bypass
     // the handler the operator installed. Fail loudly and point at readBytes;
     // with no handler installed the legacy SQL path is untouched.
-    if (this._readHandler) {
-      throw new Error(
-        `RaftGroup ${this.shardId} has an engine read handler installed; use readBytes() instead of SQL read()`,
+    //
+    // The SQL port is optional and structural, and it is called `sqlQuery` because
+    // `EngineBackedReplica.query()` already takes opaque bytes: a replica that implements
+    // neither is refused by name instead of producing `query is not a function` from a
+    // cast. See `consensus/core/ReadPath.ts`.
+    const path = this.readPath();
+    if (path.kind !== 'sql') {
+      throw new ReadPathUnavailableError(
+        this.shardId,
+        path.kind === 'engine' ? 'engine-handler-installed' : path.reason,
       );
     }
     // readBarrier removed: pgbench transactions write to SQLite directly
@@ -1229,7 +1251,7 @@ export class RaftGroup {
     // would wait for entries that are never applied to the state machine.
     // For the new architecture: all writes go through Raft propose + waitForCommit,
     // and reads are local since the data is applied to local SQLite synchronously.
-    return (this.replica as any).query(sql, params);
+    return path.port.sqlQuery(sql, params);
   }
 
   // ──────────────────────────────────────────

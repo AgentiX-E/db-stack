@@ -18,6 +18,7 @@ import { EventEmitter } from 'events';
 import { RaftGroup } from './RaftGroup';
 import { RaftConfig, type ReadProofAbsence } from './RaftAdapter';
 import { IShardReplica, ApplyEntry } from '../../interfaces/IShardReplica';
+import { ReadPathUnavailableError } from './ReadPath';
 import type { EngineIOHooks } from '../../interfaces/EngineIO';
 import { IOutboxWriter } from '../../interfaces/IOutboxWriter';
 import {
@@ -1325,18 +1326,15 @@ export class RaftGroupManager implements IConsensusLayer {
 
   /**
    * Read from the specified shard.
+   *
+   * The verdict on how this shard reads belongs to the group: it owns the replica and
+   * the installed handler, so it is the only object that can answer without a second
+   * copy of the rule. `ReadPathUnavailableError` names which absence applies.
    */
   async read(shardId: number, sql: string, params?: any[]): Promise<any[]> {
     const group = this.groups.get(shardId);
     if (!group) {
       throw new Error(`RaftGroup for shard ${shardId} not found on this node`);
-    }
-    // With an engine read handler installed, SQL reads have no meaning: the
-    // engine speaks its own opaque wire format. Fail loudly and point at
-    // readBytes() rather than handing the SQL string to the engine or silently
-    // bypassing the handler the operator installed.
-    if (this._engineHooks.read) {
-      throw new Error(`Shard ${shardId} has an engine read handler installed; use readBytes() instead of SQL read()`);
     }
     return group.read(sql, params);
   }
@@ -1373,13 +1371,17 @@ export class RaftGroupManager implements IConsensusLayer {
       throw new Error(`RaftGroup for shard ${shardId} not found on this node`);
     }
 
-    // An installed engine read handler replaces the SQL read path on both the
-    // leader and the follower. A SQL string is not a valid engine request, so
-    // fail loudly here instead of leaking it through either branch. Quorum
-    // semantics remain available to opaque callers through readBytes().
-    if (this._engineHooks.read) {
-      throw new Error(
-        `Shard ${shardId} has an engine read handler installed; use readBytes() instead of proposeRead()`,
+    // Can this shard read at all? Asked before anything else, because a group with no
+    // SQL port is refused by name here — no barrier, no apply wait, no role question —
+    // rather than reaching a `TypeError` after the linearizable path has been paid for.
+    // An installed engine read handler also lands here: a SQL string is not a valid
+    // engine request, and quorum semantics remain available to opaque callers through
+    // readBytes().
+    const readPath = group.readPath();
+    if (readPath.kind !== 'sql') {
+      throw new ReadPathUnavailableError(
+        shardId,
+        readPath.kind === 'engine' ? 'engine-handler-installed' : readPath.reason,
       );
     }
 

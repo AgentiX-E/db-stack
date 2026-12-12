@@ -295,6 +295,18 @@ export {
 export type { EngineBackedReplicaOptions, SnapshotEnvelope } from './engines/EngineBackedReplica';
 export type { IStorageEngine, EngineApplyContext } from './interfaces/IStorageEngine';
 export type { IShardReplica, ApplyEntry } from './interfaces/IShardReplica';
+// The read path, stated once: the optional SQL port a replica may offer, the resolver
+// that decides between it and an installed engine handler, and the error that names
+// which of the three absences applies.
+export {
+  ReadPathUnavailableError,
+  isSqlReadable,
+  resolveReadPath,
+  type ReadPath,
+  type ReadPathAbsence,
+  type SqlReadPort,
+  type SqlReadableReplica,
+} from './consensus/core/ReadPath';
 export type {
   EngineReadRequest,
   EngineReadResponse,

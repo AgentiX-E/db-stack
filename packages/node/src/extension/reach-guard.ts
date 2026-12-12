@@ -35,10 +35,14 @@
  *   - **A literal in import position is still refused statically**, before evaluation, by
  *     `findCoreImport`. Node resolves an ESM `import` in a loader this cannot patch, so the
  *     two mechanisms cover different halves and neither is redundant.
- *   - **A specifier computed at run time for an ESM `import()` is out of reach.** Node
- *     offers no per-load hook that can be removed again (`module.register` is process-wide
- *     and permanent), so this module does not claim it; `docs/extension/README.md` says
- *     which half an operator is getting, in those words.
+ *   - **A specifier computed at run time for an ESM `import()` is refused on Node 22.15+.**
+ *     `module.registerHooks()` (v22.15 / v23.5) installs a synchronous, in-thread `resolve`
+ *     hook that sees both `import()` and `require`, which is the same question this module
+ *     already asks of the CommonJS resolver. The registration is process-wide and cannot be
+ *     removed — neither can the `_resolveFilename` patch — so `releaseReachGuard()` turns the
+ *     hook into a pass-through rather than pretending it was uninstalled. On Node 20 the
+ *     hook does not exist and the ESM half stays a documented gap; `esmGuardInstalled()`
+ *     answers which of the two a process has.
  *   - **A value is not a reach.** A bare string that happens to be the package's name — a
  *     compatibility report, an error message, a migration table — is admitted, because
  *     nothing about holding a string resolves a module.
@@ -175,6 +179,95 @@ const roots = new Map<string, number>();
 let saved: ModuleResolver['_resolveFilename'] | null = null;
 
 /**
+ * The `module.registerHooks` surface, as the type Node does not publish here.
+ *
+ * The synchronous hook is the one that sees every resolution: the asynchronous
+ * `module.register()` the package used to name is the one that does not, and it is
+ * deprecated in favour of this.
+ */
+interface ModuleHooks {
+  registerHooks?: (hooks: { resolve?: ResolveHook }) => void;
+}
+
+interface ResolveContext {
+  readonly parentURL?: string;
+  readonly conditions?: readonly string[];
+}
+
+interface ResolveResult {
+  readonly url: string;
+  readonly format?: string | null;
+  readonly shortCircuit?: boolean;
+}
+
+type ResolveHook = (
+  specifier: string,
+  context: ResolveContext,
+  nextResolve: (specifier: string, context: ResolveContext) => ResolveResult,
+) => ResolveResult;
+
+/** Whether this process's loader carries the hook. `false` on Node 20, by absence. */
+let hookRegistered = false;
+
+/**
+ * Whether the hook is asked to decide.
+ *
+ * A registration cannot be removed, so "released" means "the hook calls `nextResolve` and
+ * asks nothing" — the same lifetime the resolver patch has, with the same safety argument:
+ * the caller check, not the install, is what keeps the deployment's own code working.
+ */
+let hookActive = false;
+
+/**
+ * Install the ESM resolve hook, once per process.
+ *
+ * The hook asks exactly what `guardedBy` asks — who is resolving, and what the resolution
+ * landed in — because a second rule with its own definition of "an extension" would be a
+ * second answer to the only question that matters. `nextResolve` runs first, so a specifier
+ * that does not resolve stays the loader's error rather than becoming a reach.
+ */
+function installEsModuleHook(): void {
+  hookActive = true;
+  if (hookRegistered) return;
+  const loader = Module as unknown as ModuleHooks;
+  const register = loader.registerHooks;
+  if (typeof register !== 'function') return;
+  register.call(Module, { resolve: hookingResolve });
+  hookRegistered = true;
+}
+
+/** The hook itself: resolve, then decide on the caller and on the target. */
+function hookingResolve(
+  specifier: string,
+  context: ResolveContext,
+  nextResolve: (specifier: string, context: ResolveContext) => ResolveResult,
+): ResolveResult {
+  const resolved = nextResolve(specifier, context);
+  if (!hookActive) return resolved;
+  const from = fileOfUrl(context.parentURL);
+  if (from === undefined || insideOwnPackage(from) || !insideExtension(from)) return resolved;
+  const target = fileOfUrl(resolved.url);
+  if (target !== undefined && isPackage(target)) throw new CoreReachError(specifier, target, from);
+  return resolved;
+}
+
+/**
+ * The file a URL names, or `undefined` for every scheme that is not a file.
+ *
+ * An `import()` of `node:fs` is not a reach and has no path to resolve, and a `data:` URL is
+ * not a module an extension reaches *from*. Both are answered here rather than at each call
+ * site, so the hook has one shape of question.
+ */
+function fileOfUrl(url: string | undefined): string | undefined {
+  if (url === undefined || !url.startsWith('file:')) return undefined;
+  try {
+    return fileURLToPath(url);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Refuse every resolution of the core package made from inside an extension, until the
  * returned function is called.
  *
@@ -200,6 +293,9 @@ export function guardReach(entry: string): () => void {
     // would be an optional call nothing can ever see fail.
     resolver._resolveFilename = guardedBy(saved);
   }
+  // Armed on every registration, and installed once: a second extension loaded after a
+  // release has to make both halves decide again.
+  installEsModuleHook();
 
   let released = false;
   return () => {
@@ -220,6 +316,10 @@ export function releaseReachGuard(): void {
   (Module as unknown as ModuleResolver)._resolveFilename = saved;
   saved = null;
   roots.clear();
+  // The registration stays — Node cannot remove it — and stops deciding. That is the same
+  // arrangement the resolver patch has: what makes a permanent install safe is the caller
+  // check, and a released guard has no roots left to attribute a caller to.
+  hookActive = false;
 }
 
 /** The patch: resolve, then decide on the result and on the caller. */
@@ -308,6 +408,17 @@ function nameIn(text: string): string | null {
  */
 export function reachGuardInstalled(): boolean {
   return saved !== null;
+}
+
+/**
+ * Whether this process's loader carries the ESM resolve hook.
+ *
+ * `false` on Node 20, where `registerHooks` does not exist. The distinction is worth an
+ * export rather than a version check at every call site: an operator deciding whether their
+ * extensions are covered on both halves needs the answer about *this* process.
+ */
+export function esmGuardInstalled(): boolean {
+  return hookRegistered;
 }
 
 /** The extension roots the guard attributes resolutions to, in the order they were added. */

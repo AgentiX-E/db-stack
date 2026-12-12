@@ -236,10 +236,10 @@ describe('RaftGroup — Unit', () => {
   // AC 15.10: read delegates to raft for linearizable reads
   //
   it('AC 15.10: read delegates to raft', async () => {
-    // RaftGroup.read() calls this.replica.query() — add to mock replica
-    (MOCK_REPLICA as any).query = vi.fn().mockResolvedValue([{ id: 1 }]);
+    // RaftGroup.read() answers through the replica's SQL port — added to the mock here.
+    (MOCK_REPLICA as any).sqlQuery = vi.fn().mockResolvedValue([{ id: 1 }]);
     const result = await group.read('SELECT 1');
-    expect((MOCK_REPLICA as any).query).toHaveBeenCalledWith('SELECT 1', undefined);
+    expect((MOCK_REPLICA as any).sqlQuery).toHaveBeenCalledWith('SELECT 1', undefined);
     expect(result).toEqual([{ id: 1 }]);
   });
 

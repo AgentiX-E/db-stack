@@ -204,6 +204,12 @@ export const GUARD_FIXTURES = [
   { name: 'ext-reach-absolute', expect: 'refused', via: 'reach', spelling: 'absolute', when: 'boot' },
   { name: 'ext-reach-relative', expect: 'refused', via: 'reach', spelling: 'relative', when: 'boot' },
   { name: 'ext-reach-after-boot', expect: 'refused', via: 'reach', spelling: 'name', when: 'after-boot' },
+  // IT-285: the ESM half, in both extension flavours. `module.registerHooks` sees `import()`
+  // as well as `require`, so the same computed specifier is refused whether the extension is
+  // a `.mjs` or a `.cjs` file — the second one is what issue #6 measured as admitted while
+  // the documentation said the CommonJS half was enforced.
+  { name: 'ext-import-computed-esm', expect: 'refused', via: 'reach', spelling: 'name', when: 'boot' },
+  { name: 'ext-import-computed-cjs', expect: 'refused', via: 'reach', spelling: 'name', when: 'boot' },
   { name: 'ext-data', expect: 'admitted', via: null, spelling: null, when: 'boot' },
 ];
 
@@ -281,6 +287,32 @@ exports.activate = () => ({
     return { reached: typeof load('@agentix-e/db-node/core').ProviderRegistry };
   },
 });
+`;
+
+/**
+ * The ESM half, computed at run time — the case issue #6 measured as admitted.
+ *
+ * Nothing here is a static import: the specifier is assembled, and `import()` is resolved by
+ * the ESM loader rather than by `Module._resolveFilename`. Both facts are why the guard needed
+ * a second installation of its own rule (`module.registerHooks`) rather than a better
+ * predicate, and this fixture is the measurement that says the second one is there.
+ */
+const IMPORT_COMPUTED_ESM_INDEX = `export async function activate(context) {
+  const scope = ['@agentix-e', 'db-node'].join('/');
+  const core = await import(scope + '/core');
+  // Reached only if nothing refused the resolution: a registry from a second copy.
+  return { distinct: new core.ProviderRegistry() !== context.providers };
+}
+`;
+
+/** The same reach written in a CommonJS extension: `.cjs`, `exports.activate`, `import()`. */
+const IMPORT_COMPUTED_CJS_INDEX = `'use strict';
+
+exports.activate = async (context) => {
+  const scope = ['@agentix-e', 'db-node'].join('/');
+  const core = await import(scope + '/core');
+  return { distinct: new core.ProviderRegistry() !== context.providers };
+};
 `;
 
 /**
@@ -463,11 +495,18 @@ export function buildExtensionFixtures(root) {
 
   const writer = extension('ext-writer', '2.0.0');
   const reader = extension('ext-reader', '1.0.0');
-  const standalone = (name, files, contract = CONTRACT) => {
+  const standalone = (name, files, contract = CONTRACT, extra = {}) => {
     const dir = join(root, name);
     write(
       join(dir, 'package.json'),
-      JSON.stringify({ name: `@acme/${name}`, version: '1.0.0', main: 'index.js', novadb: { contract } }),
+      JSON.stringify({
+        name: `@acme/${name}`,
+        version: '1.0.0',
+        main: 'index.js',
+        novadb: { contract },
+        // The two ESM fixtures need their own entry point and, for `.mjs`, `type: module`.
+        ...extra,
+      }),
     );
     for (const [file, content] of Object.entries(files)) write(join(dir, file), content);
     pack(dir, tar);
@@ -486,6 +525,13 @@ export function buildExtensionFixtures(root) {
   const reachAbsolute = standalone('ext-reach-absolute', { 'index.js': REACH_ABSOLUTE_INDEX });
   const reachRelative = standalone('ext-reach-relative', { 'index.js': REACH_RELATIVE_INDEX });
   const reachAfterBoot = standalone('ext-reach-after-boot', { 'index.js': REACH_AFTER_BOOT_INDEX });
+  // Both entries are `index.js`, because the host harness names that file: the difference the
+  // two cases measure is the *module system* Node picks for it, which is `type` in the
+  // manifest and nothing else.
+  const importEsm = standalone('ext-import-computed-esm', { 'index.js': IMPORT_COMPUTED_ESM_INDEX }, CONTRACT, {
+    type: 'module',
+  });
+  const importCjs = standalone('ext-import-computed-cjs', { 'index.js': IMPORT_COMPUTED_CJS_INDEX });
 
   const hot = (name, version) => {
     const dir = join(root, name);
@@ -516,6 +562,8 @@ export function buildExtensionFixtures(root) {
     '@acme/ext-reach-absolute': `file:${reachAbsolute}`,
     '@acme/ext-reach-relative': `file:${reachRelative}`,
     '@acme/ext-reach-after-boot': `file:${reachAfterBoot}`,
+    '@acme/ext-import-computed-esm': `file:${importEsm}`,
+    '@acme/ext-import-computed-cjs': `file:${importCjs}`,
   });
 
   const pinned = installApp(

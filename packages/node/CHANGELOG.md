@@ -9,6 +9,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The ESM half of the reach guard is a hook, not a version floor.** The documentation said a computed
+  `import()` was out of reach because "Node offers no per-load ESM hook that can be removed again
+  (`module.register` is process-wide and permanent)". Both halves of that sentence were wrong for the case it
+  described: `module.registerHooks()` (v22.15 / v23.5) is synchronous, in-thread, and its `resolve` hook fires
+  for `import()` **and** `require`, and permanence of a registration is not permanence of its effect — the
+  `_resolveFilename` patch this module already installs is permanent too, and what makes that safe is the
+  caller check.
+
+  `guardReach()` now installs the hook once per process, asking exactly what the CommonJS guard asks: who is
+  resolving (`context.parentURL` → nearest extension root) and what the resolution landed in (nearest
+  manifest's `name`). `releaseReachGuard()` turns the hook into a pass-through rather than pretending it was
+  uninstalled, and `esmGuardInstalled()` answers whether **this** process has it.
+
+  | Node           | `require`, any spelling | computed `import()`                     |
+  | -------------- | ----------------------- | --------------------------------------- |
+  | 20.x           | refused                 | admitted — `registerHooks` is absent     |
+  | 22.15+ / 23.5+ | refused                 | refused                                  |
+
+  **A `.cjs` extension is covered too**, which the old wording ("the CJS half is enforced") implied and did not
+  deliver: an ESM resolution never passes through `Module._resolveFilename`, so `await import(scope + '/core')`
+  inside a CommonJS extension was admitted as well. `S29`'s fixture list carries both flavours.
+
+- **`startExtensionHost` diagnoses `@agentix-e/db-node` by default.** `sharedPackages` omitted used to mean "no
+  diagnosis" and `copies` was `null`, which reads as "clean" to everyone who is not holding the type
+  definition — while the one package every extension is refused at run time is exactly the package a host can
+  silently hold twice. Omitted now means `[CORE_PACKAGE]`; an explicit `[]` is how a host says "do not look",
+  and `failOnAnySplit` remains the operator's escalation.
+
 - **The reach guard decides on the resolution, and on who is asking.** Issue #5 measured two ways past the
   guard IT-274 shipped, and both were inside the contract the docs stated: `load('../../@agentix-e/db-node/
   dist/core/index.js')` named the package by a *path*, which a comparison against its *name* cannot see; and a

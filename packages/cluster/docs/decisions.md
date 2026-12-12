@@ -70,6 +70,20 @@ lost its majority refusing rather than answering from its register.
 A follower is always unproven (`not-leader`), because its copy is behind by definition and learning how far
 behind is a ReadIndex round trip or a closed timestamp, neither of which `readBarrier()` performs.
 
+The same proof governs `RaftGroupManager.proposeRead()`, and there the **order** of the questions matters. A
+group that cannot read answers no statement at all, so `proposeRead()` asks `readPath()` first and refuses with
+`ReadPathUnavailableError` before it touches the barrier. Measured, not assumed: the first version asked for the
+proof, waited for the proven index to be applied, and only then discovered it had no SQL port — a `TypeError`
+from `(replica as any).query` after a quorum round trip. `S55` measures the refusal on a leader whose lease
+expired; `S57` measures the port refusal with zero barrier calls.
+
+That cast was load-bearing in a second way. `EngineBackedReplica` already has
+`query(request: Buffer): Promise<Buffer>` — the engine's opaque wire port — so a port named `query` would be
+indistinguishable from it by feature detection, and a SQL statement handed to an engine is answered, not
+refused. The SQL port is therefore `sqlQuery(sql, params)`, and the multi-process suite reported the mistake the
+unit suite could not: an engine-backed shard claimed to be SQL-capable because a `typeof replica.query ===
+'function'` check matched a method taking bytes.
+
 ## A member that cannot order says so
 
 `RaftDecisionLog` throws `DecisionNotOrderedByMemberError` (code `NOT_ORDERED`, i.e. `E_NOT_ORDERED`) from a member

@@ -108,6 +108,42 @@ is drawn from the short end. A configured lease above the ceiling is clamped and
 For a policy rather than a call, `ReadIndexManager` and `LeaseReadManager` remain available;
 `LeaseReadManager` needs bounded clock drift and is not wired into `readBarrier()`.
 
+#### Reading rows, if your replica speaks SQL
+
+`RaftGroupManager.proposeRead(shardId, sql, params)` answers a statement with the quorum evidence
+attached. It needs one thing from the replica: a SQL port.
+
+```ts
+import type { ApplyEntry, IShardReplica, SqlReadPort } from '@agentix-e/db-cluster';
+
+class MyReplica implements IShardReplica, SqlReadPort {
+  constructor(private readonly engine: { execute(sql: string, params?: any[]): Promise<any[]> }) {}
+
+  async apply(entry: ApplyEntry): Promise<void> {
+    // write the committed entry into your engine
+  }
+  async sqlQuery(sql: string, params?: any[]): Promise<any[]> {
+    return this.engine.execute(sql, params); // whatever your driver returns
+  }
+  // snapshot / restore / dataSize / lastAppliedIndex / getAppliedIndex / shardId
+}
+```
+
+The port is `sqlQuery`, deliberately not `query`: `EngineBackedReplica.query()` takes the engine's
+own wire bytes, and a port that reused the name could not be told apart from it. A replica with
+neither surface is refused by name rather than by `TypeError`:
+
+| What the shard has | `read()` / `proposeRead()` | `readBytes()` |
+| --- | --- | --- |
+| an installed engine handler (`setReadHandler`) | `E_READ_PATH_UNAVAILABLE` / `engine-handler-installed` | the handler's answer |
+| a replica implementing `sqlQuery()` | the statement's rows | `E_READ_PATH_UNAVAILABLE` / `no-read-handler` |
+| neither | `E_READ_PATH_UNAVAILABLE` / `no-sql-port` | `E_READ_PATH_UNAVAILABLE` / `no-read-handler` |
+
+`ReadPathUnavailableError` carries `shardId` and `reason` as fields, so a caller chooses between
+"install a handler" and "register a SQL port" without parsing the message. `proposeRead()` checks
+this **before** it asks for a lease proof: a shard that cannot read is refused without a quorum
+round trip, and `RaftGroup.readPath()` reports the same verdict if you want to route earlier.
+
 ### 1.5 Proposing many entries
 
 `BatchedRaftTransport` coalesces frames per peer; `proposeAndWait()` waits for the local

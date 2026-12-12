@@ -194,6 +194,14 @@ export const TARGETS = {
       // Every one of those is a stale read with better numbers, and no coverage line can
       // see the difference.
       "packages/cluster/src/consensus/core/QuorumWatchdog.ts",
+      // IT-284: the resolver every read entry point consumes, and the error that names
+      // which absence applies. A mutant here is a wrong dialect rather than a slow
+      // answer: `engine` and `sql` swapped hands a SQL string to an opaque engine, the
+      // order in `resolveReadPath` makes an installed handler bypassable, and a `!==`
+      // that becomes `===` refuses every shard that could read. None of those is
+      // visible to a coverage line, and all of them are a read answered by the wrong
+      // party.
+      "packages/cluster/src/consensus/core/ReadPath.ts",
     ],
     testConfig: "packages/cluster/vitest.mutation.config.ts",
     // Raised with the assemblers rather than lowered around them. Every file in

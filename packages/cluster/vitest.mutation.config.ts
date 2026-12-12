@@ -90,6 +90,10 @@ export default defineConfig({
       // path and a mutant in the register are the same question: does the suite object?
       'src/__tests__/unit/IT280-the-read-that-proved-itself.test.ts',
       'src/__tests__/unit/IT281-the-lease-expires-before-the-election.test.ts',
+      // IT-284: the resolver and the three absences it names. One suite, because the
+      // file has one job: answer "which dialect does this shard speak" the same way for
+      // `read()`, `readBytes()` and `proposeRead()`.
+      'src/__tests__/unit/IT284-the-sql-read-names-its-port.test.ts',
       // The watchdog's own suite and the membership suite that reaches it through the
       // adapter: both import the file `QuorumWatchdog.ts` became a mutation target for,
       // and without them its mutants would be reported as "no test was asked".

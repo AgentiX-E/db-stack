@@ -20,7 +20,16 @@ env:
   # reported `audit-policy` at 95.45% branches on 22.13.1 against 93.48% on 22.23.4
   # from the same commit. A floor that drifts with the runtime is a floor that fails
   # on the day of a patch release, for no change in the code it measures.
-  NODE_VERSION: "22.13.1"
+  #
+  # IT-285 raised it to 22.15.1 for one measured reason: `module.registerHooks()` — the
+  # synchronous, in-thread `resolve` hook that the extension reach guard uses to cover
+  # computed `import()` — was added in v22.15. On 22.13.1 the ESM half of that guard is
+  # feature-detected as absent, so the fixtures that measure it were admitted and the gate
+  # could not see the fix. Both packages were re-measured on 22.15.1 before the move:
+  # node 99.72 lines / 99.92 functions / 98.98 branches with **no** file below 95, cluster
+  # 99.42 / 99.66 / 98.47 on the same runtime, so the drift this comment was written
+  # against did not reappear.
+  NODE_VERSION: "22.15.1"
   # The suites route their scratch data to /dev/shm (tmpfs) when it is
   # available, because a durable commit costs ~19ms on the workspace volume
   # versus ~0.03ms on tmpfs — the difference between a 30s and a 30min load
@@ -404,6 +413,15 @@ jobs:
       # seconds would make the lease's expiry a measurement of the runner.
       - name: Lease reads and the leader that loses its majority (S50..S51)
         run: pnpm --filter @agentix-e/db-e2e run test:cluster-decision-lease
+
+      # S54..S57: the SQL read path, on three processes with a real engine behind it. A
+      # `SqlReplica` over SQLite is what makes `proposeRead()` measurable at all — every other
+      # manager harness installs an engine read hook, which makes the SQL branch refuse by
+      # design. S55 kills two of three processes and reads inside the window where the lease
+      # has expired and the election has not, so it owns an invocation: a sibling cluster
+      # competing for the same seconds would turn a lease into a scheduler measurement.
+      - name: The SQL read path, and the port it needs (S54..S57)
+        run: pnpm --filter @agentix-e/db-e2e run test:cluster-sql-read
 
       # S52/S53: the reply that never came. `reply-void.mjs` delivers a question over mutual
       # TLS, waits for the owner's answer, and then destroys the caller's socket — so the

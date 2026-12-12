@@ -84,7 +84,10 @@ describe('startExtensionHost', () => {
     expect(seen).toEqual([started.context, started.context]);
   });
 
-  it('skips the diagnosis entirely when no shared package is declared', async () => {
+  it('diagnoses the core package when no shared package is declared, and backs off on []', async () => {
+    // IT-285: the default is the package every extension is refused at run time, because a
+    // host holding two copies of it is the state the diagnosis exists to report. `[]` is the
+    // way to say "do not look", and it is the only way to get `null` back.
     const probe = new TableProbe({});
     const io = {
       readSource: async () => 'export const activate = () => 1;',
@@ -92,9 +95,18 @@ describe('startExtensionHost', () => {
     };
 
     const started = await startExtensionHost({ host, extensions: [], probe, io });
+    expect(started.copies?.ok).toBe(true);
+    expect(probe.asked).toHaveLength(1);
+    expect(probe.asked[0]).toMatch(/^@agentix-e\/db-node@/);
 
-    expect(started.copies).toBeNull();
-    expect(probe.asked).toEqual([]);
+    const skipped = await startExtensionHost({
+      host,
+      extensions: [],
+      probe: new TableProbe({}),
+      io,
+      sharedPackages: [],
+    });
+    expect(skipped.copies).toBeNull();
   });
 
   it('resolves from the host directory and from each extension, by default', async () => {

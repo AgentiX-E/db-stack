@@ -131,15 +131,29 @@ Three questions decide each resolution, in this order:
 The root a caller is attributed to is the extension's own package — the nearest ancestor with a manifest, or
 its own directory when it has none — resolved through `realpath`, because that is the path Node resolves from.
 
-**Which half of the contract this covers, in the words issue #5 asked for:** the runtime guard covers
-**CommonJS resolutions of the core package at any spelling** — a `require`, an aliased binding,
-`createRequire`, `require.resolve`, a name assembled from parts, a path, a second installation, at load or
-long after it. The guard does **not** cover the ESM half: an `import()` whose specifier is computed at run
-time — `await import(scope + '/core')` in a `.mjs` extension — is admitted. Node offers no per-load ESM hook
-that can be removed again (`module.register` is process-wide and permanent), so closing that is a job for the
-process that owns the loader — a child process per extension, or a manifest capability — and not for a
-predicate in this package. An operator reading this page should assume the CJS half is enforced and the ESM
-half is not.
+**Which half of the contract this covers.** The runtime guard covers every resolution of the core package
+made from inside an extension's root: a `require`, an aliased binding, `createRequire`, `require.resolve`, a
+name assembled from parts, a path, a second installation — and, on Node **22.15+**, an `import()` whose
+specifier is computed at run time, because `module.registerHooks()` installs a synchronous, in-thread `resolve`
+hook that fires for both `import()` and `require`.
+
+| Node           | `require`, any spelling | computed `import()` |
+| -------------- | ----------------------- | ------------------- |
+| 20.x           | refused                 | **admitted** — `registerHooks` does not exist |
+| 22.15+ / 23.5+ | refused                 | refused             |
+
+`esmGuardInstalled()` answers which row a running process is in; the hook is feature-detected rather than
+assumed, so Node 20 keeps the CommonJS half and the ESM half stays a documented gap there. The registration is
+process-wide and cannot be removed — neither can the `_resolveFilename` patch, and neither needs to be: what
+makes a permanent install safe is the caller check, and a released guard is one whose hook calls `nextResolve`
+without asking.
+
+Two earlier claims on this page were wrong, and issue #6 measured both. "The CJS half is enforced" implied an
+extension written in CommonJS could not reach; a `.cjs` extension whose only reach is `await import(scope +
+'/core')` was admitted, because an ESM resolution never passes through `Module._resolveFilename`. And "no
+per-load ESM hook" named `module.register` (v20.6, asynchronous, process-wide) — the synchronous
+`module.registerHooks` added in v22.15 is the one that sees every resolution, and it is what closed the case.
+`S29`'s fixture list carries both flavours, so the answer is asserted rather than described.
 
 The static walk still stops at two boundaries:
 
@@ -150,8 +164,13 @@ The static walk still stops at two boundaries:
 
 The runtime guard inherits the same boundary from the other side: a dependency the installer hoisted out of the
 extension's tree resolves the package from its own files, which are outside every extension root, and is
-admitted. That is the same case as a bundled extension — the boot diagnosis reports the two copies, and no
-runtime check can tell an inlined copy from one the extension wrote itself.
+admitted. That is the same case as a bundled extension — no predicate can tell an inlined copy from one the
+extension wrote itself, because the module that reaches is not the extension. What covers it is the layout
+diagnosis, and since issue #6 that diagnosis runs **by default**: `startExtensionHost` resolves
+`@agentix-e/db-node` unless `sharedPackages` says otherwise, because a host that loads extensions can hold two
+copies of it and `copies: null` reads as "clean" to everyone who is not holding the type definition. An
+explicit `[]` turns it off, `failOnAnySplit` stays the operator's escalation, and a host that declares
+`sharedPackages` itself keeps its list.
 
 Exceeding the bound is a refusal (`E_EXTENSION_GRAPH_TOO_LARGE`), never a partial approval: "we checked what
 we had time for" is not a guarantee. The walk runs **before** the module is evaluated, so a refused

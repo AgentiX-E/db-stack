@@ -110,6 +110,14 @@ vi.mock('../../consensus/core/RaftGroup', () => {
         this._readCalls++;
         return this._readRows;
       }
+      /**
+       * The read path this group resolves to. The mock answers SQL: its `read()` does,
+       * and a stand-in that claimed otherwise would make `proposeRead()` refuse before
+       * the branches these cases exist to measure.
+       */
+      readPath() {
+        return { kind: 'sql', port: { query: async () => this._readRows } };
+      }
       async waitForApplied(index: number) {
         this._appliedWaits.push(index);
       }

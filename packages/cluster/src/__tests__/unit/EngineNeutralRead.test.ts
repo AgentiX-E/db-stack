@@ -69,21 +69,41 @@ describe('RaftGroup — engine-neutral read', () => {
   // must fail loudly. Handing a SQL string to an opaque engine (or silently
   // bypassing the handler) is the failure mode this guards.
   it('refuses legacy SQL read() once an engine read handler is installed', async () => {
-    const replicaQuery = vi.fn().mockResolvedValue([]);
-    const group = new RaftGroupCtor(7, CONFIG, { query: replicaQuery }, { append: vi.fn() }) as any;
+    // Both ports are present, and neither may be touched: the handler is the operator's
+    // statement that this engine speaks its own wire format, so the SQL path is not a
+    // fallback it may reach past (IT-284).
+    const replicaQuery = vi.fn().mockResolvedValue(Buffer.from('opaque'));
+    const replicaSqlQuery = vi.fn().mockResolvedValue([]);
+    const group = new RaftGroupCtor(
+      7,
+      CONFIG,
+      { query: replicaQuery, sqlQuery: replicaSqlQuery },
+      { append: vi.fn() },
+    ) as any;
     group.setReadHandler(vi.fn().mockResolvedValue(Buffer.from('ok')));
 
     await expect(group.read('SELECT 1')).rejects.toThrow(/readBytes|engine read/i);
     expect(replicaQuery).not.toHaveBeenCalled();
+    expect(replicaSqlQuery).not.toHaveBeenCalled();
   });
 
   it('keeps the legacy SQL read() working when no engine handler is installed', async () => {
-    const replicaQuery = vi.fn().mockResolvedValue([{ one: 1 }]);
-    const group = new RaftGroupCtor(7, CONFIG, { query: replicaQuery }, { append: vi.fn() }) as any;
+    const replicaSqlQuery = vi.fn().mockResolvedValue([{ one: 1 }]);
+    const group = new RaftGroupCtor(7, CONFIG, { sqlQuery: replicaSqlQuery }, { append: vi.fn() }) as any;
 
     const rows = await group.read('SELECT 1', []);
 
     expect(rows).toEqual([{ one: 1 }]);
-    expect(replicaQuery).toHaveBeenCalledWith('SELECT 1', []);
+    expect(replicaSqlQuery).toHaveBeenCalledWith('SELECT 1', []);
+  });
+
+  it('refuses a replica whose only read port is the opaque engine query()', async () => {
+    // `EngineBackedReplica.query()` takes bytes. A SQL string handed to it would be
+    // answered as an engine request — the defect S57 caught in the multi-process suite.
+    const replicaQuery = vi.fn().mockResolvedValue(Buffer.from('opaque'));
+    const group = new RaftGroupCtor(7, CONFIG, { query: replicaQuery }, { append: vi.fn() }) as any;
+
+    await expect(group.read('SELECT 1')).rejects.toThrow(/no SQL read port/i);
+    expect(replicaQuery).not.toHaveBeenCalled();
   });
 });
