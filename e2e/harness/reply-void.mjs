@@ -123,8 +123,14 @@ const server = https.createServer(
       } catch (error) {
         // A link that cannot reach the owner is a failure the caller must see as one, and
         // the site's own refusal (409) travels as a 409 because `RoutedDecisionLog` reads it.
+        // The body names the condition instead of echoing the thrown message: a message is an
+        // internal detail of whichever library refused, it makes the harness's payload depend
+        // on that library's wording, and a forwarder that repeats it is an information
+        // exposure the scanner is right to name (js/stack-trace-exposure, alert 33). The
+        // diagnostic goes to this process's stderr, where the suite's log can read it.
+        process.stderr.write(`[reply-void] upstream request failed: ${String(error?.message ?? error)}\n`);
         res.writeHead(502, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ error: String(error?.message ?? error) }));
+        res.end(JSON.stringify({ error: 'upstream unreachable' }));
       }
     });
   },

@@ -5484,3 +5484,59 @@ until the day it is wrong.
 witness says so. It also does not make `readQuorum <= 1` bounded — that arrangement is unchanged, on
 purpose, because callers rely on it and because changing it would silently turn a working deployment's
 reads into refusals. `bounded_stale` is the arrangement a caller opts into.
+
+## IT-289 — The failure the link described in someone else's words
+
+`reply-void.mjs` is the acceptance suite's only forwarder: it terminates the caller's mutual TLS, dials
+the owner over mutual TLS as a client, and turns whatever happened on that second hop into an HTTP
+answer. Two conditions reach the same three lines — an owner that answered, and an owner that could not
+be reached. The first was measured by `S52`/`S53`, which need the link to deliver a question and retain
+the answer. The second was measured **nowhere**: no case ever made the owner unreachable *through* the
+link, so the branch that describes a failed forward had never run in any suite.
+
+**A branch nobody enters is a branch nobody reads.** The one that existed answered with the thrown
+message:
+
+```js
+res.end(JSON.stringify({ error: String(error?.message ?? error) }));
+```
+
+The static scan named it (`js/stack-trace-exposure`, alert 33), and it is right for a reason that is not
+about this file's threat model: a forwarder that relays a library's sentence to its caller makes its
+payload depend on which library refused and how that library words it — `connect ECONNREFUSED
+127.0.0.1:20000` names an address, a syscall and a port number — and every such sentence is an internal
+detail crossing a boundary it was never meant to cross. The answer now names the **condition** and the
+sentence goes to the link's own stderr, where the suite's log already reads it:
+
+```js
+process.stderr.write(`[reply-void] upstream request failed: ${String(error?.message ?? error)}\n`);
+res.writeHead(502, { 'content-type': 'application/json' });
+res.end(JSON.stringify({ error: 'upstream unreachable' }));
+```
+
+**The gate caught the gap before the scanner did.** Adding that line moved the program's statements
+from 64 to 65 with none of the three newly covered, and the harness floor reads falling numbers as debt
+growth: 83.33 % against the recorded 84.74 % is a red gate, not a rounding difference. That is the
+coverage ratchet doing the job a scanner cannot — it says the branch is unmeasured, in the same
+currency CI enforces, at the moment the code changes.
+
+**Verification.** Two cases drive the real program: a real owner process would be unnecessary for the
+failure and is exactly what the contrast needs, so the suite serves one itself over mutual TLS 1.3 and
+points the link at a port nothing is bound to for the other.
+
+| Case | Setup | What it asserts |
+| --- | --- | --- |
+| AC-RV1 | an owner listening behind the link | the status **and** the body arrive verbatim, so the 502 below is the failure and not the link's opinion |
+| AC-RV2 | the same link pointed at a free port, so the dial is refused | `502`, body exactly `{ "error": "upstream unreachable" }` |
+| AC-RV3 | same answer, read as text | no `ECONNREFUSED`, no port number: the condition crosses the boundary, the message does not |
+| AC-RV4 | the link's own stderr tail | `[reply-void] upstream request failed:` **and** `ECONNREFUSED` — the diagnostic is moved, not dropped |
+
+Measured after the change, on the same suite set: `lines 88.33 %`, `statements 89.23 %`,
+`branches 61.29 %`, `functions 92.86 %`, all above the recorded floor, all still short of 95 % — the
+program remains on the debt list with its number *raised*, which is the only direction the list allows.
+
+**What this does not claim.** The forwarder still has no opinion about whether the request was applied:
+an owner that applied a decision and then became unreachable through the link is `S52`'s subject, and
+its answer is a refusal at the member, not a 502 at the link. Nor does this make the body useful to a
+machine: `502` and one fixed string are all a caller may rely on, and a caller that branches on the
+text of a forwarder's error is a caller this contract does not serve.
