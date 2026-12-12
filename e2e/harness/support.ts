@@ -55,6 +55,14 @@ export interface NodeMessage {
     | 'boundedReadAnswer'
     | 'boundedReadRefused'
     | 'readPath'
+    // What this process's engine was given, and whether a peer gave it: the boot
+    // restore and the ones a leader caused after `ready`, counted apart because a
+    // node that reboots with its own envelope is not a node that was caught up.
+    | 'restore'
+    // The retained floor of this process's log, derived from the snapshot boundary
+    // it advertises: the condition that makes an envelope the only way back for a
+    // peer that fell behind.
+    | 'walFloor'
     | 'membership'
     | 'written'
     | 'done'
@@ -866,6 +874,14 @@ export interface ManagerNodeSpec {
    * race between two timers a loaded runner can reorder.
    */
   readonly electionTick?: number;
+  /**
+   * Entries between snapshots, handed to the group's `RaftConfig`.
+   *
+   * A suite that wants a *follower* to receive an envelope has to make the leader
+   * compact past what that follower holds, and the default (200) makes "compacted
+   * past" an accident of load rather than a state the case arranged.
+   */
+  readonly snapshotInterval?: number;
 }
 
 /**

@@ -1,8 +1,17 @@
 diff --git a/dist/core/StateMachine.js b/dist/core/StateMachine.js
-index 8385f3869265612f03061ae801bcced3fe05fae3..aa1b9f1b15c17f2ed0113add41a1729686200fe1 100644
+index 8385f3869265612f03061ae801bcced3fe05fae3..91d4dfb96c292f9f4f98504954bfc59571cd1a97 100644
 --- a/dist/core/StateMachine.js
 +++ b/dist/core/StateMachine.js
-@@ -540,6 +540,18 @@ class StateMachine {
+@@ -62,6 +62,8 @@ class StateMachine {
+         this.maxAppendEntriesBatchEntries = 128;
+         this.maxAppendEntriesBatchBytes = 512 * 1024;
+         this.onPeerDiscovered = onPeerDiscovered;
++        // PATCH(db-stack): peers with a snapshot already on the wire. See sendSnapshot.
++        this.snapshotSends = new Set();
+     }
+     /**
+      * Starts protocol processing as follower in the current persisted term.
+@@ -540,6 +542,18 @@ class StateMachine {
          }
          this.votesNeeded = this.configManager.getQuorumSize();
          this.logger.info(`Node ${this.nodeId} became Candidate for term ${newTerm}, votes needed: ${this.votesNeeded}`);
@@ -21,7 +30,7 @@ index 8385f3869265612f03061ae801bcced3fe05fae3..aa1b9f1b15c17f2ed0113add41a17296
          this.timerManager.startElectionTimer(() => this.handleElectionTimeoutlocked());
          await this.requestVotes();
      }
-@@ -756,6 +768,18 @@ class StateMachine {
+@@ -756,6 +770,18 @@ class StateMachine {
          for (const peer of allPeers) {
              this.sendAppendEntries(peer);
          }
@@ -40,6 +49,55 @@ index 8385f3869265612f03061ae801bcced3fe05fae3..aa1b9f1b15c17f2ed0113add41a17296
      }
      /**
       * Sends AppendEntries to one peer, falling back to snapshot transfer when needed.
+@@ -843,6 +869,27 @@ class StateMachine {
+      * @param peer Target peer id.
+      */
+     async sendSnapshot(peer) {
++        // PATCH(db-stack): one snapshot per peer on the wire at a time. Every
++        // replication decision asks the same question — "is nextIndex at or below the
++        // snapshot boundary?" — and while a peer is unreachable the answer stays yes,
++        // so a leader that keeps proposing starts one full snapshot transfer per
++        // decision and they all complete at once when the peer returns. Measured on a
++        // follower that was down for thirty writes: thirty transfers of the same four
++        // envelopes, delivered in twenty-one milliseconds, and thirty application
++        // restores. The protocol does not need them: the newest snapshot supersedes
++        // the older ones, and a send that fails is retried by the next decision.
++        if (this.snapshotSends.has(peer)) {
++            return;
++        }
++        this.snapshotSends.add(peer);
++        try {
++            await this.sendSnapshotUnlocked(peer);
++        }
++        finally {
++            this.snapshotSends.delete(peer);
++        }
++    }
++    async sendSnapshotUnlocked(peer) {
+         const snapshotToSend = await this.stateLock.runExclusive(async () => {
+             const snapshot = await this.snapshotManager.loadSnapshot();
+             if (!snapshot) {
+@@ -899,7 +946,19 @@ class StateMachine {
+                     }
+                     if (done) {
+                         this.leaderState.updateMatchIndex(peer, lastIncludedIndex);
+-                        this.logger.info(`Node ${this.nodeId} successfully sent snapshot to ${peer}, updated matchIndex to ${lastIncludedIndex}`);
++                        // PATCH(db-stack): the snapshot is the peer's new baseline, so
++                        // the next entry to send is the one after it. Advancing only
++                        // matchIndex leaves nextIndex where the peer started, and the
++                        // guard in sendAppendEntries is `nextIndex <= snapshotIndex` —
++                        // so every heartbeat re-decides "this peer needs a snapshot" and
++                        // re-installs the same one. Measured on a follower that was down
++                        // for thirty writes: thirty installs of a byte-identical
++                        // envelope in twenty-one milliseconds, ten per boundary the
++                        // leader compacted through, each one a full-state restore the
++                        // application pays for. A real engine restoring a large state
++                        // ten times per compaction is the cost this line removes.
++                        this.leaderState.setNextIndex(peer, lastIncludedIndex + 1);
++                        this.logger.info(`Node ${this.nodeId} successfully sent snapshot to ${peer}, advanced to ${lastIncludedIndex}`);
+                     }
+                 });
+                 if (shouldAbort) {
 diff --git a/dist/state/LeaderState.js b/dist/state/LeaderState.js
 index efcf7e85ffb00db410638acbafb8cf9ca2562778..42e3b9e3c87136f8f81231592d102b19cd71b055 100644
 --- a/dist/state/LeaderState.js

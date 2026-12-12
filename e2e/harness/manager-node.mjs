@@ -21,7 +21,8 @@
  * ------------
  *   parent → node : { cmd: 'propose', data } | { cmd: 'proposeRead', sql, params }
  *                   { cmd: 'read:bounded', sql, params, maxStaleMs }
- *                   { cmd: 'readPath' } | { cmd: 'stop' }
+ *                   { cmd: 'readPath' } | { cmd: 'restore' } | { cmd: 'walFloor' }
+ *                   { cmd: 'stop' }
  *   node → parent : { type: 'ready', data: { controlPort, peerPort, pid } }
  *                   { type: 'proposed', data: { index, term } }
  *                   { type: 'read', data: { rows, proof, barrierCalls, progress } }
@@ -130,6 +131,18 @@ let restoreState = 'none';
 /** The boundary the installed envelope covered, in this replica's log. */
 let restoredIndex = 0;
 /**
+ * Restores that happened *after* `start()` returned.
+ *
+ * The same hook fires twice for two different reasons: raft-core loads the envelope
+ * this node persisted before it answers `ready`, and later a leader whose log has
+ * compacted past this node sends one over the socket. Only the second is a peer
+ * catching a replica up, and a suite that could not tell them apart would report
+ * "the follower installed a snapshot" for a node that merely rebooted with its own.
+ */
+let wireInstalls = 0;
+/** Set once the group is running, so the restore hook can tell the two apart. */
+let booted = false;
+/**
  * The last envelope this node's engine produced.
  *
  * C-20 hands the drill bytes from *this* process rather than letting it synthesize
@@ -204,6 +217,7 @@ async function main() {
     await install(data);
     restoredIndex = replica.lastAppliedIndex();
     restoreState = 'complete';
+    if (booted) wireInstalls += 1;
   };
   manager.registerShardWithReplica(
     SHARD_ID,
@@ -224,9 +238,14 @@ async function main() {
       // expired, the leader has not" a measurable state rather than a race.
       ...(typeof cfg.readLeaseMs === 'number' ? { readLeaseMs: cfg.readLeaseMs } : {}),
       ...(typeof cfg.electionTick === 'number' ? { electionTick: cfg.electionTick } : {}),
+      // A suite that wants a lagging peer to be caught up by an envelope has to
+      // arrange the compaction: leaving it to the production interval makes the
+      // condition depend on how many writes the machine managed to commit.
+      ...(typeof cfg.snapshotInterval === 'number' ? { snapshotInterval: cfg.snapshotInterval } : {}),
     },
   );
   await manager.start();
+  booted = true;
 
   /**
    * How many times this process asked the quorum for a read proof.
@@ -503,6 +522,28 @@ process.on('message', async (message) => {
         `shard ${SHARD_ID} to apply index ${message.index}`,
       );
       send({ type: 'applied', data: { index: message.index } });
+    } else if (message.cmd === 'restore') {
+      // What this node's engine was given, and whether a peer gave it. Reported
+      // apart from C-14 on purpose: the page answers "did this node restore", and
+      // this answers "was it caught up by someone else after it came up".
+      send({ type: 'restore', data: { state: restoreState, index: restoredIndex, wireInstalls } });
+    } else if (message.cmd === 'walFloor') {
+      // How much of the log this node still holds, derived from the one fact the view
+      // states about compaction: the retained floor begins immediately after the
+      // boundary the snapshot covers — the relation `cluster-wal-projection` measures
+      // against the entries themselves. A node that has never compacted holds the whole
+      // log and has no snapshot, which is why both fields are nullable rather than
+      // zeroed: "no snapshot" and "a snapshot of index 0" are different claims, and
+      // only one of them means the log is intact.
+      const group = servedGroup();
+      const { RaftLogWalStorage, adapterLogSource } = await import('@agentix-e/db-cluster');
+      const wal = new RaftLogWalStorage(adapterLogSource(group.getRaftAdapter()), `shard-${SHARD_ID}`);
+      const snapshot = await wal.latestSnapshot();
+      const snapshotIndex = snapshot.data === null ? null : snapshot.data.lastIncludedIndex;
+      send({
+        type: 'walFloor',
+        data: { snapshotIndex, floor: snapshotIndex === null ? 1 : snapshotIndex + 1 },
+      });
     } else if (message.cmd === 'stop') {
       await server?.stop().catch(() => undefined);
       await manager?.stop().catch(() => undefined);

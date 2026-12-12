@@ -5599,3 +5599,68 @@ and not a guarantee: an aged fact refuses rather than warns, which is the intend
 federation still decides per member, not per replica: a datacenter whose *leader* is fresh and whose
 serving follower is not will be admitted here, and the follower's own barrier is what refuses the
 read — two layers, both stated, and only the second one sees the replica.
+
+## IT-291 — The state that arrived, and the thirty copies of it
+
+`SqlReplica` is the harness's only replica backed by a real SQL engine on disk, and its
+`snapshot()`/`restore()` had never been called by any suite. Every measurement of the two hooks
+`RaftGroup` hands raft-core — `takeSnapshot` and `installSnapshot` — went through
+`EngineBackedReplica` or the decision register, so the claim "a replica that missed the writes is
+caught up by an envelope and answers with them" had no case behind it. A middleware that restored
+the wrong buffer, restored into the wrong shard, or merged rows instead of replacing them would
+have failed nothing.
+
+**The drill arranges its conditions instead of hoping for them.** Three facts have to be true at
+once for the claim to be about the envelope rather than about the log, and each is measured
+where it is controlled:
+
+| Condition | How it is established | Why it has to be |
+| --- | --- | --- |
+| the leader compacts past the dead node | `snapshotInterval: 8`, then the case waits for the retained floor to move beyond the victim's last applied index **before** restarting it | otherwise the leader back-fills from the log and the restart proves nothing |
+| the revived process restored nothing at boot | its own envelope does not exist; `restore` reports `none` and zero peer installs right after `ready` | a boot restore would make "it installed a snapshot" true for the wrong reason |
+| the state it must end up holding lost a row | a key the victim had is deleted while it is down | an install that merged rows instead of replacing them keeps the row, and the comparison says so |
+
+`S63` measures the absence those three need: at boot, with nothing written, no replica holds a
+snapshot (`snapshotIndex: null`, floor 1) and none reports a restore. `S64` is the drill.
+`S65` says what the envelope covered: a boundary **past** everything the victim had applied, on a
+node that is still a follower.
+
+**Two defects, found by measuring rather than by reading.** The first run reported
+`wireInstalls: 30` — thirty restores for one catch-up — and the timestamps said they arrived in a
+21 ms burst, in four sizes that matched the four boundaries the leader compacted through:
+
+1. **A completed transfer left `nextIndex` where the peer had been.** `sendSnapshot()` advanced
+   `matchIndex` and nothing else, and the guard above it is `nextIndex <= snapshotIndex`, so the
+   next decision found the peer "behind" again and started another transfer.
+2. **A transfer was started per replication decision, not per peer.** While the peer was
+   unreachable every decision asked the same question and got the same answer, so thirty
+   proposals queued thirty full transfers that all completed on reconnection.
+
+Both are in the vendored `@maboke123/raft-core` patch, next to the consensus corrections already
+there. The cost being removed is not the bytes on a loopback socket: it is the *restore*, which a
+real engine pays in state-sized I/O, thirty times per catch-up, at the moment the cluster is least
+healthy. Measured after: **2** transfers — the one in flight when the peer died, and the one for
+the boundary the leader reached afterwards.
+
+**Verification.**
+
+| Case | Setup | What it asserts |
+| --- | --- | --- |
+| `S63` | three processes, nothing written | every replica reports no snapshot, floor 1, and no restore |
+| `S64` | a follower killed, thirty writes and a delete, the leader compacted past it, the process restarted | the envelope arrives (`wireInstalls` 1..4, not one per write), and the revived node's own SQL port returns rows **equal** to the leader's, with the deleted key absent |
+| `S65` | the same node after catch-up | the boundary it restored past is beyond what it had applied, it is still a follower, and the read costs no proof |
+| `S66` | that node killed again, after its second install | it boots from the envelope **it** persisted (`restore: complete`, zero peer installs) and converges to the leader's rows once a leader tells it the commit index — the envelope is durable, and the entries above it are re-applied rather than assumed |
+
+Regression surface: the raft-core patch changes replication progress, so the suites that measure
+it were re-run on the new build — `cluster-engine-durability` (AC-C7: a full-cluster restart after
+compaction), `cluster-wal-projection` (the floor follows the boundary), `cluster-sql-read`,
+`cluster-drills`, `cluster-partition`, `cluster-membership`, `cluster-scaling`. Twenty-one cases
+in four files, sixteen in the next four, all green; the package's own 260 files / 3 408 cases stay
+at 99.37 / 99.37 / 99.67 / 98.41 with no file below 95.
+
+**What this does not claim.** The transfer count is bounded by *boundaries*, not pinned to a
+number: a longer outage compacts more and sends more, and the case asserts a range with the
+mechanism written down rather than an equality a loaded runner could break. The envelope is still
+the whole state — a real engine that can stream a delta would send less, and the port says nothing
+about that. And the drill stops one follower; a cluster that loses its leader mid-transfer is
+`AC-C51`'s subject, measured with the engine replica it was built for.

@@ -446,6 +446,16 @@ jobs:
       - name: A bounded-stale read across two datacenters (S62..S63)
         run: pnpm --filter @agentix-e/db-e2e run test:federation-stale-witness
 
+      # S63 ... S66: the replica that missed the writes. A SQLite replica is killed, thirty
+      # writes and a delete commit while it is away, the leader compacts past its position,
+      # and it comes back to install an envelope over mutual TLS — then answers, through its
+      # own SQL port, with the values it never received and without the row that was deleted.
+      # Its own invocation because it arranges compaction (`snapshotInterval: 8`) and kills a
+      # process: a sibling suite sharing the runner would turn "the leader compacted past it"
+      # into a claim about load.
+      - name: The replica caught up by an envelope (S63..S66)
+        run: pnpm --filter @agentix-e/db-e2e run test:sql-snapshot-catchup
+
       # S52/S53: the reply that never came. `reply-void.mjs` delivers a question over mutual
       # TLS, waits for the owner's answer, and then destroys the caller's socket — so the
       # decision exists and the caller's knowledge of it does not. Its own invocation because

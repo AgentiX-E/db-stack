@@ -7,7 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A leader started a snapshot transfer per replication decision, and never advanced
+  `nextIndex` after one landed.** Two holes in the same place, both measured by the new
+  `S64` drill on three processes over mTLS:
+
+  * While a peer is unreachable, every replication decision asks "is `nextIndex` at or below
+    the snapshot boundary?" and the answer stays yes, so a leader that keeps proposing started
+    one full transfer per decision. Measured: a follower that was down for thirty writes was
+    handed **thirty transfers of the same four envelopes** — every one delivered in a 21 ms
+    burst when it reconnected, and every one a full-state restore the application paid for.
+    `sendSnapshot()` now allows one transfer per peer in flight; the newest snapshot
+    supersedes the older ones, and a failed send is retried by the next decision anyway.
+
+  * A completed transfer advanced `matchIndex` but left `nextIndex` where the peer had been,
+    so the very next decision found it "behind" again. It now advances to
+    `lastIncludedIndex + 1`, which is what the snapshot establishes.
+
+  Both live in the vendored `@maboke123/raft-core` patch, where the rest of this project's
+  consensus corrections already are. Measured after: **2** transfers for the same drill — the
+  one that was in flight when the peer died, and the one for the boundary the leader reached
+  afterwards — and the revived replica answers from its own SQLite engine with every write it
+  never received, including the absence of a row the leader deleted while it was down.
+
 ### Added
+
 
 - **`RaftGroup.closedTimestamp()`: the proof a read decides on, for a host that reports it.**
   `readBoundedStale()` computed it inline, so nothing else could state it, and the group a control
