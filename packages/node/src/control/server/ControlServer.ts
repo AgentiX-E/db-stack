@@ -137,16 +137,16 @@ function segmentsOf(path: string): string[] {
 }
 
 /**
- * An empty query map with no prototype.
+ * An empty string map with no prototype.
  *
- * A query string names properties, and a caller is free to name `__proto__` or
- * `constructor`. On an ordinary object that assignment reaches the prototype
- * chain, so one request would either write into a shared prototype or read a
- * built-in function as though it were a filter value. A map with nothing above
- * it has nowhere for such a name to go: both names arrive as ordinary keys, and
- * a handler that asks for a parameter it was not given still reads `undefined`.
+ * Both a query string and a path template name properties, and a caller is free to
+ * name `__proto__` or `constructor`. On an ordinary object that assignment reaches the
+ * prototype chain, so one request would either write into a shared prototype or read a
+ * built-in function as though it were a filter value. A map with nothing above it has
+ * nowhere for such a name to go: both names arrive as ordinary keys, and a handler that
+ * asks for a parameter it was not given still reads `undefined`.
  */
-function emptyQuery(): Record<string, string> {
+function emptyMap(): Record<string, string> {
   return Object.create(null) as Record<string, string>;
 }
 
@@ -158,8 +158,8 @@ function emptyQuery(): Record<string, string> {
  */
 function queryOf(instance: string): Record<string, string> | null {
   const index = instance.indexOf('?');
-  if (index < 0) return emptyQuery();
-  const query = emptyQuery();
+  if (index < 0) return emptyMap();
+  const query = emptyMap();
   for (const pair of instance.slice(index + 1).split('&')) {
     if (pair.length === 0) continue;
     const equals = pair.indexOf('=');
@@ -179,7 +179,12 @@ function matchPath(template: string, path: string): Record<string, string> | nul
   const templateParts = segmentsOf(template);
   const pathParts = segmentsOf(path);
   if (templateParts.length !== pathParts.length) return null;
-  const params: Record<string, string> = {};
+  // The same map the query string uses, for the same reason: a parameter name is a
+  // property key, and `{}` would let a template named `{__proto__}` reach the prototype
+  // chain. Templates are written by the deployment rather than by a request, so this is
+  // the cheap half of the rule — but a handler that reads a parameter and a handler that
+  // reads a filter should not disagree about what a map is.
+  const params = emptyMap();
   for (let i = 0; i < templateParts.length; i++) {
     const part = templateParts[i]!;
     const actual = pathParts[i]!;

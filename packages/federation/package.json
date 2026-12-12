@@ -77,6 +77,7 @@
   },
   "dependencies": {
     "@agentix-e/db-cluster": "workspace:*",
+    "@agentix-e/db-extension": "workspace:*",
     "@agentix-e/db-node": "workspace:*",
     "lmdb": "^3.2.6"
   },

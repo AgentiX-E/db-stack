@@ -993,6 +993,32 @@ jobs:
       - name: Three members and two sites, one budget (S25–S28)
         run: pnpm --filter @agentix-e/db-e2e run test:extension-budget
 
+  # ── E2E — one budget, two datacenters, and the site that owns it (issue #4) ────
+  #
+  # A federation cannot share one Raft group across an ocean, so the decision is routed
+  # rather than replicated: `RoutedDecisionLog` asks the site the ring names as owner, and
+  # refuses with `E_NOT_ORDERED` naming that site when it cannot be reached. The members
+  # are two processes with their own directories and their own stores; the sites are two
+  # more with their own logs and journals. S37 kills the owner and asserts both members
+  # refuse instead of granting from their own copy; S38 restarts it and asserts the budget
+  # survived, because a restart that forgot 60 would be a fresh 60 per deploy.
+  e2e-federation-decision:
+    name: E2E — one budget across two datacenters (S36–S38)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build workspace packages (the member runs the published router)
+        run: pnpm build
+      - name: Two sites, two members, one budget (S36–S38)
+        run: pnpm --filter @agentix-e/db-e2e run test:federation-decision
+
   # ── The contract's one owner, measured across processes ────────────────────
   #
   # The adjudicator is a pure function and `IT-249` measures it in milliseconds. What
@@ -1064,6 +1090,7 @@ jobs:
         e2e-federation-three-dc,
         e2e-extension,
         e2e-extension-budget,
+        e2e-federation-decision,
         e2e-extension-federation,
         e2e-extension-cluster,
         e2e-contract-cluster,
@@ -1099,6 +1126,7 @@ jobs:
           echo "| e2e-federation-three-dc | ${{ needs.e2e-federation-three-dc.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-extension | ${{ needs.e2e-extension.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-extension-budget | ${{ needs.e2e-extension-budget.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| e2e-federation-decision | ${{ needs.e2e-federation-decision.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-extension-federation | ${{ needs.e2e-extension-federation.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-extension-cluster | ${{ needs.e2e-extension-cluster.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| e2e-contract-cluster | ${{ needs.e2e-contract-cluster.result }} |" >> $GITHUB_STEP_SUMMARY
@@ -1120,6 +1148,7 @@ jobs:
                    "${{ needs.e2e-federation-three-dc.result }}" \
                    "${{ needs.e2e-extension.result }}" \
                    "${{ needs.e2e-extension-budget.result }}" \
+                   "${{ needs.e2e-federation-decision.result }}" \
                    "${{ needs.e2e-extension-federation.result }}" \
                    "${{ needs.e2e-extension-cluster.result }}" \
                    "${{ needs.e2e-contract-cluster.result }}" \

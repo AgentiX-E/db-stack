@@ -34,6 +34,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Ordered decisions across datacenters.** `RoutedDecisionLog` answers `IDecisionLog`'s two
+  calls at the site that owns the key — a hash ring over site ids, sorted so a deployment that
+  lists its sites in a different order routes to the same one — and refuses with
+  `E_NOT_ORDERED` naming the site when that place cannot be reached, rather than deciding
+  locally. `RemoteDecisionLog` carries the question over a `DecisionTransport` the deployment
+  supplies, so framing, TLS and certificates stay with the deployment while the payload
+  contract stays here: `expectPresent` so the first decision on a key is not compared against
+  `null`, `valuePresent` so a comparison lost to absence is distinguishable from one lost to a
+  value, and `DecisionWireError` for any reply that would otherwise become a silent
+  `undefined`. `e2e/tests/federation-decision-budget.test.ts` measures it across two
+  datacenters with four processes and TLS 1.3 between all of them: S36 two members, one budget,
+  60; S37 the owner killed, both members refuse and the survivor's log stays empty; S38 the
+  owner restarted with its journal, the budget is still 60.
 - **The ring, and the two questions a pair cannot ask.** `e2e/harness/federation-dcs.ts` builds a
   datacenter ring (`sides`, `late`) rather than exactly two, and `withGatewayPeers()` folds a single
   `peer` into a `peers` list in one place, so the gateway process reads one shape whether it has one

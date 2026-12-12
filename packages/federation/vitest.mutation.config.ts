@@ -160,6 +160,12 @@ export default defineConfig({
       // free to be empty. And a *function* that carries the simulator hook is a
       // simulator, which is the half of the predicate nothing asked about.
       'src/composition/IT227-composition-refusal-identity.test.ts',
+      // IT-277: the decision layer. Two files, judged by the two suites that assert the
+      // properties it exists for — placement that does not depend on the order a
+      // deployment listed its sites, a refusal that names the site, and presence stated
+      // on the wire in both directions.
+      'src/decisions/__tests__/RoutedDecisionLog.test.ts',
+      'src/decisions/__tests__/RemoteDecisionLog.test.ts',
       // IT-119: judges the clamp itself, not only its consumers.
       'src/core/MonotonicClock.test.ts',
       // IT-242: derived, not curated. Every unit-level suite in this package that

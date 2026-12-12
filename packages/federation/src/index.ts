@@ -302,3 +302,8 @@ export type {
 // `@agentix-e/db-node/core`.
 export * from './query/index.js';
 export * from './schema/index.js';
+
+// Ordered decisions across datacenters. A budget is not a row two sites may each decide:
+// these modules route a key to the site that owns it and put the question on a wire the
+// deployment controls, so "60" is one order rather than three converged opinions.
+export * from './decisions/index.js';

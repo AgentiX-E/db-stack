@@ -232,6 +232,15 @@ export const TARGETS = {
       "packages/federation/src/core/heartbeatFrame.ts",
       "packages/federation/src/core/SnapshotBootstrap.ts",
       "packages/federation/src/core/DCSplitBrainDetector.ts",
+      // IT-277: the decision router and the wire it speaks. A mutant here is a budget
+      // that stops being one: a ring built in arrival order routes a key to two owners,
+      // a refusal that does not name the site sends the retry to the wrong datacenter,
+      // `expectPresent` dropped turns the first decision on a key into a comparison
+      // against `null`, and a reply accepted without `valuePresent` makes a comparison
+      // lost to absence indistinguishable from one lost to a value — the retry then
+      // computes against nothing and grants a fresh 60.
+      "packages/federation/src/decisions/RoutedDecisionLog.ts",
+      "packages/federation/src/decisions/RemoteDecisionLog.ts",
       // IT-103: the composition-root guard. A capability check widened to let a
       // simulator through, or a refusal that names the wrong engine, is a silent
       // deployment that replicates nothing — exactly the bug P3-84 closes.

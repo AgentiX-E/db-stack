@@ -1903,6 +1903,153 @@ engine exposes instead of a Raft group. The consumer owns the `HLC` (passed
 in as `config.hlc`) and observes the source timestamp on every replicated
 entry; the provider only proposes values and reports local leadership.
 
+## Ordered decisions across sites
+
+A budget is not a row. Two sites that each read `taken = 0`, each compute a grant of
+60 and each write 60 converge on one value — and the deployment has authorised 180.
+`@agentix-e/db-extension` publishes the port that closes this: `IDecisionLog` reads
+through whatever orders the log, and `MirroredStore.decide` computes on that answer.
+`@agentix-e/db-cluster` implements the port over a Raft group
+(`RaftDecisionLog`). This package supplies the two halves a _federation_ needs on top:
+where a key is decided, and what a question looks like on a wire this package does not
+own.
+
+### `DecisionSiteDirectory`
+
+```typescript
+interface DecisionSiteDirectory {
+  siteOf(key: string): string;
+  linkFor(site: string): IDecisionLog | undefined;
+}
+```
+
+Placement and reachability are separate calls on purpose. `siteOf` is a pure function
+of the key; `linkFor` returning `undefined` is the fact that _this member_ has no route
+to that site right now. Collapsing them would let a member whose link is down compute a
+different owner — two owners for one budget, which is the defect in a different hat.
+
+### `RingDecisionSites`
+
+The common directory: a hash ring over site ids, plus the links this member holds.
+
+```typescript
+class RingDecisionSites implements DecisionSiteDirectory {
+  constructor(options: RingDecisionSitesOptions);
+  readonly sites: readonly string[];
+  siteOf(key: string): string;
+  linkFor(site: string): IDecisionLog | undefined;
+}
+```
+
+`RingDecisionSitesOptions` is `{ sites, links? }`. The ring is **sorted and
+de-duplicated**, so a deployment that lists `['dc-b', 'dc-a']` routes a key exactly
+where one listing `['dc-a', 'dc-b']` does — a ring built in connection order would give
+one budget two owners. An empty `sites` list is refused at construction rather than at
+the first decision.
+
+`decisionSiteRing(sites)` returns that frozen, sorted ring; `decisionRingIndex(key,
+size)` is the FNV-1a index it uses, computed over the key's **UTF-8 bytes** so a key
+containing an astral character lands on the same owner on every machine. Neither is a
+cryptographic hash: the property that matters is stability, not diffusion.
+
+### `RoutedDecisionLog`
+
+`IDecisionLog` over a directory: read and compare where the key is owned.
+
+```typescript
+class RoutedDecisionLog implements IDecisionLog {
+  constructor(directory: DecisionSiteDirectory);
+  read<T>(key: string): Promise<T | undefined>;
+  compareAndSet<T>(key: string, expect: T | undefined, next: T): Promise<DecisionOutcome<T>>;
+}
+```
+
+An unreachable owner is a **refusal, not a local decision**. The tempting fallback —
+decide here while the owner is down — is the 180, arriving during an incident when
+nobody is watching. The routed log never falls back: `read` and `compareAndSet` throw
+`DecisionNotOrderedAtSiteError` naming the site, which is what a caller needs in order
+to retry where ordering happens.
+
+### `DecisionNotOrderedAtSiteError`
+
+```typescript
+class DecisionNotOrderedAtSiteError extends Error {
+  readonly code: 'E_NOT_ORDERED';
+  readonly key: string;
+  readonly site: string;
+}
+```
+
+One class for "the site is down" and "the site refused", because the caller's answer is
+the same and the diagnosis is what `cause` is for. `site` is a field rather than prose
+inside the message. A nested router passes an inner refusal through unchanged instead of
+re-wrapping it.
+
+### `DecisionTransport` and `RemoteDecisionLog`
+
+The transport is the deployment's — mutual TLS over TCP, an HTTP gateway, a message
+bus. `RemoteDecisionLog` is everything above it that must not vary between deployments:
+what a question looks like, what an answer means, and what is refused.
+
+```typescript
+interface DecisionTransport {
+  call(site: string, request: DecisionRequest): Promise<unknown>;
+}
+
+class RemoteDecisionLog implements IDecisionLog {
+  constructor(transport: DecisionTransport, site: string);
+  readonly site: string;
+  read<T>(key: string): Promise<T | undefined>;
+  compareAndSet<T>(key: string, expect: T | undefined, next: T): Promise<DecisionOutcome<T>>;
+}
+```
+
+The reply is `unknown` rather than a typed shape on purpose: a transport that parses
+and types its own replies could not be refused here, and this class is where "the site
+answered something that is not an answer" is caught.
+
+`DecisionRequest` is `DecisionReadRequest` (`{ op: 'read', key }`) or
+`DecisionCasRequest` (`{ op: 'cas', key, expectPresent, expect?, next }`). Two details
+carry the contract:
+
+- **`expectPresent`** distinguishes "the log holds nothing" from "the log holds `null`".
+  `JSON.stringify(undefined)` is `undefined`, so without this flag the _first_ decision
+  on a key — the one a budget makes — loses its expectation in transit.
+- **`valuePresent` plus `value` is the same statement on the way back.** A lost comparison
+  answers with what the log holds, and a comparison can be lost to _absence_ — two callers
+  creating one key. `valuePresent: false` is how the site says so; an omitted field cannot,
+  because JSON has no spelling for "this is absent" that differs from "I forgot".
+
+`DecisionReadReply` is `{ found, value? }` and `DecisionCasReply` is `{ applied,
+valuePresent, value?, attempts? }`. `decodeDecisionReadReply` and
+`decodeDecisionCasReply` validate them and throw `DecisionWireError` (code
+`DECISION_WIRE_ERROR`) on anything that would otherwise become a silent `undefined` —
+including a reply that states presence and then contradicts itself. A malformed reply is a
+wire fault, not a refusal to order, and it gets its own code so a caller does not retry a
+bug forever. `NOT_ORDERED` is the refusal code (`'E_NOT_ORDERED'`), spelled once and
+exported so a deployment greps one string.
+
+A worked example — a store whose budget is decided where the key is owned:
+
+```typescript
+import { RemoteDecisionLog, RingDecisionSites, RoutedDecisionLog } from '@agentix-e/db-federation';
+
+const sites = new RingDecisionSites({
+  sites: ['dc-a', 'dc-b'],
+  links: {
+    'dc-a': new RemoteDecisionLog(tlsTransport, 'dc-a'),
+    'dc-b': new RemoteDecisionLog(tlsTransport, 'dc-b'),
+  },
+});
+const store = new MirroredStore(sharedStore(), backend, { log: new RoutedDecisionLog(sites) });
+```
+
+Both datacenters build the same ring from the same site list, so both ask the same
+site; neither can authorise its own budget. What this does **not** do is replicate the
+log. A key's history lives where it was decided, and moving ownership — a site added or
+retired — is a migration that has to say what happens to grants in flight. Change the
+ring only after draining.
+
 ## Data types
 
 | Type                                          | Where it is used                                                  |

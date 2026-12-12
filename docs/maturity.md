@@ -4961,3 +4961,56 @@ failure that names the file.
 thing is a link — is measured (S28) against a harness log and not yet against a product implementation: the
 site's gateway has no decision port. That is the next iteration's subject, and the port it will implement is
 the one this one shipped.
+
+## IT-277 — The site that owns the key, and the four processes that asked it
+
+IT-276 ended by naming the claim it could not make: the federated budget in S28 was ordered by a log the
+harness supplied, because `IDecisionLog` names no transport. A cluster shares one group; two datacenters an
+ocean apart cannot. This iteration ships the answer a federation needs — _where_ a decision is taken — and
+measures it across two sites and two members, four processes, TLS 1.3 between all of them.
+
+**The shape.** Three published pieces compose; none of them knows what an engine is.
+
+| Piece               | Question it answers                                            | What it refuses to do                             |
+| ------------------- | -------------------------------------------------------------- | ------------------------------------------------- |
+| `RingDecisionSites` | which site owns this key                                       | decide by discovery order; two orders are one     |
+| `RemoteDecisionLog` | what a question and an answer look like on a wire              | accept a reply that would become a silent nothing |
+| `RoutedDecisionLog` | where the read and the comparison go, and what a refusal names | decide locally when the owner is unreachable      |
+
+| Case   | Where                           | Ask                                            | Answer                                                         |
+| ------ | ------------------------------- | ---------------------------------------------- | -------------------------------------------------------------- |
+| IT-277 | unit                            | the same key against rings built in two orders | the same owner — placement is a function of the set            |
+| IT-277 | unit                            | a key with no route to its owner               | `E_NOT_ORDERED`, `site` and `key` on the error                 |
+| IT-277 | unit                            | `expect: undefined` versus `expect: null`      | `expectPresent: false` versus `true, expect: null`             |
+| S36    | two sites, two members, TLS 1.3 | both members grant 60 at one instant           | **one 60**; the site that does not own the key was never asked |
+| S37    | same                            | the owning site is killed                      | both members refuse, naming it; the survivor's log stays empty |
+| S38    | same                            | the owner is restarted with its journal        | still 60, and the next request is told it granted nothing      |
+
+**Three decisions, and the bug that was found while writing the harness.**
+
+The first is that placement is a pure, sorted function of the site set. A ring built from the order a discovery
+service returned would give one budget two owners, and the two owners would each be correct about their half.
+Sorting is not tidiness; it is the difference between one order and two.
+
+The second is that an unreachable owner is a refusal, not a local decision. Every availability instinct says
+"decide here while the site is down", and that instinct is the 180 arriving during an incident, when nobody is
+watching the number. The error names the site because "retry where ordering happens" is actionable and "not
+ordered" alone is not.
+
+The third is where this iteration found a bug in its own remedy. The issue says a lost comparison must be
+answered with the committed value, and the first version of the wire reply required a `value` — which cannot
+express a comparison lost to _absence_, the case of two callers creating one key. `undefined` has no JSON form,
+so the reply would have had to say `null`, and a retry computing against `null` instead of against nothing is
+right by luck and wrong by crash. `valuePresent` is the answer, and it is the mirror of `expectPresent` on the
+way out; the decoder refuses a reply that states presence and then contradicts itself.
+
+**What the checks caught.** `no-throw-literal` refused a case that threw a string to exercise the non-`Error`
+cause path, and the fix went into the product rather than the test: a transport is free to reject with a frame
+object, and `String(that)` is `[object Object]`. `describeCause` now distinguishes no cause, an `Error`, an
+object with a message, and anything else — one clause, four cases, three of them asserted.
+
+**What this still does not claim.** The site in S36–S38 is a gateway with a journal, not a Raft group: the
+log's ordering authority is measured in `cluster-decision-log.test.ts` against three real members, and the
+federation suite measures the routing above it. Ownership _migration_ — a site added or retired while a grant
+is in flight — is not implemented, and the module documentation says so rather than leaving it to be discovered:
+change the ring after draining.

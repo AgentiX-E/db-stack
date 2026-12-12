@@ -50,7 +50,10 @@ export class PortLeases {
   /** Claim `port` for this run. False when another caller already holds it. */
   claim(port: number): boolean {
     try {
-      fs.mkdirSync(this.dir, { recursive: true });
+      // Private to this user: the lease files are named by port number, and a directory
+      // another user can read is a directory another user can watch a test claim ports in.
+      // `recursive` keeps an existing directory's mode, so this is the creating call only.
+      fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
       if (!this.swept) {
         this.sweepStaleRuns();
         this.swept = true;
