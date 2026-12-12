@@ -62,7 +62,9 @@ export const CONTROL_ROUTES: readonly ControlRoute[] = [
     idempotent: true,
     scope: 'read',
     summary: 'Whole-node status in one answer: faces, groups, federation, queues, positions.',
-    response: 'faces[], groups[], federation, queue, positions',
+    // A group row carries the closed timestamp this node can prove, so a federation
+    // reading the page does not have to ask each member twice for the same fact.
+    response: 'faces[], groups[], federation, queue, positions, groups[].closedTimestamp',
   },
   {
     id: 'C-03',

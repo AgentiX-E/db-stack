@@ -3,8 +3,9 @@
  *
  * Acceptance criteria covered:
  *   AC-C37  C-02 is assembled from the same callbacks C-11 answers from: on every
- *           node the status page's `groups` are byte-equal to the group page's rows
- *           and its `positions` equal the commit index C-11, C-12 and C-16 report
+ *           node the status page's `groups` equal the group page's rows in every
+ *           field except the instant each was read at, and its `positions` equal
+ *           the commit index C-11, C-12 and C-16 report
  *   AC-C38  C-12 on the leader names real per-peer positions, while a follower
  *           answers `null` exactly where it cannot see — across processes, not in one
  *   AC-C39  C-15 takes a boundary that covers what this process applied, and C-14
@@ -49,12 +50,21 @@ interface Addresses {
   nodeId: number;
 }
 
+interface ClosedTimestampReport {
+  closedTs: number;
+  closedIndex: number;
+  observedAt: number;
+  marginMs: number;
+}
+
 interface GroupSummary {
   groupId: string;
   replicas: string[];
   leaderId: string | null;
   term: number;
   commitIndex: number;
+  /** Absent when this node can prove nothing; see AC-C12b in the cluster package. */
+  closedTimestamp?: ClosedTimestampReport;
 }
 
 interface GroupDetail {
@@ -223,7 +233,25 @@ describe('the cluster control plane, over a socket, on three processes', () => {
       // One row, described once. Deep equality rather than field-by-field: a
       // status page that agreed on the fields this test happened to name and
       // disagreed on `replicas` would be the same defect wearing a smaller mask.
-      expect(page.groups).toEqual(rows);
+      //
+      // The two instants are the exception, and they are the one field a page cannot
+      // hold still: `closedTs` for a leader is `now`, and this comparison reads the
+      // same node twice. What replaces the equality is the invariant the pair has to
+      // satisfy on both pages — `closedTs = observedAt - marginMs` — so a page that
+      // reported a closed instant its own margin does not follow still fails here.
+      const withoutInstants = (list: GroupSummary[]): GroupSummary[] =>
+        list.map((row) =>
+          row.closedTimestamp === undefined
+            ? row
+            : { ...row, closedTimestamp: { ...row.closedTimestamp, closedTs: 0, observedAt: 0 } },
+        );
+      expect(withoutInstants(page.groups)).toEqual(withoutInstants(rows));
+      for (const row of [page.groups[0]!, rows[0]!]) {
+        const stamp = row.closedTimestamp;
+        if (stamp === undefined) continue;
+        expect(stamp.closedIndex).toBe(row.commitIndex);
+        expect(stamp.closedTs).toBe(stamp.observedAt - stamp.marginMs);
+      }
       expect(detail.commitIndex).toBe(rows[0]!.commitIndex);
       expect(positions.body[GROUP_ID]).toBe(rows[0]!.commitIndex);
       expect(page.positions[GROUP_ID]).toBe(rows[0]!.commitIndex);
