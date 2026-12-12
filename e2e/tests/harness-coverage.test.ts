@@ -410,6 +410,50 @@ describe('IT-286 — the command', () => {
     expect(judged.summary.total.functions).toBe(50);
   });
 
+  it('keeps a quiet verdict off stderr, because a quiet run answers with its exit code', async () => {
+    // A case that calls `main` with a fixture root and the repository's own debt lists
+    // produces findings about the repository — the lists name programs the fixture has
+    // never heard of. Until this was separated, `pnpm coverage:harness` printed those
+    // sentences from *inside* the suite measuring it: the gate's log said
+    // "harness/manager-node.mjs: no such program. Remove the entry." while the gate's
+    // own verdict was green, and a reader had no way to tell which run was speaking.
+    const said: string[] = [];
+    const spy = vi.spyOn(process.stderr, 'write').mockImplementation((chunk: unknown) => {
+      said.push(String(chunk));
+      return true;
+    });
+    let code: number;
+    try {
+      code = await main(['report', '--dumps', dumpsSolo], { root: solo, quiet: true });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(code).toBe(1);
+    expect(said.join('')).toBe('');
+  });
+
+  it('says the findings on stderr when nobody asked for quiet, so a human can act on them', async () => {
+    const said: string[] = [];
+    const quietOut = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const spy = vi.spyOn(process.stderr, 'write').mockImplementation((chunk: unknown) => {
+      said.push(String(chunk));
+      return true;
+    });
+    let code: number;
+    try {
+      code = await main(['report', '--dumps', dumpsSolo], { root: solo, quiet: false });
+    } finally {
+      spy.mockRestore();
+      quietOut.mockRestore();
+    }
+    expect(code).toBe(1);
+    // The fixture's own shortfall, and every recorded debt the fixture does not contain:
+    // both are findings, and a run a human reads is where they belong.
+    expect(said.join('')).toContain('harness/program.mjs: ');
+    expect(said.join('')).toContain('functions 50.00% < 95%');
+    expect(said.join('')).toContain('there is no such program');
+  });
+
   it('prints the table and the debts unless it is told to be quiet', async () => {
     const written: string[] = [];
     const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
@@ -430,6 +474,8 @@ describe('IT-286 — the command', () => {
     // Two programs, nothing below the floor: the second process called the function the
     // first one left alone, which is the merge doing what a merge is for.
     expect(output).toContain('2 program(s) measured; 0 below 95%.');
+    // The path and the count, so a reader of the log knows what was measured.
+    expect(output).toContain(`dumps: ${dumpsBoth} (2 file(s))`);
   });
 
   it('prints the debts it is carrying, one line each', async () => {
@@ -455,6 +501,46 @@ describe('IT-286 — the command', () => {
     const output = written.join('');
     expect(output).toContain('  debt: harness/program.mjs: ');
     expect(output).toContain('IT-999');
+  });
+
+  it('names an empty dump directory instead of blaming every program', async () => {
+    // A gate pointed at nothing is a different fact from a harness nothing loads, and
+    // the first CI run of this gate reported the second because the report could not
+    // tell them apart: it read an empty path and produced thirty findings about
+    // programs that had in fact run. One sentence, naming the path, is the whole fix.
+    const empty = join(root, 'dumps-that-were-never-written');
+    const code = await main(['report', '--dumps', empty], { root: solo, quiet: true, unmeasured: [], belowFloor: [] });
+    expect(code).toBe(1);
+
+    const judged = await report({ dumps: empty, root: solo, floor: 95, quiet: true });
+    expect(judged.findings).toHaveLength(1);
+    expect(judged.findings[0]).toContain(empty);
+    expect(judged.findings[0]).toContain('holds no V8 dumps');
+    // And it says what to do about it, rather than only that something is wrong.
+    expect(judged.findings[0]).toContain('NODE_V8_COVERAGE');
+    expect(judged.summary.files).toEqual([]);
+  });
+
+  it('says the empty directory once, from the caller that prints findings and not from the judge', async () => {
+    // The sentence is a finding. `report` wrote it and then returned it, so `main`
+    // printed it a second time: one verdict, two lines, and a log where a reader counts
+    // findings could count this one twice. A judge returns; the caller prints.
+    const empty = join(root, 'dumps-never-written-again');
+    const said: string[] = [];
+    const quietOut = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const spy = vi.spyOn(process.stderr, 'write').mockImplementation((chunk: unknown) => {
+      said.push(String(chunk));
+      return true;
+    });
+    let code: number;
+    try {
+      code = await main(['report', '--dumps', empty], { root: solo, quiet: false, unmeasured: [], belowFloor: [] });
+    } finally {
+      spy.mockRestore();
+      quietOut.mockRestore();
+    }
+    expect(code).toBe(1);
+    expect(said.join('').split('holds no V8 dumps')).toHaveLength(2);
   });
 
   it('refuses to judge a run whose suite failed, and says which code it was', async () => {

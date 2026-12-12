@@ -160,6 +160,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A follower read states how stale it is, and refuses when it cannot.** The middleware had two
+  ways to answer a read: the leader proved leadership (a lease) and answered with current state,
+  or a follower answered whatever the replica held provided `readQuorum <= 1`. The second was a
+  guess with a name — a replica cut off an hour ago answered exactly like one that had heard from
+  the leader a millisecond ago.
+
+  `proposeRead(shardId, sql, params, { mode: 'bounded_stale', maxStaleMs })` asks for the third
+  arrangement, and gets the numbers back:
+
+  ```ts
+  const { rows, witness } = await manager.proposeRead(shardId, 'SELECT …', params, {
+    mode: 'bounded_stale',
+    maxStaleMs: 1_000,
+  });
+  witness.stalenessMs; // measured, not assumed
+  witness.closedIndex; // the log position the promise rests on
+  witness.marginMs;    // two heartbeat intervals
+  ```
+
+  The fact it rests on costs nothing: a follower receives the leader's `AppendEntries` and
+  heartbeats, each carrying the leader's commit index, so the moment of arrival proves that much of
+  the log was already committed. Both timestamps are the follower's own clock — no clock
+  synchronisation, no log entry, no round trip. A bound the node cannot meet is refused with
+  `BoundedStaleReadError` (`E_STALE_READ_REFUSED`) and one of `E_STALE_BOUND_EXCEEDED`,
+  `E_NO_CLOSED_TS` or `E_CAPABILITY_GAP`; the detail carries both timestamps. A leader answers the
+  same call with `stalenessMs: 0`, because its own commit index *is* current.
+
+  `FollowerReadBarrier` — the policy that had no signal behind it since IT-178 — is now fed by
+  `ClosedTimestampTracker` through the transport's inbound seam, which watches every frame without
+  becoming raft-core's handler.
+
+### Added
+
 - **A decision is an entry, and the entry decides** (issue #4, P1). The cluster now ships
   the port the extension layer asks for when a deployment needs an ordered decision
   rather than a convergent row: `DecisionRegister` evaluates a `cas` from the state it has

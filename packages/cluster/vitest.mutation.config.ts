@@ -94,6 +94,7 @@ export default defineConfig({
       // file has one job: answer "which dialect does this shard speak" the same way for
       // `read()`, `readBytes()` and `proposeRead()`.
       'src/__tests__/unit/IT284-the-sql-read-names-its-port.test.ts',
+      'src/__tests__/unit/IT287-a-stale-read-states-its-bound.test.ts',
       // The watchdog's own suite and the membership suite that reaches it through the
       // adapter: both import the file `QuorumWatchdog.ts` became a mutation target for,
       // and without them its mutants would be reported as "no test was asked".

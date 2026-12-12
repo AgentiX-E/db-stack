@@ -5401,9 +5401,86 @@ ever run — and `pg-rls-client.mjs` needs a PostgreSQL server the coverage job 
 killed measured a prefix of itself, and the gate's own case runs one suite and asserts the failure: 32 programs
 on disk, 2 in the report, exit 1. That is the shape of the defect this iteration started from.
 
+**Its first CI run failed twice, and both reasons were the same defect one level up.** The job first wrote the
+dumps to `runner.temp/harness-v8` and passed that path to the report; the report read an empty directory and
+produced **thirty** findings, one per program, every one of them saying "no suite loads it". Then the dumps
+were put on the tool's default path and the job still failed, because `--coverage` takes `NODE_V8_COVERAGE`
+over for vitest's own workers: a single run can measure the spawned children **or** the modules the tests
+import, not both. `extension-fixtures.mjs` reported "no suite loads it" while four suites imported it.
+
+Both are the same shape: an answer with less information than the function had, and a gate that cannot say
+what it read cannot be told apart from a gate that read nothing. So:
+
+| Change | Before | After |
+| --- | --- | --- |
+| the measurement | one run, two readers, one of which could not see | **two runs**: `coverage` for the `.ts` half, `coverage:harness` (its own vitest, no `--coverage`) for the `.mjs` half |
+| what the report prints | the table | `dumps: <dir> (N file(s))`, then the table |
+| an empty directory | thirty findings about programs | one finding naming the path and the remedy (`NODE_V8_COVERAGE`), exit 1 |
+
 **What this still does not claim.** That the harness is at 95 %. The campaign is `IT-2026-12-12i`, and its list
 is the ratchet table: fifteen programs sit between 85 % and 95 % on lines, where the remaining work is the
 error paths and the second endpoint; the three at the bottom — `control-node` (77 % lines, 36.84 % functions),
 `file-kv-engine` (46 %), `sql-replica` (66 %) — are the ones where the next question is whether the code is
 untested or unused. It also does not claim coverage of the paths inside a child that was killed on purpose:
 those instances write nothing, and what they executed is measured by the instances that were allowed to exit.
+
+## IT-287 — The stale read that had no number
+
+`proposeRead()` had two ways to answer. The leader proved it was the leader — a lease, and an apply
+wait at the commit index — and the answer was current. A follower answered whatever the replica held,
+provided `readQuorum <= 1`. The first is a guarantee; the second is a guess with a name. A replica cut
+off an hour ago answered exactly like one that had heard from the leader a millisecond ago, and nothing
+in the reply distinguished them.
+
+The middleware already contained the decision. `FollowerReadBarrier` (IT-178) compares a closed
+timestamp against a required one and names five refusals — and it was wired to **nothing**: the
+`closedTimestamp` signal it asks for did not exist anywhere in the package, so every `bounded_stale`
+decision in a live cluster would have answered `E_NO_CLOSED_TS`. A tested decision with no fact behind
+it is the same debt as an untested one, one layer down.
+
+**The fact costs no round trip and no log entry.** A follower receives the leader's `AppendEntries`
+and heartbeats, each carrying the leader's commit index; the moment of arrival is a moment at which
+that much of the log was already committed. So the follower can prove:
+
+> everything committed before `observedAt - marginMs` is in my applied state at `index`
+
+The margin is two heartbeat intervals — one for the message the leader had not sent yet, one for the
+delivery — resolved from the tick configuration at construction, so a deployment cannot configure a
+margin that is too small for the same reason it cannot configure a heartbeat of zero. Both timestamps
+are the follower's own clock: no clock synchronisation between nodes is involved, and drift costs
+accuracy in *which* moment was proven, never safety about *what* was committed.
+
+| Piece | Where it lives | What it is |
+| --- | --- | --- |
+| the fact | `ClosedTimestampTracker` + `closedTimestampFrom()` | newest leader-observed index and when; monotonic in the index, refreshed by a repeated one because a repeated heartbeat is fresh evidence |
+| the seam | `SwappableTransport.setInboundObserver()` | the inbound half of the transport wrapper, in front of raft-core's handler and never instead of it; a throwing observer cannot cost a message |
+| the reader | `RaftAdapter.observeRaftMessage()` | two shapes, because there are two transports: the TCP frame (`msgType` 3/8, `commit` as a string) and the in-process envelope (`type: 'AppendEntries'`, `payload.leaderCommit`) |
+| the policy | `FollowerReadBarrier` | unchanged, and now fed |
+| the entry point | `RaftGroup.readBoundedStale()` | read path first (IT-284), then the verdict, then the apply wait, then the port |
+| the promise | `StalenessWitness` | `stalenessMs`, `closedIndex`, `marginMs`, `requiredTs` — reported, not logged |
+
+**A bound the node cannot meet is refused, and the refusal carries both numbers.** `BoundedStaleReadError`
+(`E_STALE_READ_REFUSED`) names one of `E_STALE_BOUND_EXCEEDED`, `E_NO_CLOSED_TS` or `E_CAPABILITY_GAP`,
+and the detail is `closedTs=… below requiredTs=…`. The mode also requires a bound in either role: a
+"bounded" read with no bound is the old unbounded behaviour under a new name, so it is refused on a
+leader too — and a leader's witness reports `stalenessMs: 0`, `marginMs: 0`, because its own commit
+index *is* current.
+
+**Verification.** 22 unit cases (`IT-287`) drive the real tracker, the real adapter and a real
+`RaftGroup` over a real replica object; two multi-process cases over mTLS measure what only processes
+can:
+
+| Case | What it asserts |
+| --- | --- |
+| S60 | a follower serves rows inside a 5 s bound, reports `closedIndex >= the write it answers with`, `stalenessMs >= marginMs`, and pays **zero** barrier calls |
+| S60 | a leader answers the same call at a **1 ms** bound with `stalenessMs: 0` — the mode costs an apply wait and no margin |
+| S61 | two of three processes are stopped; the survivor refuses the same rows at a 1 s bound (`E_STALE_BOUND_EXCEEDED`, both timestamps in the message) and **still answers them** at 60 s, with `stalenessMs > 1 000` in the witness |
+
+S61 is the case that makes the mode a contract rather than a suggestion: the same node, the same rows,
+two bounds, two outcomes. A stale read that always answers is indistinguishable from a wrong answer
+until the day it is wrong.
+
+**What this does not claim.** Linearizability: a bounded-stale read is not a leader read, and the
+witness says so. It also does not make `readQuorum <= 1` bounded — that arrangement is unchanged, on
+purpose, because callers rely on it and because changing it would silently turn a working deployment's
+reads into refusals. `bounded_stale` is the arrangement a caller opts into.

@@ -160,6 +160,23 @@ afterAll(async () => {
 });
 
 describe('the cluster drills, over a socket, on three processes', () => {
+  it('AC-C51a: at boot, every replica that restored nothing says so', async () => {
+    // The claim AC-C51 needs to keep its own assertion falsifiable: a host that
+    // reported `complete` unconditionally would make "the revived node restored" pass
+    // for the wrong reason. Measured here, at boot, because here the condition is
+    // controlled — nothing has been written, so nothing can have installed an envelope.
+    //
+    // It used to be measured inside AC-C51, after four cases had written and compacted.
+    // On a loaded runner the follower then fell behind a compacted log, legitimately
+    // installed a snapshot, and reported `complete` — the host was right and the case
+    // failed, because it was asserting about compaction timing rather than about the
+    // host.
+    for (let index = 0; index < NODE_COUNT; index += 1) {
+      const state = await restoreOf(index);
+      expect(state.restore, `node ${index} reported a restore it cannot have performed`).toBe('none');
+    }
+  }, 60_000);
+
   it('AC-C42: the linearizability drill decides a history this cluster produced', async () => {
     const leader = await findLeaderIndex();
     const key = 'history-key';
@@ -290,10 +307,11 @@ describe('the cluster drills, over a socket, on three processes', () => {
     expect(boundary.taken).toBe(true);
     expect(boundary.appliedIndex).toBeGreaterThan(0);
 
-    // Before the kill: this boot restored nothing, and the field says so. A host
-    // that reported `complete` unconditionally would make the next assertion
-    // unfalsifiable.
-    expect((await restoreOf(followerIndex)).restore).toBe('none');
+    // Whether this node installed an envelope during this boot is a fact about the
+    // leader's compaction, not about the host: a follower that fell behind a compacted
+    // log restores one legitimately. The claim that the field discriminates is measured
+    // where the condition is controlled — AC-C51a, before anything was written.
+    expect(['none', 'complete']).toContain((await restoreOf(followerIndex)).restore);
 
     // The crash. SIGKILL is the only signal that leaves no chance to flush, which
     // is the case the envelope exists for.

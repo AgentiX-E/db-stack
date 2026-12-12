@@ -212,7 +212,11 @@ export const BELOW_FLOOR: ReadonlyArray<{
   },
   {
     file: 'harness/manager-node.mjs',
-    measured: { lines: 90.64, statements: 84.07, functions: 73.33, branches: 61.62 },
+    // Tightened when IT-287 landed: the program's six copies of one guard and two
+    // copies of one refusal shape became one of each, so the arms a suite cannot reach
+    // were deleted rather than diluted. The number rose because the code has fewer
+    // decisions, not because the record moved to meet the code.
+    measured: { lines: 91.09, statements: 86.87, functions: 75, branches: 63.41 },
     roadmap: 'IT-2026-12-12i',
   },
   { file: 'harness/published-probes.mjs', measured: { functions: 84.61 }, roadmap: 'IT-2026-12-12i' },
@@ -729,11 +733,33 @@ export interface Judgement extends Debts {
 /**
  * Read the dumps, judge them, and say what was found.
  *
- * `quiet` suppresses the table, not the findings: the table is for a human reading
- * a terminal, and the findings are for a job that fails.
+ * The findings are returned, never written: this function judges, and printing a
+ * verdict is the job of the thing that has a terminal — `main`, which prints unless
+ * it was told to be quiet. When it also wrote the sentences, one verdict could reach
+ * a log twice, and a suite that judged a fixture against the repository's debt lists
+ * printed its findings inside the run that was measuring the harness.
+ *
+ * `quiet` still suppresses the table, because the table is only ever for a human
+ * reading a terminal.
  */
 export async function report(options: Judgement): Promise<{ summary: Summary; findings: string[]; debt: string[] }> {
-  const scripts = scriptsUnder(readDumps(options.dumps), join(options.root, 'harness'));
+  const dumps = readDumps(options.dumps);
+  // No dumps is not "no suite loads anything": it is a gate pointed at a directory
+  // nothing wrote to, and reporting it as thirty unmeasured programs would blame the
+  // harness for the arrangement. CI measured exactly that on its first run — the
+  // report read an empty path and every finding named a program.
+  if (dumps.length === 0) {
+    const finding =
+      `${options.dumps} holds no V8 dumps, so nothing was measured and nothing can be judged. ` +
+      'Set NODE_V8_COVERAGE for the run that is supposed to write them.';
+    // Returned, not written: this is a finding, and findings are the caller's to print.
+    // It used to be both, so `main` printed one verdict twice — a log where a reader
+    // counts findings counted this one twice.
+    const empty = summarise(await coverageOf(new Map()), options.root);
+    return { summary: empty, findings: [finding], debt: [] };
+  }
+
+  const scripts = scriptsUnder(dumps, join(options.root, 'harness'));
   const map = await coverageOf(scripts);
   const summary = summarise(map, options.root);
   const { findings, debt } = check(summary.files, harnessPrograms(options.root), {
@@ -743,6 +769,9 @@ export async function report(options: Judgement): Promise<{ summary: Summary; fi
   });
 
   if (!options.quiet) {
+    // The path and the count, because a gate that cannot say what it read is the blind
+    // spot this whole file exists to close.
+    process.stdout.write(`dumps: ${options.dumps} (${dumps.length} file(s))\n`);
     process.stdout.write(`${render(summary, options.floor)}\n`);
     for (const line of debt) process.stdout.write(`  debt: ${line}\n`);
   }
@@ -782,7 +811,15 @@ export async function main(argv: readonly string[], base: Partial<Plan> & Debts 
     belowFloor: base.belowFloor,
   });
   if (findings.length === 0) return 0;
-  for (const finding of findings) process.stderr.write(`harness coverage: ${finding}\n`);
+  // A quiet run answers with its exit code. The findings are still returned and still
+  // decide that code — what is suppressed is the sentence, and the reason is that a
+  // quiet caller is a program rather than a person: a case that judges a fixture root
+  // against the repository's debt lists produces findings naming files the fixture
+  // never had, and while this wrote them to stderr, `pnpm coverage:harness` printed
+  // those sentences from inside the suite measuring it. The gate's log said
+  // "no such program. Remove the entry." about a program that was measured, while the
+  // gate's own verdict was green.
+  if (!resolved.quiet) for (const finding of findings) process.stderr.write(`harness coverage: ${finding}\n`);
   return 1;
 }
 

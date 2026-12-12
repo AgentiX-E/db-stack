@@ -16,6 +16,8 @@ import { ApplyFailure, RaftAdapter, RaftConfig, ShardSnapshotMeta } from './Raft
 import type { RaftTcpTransportConfig } from '../transport/RaftTcpTransport';
 import { IShardReplica, ApplyEntry } from '../../interfaces/IShardReplica';
 import { ReadPathUnavailableError, resolveReadPath, type ReadPath } from './ReadPath';
+import { BoundedStaleReadError, type ClosedTimestamp, type StalenessWitness } from './ClosedTimestamp';
+import { FollowerReadBarrier } from '../../multiraft/FollowerReadBarrier';
 import type { EngineReadHandler } from '../../interfaces/EngineIO';
 import { IOutboxWriter, OutboxRecord } from '../../interfaces/IOutboxWriter';
 import { SqliteStorage } from '../storage/SqliteStorage';
@@ -1252,6 +1254,83 @@ export class RaftGroup {
     // For the new architecture: all writes go through Raft propose + waitForCommit,
     // and reads are local since the data is applied to local SQLite synchronously.
     return path.port.sqlQuery(sql, params);
+  }
+
+  /**
+   * Read at a staleness the caller states, and report what was actually served.
+   *
+   * The two other ways to read are the leader's lease (`proposeRead`, which needs a
+   * round of contact) and, on a follower, "read whatever this replica holds" — which
+   * until IT-287 was a guess with no number attached. This one has a number: the
+   * follower knows the newest index the leader had committed when it last spoke, and
+   * the moment it learned that, so the read it serves is complete as of
+   * `observedAt - margin`. The margin covers one heartbeat and one delivery; see
+   * `ClosedTimestamp.ts`.
+   *
+   * `FollowerReadBarrier` (IT-178) is the policy, and this is the first wiring of it to
+   * a real signal: a request without a bound is refused rather than quietly served, and
+   * a request whose bound the node cannot meet is refused with both numbers in the
+   * message. A leader is a special case of the same question — its own state is current,
+   * so its closed timestamp is "now" and its staleness is zero, but the bound is still
+   * required, because a mode named `bounded_stale` with no bound is a caller bug in
+   * either role.
+   *
+   * The order is IT-284's: the read path is decided before anything is proven, so a
+   * node that cannot speak SQL says so instead of reporting a staleness it never
+   * measured.
+   */
+  async readBoundedStale(
+    sql: string,
+    params: any[] | undefined,
+    options: { readonly maxStaleMs?: number; readonly nowMs?: number; readonly queryId?: string } = {},
+  ): Promise<{ rows: any[]; witness: StalenessWitness }> {
+    const path = this.readPath();
+    if (path.kind !== 'sql') {
+      throw new ReadPathUnavailableError(
+        this.shardId,
+        path.kind === 'engine' ? 'engine-handler-installed' : path.reason,
+      );
+    }
+
+    const nowMs = options.nowMs ?? Date.now();
+    // A leader that committed an entry has it in its own log: the proof is its own
+    // commit index, observed now, with nothing subtracted. A follower has only what the
+    // leader last told it, which is what the tracker holds.
+    const closed = (await this.isLeader())
+      ? { index: await this.raft.getCommitIndex(), observedAt: nowMs, ts: nowMs, marginMs: 0 }
+      : this.raft.getClosedTimestamp();
+
+    // Constructed per call because the signal is per call: the barrier is a policy over
+    // numbers, and the numbers are this node's answer at this moment.
+    const verdict = await new FollowerReadBarrier({ closedTimestamp: () => closed?.ts }).decide({
+      queryId: options.queryId ?? `shard-${this.shardId}@${nowMs}`,
+      groupId: String(this.shardId),
+      nodeId: String(this.nodeId),
+      mode: 'bounded_stale',
+      nowMs,
+      maxStaleMs: options.maxStaleMs,
+    });
+    const proved = verdict.witness;
+    if (!verdict.allowed || proved?.closedTs === undefined || proved.requiredTs === undefined) {
+      throw new BoundedStaleReadError(this.shardId, verdict.reason ?? 'E_CAPABILITY_GAP', verdict.detail);
+    }
+    // The verdict was reached by comparing `closed.ts`, so an allowed verdict means the
+    // proof exists: the cast records that, rather than adding a branch nothing can take.
+    const proof = closed as ClosedTimestamp;
+    await this.waitForApplied(proof.index);
+    const rows = await path.port.sqlQuery(sql, params);
+    return {
+      rows,
+      witness: {
+        mode: 'bounded_stale',
+        nowMs,
+        requiredTs: proved.requiredTs,
+        closedTs: proved.closedTs,
+        closedIndex: proof.index,
+        stalenessMs: nowMs - proof.ts,
+        marginMs: proof.marginMs,
+      },
+    };
   }
 
   // ──────────────────────────────────────────

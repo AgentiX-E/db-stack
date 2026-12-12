@@ -144,6 +144,47 @@ neither surface is refused by name rather than by `TypeError`:
 this **before** it asks for a lease proof: a shard that cannot read is refused without a quorum
 round trip, and `RaftGroup.readPath()` reports the same verdict if you want to route earlier.
 
+#### Reading from a follower, with a bound you choose
+
+A follower can answer without asking the leader anything — it already receives the leader's
+messages, and each one carries the commit index the leader had reached. So it can prove:
+
+> everything committed before *(when I last heard from the leader) − (two heartbeats)* is in my
+> applied state.
+
+That is the whole of `bounded_stale`, and it is the difference between "read this replica and
+hope" and "read this replica and know how old the answer is":
+
+```ts
+const { rows, witness } = await manager.proposeRead(
+  shardId,
+  'SELECT value FROM kv WHERE key = ?',
+  [key],
+  { mode: 'bounded_stale', maxStaleMs: 1_000 },
+);
+
+witness.stalenessMs; // measured, not assumed
+witness.closedIndex; // the log position the promise rests on
+```
+
+| What happens | `witness` / error |
+| --- | --- |
+| the node heard from the leader inside the bound | rows, `stalenessMs`, `closedIndex`, `marginMs` |
+| the newest evidence is older than the bound | `E_STALE_READ_REFUSED` / `E_STALE_BOUND_EXCEEDED`, both timestamps in the message |
+| no leader message has ever arrived | `E_STALE_READ_REFUSED` / `E_NO_CLOSED_TS` |
+| the mode was asked for without `maxStaleMs` | `E_STALE_READ_REFUSED` / `E_CAPABILITY_GAP` |
+
+Three properties are worth stating plainly, because each is a decision rather than a detail:
+
+1. **Two heartbeats is the floor.** A read cannot promise more freshness than the interval at
+   which the leader speaks, so a `maxStaleMs` below two heartbeat intervals is refused — on every
+   node, every time. If you need answers younger than that, read from the leader.
+2. **No clock synchronisation.** Both timestamps are the follower's own clock, so a deployment
+   with drifting clocks loses accuracy in *which* moment was proven, never safety about *what*
+   was committed.
+3. **A leader answers with zero staleness.** Its own commit index is current, so the same call
+   works on either role and the witness says which one you got.
+
 ### 1.5 Proposing many entries
 
 `BatchedRaftTransport` coalesces frames per peer; `proposeAndWait()` waits for the local

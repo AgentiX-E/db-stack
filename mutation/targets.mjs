@@ -202,6 +202,14 @@ export const TARGETS = {
       // visible to a coverage line, and all of them are a read answered by the wrong
       // party.
       "packages/cluster/src/consensus/core/ReadPath.ts",
+      // IT-287: the fact a bounded-stale read is argued from. Every mutant here is a
+      // wrong age rather than a wrong row: a margin that is not subtracted claims
+      // freshness the evidence does not support, a `<=` that becomes `<` makes a
+      // repeated heartbeat stale, `index < current.index` becoming `<=` lets an older
+      // leader rewind the proof, and a floor that is not applied leaves a deployment
+      // able to configure a margin below one round trip. None of them changes a row;
+      // all of them change whether the number in the witness is true.
+      "packages/cluster/src/consensus/core/ClosedTimestamp.ts",
     ],
     testConfig: "packages/cluster/vitest.mutation.config.ts",
     // Raised with the assemblers rather than lowered around them. Every file in

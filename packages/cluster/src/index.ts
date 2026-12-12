@@ -41,6 +41,7 @@ export type {
   RaftGroupDescriptor,
   RaftHealthStatus,
   RaftPeerStatus,
+  ReadModeOptions,
   TransportReconnectConfig,
 } from './consensus/core/RaftGroupManager';
 export { ShardStateMachine } from './consensus/core/ShardStateMachine';
@@ -315,6 +316,17 @@ export type {
   LeaderLocalityResolver,
   EngineIOHooks,
 } from './interfaces/EngineIO';
+// A bounded-stale read: the fact a follower can prove about the leader's log, the
+// policy that decides whether it is enough, and the error that names the shortfall.
+export {
+  BoundedStaleReadError,
+  ClosedTimestampTracker,
+  closedTimestampFrom,
+  resolveClosedTimestampMarginMs,
+  MINIMUM_CLOSED_TIMESTAMP_MARGIN_MS,
+  type ClosedTimestamp,
+  type StalenessWitness,
+} from './consensus/core/ClosedTimestamp';
 export type { IPITRHook } from './interfaces/IPITRHook';
 export type { Entry, IMerkleTreeSync } from './interfaces/IMerkleTreeSync';
 

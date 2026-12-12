@@ -20,6 +20,7 @@
  * IPC contract
  * ------------
  *   parent → node : { cmd: 'propose', data } | { cmd: 'proposeRead', sql, params }
+ *                   { cmd: 'read:bounded', sql, params, maxStaleMs }
  *                   { cmd: 'readPath' } | { cmd: 'stop' }
  *   node → parent : { type: 'ready', data: { controlPort, peerPort, pid } }
  *                   { type: 'proposed', data: { index, term } }
@@ -56,6 +57,42 @@ const SHARD_ID = cfg.shardId ?? 1;
 
 function send(message) {
   process.send?.(message);
+}
+
+/**
+ * The group this process serves, or the refusal that says there is none.
+ *
+ * Five commands had their own copy of this guard and its sentence. Five copies of a
+ * refusal are five chances for one of them to be edited and the other four not, and a
+ * harness whose error text differs per command makes a suite assert on whichever copy
+ * it happened to reach. The throw is identical to the one each copy made, so the
+ * dispatch's own `catch` still turns this into the `error` message it always did.
+ */
+function servedGroup() {
+  const group = manager.getGroup(SHARD_ID);
+  if (!group) throw new Error(`shard ${SHARD_ID} is not served by this node`);
+  return group;
+}
+
+/**
+ * The parts of a thrown value a caller can act on.
+ *
+ * `support.ts` reads `code`, `name`, `reason` and `message` as one shape, and the two
+ * read commands each carried their own transcription of it — four `?? null`s per
+ * `catch`, eight in the file. Two transcriptions of one contract are one contract plus
+ * one future disagreement, so the shape is written once and both catches spread it.
+ *
+ * The `??` arms are for a value that was thrown rather than an `Error`: the product
+ * throws `Error` subclasses, so those arms are the ones a suite cannot reach, which is
+ * a reason to have them once and not twice.
+ */
+function failureOf(error) {
+  return {
+    code: error?.code ?? null,
+    name: error?.name ?? null,
+    reason: error?.reason ?? null,
+    message: String(error?.message ?? error),
+  };
 }
 
 /** The outbox this harness does not use: no cross-datacenter delivery here. */
@@ -238,8 +275,7 @@ async function main() {
    */
   const writes = {
     commit: async (payload) => {
-      const group = manager.getGroup(SHARD_ID);
-      if (!group) throw new Error(`shard ${SHARD_ID} is not served by this node`);
+      const group = servedGroup();
       if (!(await group.isLeader())) throw new Error('this node is not the leader');
       const position = await group.proposeAt({
         data: JSON.stringify({
@@ -322,8 +358,7 @@ process.on('message', async (message) => {
   if (!message || !message.cmd) return;
   try {
     if (message.cmd === 'propose') {
-      const group = manager.getGroup(SHARD_ID);
-      if (!group) throw new Error(`shard ${SHARD_ID} is not served by this node`);
+      const group = servedGroup();
       const key = keyOfPayload(message.data);
       try {
         const position = await group.proposeAt({ data: message.data });
@@ -377,8 +412,7 @@ process.on('message', async (message) => {
        * node had reached, so a caller can assert that a read committed nothing and
        * that a refusal happened before the proof rather than after it.
        */
-      const group = manager.getGroup(SHARD_ID);
-      if (!group) throw new Error(`shard ${SHARD_ID} is not served by this node`);
+      const group = servedGroup();
       const before = await group.getProgress();
       const barrierBefore = readBarrierCalls;
       try {
@@ -400,24 +434,56 @@ process.on('message', async (message) => {
         send({
           type: 'readRefused',
           data: {
-            code: error?.code ?? null,
-            name: error?.name ?? null,
-            reason: error?.reason ?? null,
-            message: String(error?.message ?? error),
+            ...failureOf(error),
             barrierCalls: readBarrierCalls - barrierBefore,
             commitBefore: before.commit,
           },
         });
       }
+    } else if (message.cmd === 'read:bounded') {
+      /**
+       * A read that states how old it may be, answered by the staleness policy.
+       *
+       * Separate from `proposeRead` because the two are asked different questions:
+       * that one asks the leader for a proof of leadership, this one asks the node how
+       * fresh it can prove its own state is. The answer carries the witness — the
+       * closed timestamp, the index behind it and the staleness — because the point of
+       * the mode is that the caller is told the number rather than a reassurance.
+       */
+      const group = servedGroup();
+      const barrierBefore = readBarrierCalls;
+      try {
+        const answer = await manager.proposeRead(SHARD_ID, message.sql, message.params, {
+          mode: 'bounded_stale',
+          maxStaleMs: message.maxStaleMs,
+        });
+        const progress = await group.getProgress();
+        send({
+          type: 'boundedReadAnswer',
+          data: {
+            rows: answer.rows,
+            witness: answer.witness ?? null,
+            isLeader: await group.isLeader(),
+            appliedAfter: progress.applied,
+            barrierCalls: readBarrierCalls - barrierBefore,
+          },
+        });
+      } catch (error) {
+        send({
+          type: 'boundedReadRefused',
+          data: {
+            ...failureOf(error),
+            barrierCalls: readBarrierCalls - barrierBefore,
+          },
+        });
+      }
     } else if (message.cmd === 'leader') {
-      const group = manager.getGroup(SHARD_ID);
-      if (!group) throw new Error(`shard ${SHARD_ID} is not served by this node`);
+      const group = servedGroup();
       send({ type: 'leader', data: { isLeader: await group.isLeader(), leader: await group.getLeader() } });
     } else if (message.cmd === 'readPath') {
       // What the group says it can answer, in the group's own words: the resolver is
       // the product's, and a harness that re-derived it could disagree with it.
-      const group = manager.getGroup(SHARD_ID);
-      if (!group) throw new Error(`shard ${SHARD_ID} is not served by this node`);
+      const group = servedGroup();
       const path = group.readPath();
       send({ type: 'readPath', data: { kind: path.kind, reason: path.reason ?? null } });
     } else if (message.cmd === 'applied') {

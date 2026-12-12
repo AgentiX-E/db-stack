@@ -50,6 +50,10 @@ export interface NodeMessage {
     // that shows whether a proof was attempted before the refusal.
     | 'readAnswer'
     | 'readRefused'
+    // A bounded-stale read's two answers: the witness it was served at, or the named
+    // refusal with the barrier count showing that no proof was paid for.
+    | 'boundedReadAnswer'
+    | 'boundedReadRefused'
     | 'readPath'
     | 'membership'
     | 'written'
@@ -522,6 +526,43 @@ export class ChildNode {
     return { ok: true, index: Number(data.index), token: data.token };
   }
 
+  /**
+   * Read with a stated staleness bound, and get the numbers it was served at.
+   *
+   * The reply is typed rather than `unknown` because the witness is the contract: a
+   * caller that cannot see `stalenessMs` and `closedIndex` has no way to hold the node
+   * to the bound it asked for, which is the whole difference between this mode and
+   * reading a replica and hoping.
+   */
+  async readBounded(
+    sql: string,
+    maxStaleMs: number,
+    params: unknown[] = [],
+    timeoutMs = 20_000,
+  ): Promise<
+    | { ok: true; rows: unknown[]; witness: BoundedStaleWitness; barrierCalls: number; isLeader: boolean }
+    | { ok: false; code: string | null; reason: string | null; message: string }
+  > {
+    const start = this.messages.length;
+    this.send({ cmd: 'read:bounded', sql, params, maxStaleMs });
+    const msg = await this.waitFor(
+      (m) => (m.type === 'boundedReadAnswer' || m.type === 'boundedReadRefused') && this.messages.indexOf(m) >= start,
+      timeoutMs,
+      'a bounded read answer',
+    );
+    if (msg.type === 'boundedReadRefused') {
+      const refusal = msg.data as { code: string | null; reason: string | null; message: string };
+      return { ok: false, code: refusal.code, reason: refusal.reason, message: refusal.message };
+    }
+    const answer = msg.data as {
+      rows: unknown[];
+      witness: BoundedStaleWitness;
+      barrierCalls: number;
+      isLeader: boolean;
+    };
+    return { ok: true, ...answer };
+  }
+
   /** What this node believes the committed configuration is. */
   async membership(timeoutMs = 15_000): Promise<MembershipReport> {
     // Required, not optional: every node the harness spawns reports its configuration,
@@ -783,6 +824,23 @@ export function spawnControlNode(spec: ControlNodeSpec, label = 'control-node'):
  * produced by the group inside the process and by the other two processes, because
  * a value passed in from here would only prove that it was passed.
  */
+/**
+ * The numbers a bounded-stale read was served at.
+ *
+ * Declared here rather than imported from the package under test: the harness speaks
+ * the published shape, and a type import would let a rename inside the package pass
+ * unnoticed while the harness kept compiling against its own copy.
+ */
+export interface BoundedStaleWitness {
+  mode: 'bounded_stale';
+  nowMs: number;
+  requiredTs: number;
+  closedTs: number;
+  closedIndex: number;
+  stalenessMs: number;
+  marginMs: number;
+}
+
 export interface ManagerNodeSpec {
   readonly id: number;
   readonly shardId: number;

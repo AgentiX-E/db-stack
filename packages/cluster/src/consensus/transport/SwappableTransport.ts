@@ -26,6 +26,21 @@ export class SwappableTransport implements Transport {
   private inner: Transport | null;
   private handler: MessageHandler | null = null;
 
+  /**
+   * Watches every frame this node receives. Never becomes the handler.
+   *
+   * The seam exists because there are two facts a node can only learn from what arrives
+   * — that a peer is alive, and how much of the log the leader had committed when it
+   * spoke — and neither belongs in raft-core's handler. Observing downstream of the
+   * handler is not possible (it returns nothing); observing upstream means being the
+   * handler, which would put this class in the message path. Wrapping is the third
+   * position, and it costs one closure per registration.
+   */
+  private inbound: ((message: unknown) => void) | null = null;
+
+  /** What was registered through `onMessage`, before the inbound wrapper. */
+  private registered: MessageHandler | null = null;
+
   constructor(inner: Transport | null) {
     this.inner = inner;
     this.syncCapabilities();
@@ -38,8 +53,46 @@ export class SwappableTransport implements Transport {
    */
   swap(next: Transport | null): void {
     this.inner = next;
-    if (next && this.handler) next.onMessage(this.handler);
+    if (next && this.registered) {
+      this.handler = this.wrap(this.registered);
+      next.onMessage(this.handler);
+    }
     this.syncCapabilities();
+  }
+
+  /**
+   * Install (or replace) the inbound observer, keeping the handler registered.
+   *
+   * `null` removes it, and the handler that was already registered keeps working: the
+   * observer is a window, not a dependency.
+   */
+  setInboundObserver(observe: ((message: unknown) => void) | null): void {
+    this.inbound = observe;
+    if (this.registered !== null) {
+      this.handler = this.wrap(this.registered);
+      this.inner?.onMessage(this.handler);
+    }
+  }
+
+  /**
+   * The handler with the observer in front of it.
+   *
+   * The observer runs first and its exceptions are swallowed: bookkeeping must never
+   * cost a message, and a callback that throws is the caller's bug rather than the
+   * frame's. The handler then receives the message unchanged — this wrapper never
+   * edits what raft sees.
+   */
+  private wrap(handler: MessageHandler): MessageHandler {
+    const observe = this.inbound;
+    if (observe === null) return handler;
+    return (from: NodeId, message: RPCMessage): Promise<RPCMessage> => {
+      try {
+        observe(message);
+      } catch {
+        // See above: an observation that throws is not a reason to drop a frame.
+      }
+      return handler(from, message);
+    };
   }
 
   /** The transport currently in use, or null when none is installed. */
@@ -66,8 +119,9 @@ export class SwappableTransport implements Transport {
   }
 
   onMessage(handler: MessageHandler): void {
-    this.handler = handler;
-    this.inner?.onMessage(handler);
+    this.registered = handler;
+    this.handler = this.wrap(handler);
+    this.inner?.onMessage(this.handler);
   }
 
   /**

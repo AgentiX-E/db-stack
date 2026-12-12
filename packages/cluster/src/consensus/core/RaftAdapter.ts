@@ -20,6 +20,12 @@ import { SqliteNodeStorage } from '../storage/SqliteNodeStorage';
 import type { SqliteStorage } from '../storage/SqliteStorage';
 import { ShardStateMachine } from './ShardStateMachine';
 import { QuorumWatchdog } from './QuorumWatchdog';
+import {
+  ClosedTimestampTracker,
+  closedTimestampFrom,
+  resolveClosedTimestampMarginMs,
+  type ClosedTimestamp,
+} from './ClosedTimestamp';
 import { ObservedTransport } from '../transport/ObservedTransport';
 import { SwappableTransport } from '../transport/SwappableTransport';
 import { BatchedRaftTransport } from '../transport/BatchedRaftTransport';
@@ -95,6 +101,52 @@ function toApplyEntry(entry: LogEntryRecord): ApplyEntry {
     data,
     ...decodeApplyKeys(data),
   };
+}
+
+/**
+ * The two message types that carry a leader's commit index on the wire.
+ *
+ * `MsgAppend` (3) and `MsgHeartbeat` (8). Their responses (4, 9) carry a follower's
+ * answer instead, and a vote request carries no log position at all — treating any of
+ * them as evidence would let this node claim a commit index nobody committed.
+ */
+const LEADER_COMMIT_MESSAGE_TYPES = [3, 8] as const;
+
+/** A number from a wire field, which arrives as a string in JSON and as a number in msgpack. */
+function asIndex(value: unknown): number | undefined {
+  if (value === undefined || value === null) return undefined;
+  const index = Number(value);
+  return Number.isFinite(index) ? index : undefined;
+}
+
+/**
+ * The leader's commit index in a message, in either shape this seam can see.
+ *
+ * Two shapes exist because the middleware has two transports. On the wire, a frame is
+ * the TCP codec's `RaftMessage` — `msgType` plus u64 fields spelled as strings. Inside a
+ * process, raft-core hands its handler an envelope — `{ type: 'AppendEntries',
+ * direction: 'request', payload: { leaderCommit } }`. Both carry the same fact, and a
+ * seam that understood only one of them would report "no leader has ever spoken" on
+ * whichever transport it did not understand, which is worse than no answer at all: the
+ * refusal would name the wrong cause.
+ */
+function leaderCommitOf(message: object): number | undefined {
+  const frame = message as {
+    msgType?: unknown;
+    commit?: unknown;
+    type?: unknown;
+    direction?: unknown;
+    payload?: unknown;
+  };
+  if (frame.msgType === LEADER_COMMIT_MESSAGE_TYPES[0] || frame.msgType === LEADER_COMMIT_MESSAGE_TYPES[1]) {
+    return asIndex(frame.commit);
+  }
+  if (frame.type === 'AppendEntries' && frame.direction === 'request') {
+    const payload = frame.payload;
+    if (typeof payload === 'object' && payload !== null)
+      return asIndex((payload as { leaderCommit?: unknown }).leaderCommit);
+  }
+  return undefined;
 }
 
 /**
@@ -477,6 +529,22 @@ export class RaftAdapter {
    * Zero means "never", which is the default: see {@link RaftConfig.readLeaseMs}.
    */
   private readLeaseMs = 0;
+  /**
+   * What this node can prove about the leader's log, from the leader's own messages.
+   *
+   * A follower only. It is fed by {@link observeRaftMessage}, which the transport seam
+   * calls for every inbound frame — the same seam that counts quorum contact, so a
+   * deployment with accounting off still learns the thing a read needs.
+   */
+  private readonly closedTimestamps = new ClosedTimestampTracker();
+  /**
+   * The margin subtracted from an observation before it may be called a timestamp.
+   *
+   * Two heartbeats, resolved from the tick configuration at construction: one for the
+   * message the leader had not sent yet, one for the delay between sending and this
+   * node noticing. See `ClosedTimestamp.ts`.
+   */
+  private readonly closedTimestampMarginMs: number;
   private originalTcpTransport: OriginalRaftTcpTransport | null = null;
   /**
    * Where a shared transport keeps the links this node can cut.
@@ -572,6 +640,42 @@ export class RaftAdapter {
 
   constructor(config: RaftConfig) {
     this.config = config;
+    // Resolved here rather than in `init()` so that the tracker has a margin before a
+    // node is started: a message that arrives during startup is evidence, and it must
+    // not be turned into a timestamp by a margin of zero.
+    const tickIntervalMs = config.tickIntervalMs || 100;
+    const heartbeatIntervalMs = Math.max(10, (config.heartbeatTick || 1) * tickIntervalMs);
+    this.closedTimestampMarginMs = resolveClosedTimestampMarginMs(heartbeatIntervalMs);
+  }
+
+  /**
+   * Record one inbound frame, for the bounded-stale read path.
+   *
+   * Called from the transport seam for every message this node receives, so the
+   * observation happens whether or not quorum accounting is on. Only the leader's own
+   * messages carry a commit index — `AppendEntries` (3) and `Heartbeat` (8) — and every
+   * other type is ignored, including the responses this node's own requests produce.
+   *
+   * `atMs` is the moment the frame arrived. It defaults to "now" for a caller that
+   * hands a frame over directly, and exists as a parameter because the arrival time is
+   * the fact being recorded: a later timestamp would extend the proof past the evidence.
+   */
+  observeRaftMessage(message: unknown, atMs: number = Date.now()): void {
+    if (typeof message !== 'object' || message === null) return;
+    const index = leaderCommitOf(message);
+    if (index === undefined) return;
+    this.closedTimestamps.observe(index, atMs);
+  }
+
+  /**
+   * The newest state this node can prove it will have, or `undefined` before it has
+   * heard from a leader.
+   *
+   * Synchronous on purpose: it is a field, and a read decides with it on the caller's
+   * stack. The value is `observedAt - marginMs` — see {@link ClosedTimestamp}.
+   */
+  getClosedTimestamp(): ClosedTimestamp | undefined {
+    return closedTimestampFrom(this.closedTimestamps.latest(), this.closedTimestampMarginMs);
   }
 
   /**
@@ -1453,6 +1557,7 @@ export class RaftAdapter {
       // Accounting off is a statement, not a gap: `getQuorumHealth()` answers null
       // and `isLeader()` reports the library's role untouched.
       this.transportProxy = new SwappableTransport(transport);
+      this.transportProxy.setInboundObserver((message) => this.observeRaftMessage(message));
       return this.transportProxy;
     }
 
@@ -1469,6 +1574,7 @@ export class RaftAdapter {
     }
     this.observer = new ObservedTransport(transport, (peer) => this.watchdog?.observe(peer));
     this.transportProxy = new SwappableTransport(this.observer);
+    this.transportProxy.setInboundObserver((message) => this.observeRaftMessage(message));
     return this.transportProxy;
   }
 

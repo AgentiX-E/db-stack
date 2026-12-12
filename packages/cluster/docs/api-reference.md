@@ -465,6 +465,114 @@ class MyReplica implements IShardReplica, SqlReadPort {
 The middleware never parses the statement or a row; `sqlQuery` returns what the
 engine returns.
 
+### Reading with a staleness bound you choose
+
+Four arrangements answer a read, and they differ in what they spend and what they
+promise. The fourth is the one a follower can honour without contacting anybody:
+
+| Arrangement                        | Needs                                   | Answers with                                  |
+| ---------------------------------- | --------------------------------------- | --------------------------------------------- |
+| `readBytes()` + engine handler     | a `setReadHandler()` on this shard      | the engine's own bytes, applied to this node  |
+| `read()` on the leader with a lease | `readLeaseMs` plus a majority answering | state at the commit index, proof included     |
+| `read()` on a follower             | `readQuorum <= 1`                       | whatever the replica holds — **no bound**     |
+| `proposeRead(…, { mode: 'bounded_stale', maxStaleMs })` | a leader message in the last `maxStaleMs` | rows plus the numbers they were served at |
+
+The third row is the arrangement this section is about: it is cheap, and until
+IT-287 it was unbounded, so a replica that had been cut off for an hour answered
+exactly like one that heard from the leader a millisecond ago.
+
+A follower receives the leader's `AppendEntries` and heartbeats, and each one carries
+the leader's commit index. The moment of arrival is therefore a moment at which that
+much of the log was already committed, so the follower can prove
+
+> everything committed before `observedAt - marginMs` is in my applied state at `index`
+
+where the margin is two heartbeat intervals: one for the message the leader had not
+sent yet, one for the delivery. No clock synchronisation between nodes is involved
+(both timestamps are the follower's own), and nothing is written to the log.
+
+```typescript
+const { rows, witness } = await manager.proposeRead(
+  shardId,
+  'SELECT value FROM kv WHERE key = ?',
+  [key],
+  { mode: 'bounded_stale', maxStaleMs: 1_000 },
+);
+
+witness.stalenessMs; // how much older than "now" the answer may be
+witness.closedIndex; // the log position the proof rests on
+witness.marginMs;    // the assumption: two heartbeats
+```
+
+A bound the node cannot meet is refused rather than rounded, and the refusal is a
+`BoundedStaleReadError` — one code, the shard, and a reason the caller can branch on:
+
+```typescript
+class BoundedStaleReadError extends Error {
+  readonly code: 'E_STALE_READ_REFUSED';
+  readonly shardId: number;
+  readonly reason: 'E_STALE_BOUND_EXCEEDED' | 'E_NO_CLOSED_TS' | 'E_CAPABILITY_GAP';
+  readonly detail?: string; // both timestamps, when there are two to compare
+}
+```
+
+| `reason`                 | Meaning                                                        | What to do                                         |
+| ------------------------ | -------------------------------------------------------------- | -------------------------------------------------- |
+| `E_STALE_BOUND_EXCEEDED` | the newest evidence is older than `maxStaleMs` allows          | retry, widen the bound, or read from the leader     |
+| `E_NO_CLOSED_TS`         | no leader message has ever been observed on this node          | wait for the group to elect, or read from the leader |
+| `E_CAPABILITY_GAP`       | the mode was requested without `maxStaleMs`                    | state the bound — an unbounded "bounded" read is the third row above |
+
+A leader is the trivial case of the same question: its own commit index *is* current,
+so its witness reports `stalenessMs: 0` and `marginMs: 0`, and the bound is still
+required — the mode is about stating one.
+
+### `ClosedTimestampTracker`
+
+The fact the mode rests on, for a host that supplies its own closed timestamp rather
+than reading from the group — the federation router is the next such host, and a host
+that re-derived the arithmetic could disagree with the group about what it proved.
+
+```typescript
+class ClosedTimestampTracker {
+  /** Records that `index` was known committed at `at`. False when the news is neither newer nor later. */
+  observe(index: number, at?: number): boolean;
+  /** The newest observation, or `null` if the leader has never been heard from. */
+  latest(): { readonly index: number; readonly observedAt: number } | null;
+}
+
+function closedTimestampFrom(
+  latest: { readonly index: number; readonly observedAt: number } | null,
+  marginMs: number,
+): ClosedTimestamp | undefined;
+
+function resolveClosedTimestampMarginMs(heartbeatMs: number): number;
+
+const MINIMUM_CLOSED_TIMESTAMP_MARGIN_MS: number; // 40
+```
+
+`observe()` is monotone on purpose: an out-of-order or repeated message cannot move the
+fact backwards, so a delayed frame from an earlier term cannot make a node claim less
+than it already proved. `closedTimestampFrom()` subtracts the margin and returns
+`undefined` when nothing has been observed — which is exactly the `E_NO_CLOSED_TS`
+case, and why the tracker answers `null` rather than a zero timestamp.
+
+The margin is two heartbeat intervals: `resolveClosedTimestampMarginMs(heartbeatMs)`
+answers one interval for the message the leader had not sent yet and one for the
+delivery. It never returns less than `MINIMUM_CLOSED_TIMESTAMP_MARGIN_MS`, because a
+sub-frame margin is an assertion the evidence cannot support — the floor is a constant
+of the package rather than a tuning knob. Both values are resolved inside
+`RaftAdapter`, from the tick configuration it was constructed with, so an operator
+cannot set a margin the transport cannot honour.
+
+```typescript
+const tracker = new ClosedTimestampTracker();
+tracker.observe(heartbeat.leaderCommit, Date.now());
+
+const barrier = new FollowerReadBarrier({
+  closedTimestamp: () => closedTimestampFrom(tracker.latest(), resolveClosedTimestampMarginMs(tickMs))?.ts,
+});
+```
+
 ### `ShardStateMachine`
 
 The adapter between raft-core's `ApplicationStateMachine` and the apply handler

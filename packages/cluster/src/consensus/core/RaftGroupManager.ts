@@ -19,6 +19,7 @@ import { RaftGroup } from './RaftGroup';
 import { RaftConfig, type ReadProofAbsence } from './RaftAdapter';
 import { IShardReplica, ApplyEntry } from '../../interfaces/IShardReplica';
 import { ReadPathUnavailableError } from './ReadPath';
+import type { StalenessWitness } from './ClosedTimestamp';
 import type { EngineIOHooks } from '../../interfaces/EngineIO';
 import { IOutboxWriter } from '../../interfaces/IOutboxWriter';
 import {
@@ -68,6 +69,28 @@ export class ReadNotProvenError extends Error {
     );
     this.name = 'ReadNotProvenError';
   }
+}
+
+/**
+ * What a caller says about the answer it is willing to accept.
+ *
+ * `strong` (the default) buys freshness with contact: the leader proves leadership
+ * before it answers. `bounded_stale` buys an answer without contact and states how old
+ * it may be; the reply carries the number it was served at, so the caller can decide
+ * whether that is acceptable rather than trusting the node to have decided for it.
+ */
+export interface ReadModeOptions {
+  /** Which guarantee the caller is asking for. Defaults to `strong`. */
+  readonly mode?: 'strong' | 'bounded_stale';
+  /**
+   * How stale a `bounded_stale` answer may be, in milliseconds.
+   *
+   * Required in that mode: a "bounded" read with no bound is the unbounded behaviour
+   * under a new name, and is refused with `E_CAPABILITY_GAP`.
+   */
+  readonly maxStaleMs?: number;
+  /** The caller's clock, for tests and for a caller that batches decisions. */
+  readonly nowMs?: number;
 }
 
 /**
@@ -1361,11 +1384,28 @@ export class RaftGroupManager implements IConsensusLayer {
    * {@link ReadNotProvenError} rather than downgraded — a silent downgrade is the stale read
    * the lease was configured to exclude.
    */
+  /**
+   * How a caller agrees to have its read answered.
+   *
+   * `strong` is the default and is what this method has always done: the leader proves
+   * it is the leader (a lease, when one is configured) and the follower path is the
+   * `readQuorum <= 1` arrangement below. `bounded_stale` states a bound instead, and
+   * gets the number in the reply: see {@link RaftGroup.readBoundedStale} and IT-287.
+   *
+   * The mode is a parameter rather than a separate method because a read entry point
+   * that is not one entry point is how the SQL port ended up missing from the type that
+   * promised it (IT-284): every caller has to pass through the same read-path decision.
+   */
   async proposeRead(
     shardId: number,
     sql: string,
     params?: any[],
-  ): Promise<{ rows: any[]; quorumResult: import('./RaftGroup').RaftGroupQuorumResult }> {
+    options: ReadModeOptions = {},
+  ): Promise<{
+    rows: any[];
+    quorumResult: import('./RaftGroup').RaftGroupQuorumResult;
+    witness?: StalenessWitness;
+  }> {
     const group = this.groups.get(shardId);
     if (!group) {
       throw new Error(`RaftGroup for shard ${shardId} not found on this node`);
@@ -1383,6 +1423,17 @@ export class RaftGroupManager implements IConsensusLayer {
         shardId,
         readPath.kind === 'engine' ? 'engine-handler-installed' : readPath.reason,
       );
+    }
+
+    // A caller that stated a bound gets the bound — and, before anything else, gets it
+    // from the same read-path decision above: a shard that cannot speak SQL is refused
+    // there rather than being asked how stale it is.
+    if (options.mode === 'bounded_stale') {
+      const { rows, witness } = await group.readBoundedStale(sql, params, {
+        maxStaleMs: options.maxStaleMs,
+        nowMs: options.nowMs,
+      });
+      return { rows, quorumResult: group.isReadQuorumReached(1, 1), witness };
     }
 
     const isLeader = await group.isLeader();
