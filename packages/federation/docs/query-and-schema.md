@@ -109,8 +109,44 @@ presented as a fresh one. A malformed fact (`NaN`, a negative margin, a non-inte
 is refused quietly, because one broken reporter must not cost the good ones.
 
 What the ledger does not do: it does not poll, schedule or own a timer. Cadence and
-transport are the host's, and `refresh()` is one round of that decision rather than a
-background task the router started and nobody can stop.
+transport are the host's, and `refresh()` is one round of that decision.
+
+### The cadence, as a handle
+
+`ClosedTimestampPoller` is that loop, with the handle. It reads one round at `start()`
+and then one per interval:
+
+```ts
+const poller = ClosedTimestampPoller.start({
+  ledger,
+  nodes: () => membership.replicas(), // asked every round: members move
+  reader: readClosedTimestamp, // the host's transport, in the host's terms
+  intervalMs: 2_000,
+  onRound: (report) => metrics.count('stale_witness.observed', report.observed.length),
+});
+
+await poller.stop(); // clears the timer, then waits for the round in flight
+```
+
+The first round runs at start rather than one interval later, because a level that is
+refused for the first interval after every restart is a level a restart can take away. A
+tick that finds a round still in flight is counted as `skipped` instead of stacking a read,
+so a cadence faster than the deployment can answer shows up as a number rather than as a
+queue: `rounds`, `skipped` and `roundFailures` are the three counters an operator needs. A
+reader that rejects costs one node in that round's report; a `nodes()` that throws costs one
+round; an `onRound` that throws does not stop the timer, because a monitoring outage must
+not become a correctness outage. The interval is `unref`'d — a library that holds an
+interval must not keep a host alive — and `stop()` is idempotent and resolves only after
+the round in flight, because closing sockets on a synchronous stop would turn a shutdown
+into a reported transport failure.
+
+A stopped cadence does not retract what it learned: the facts stay, and a fact is a
+promise about the past, so the reads it still proves keep being served and the ones it no
+longer proves are refused by their age.
+
+Cadence and transport remain the host's: the poller knows a node id, a reader and a
+membership function, and nothing about what stands behind them. `refresh()` is still there
+for a host that already runs a cadence of its own.
 
 ### Execute through a callback
 

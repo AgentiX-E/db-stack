@@ -5855,3 +5855,51 @@ wants it and because a program that reaches 0 % is telling you something even if
 noise. Nothing here makes the other three dimensions reproducible across *machines* — the record is
 runner-measured and `report` prints the environment beside it, which is why a workstation that
 measures lower is not evidence of erosion.
+
+## IT-295 — The cadence a host can stop
+
+`IT-289` shipped `ClosedTimestampLedger` together with a sentence about what it deliberately was not:
+_it does not poll, schedule, retry or own a timer_. The boundary was right — a router with a
+background task a host cannot stop outlives its deployment — but the cost was left to every host:
+the same loop, written again, or `bounded_stale` simply not served. This iteration ships the loop,
+in its own object, with the handle.
+
+| Decision                          | Why                                                                                     |
+| --------------------------------- | --------------------------------------------------------------------------------------- |
+| the first round runs at `start()` | otherwise the level is refused for one interval after every restart, and the interval is minutes |
+| a tick during a round is `skipped`| a cadence is a floor on the gap between rounds, not a queue that grows with the latency  |
+| `stop()` returns a promise        | closing sockets on a synchronous stop turns a shutdown into a reported transport failure |
+| `stop()` clears the timer first   | no round can start after the caller asked it to stop, and the in-flight one is awaited   |
+| the timer is `unref`'d            | a library must not keep a host alive; a host that wants the cadence to matter holds something else |
+| `nodes` is a function             | membership moves: a list captured at start keeps reading a member that left               |
+| an `onRound` throw is swallowed   | a monitoring outage must not become a correctness outage                                 |
+
+**Measured.** `IT-295` is 9 cases with real timers — no fake clock, because the subject is a timer
+and a case that replaces it measures the replacement: the first round without waiting, rounds on the
+interval, a held reader showing one read across many ticks with `skipped` rising, a rejecting reader
+that costs one node and not the cadence, membership asked every round, a `nodes()` that throws
+counted as `roundFailures`, an observer that throws without stopping the timer, `stop()` idempotent
+and final across four intervals, and a `RangeError` for a non-positive interval.
+
+`S64` is the same object over two real datacenters: six processes, two CAs, status pages read over
+mTLS, **no `refresh` call anywhere in the case** — the facts are there because a timer asked for
+them — a `bounded_stale` verdict served from those facts, and a `stop()` after which four intervals
+pass with the round counter unchanged and the verdict still served (a fact is a promise about the
+past, so stopping the cadence does not retract it).
+
+**Coverage.** 100 % lines, statements and functions, 96 % branches. The two branch arms not taken
+are one guard: `if (this.stopping !== undefined) return` in `tick`, whose true arm is a timer
+callback already queued when `stop()` runs. A test cannot schedule that race, and the guard stays,
+because it is the difference between "stop is final" and "stop is final unless a tick was already in
+the queue" — the exact failure the handle exists to prevent.
+
+**Also corrected.** The federation user guide said `consistency` was "carried in the query type and
+is not yet consulted by the router". That has been false since `IT-288`: `planQuery` calls
+`getConsistencyVerdict`, and `bounded_stale` is the level it decides. The guide now has a section for
+it, with the reader callback, the ledger, the poller and the three counters.
+
+**What this does not claim.** No jitter and no backoff: the cadence is the operator's number, and a
+deployment whose `skipped` rises needs a slower interval rather than a smarter poller. No per-node
+retry policy — one round reads each node once and the next round is the retry. The poller does not
+decide whether a fact is stale; the gate does, against the query's clock. And `stop()` cannot cancel
+a read that has already started: it waits for it, which is the only thing it can honestly do.

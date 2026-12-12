@@ -447,8 +447,100 @@ const plan = router.planQuery({
 
 Strategies: `round_robin`, `least_connections`, `weighted`, `geo_affinity`, `cost_based`,
 `leader_only`. Routing decisions are _routing hints_, not guarantees; the owning cluster
-still enforces its own consistency rules. `consistency` is carried in the query type and
-is not yet consulted by the router.
+still enforces its own consistency rules.
+
+One consistency level is consulted, because it can only be answered here: `bounded_stale`
+is a promise about *how old* the data behind a read may be, and the answer comes from what
+each member can prove about its own applied position. Section 6.1 is that feature.
+
+### 6.1 `bounded_stale` reads from a member's own proof
+
+A `bounded_stale` query names a bound, and the router decides which members are eligible
+for it:
+
+```ts
+const verdict = router.getConsistencyVerdict({
+  id: "q-1",
+  sql: "SELECT * FROM orders WHERE id = $1",
+  intent: "read",
+  consistency: "bounded_stale",
+  maxStaleMs: 5_000,
+  targetShards: ["orders"],
+  timeoutMs: 2_000,
+});
+
+verdict.satisfied;        // false → the read cannot be served inside the bound
+verdict.eligibleNodeIds;  // the members that can prove it
+verdict.requiredTs;       // the instant a member's proof has to cover
+verdict.reason;           // 'E_STALE_BOUND_EXCEEDED', with both instants in `detail`
+```
+
+`requiredTs` is `Date.now() - maxStaleMs`, computed from **your** clock. A member is eligible
+when the newest instant it has stated — its *closed timestamp* — covers that. Nothing else is
+compared and no clocks are exchanged.
+
+**The proof is a callback, not a protocol.** The federation does not know how your engine
+states a closed timestamp; you hand it one function per node:
+
+```ts
+import { ClosedTimestampLedger, ClosedTimestampPoller, FederatedQueryRouter } from "@agentix-e/db-federation";
+
+const ledger = new ClosedTimestampLedger();
+
+const router = new FederatedQueryRouter();
+router.setFollowerReadGate(ledger.gate);   // the gate reads the ledger synchronously
+router.registerNode(east);
+router.registerNode(west);
+
+// Your transport, your engine, your terms. `null` means "this node answered and cannot prove
+// anything" — a follower that has not heard from its leader — and a throw means "unreachable".
+async function readFact(nodeId: string) {
+  const page = await fetch(`https://${nodeId}/status/groups/orders`).then((r) => r.json());
+  const stated = page.closedTimestamp;
+  if (stated === undefined) return null;
+  return {
+    nodeId,
+    closedTs: stated.closedTs,        // every write committed before this instant is applied
+    closedIndex: stated.closedIndex,  // the log position the claim covers
+    observedAt: Date.now(),           // your clock, when the answer arrived
+    marginMs: stated.marginMs,        // the margin the node subtracted
+  };
+}
+
+// Fill it on a cadence. `stop()` ends it; the promise resolves once the round in flight is done.
+const poller = ClosedTimestampPoller.start({
+  ledger,
+  nodes: () => ["east", "west"],   // asked every round: membership moves
+  reader: readFact,
+  intervalMs: 2_000,
+  onRound: (report) => metrics.gauge("stale_witness", report.observed.length),
+});
+```
+
+What the poller does and does not do:
+
+| It does                                                     | It does not                                        |
+| ----------------------------------------------------------- | -------------------------------------------------- |
+| one round now, then one per `intervalMs`                     | retry a failed node before the next interval       |
+| one read per node per round, sequentially                    | open connections in parallel                        |
+| count a tick that finds a round in flight as `skipped`       | queue rounds, so a slow reader cannot pile up       |
+| name an unreachable node in the round's report               | throw, log or decide what to do about it           |
+| unref its timer, so a host with nothing else to do can exit  | keep a process alive on its own                    |
+| let `stop()` resolve after the round in flight               | cancel a read that has already started             |
+
+Three counters answer the only questions an operator has: `rounds` (how many rounds produced a
+report), `skipped` (a rising number means the cadence is faster than the deployment can answer)
+and `roundFailures` (your `nodes()` threw — a host bug, counted rather than hidden).
+
+**Why the facts never expire, and why that is sound.** A closed timestamp is monotonic: a fact
+observed at `T` is still true at `T' > T`. An old fact cannot prove a tighter bound than it did,
+because `requiredTs` moves with wall time — so the failure mode is a *refusal*, never a stale
+answer presented as fresh. That is also why stopping the poller is safe: the fact stays, and its
+age refuses the reads it can no longer prove.
+
+**What a refusal is not.** `satisfied: false` is a statement about the bound, not about a node's
+health. A member that is unreachable is `failed` in the ledger's round report and simply never
+becomes eligible; it is not reported as stale.
 
 ---
 

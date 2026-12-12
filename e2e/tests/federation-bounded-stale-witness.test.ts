@@ -35,7 +35,12 @@
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { ClosedTimestampLedger, FederatedQueryRouter, type FederatedNode } from '@agentix-e/db-federation';
+import {
+  ClosedTimestampLedger,
+  ClosedTimestampPoller,
+  FederatedQueryRouter,
+  type FederatedNode,
+} from '@agentix-e/db-federation';
 
 import { controlCall } from '../harness/control-http';
 import {
@@ -251,6 +256,46 @@ describe('a bounded-stale read across two datacenters, from each member’s own 
     // Five seconds before the verdict's own clock, from facts that came over a socket.
     expect(verdict.requiredTs).toBeDefined();
     expect(Date.now() - verdict.requiredTs!).toBeGreaterThanOrEqual(5_000);
+  });
+
+  it('S64: a host’s cadence fills the ledger from the sockets, and stopping it ends the cadence', async () => {
+    const ledger = new ClosedTimestampLedger();
+    const rounds: string[][] = [];
+    const poller = ClosedTimestampPoller.start({
+      ledger,
+      nodes: () => [...MEMBERS().keys()],
+      reader: readerFor(MEMBERS()),
+      intervalMs: 100,
+      onRound: (report) => rounds.push([...report.observed]),
+    });
+
+    // Nothing in this case calls `refresh`: both facts arrive because a timer asked for them
+    // over a real socket to a real follower. That is the difference between this case and
+    // S62b, where the suite drove the round itself.
+    const deadline = Date.now() + 30_000;
+    while (Date.now() < deadline && (ledger.signal('east') === undefined || ledger.signal('west') === undefined)) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+
+    expect(ledger.snapshot().map((fact) => fact.nodeId)).toEqual(['east', 'west']);
+    expect(rounds.length).toBeGreaterThanOrEqual(1);
+    expect(rounds[0]!.length).toBeGreaterThanOrEqual(1);
+
+    const verdict = routerOver(ledger).getConsistencyVerdict(query({ maxStaleMs: 5_000 }));
+    expect(verdict.satisfied).toBe(true);
+    expect([...verdict.eligibleNodeIds].sort()).toEqual(['east', 'west']);
+
+    // `stop()` is the join point: it resolves after the round in flight, and after it the
+    // cadence is inert. Four intervals later, the counter has not moved.
+    await poller.stop();
+    const settled = poller.rounds;
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(poller.rounds).toBe(settled);
+    expect(poller.running).toBe(false);
+
+    // A stopped cadence leaves the fact where it is, and a fact is a promise about the past:
+    // the same verdict is still available, and it is its age that will eventually refuse it.
+    expect(routerOver(ledger).getConsistencyVerdict(query({ maxStaleMs: 5_000 })).satisfied).toBe(true);
   });
 
   it('S63/S63b: a stopped datacenter’s fact ages out while the survivor keeps serving', async () => {

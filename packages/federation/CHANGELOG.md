@@ -9,6 +9,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`ClosedTimestampPoller`: the cadence around the ledger, with a handle that ends it.** `IT-289`
+  gave the package a ledger and one round of filling it, and wrote down what it deliberately did not
+  do — "it does not poll, schedule, retry or own a timer" — because a router with a background task a
+  host cannot stop is a router that outlives its deployment. The consequence was that every host had
+  to write the same loop. This is the loop, as a separate object:
+
+  ```ts
+  const poller = ClosedTimestampPoller.start({
+    ledger,
+    nodes: () => membership.replicas(),   // asked every round: members move
+    reader: readClosedTimestamp,          // the host's transport, in the host's terms
+    intervalMs: 2_000,
+    onRound: (report) => metrics.count('stale_witness.observed', report.observed.length),
+  });
+
+  await poller.stop();  // clears the timer, then waits for the round in flight
+  ```
+
+  The first round runs at `start()` rather than one interval later — otherwise `bounded_stale` is
+  refused for the first interval after every restart. A tick that finds a round still in flight is
+  counted as `skipped` instead of stacking a second read, so a cadence faster than the deployment can
+  answer shows up as a number rather than as a queue. A reader that rejects costs one node in the
+  round's report, not the cadence; a `nodes()` that throws costs one round and increments
+  `roundFailures`; an `onRound` that throws is the observer's problem and does not stop the timer. The
+  interval is `unref`'d, so a host with nothing else to do can still exit, and `stop()` is idempotent
+  and resolves only once the round in flight has finished — closing sockets on the synchronous return
+  of a stop would turn a shutdown into a reported transport failure.
+
+  Measured by `IT-295` (9 cases, 100 % lines/statements/functions, 96 % branches) and `S64`: two real
+  clusters over mTLS, the ledger filled from status pages that no test asked for, a verdict served
+  from those facts, and a `stop()` after which four intervals pass without a round.
+
 - **`ClosedTimestampLedger`: the closed timestamp a `bounded_stale` read needs, without making
   the router asynchronous.** The gate is a synchronous callback and the fact arrives from a socket,
   so the package now ships the seam between them. A host fills the ledger — either one fact at a

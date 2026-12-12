@@ -437,13 +437,15 @@ jobs:
       - name: The stale read that states its bound (S60..S61)
         run: pnpm --filter @agentix-e/db-e2e run test:cluster-bounded-stale
 
-      # S62/S63: the bounded-stale read decided from a member's own proof, across two real
+      # S62/S63/S64: the bounded-stale read decided from a member's own proof, across two real
       # clusters. Six processes, two CAs, a control plane on every node, and the router's gate
       # fed by status pages read over HTTP — the first case in the repository where the fact
-      # the federation decides on crossed a socket instead of being typed into a fixture. It
-      # owns an invocation because it ends by stopping one whole datacenter: a sibling suite
-      # sharing those seconds would be measuring that shutdown rather than the bound.
-      - name: A bounded-stale read across two datacenters (S62..S63)
+      # the federation decides on crossed a socket instead of being typed into a fixture. S64
+      # adds the cadence: a poller fills the ledger from those sockets with the suite driving
+      # nothing, and `stop()` is shown to be the end of it. It owns an invocation because it
+      # ends by stopping one whole datacenter: a sibling suite sharing those seconds would be
+      # measuring that shutdown rather than the bound.
+      - name: A bounded-stale read across two datacenters (S62..S64)
         run: pnpm --filter @agentix-e/db-e2e run test:federation-stale-witness
 
       # S63 ... S66: the replica that missed the writes. A SQLite replica is killed, thirty
