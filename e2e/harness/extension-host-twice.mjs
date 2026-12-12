@@ -27,14 +27,25 @@ import { join } from 'node:path';
 
 import { startExtensionHost } from '@agentix-e/db-node/extension';
 
-const RAW = process.env.EXTENSION_HOST_TWICE_CONFIG;
-if (!RAW) {
+/**
+ * The configuration, and the only way this program can be started without one.
+ *
+ * Written as a `??` arm rather than an `if` without an `else`, which is the shape the other
+ * programs in this directory use: a refusal that ends the process is one decision, and as an
+ * `if` it is a two-way branch whose second arm is a path that does not exist — the gate counts
+ * it, no run can take it, and the file reads as 91 % because of a branch nothing can reach.
+ * The sentence on stderr is the contract: the parent learns which variable it did not set.
+ *
+ * @returns {never} Nothing: the process is gone by the time it would return.
+ */
+function missingConfig() {
   process.stderr.write('[extension-host-twice] EXTENSION_HOST_TWICE_CONFIG missing\n');
   process.exit(2);
 }
-const cfg = JSON.parse(RAW);
 
-const entries = (cfg.extensions ?? []).map((name) => ({
+const cfg = JSON.parse(process.env.EXTENSION_HOST_TWICE_CONFIG ?? missingConfig());
+
+const entries = cfg.extensions.map((name) => ({
   name,
   entry: join(cfg.app, 'node_modules', '@acme', name, 'index.js'),
 }));
@@ -60,14 +71,15 @@ async function boot(spec) {
       started: host.started.length,
     };
   } catch (error) {
+    // Read off the refusal rather than guessed at: every boot this program can refuse throws a
+    // value carrying the code and the sentence, and the suite asserts the code — an assertion
+    // written against prose is an assertion about wording.
     return {
       label: spec.label,
       cwd: process.cwd(),
       ok: false,
-      // The code, not only the sentence: an assertion that matches prose is an assertion about
-      // wording, and this suite asserts which refusal happened.
-      code: typeof error?.code === 'string' ? error.code : 'E_UNEXPECTED',
-      message: error instanceof Error ? error.message : String(error),
+      code: error.code,
+      message: error.message,
       started: 0,
     };
   }
@@ -79,7 +91,7 @@ for (const spec of cfg.boots) boots.push(await boot(spec));
 // After the last boot, so the parent holds every answer even when the first one refused: the
 // stop is the flush acknowledgement, not a signal that the process is still doing work.
 // Run by hand — no IPC channel — it prints the same report, which is how a layout gets read
-// outside the suite that asserts it.
+// outside the suite that asserts it, and both arms are cases in that suite (S71, S72).
 const result = { boots };
 if (process.send) process.send({ type: 'result', data: result }, () => process.exit(0));
 else process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);

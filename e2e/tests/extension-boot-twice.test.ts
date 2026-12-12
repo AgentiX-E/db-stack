@@ -193,6 +193,45 @@ describe('the layout diagnosis across boots', () => {
     expect(boot!.cwd).toBe(dirname(apps.pinned));
   });
 
+  it('S71 — started without a config, the program says which variable it wants and exits 2', async () => {
+    // The harness's own contract, asserted where it lives: a suite that inherits an empty
+    // environment has to learn which variable was missing rather than read a stack trace from
+    // `JSON.parse(undefined)`.
+    const env = { ...process.env };
+    delete env['NODE_PATH'];
+    delete env['EXTENSION_HOST_TWICE_CONFIG'];
+    const child = spawn(process.execPath, [HARNESS], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const errors: string[] = [];
+    child.stderr?.on('data', (chunk: Buffer) => errors.push(chunk.toString()));
+    const code = await new Promise<number | null>((resolve) => child.on('close', resolve));
+
+    expect(code).toBe(2);
+    expect(errors.join('')).toContain('EXTENSION_HOST_TWICE_CONFIG');
+  });
+
+  it('S72 — run by hand, with no parent to answer, the report goes to stdout', async () => {
+    // The other arm of the program's own contract: an operator reading a layout outside the suite
+    // starts it the way a person does — no IPC channel — and has to be handed the same report
+    // rather than a silent exit.
+    const env = { ...process.env };
+    delete env['NODE_PATH'];
+    env['EXTENSION_HOST_TWICE_CONFIG'] = JSON.stringify({
+      app: apps.pinned,
+      extensions: ['ext-writer'],
+      boots: [{ label: 'hand-run', cwd: apps.pinned }],
+    });
+    const child = spawn(process.execPath, [HARNESS], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const out: string[] = [];
+    child.stdout?.on('data', (chunk: Buffer) => out.push(chunk.toString()));
+    const code = await new Promise<number | null>((resolve) => child.on('close', resolve));
+
+    expect(code).toBe(0);
+    const report = JSON.parse(out.join('')) as { boots: BootReport[] };
+    expect(report.boots).toHaveLength(1);
+    expect(report.boots[0]!.label).toBe('hand-run');
+    expect(report.boots[0]!.ok).toBe(true);
+  });
+
   it('S70 — one installation still boots twice, and observes the same copy both times', async () => {
     // The control: the cases above must not come from a diagnosis that refuses everything. One
     // copy, two boots, the same answer — and the second boot is the one that used to lose it.

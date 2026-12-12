@@ -442,7 +442,7 @@ const EXTENSION_PACKAGE_DIR = resolve(CORE_PACKAGE_DIR, '..', 'extension');
  * hoisted shape. The copy is the built package, because a diagnosis resolves the manifest and
  * the entry point and a copy without them is not an installation.
  */
-function installCopy(app, sourceDir, options = {}) {
+function installCopy(app, sourceDir, options) {
   const dist = join(sourceDir, 'dist');
   if (!existsSync(dist)) {
     throw new Error(

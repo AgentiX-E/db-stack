@@ -107,6 +107,14 @@ export const UNMEASURED: ReadonlyArray<{ file: string; reason: string; roadmap: 
  * The consequence is worth stating rather than hiding: this record is a number about an
  * environment, so `report` prints the environment beside the table. A workstation
  * measures above the record and passes; the runner is where erosion is caught.
+ *
+ * **A record is also a number about a *scope*, so only a full `run` can judge one.** A
+ * program is measured by the suites that load it, and `run -- tests/a.test.ts` measures
+ * every other program not at all — so a subset reports the programs it did load at fewer
+ * counts, and `extension-fixtures.mjs` reads 54 % over two suites against its recorded
+ * 62.96 % over five, at an unchanged file. Nothing eroded; two children stopped importing
+ * it. Use a subset to see which branches a change touched, and the sweep to judge the
+ * number — a red on a subset says the scope was narrow, not that the debt grew.
  */
 export const BELOW_FLOOR: ReadonlyArray<{
   file: string;
