@@ -1003,7 +1003,7 @@ jobs:
   # refuse instead of granting from their own copy; S38 restarts it and asserts the budget
   # survived, because a restart that forgot 60 would be a fresh 60 per deploy.
   e2e-federation-decision:
-    name: E2E — one budget across two datacenters (S36–S38)
+    name: E2E — one budget across datacenters, and the move (S36–S42)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -1018,6 +1018,8 @@ jobs:
         run: pnpm build
       - name: Two sites, two members, one budget (S36–S38)
         run: pnpm --filter @agentix-e/db-e2e run test:federation-decision
+      - name: Three sites, and a move that keeps the budget (S39–S42)
+        run: pnpm --filter @agentix-e/db-e2e run test:federation-migration
 
   # ── The contract's one owner, measured across processes ────────────────────
   #

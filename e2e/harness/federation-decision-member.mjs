@@ -15,6 +15,11 @@
  * budget of its own. That is what makes S36 "60" rather than "120 across two datacenters,
  * each of which thought it had sixty".
  *
+ * `/migrate` is the other half of the story: a site leaving the ring moves keys, and a move
+ * that lost the value would be a fresh budget per configuration change. It runs the published
+ * `migrateDecision` against two real sites, so what the suite measures is the product's
+ * sequencing and refusal rather than a harness's idea of them.
+ *
  * The transport is this file's only piece of plumbing — HTTPS with mutual TLS — because the
  * package deliberately does not own framing or certificates. Every rule above it (presence,
  * refusal, the answer a lost comparison carries) is the package's.
@@ -27,14 +32,21 @@
  *
  * HTTP (mutual TLS, TLS 1.3, client certificate required)
  * ------------------------------------------------------
- *   /grant?amount=60   one budget request through `context.store.decide`
- *   /route?key=...     the site that owns a key, as this member computes it
- *   /state             what this member holds, and whether its store can order
+ *   /grant?amount=60      one budget request through `context.store.decide`
+ *   /route?key=...        the site that owns a key, as this member computes it
+ *   /migrate?key=..&to=.. hand a key to another site, then report the value that survived
+ *   /state                what this member holds, and whether its store can order
  */
 
 import https from 'node:https';
 
-import { RemoteDecisionLog, RingDecisionSites, RoutedDecisionLog } from '@agentix-e/db-federation';
+import {
+  RemoteDecisionLog,
+  RingDecisionSites,
+  RoutedDecisionLog,
+  decodeDecisionSnapshot,
+  migrateDecision,
+} from '@agentix-e/db-federation';
 import { FileStoreBackend, MirroredStore, sharedStore, startExtensionHost } from '@agentix-e/db-node/extension';
 
 const RAW = process.env.DECISION_MEMBER_CONFIG;
@@ -45,50 +57,85 @@ if (!RAW) {
 const cfg = JSON.parse(RAW);
 const send = (message) => process.send?.(message);
 
-/** One decision request to one site, over mutual TLS. */
+/**
+ * One request to one site, over mutual TLS, with the site's answer or its refusal.
+ *
+ * A non-200 is rejected as an error carrying the site's `code` and `message`, because that is
+ * what `RoutedDecisionLog` needs to turn into a refusal naming the site. A transport that
+ * returned the 409 body as if it were a reply would hand `RemoteDecisionLog` a document with
+ * no `found` field and report a wire fault where there was an answer.
+ */
+function post(site, path, payload) {
+  const endpoint = cfg.sites.find((candidate) => candidate.id === site);
+  if (endpoint === undefined) {
+    // A site the ring names and the config does not describe. Rejecting here keeps the
+    // failure at the transport boundary, where `RoutedDecisionLog` turns it into a
+    // refusal that names the site instead of a routing decision taken elsewhere.
+    return Promise.reject(new Error(`no endpoint configured for site '${site}'`));
+  }
+  return new Promise((resolve, reject) => {
+    const text = JSON.stringify(payload);
+    const call = https.request(
+      {
+        host: '127.0.0.1',
+        port: endpoint.port,
+        path,
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text) },
+        ca: cfg.cert.ca,
+        cert: cfg.cert.cert,
+        key: cfg.cert.key,
+        minVersion: 'TLSv1.3',
+        servername: 'localhost',
+        // A site that is down must fail the decision promptly: an unanswered request is a
+        // request handler waiting on a socket, which is the incident getting worse.
+        timeout: 5_000,
+      },
+      (response) => {
+        const chunks = [];
+        response.on('data', (chunk) => chunks.push(chunk));
+        response.on('end', () => {
+          let parsed;
+          try {
+            const raw = Buffer.concat(chunks).toString('utf8');
+            parsed = raw === '' ? {} : JSON.parse(raw);
+          } catch (error) {
+            reject(error);
+            return;
+          }
+          if (response.statusCode !== 200) {
+            const error = new Error(
+              typeof parsed.message === 'string' ? parsed.message : `site '${site}' answered ${response.statusCode}`,
+            );
+            if (typeof parsed.code === 'string') error.code = parsed.code;
+            error.site = site;
+            reject(error);
+            return;
+          }
+          resolve(parsed);
+        });
+      },
+    );
+    call.on('timeout', () => call.destroy(new Error(`site '${site}' did not answer within 5s`)));
+    call.on('error', reject);
+    call.end(text);
+  });
+}
+
+/** The decision half: one question to one site. */
 const transport = {
-  call: (site, request) => {
-    const endpoint = cfg.sites.find((candidate) => candidate.id === site);
-    if (endpoint === undefined) {
-      // A site the ring names and the config does not describe. Rejecting here keeps the
-      // failure at the transport boundary, where `RoutedDecisionLog` turns it into a
-      // refusal that names the site instead of a routing decision taken elsewhere.
-      return Promise.reject(new Error(`no endpoint configured for site '${site}'`));
-    }
-    return new Promise((resolve, reject) => {
-      const text = JSON.stringify(request);
-      const call = https.request(
-        {
-          host: '127.0.0.1',
-          port: endpoint.port,
-          path: '/decision',
-          method: 'POST',
-          headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text) },
-          ca: cfg.cert.ca,
-          cert: cfg.cert.cert,
-          key: cfg.cert.key,
-          minVersion: 'TLSv1.3',
-          servername: 'localhost',
-          // A site that is down must fail the decision promptly: an unanswered request is a
-          // request handler waiting on a socket, which is the incident getting worse.
-          timeout: 5_000,
-        },
-        (response) => {
-          const chunks = [];
-          response.on('data', (chunk) => chunks.push(chunk));
-          response.on('end', () => {
-            try {
-              resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
-            } catch (error) {
-              reject(error);
-            }
-          });
-        },
-      );
-      call.on('timeout', () => call.destroy(new Error(`site '${site}' did not answer within 5s`)));
-      call.on('error', reject);
-      call.end(text);
-    });
+  call: (site, request) => post(site, '/decision', request),
+};
+
+/** The move half: the same link, the three steps the package sequences. */
+const transfer = {
+  quiesce: async (site, key) =>
+    decodeDecisionSnapshot(await post(site, '/transfer', { op: 'quiesce', key }), `quiesce reply from '${site}'`),
+  adopt: async (site, key, snapshot) => {
+    await post(site, '/transfer', { op: 'adopt', key, ...snapshot });
+  },
+  resume: async (site, key) => {
+    await post(site, '/transfer', { op: 'resume', key });
   },
 };
 
@@ -165,6 +212,17 @@ const server = https.createServer(
         answer(res, 200, { member: cfg.member, key, site: sites.siteOf(key) });
         return;
       }
+      if (url.pathname === '/migrate') {
+        const key = url.searchParams.get('key') ?? '';
+        const to = url.searchParams.get('to') ?? '';
+        // `from` is what this member routes to now, and `to` is what the deployment intends:
+        // the same two facts a real drain has, and the reason a move that named the same site
+        // twice would be refused rather than quietly done.
+        const from = sites.siteOf(key);
+        const snapshot = await migrateDecision({ key, from, to, transfer });
+        answer(res, 200, { member: cfg.member, key, from, to, snapshot });
+        return;
+      }
       if (url.pathname === '/state') {
         answer(res, 200, {
           member: cfg.member,
@@ -183,6 +241,7 @@ const server = https.createServer(
       answer(res, 409, {
         member: cfg.member,
         code: typeof error?.code === 'string' ? error.code : 'E_UNEXPECTED',
+        stage: typeof error?.stage === 'string' ? error.stage : null,
         site: error?.site ?? error?.cause?.site ?? null,
         message: error instanceof Error ? error.message : String(error),
       });

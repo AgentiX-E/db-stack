@@ -28,6 +28,14 @@ export {
   decodeDecisionReadReply,
   DECISION_WIRE_ERROR,
 } from './RemoteDecisionLog';
+
+export {
+  migrateDecision,
+  decodeDecisionSnapshot,
+  DecisionMigrationFailed,
+  DECISION_MIGRATION_ERROR,
+} from './DecisionMigration';
+export type { DecisionSnapshot, DecisionTransferPort, DecisionMove, DecisionMigrationStage } from './DecisionMigration';
 export type {
   DecisionTransport,
   DecisionRequest,

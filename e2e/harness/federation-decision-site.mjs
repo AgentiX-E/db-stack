@@ -18,6 +18,11 @@
  *   - **Presence is stated.** `expectPresent` and `valuePresent` travel as booleans because
  *     JSON cannot distinguish "no value" from "the field was omitted" — the distinction the
  *     first decision on a key depends on.
+ *   - **A key can be handed over.** `/transfer` is the site's half of `DecisionTransferPort`:
+ *     `quiesce` stops answering for one key and reports what it holds, `adopt` takes a value
+ *     as a starting point without counting a decision, `resume` puts a quiesced key back. The
+ *     pause is journalled, so a site that is killed mid-move does not come back serving a key
+ *     it had already given away.
  *
  * IPC contract
  * ------------
@@ -30,7 +35,11 @@
  *   POST /decision  { op: 'read', key }                          -> { found, value? }
  *                   { op: 'cas', key, expectPresent, expect?, next }
  *                                                                -> { applied, valuePresent, value?, attempts }
- *   GET  /state                                                  -> { site, rows, comparisons }
+ *                   a quiesced key answers 409 { code: 'E_NOT_ORDERED', message }
+ *   POST /transfer  { op: 'quiesce', key }                       -> { present, value? }
+ *                   { op: 'adopt', key, present, value? }        -> { ok: true }
+ *                   { op: 'resume', key }                        -> { ok: true }
+ *   GET  /state                                                  -> { site, rows, comparisons, paused }
  */
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
@@ -47,15 +56,37 @@ const send = (message) => process.send?.(message);
 
 /** Key -> the JSON text of the value the site decided. Text, because a journal is text. */
 const rows = new Map();
+/** Keys this site has been asked to stop answering for, until a move completes. */
+const paused = new Set();
 /** Comparisons this process has answered, so a suite can assert contention rather than infer it. */
 let compared = 0;
-/** Comparisons this process has answered, so a suite can assert contention rather than infer it. */
 
+/**
+ * Replay, in order, because the order is what makes a pause survive a restart.
+ *
+ * The pre-transfer format (`{ key, next }`) is still read: an existing journal is not
+ * rewritten by deploying a newer site, and a site that refused to start on its own history
+ * would be a site whose upgrade is an outage.
+ */
 if (cfg.journal !== undefined && existsSync(cfg.journal)) {
   for (const line of readFileSync(cfg.journal, 'utf8').split('\n')) {
     if (line.trim() === '') continue;
     const record = JSON.parse(line);
+    if (record.op === 'quiesce') {
+      paused.add(record.key);
+      continue;
+    }
+    if (record.op === 'resume') {
+      paused.delete(record.key);
+      continue;
+    }
+    if (record.op === 'adopt' && record.present === false) {
+      rows.delete(record.key);
+      paused.delete(record.key);
+      continue;
+    }
     rows.set(record.key, JSON.stringify(record.next));
+    if (record.op === 'adopt') paused.delete(record.key);
   }
 }
 
@@ -76,10 +107,10 @@ const stable = (value) => {
   return `{${entries.join(',')}}`;
 };
 
-const journal = (key, next) => {
+const record = (entry) => {
   if (cfg.journal === undefined) return;
   mkdirSync(dirname(cfg.journal), { recursive: true });
-  appendFileSync(cfg.journal, `${JSON.stringify({ key, next })}\n`);
+  appendFileSync(cfg.journal, `${JSON.stringify(entry)}\n`);
 };
 
 /**
@@ -102,8 +133,38 @@ function compareAndSet(request) {
   }
   const next = request.next;
   rows.set(request.key, JSON.stringify(next));
-  journal(request.key, next);
+  record({ key: request.key, next });
   return { applied: true, valuePresent: true, value: next, attempts: 1 };
+}
+
+/** Stop answering for a key and say what it holds. Journalled, so a restart stays stopped. */
+function quiesce(key) {
+  paused.add(key);
+  record({ op: 'quiesce', key });
+  return rows.has(key) ? { present: true, value: JSON.parse(rows.get(key)) } : { present: false };
+}
+
+/**
+ * Take a value as a starting point, without counting a decision.
+ *
+ * `compared` is deliberately not advanced: adopting is not a comparison, and a suite that
+ * asserted "the new owner answered no comparisons until it was asked" would fail if it were.
+ */
+function adopt(request) {
+  paused.delete(request.key);
+  if (request.present) {
+    rows.set(request.key, JSON.stringify(request.value));
+    record({ op: 'adopt', key: request.key, present: true, next: request.value });
+  } else {
+    rows.delete(request.key);
+    record({ op: 'adopt', key: request.key, present: false });
+  }
+}
+
+/** Put a quiesced key back into service, holding what it held. */
+function resume(key) {
+  paused.delete(key);
+  record({ op: 'resume', key });
 }
 
 const body = (req) =>
@@ -140,6 +201,15 @@ const server = https.createServer(
     try {
       if (url.pathname === '/decision' && req.method === 'POST') {
         const request = await body(req);
+        if (paused.has(request.key)) {
+          // A refusal with a reason, not a 404: the caller is told that this site owns the key
+          // and has moved it, which is the one fact a retry against this site cannot discover.
+          answer(res, 409, {
+            code: 'E_NOT_ORDERED',
+            message: `site '${cfg.site}' is moving '${request.key}'`,
+          });
+          return;
+        }
         if (request.op === 'read') {
           const held = rows.has(request.key);
           answer(res, 200, held ? { found: true, value: JSON.parse(rows.get(request.key)) } : { found: false });
@@ -152,11 +222,35 @@ const server = https.createServer(
         answer(res, 400, { error: `unknown decision op '${String(request.op)}'` });
         return;
       }
+      if (url.pathname === '/transfer' && req.method === 'POST') {
+        const request = await body(req);
+        if (request.op === 'quiesce') {
+          answer(res, 200, quiesce(request.key));
+          return;
+        }
+        if (request.op === 'adopt') {
+          if (typeof request.present !== 'boolean') {
+            answer(res, 400, { code: 'E_DECISION_WIRE', message: `adopt needs a boolean 'present'` });
+            return;
+          }
+          adopt(request);
+          answer(res, 200, { ok: true });
+          return;
+        }
+        if (request.op === 'resume') {
+          resume(request.key);
+          answer(res, 200, { ok: true });
+          return;
+        }
+        answer(res, 400, { error: `unknown transfer op '${String(request.op)}'` });
+        return;
+      }
       if (url.pathname === '/state') {
         answer(res, 200, {
           site: cfg.site,
           rows: Object.fromEntries([...rows].map(([key, raw]) => [key, JSON.parse(raw)])),
           comparisons: compared,
+          paused: [...paused],
         });
         return;
       }

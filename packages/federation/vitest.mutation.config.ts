@@ -166,6 +166,10 @@ export default defineConfig({
       // on the wire in both directions.
       'src/decisions/__tests__/RoutedDecisionLog.test.ts',
       'src/decisions/__tests__/RemoteDecisionLog.test.ts',
+      // IT-278: the move, judged by the suite that fails it four different ways — a failed
+      // quiesce that must move nothing, an adopt that must be rolled back, a rollback that
+      // fails and must be reported as an outage, and a retry that must be the same move.
+      'src/decisions/__tests__/DecisionMigration.test.ts',
       // IT-119: judges the clamp itself, not only its consumers.
       'src/core/MonotonicClock.test.ts',
       // IT-242: derived, not curated. Every unit-level suite in this package that

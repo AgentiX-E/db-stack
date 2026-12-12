@@ -133,6 +133,7 @@ solves three problems that a single consensus group cannot:
 | **AntiEntropy**            | `src/replication/` | Merkle-tree based reconciliation and gap repair                                                                                                 |
 | **InMemoryCDCSink**        | `src/replication/` | Reference `ICDCSink` that keeps what it is given, for tests and development                                                                     |
 | **RoutedDecisionLog**      | `src/decisions/`   | Routes each decision to the site that owns the key; refuses with `E_NOT_ORDERED` instead of deciding locally                                    |
+| **migrateDecision**        | `src/decisions/`   | Hands a key from one site to another: quiesce, adopt, and only then change the ring                                                             |
 
 ---
 
@@ -152,10 +153,10 @@ solves three problems that a single consensus group cannot:
 ## Testing
 
 ```bash
-npm test    # 2 223 tests, 166 test files
+npm test    # 2 241 tests, 167 test files
 ```
 
-- **166 test files, 2 223 tests** — unit, integration, batch, performance, chaos
+- **167 test files, 2 241 tests** — unit, integration, batch, performance, chaos
 - **CDC exactly-once chaos tests** — crash & restart resilience
 - **Cross-repo end-to-end** — db-node + db-cluster + db-federation integration
 - **Stage isolation chaos** — fault injection & latency validation

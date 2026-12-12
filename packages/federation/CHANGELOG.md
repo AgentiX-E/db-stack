@@ -34,6 +34,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A key can be handed to another site.** `migrateDecision` carries a key's value from the
+  site that owns it to the site that will: `quiesce` stops the old owner and reports what it last
+  committed, `adopt` gives the new owner that value as a starting point without counting a decision,
+  and only then does the caller change the ring. The order is the safety property — a move that
+  adopted before quiescing would copy a value that was still changing. `DecisionTransferPort` is the
+  deployment's three calls (idempotent, or a retry is a second move); `DecisionSnapshot` states
+  presence, because `null` is a value a decision may hold and "nothing" is not `null`; and
+  `decodeDecisionSnapshot` refuses a snapshot that contradicts itself. A failed `adopt` is rolled
+  back with `resume`, so a refused move leaves the budget where it was rather than in nobody's hands,
+  and `DecisionMigrationFailed` carries a `stage` because "retry the move", "it is serving again" and
+  "the key is out of service" are three different pages.
 - **Ordered decisions across datacenters.** `RoutedDecisionLog` answers `IDecisionLog`'s two
   calls at the site that owns the key — a hash ring over site ids, sorted so a deployment that
   lists its sites in a different order routes to the same one — and refuses with
@@ -66,7 +77,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mutant could delete without changing an answer. The rule now lives in `replication/wire.ts`
   (`isRecord`, `isInteger`, `isIntegerAtLeast`, `isFiniteNumber`, `isCursor`, `readClock`, `readEntry`,
   `readObject`); the copies are gone, so the denominator shrank from 442 mutants to 391 and all 391 are
-  killed. A fetch page's cursor is now *derived* (`more ? last : null`) and compared against the peer's
+  killed. A fetch page's cursor is now _derived_ (`more ? last : null`) and compared against the peer's
   claim, which is what gives the field its type without a third check; `decodeBootstrapFrame` accepts
   `string | undefined` and the call site's unreachable `?? ''` is gone; `totalChunks < 1` is gone because a
   total below every index is refused by the index comparison that already followed it.

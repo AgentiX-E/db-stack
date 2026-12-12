@@ -239,6 +239,12 @@ export const TARGETS = {
       // against `null`, and a reply accepted without `valuePresent` makes a comparison
       // lost to absence indistinguishable from one lost to a value — the retry then
       // computes against nothing and grants a fresh 60.
+      // IT-278: the move. A mutant here is a key that stops existing at the moment its
+      // ownership changes — a quiesce and an adopt whose order is swapped copies a value
+      // that may still be changing, a rollback that is skipped turns a refused move into
+      // an outage, and a rollback whose failure is reported as the adopt's failure is the
+      // page that says "retry" when the budget is being served by nobody.
+      "packages/federation/src/decisions/DecisionMigration.ts",
       "packages/federation/src/decisions/RoutedDecisionLog.ts",
       "packages/federation/src/decisions/RemoteDecisionLog.ts",
       // IT-103: the composition-root guard. A capability check widened to let a

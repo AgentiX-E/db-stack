@@ -106,6 +106,11 @@ export interface DecisionCasReply {
  * turns into `E_NOT_ORDERED`. Returning `unknown` is the contract, not laziness: a transport
  * that parsed and typed its own replies could not be refused here, and this class is the
  * place where "the site answered something that is not an answer" has to be caught.
+ *
+ * It must also **reject** whatever is not an answer. A transport that handed back an error
+ * body as though it were a reply would make a refusal indistinguishable from a wire fault, and
+ * the caller would then retry a bug instead of retrying the site. The status code is the
+ * transport's to read; interpreting the body is this class's.
  */
 export interface DecisionTransport {
   call(site: string, request: DecisionRequest): Promise<unknown>;

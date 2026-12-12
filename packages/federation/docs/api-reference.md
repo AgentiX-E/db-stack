@@ -2046,9 +2046,71 @@ const store = new MirroredStore(sharedStore(), backend, { log: new RoutedDecisio
 
 Both datacenters build the same ring from the same site list, so both ask the same
 site; neither can authorise its own budget. What this does **not** do is replicate the
-log. A key's history lives where it was decided, and moving ownership — a site added or
-retired — is a migration that has to say what happens to grants in flight. Change the
-ring only after draining.
+log. A key's history lives where it was decided, so moving ownership — a site added or
+retired — is a move, described next.
+
+### `DecisionTransferPort` and `migrateDecision`
+
+A ring is a function of the site _set_, so a configuration change moves keys. A key that
+moves without its value is a fresh budget: the new owner starts at nothing and grants the
+60 that was already authorised. `migrateDecision` hands the value over, in one order, and
+refuses to be talked out of it.
+
+```typescript
+interface DecisionTransferPort {
+  quiesce(site: string, key: string): Promise<DecisionSnapshot>;
+  adopt(site: string, key: string, snapshot: DecisionSnapshot): Promise<void>;
+  resume(site: string, key: string): Promise<void>;
+}
+
+function migrateDecision(move: {
+  key: string;
+  from: string;
+  to: string;
+  transfer: DecisionTransferPort;
+}): Promise<DecisionSnapshot>;
+```
+
+`DecisionSnapshot` is `{ present, value? }` — the same statement `valuePresent` makes on
+the wire, for the same reason: `null` is a value a decision may hold (a released
+reservation), and "nothing" is not `null`. `decodeDecisionSnapshot(reply, what?)` validates
+one and throws `DecisionWireError`, including when it says `present: false` and carries a
+value.
+
+The sequence is the safety property, not an implementation detail:
+
+1. **`quiesce` at the old owner.** It stops answering for the key and reports what it last
+   committed. Until it has stopped, anything copied is a value that may still change.
+2. **`adopt` at the new owner.** The value becomes its starting point — without counting a
+   decision, because an authorised grant must not be authorised twice.
+3. **Change the ring.** This is the caller's statement, made after `migrateDecision`
+   resolves. Until then members still ask the old owner, which now refuses: the window is
+   _unavailable_, never _over-authorised_.
+
+All three port calls must be idempotent, which is what makes a move retryable end to end;
+`adopt` must not journal a decision. A `quiesce` that fails moves nothing and leaves the key
+served where it was. A failed `adopt` is rolled back with `resume`, so a refused move does
+not become an outage; if the rollback fails too, the error says the key is out of service
+rather than calling it a failed move.
+
+### `DecisionMigrationFailed`
+
+```typescript
+class DecisionMigrationFailed extends Error {
+  readonly code: 'E_DECISION_MIGRATION';
+  readonly stage: 'plan' | 'quiesce' | 'adopt' | 'resume';
+  readonly key: string;
+  readonly from: string;
+  readonly to: string;
+}
+```
+
+`stage` is a field because the operator's next action differs per stage: retry the move
+(`quiesce`), nothing to do because the key is serving again (`adopt`), or a key nobody is
+serving (`resume`). `DECISION_MIGRATION_ERROR` is the string `'E_DECISION_MIGRATION'`,
+spelled once and exported so a deployment greps one constant. The code is distinct from
+`E_NOT_ORDERED` — one means "retry where ordering happens", the other means "this move did
+not happen, and here is what is true of the key now".
 
 ## Data types
 

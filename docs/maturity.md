@@ -5014,3 +5014,56 @@ log's ordering authority is measured in `cluster-decision-log.test.ts` against t
 federation suite measures the routing above it. Ownership _migration_ — a site added or retired while a grant
 is in flight — is not implemented, and the module documentation says so rather than leaving it to be discovered:
 change the ring after draining.
+## IT-278 — The owner that leaves, and the sixty that did not repeat
+
+IT-277 ended with a sentence that was honest and not good enough: ownership migration was "a
+migration with a drain", named rather than built. A ring is a function of the site _set_, so retiring a
+site moves keys — and the budget those keys carry is the whole reason a drain has to exist. This
+iteration builds the move.
+
+**The shape.** Three calls, one order, and the order is the property. A function performs the first two
+and refuses to be talked out of their sequence; the third belongs to whoever publishes configuration.
+
+| Step        | At         | Does                                                         | If it is skipped, or runs early                           |
+| ----------- | ---------- | ------------------------------------------------------------ | --------------------------------------------------------- |
+| `quiesce`   | old owner  | stops answering for the key, reports what it last committed  | the value copied next may change under the copy           |
+| `adopt`     | new owner  | takes that value as its starting point, counting no decision | the new owner starts at nothing and grants a fresh 60     |
+| change ring | the caller | publishes the new placement, after the first two resolve     | the window becomes over-authorised instead of unavailable |
+
+| Case   | Where                             | Ask                                            | Answer                                                                                                                |
+| ------ | --------------------------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| IT-278 | unit                              | a `quiesce` that fails                         | nothing moved, no `adopt`, no `resume`, key still served where it was                                                 |
+| IT-278 | unit                              | an `adopt` that fails                          | key resumed at the old owner; the error says "serving it again"                                                       |
+| IT-278 | unit                              | an `adopt` and a `resume` that both fail       | one error, `stage: 'resume'`, both causes in an `AggregateError` — this is an outage, not a failed move               |
+| IT-278 | unit                              | a retry after a `quiesce` that timed out once  | the retry re-asks the old owner and adopts once                                                                       |
+| S39    | three sites, two members, TLS 1.3 | both members grant the same key at once        | one 60; the two sites that do not own it hold no row and answered zero comparisons; each of them owns some other key  |
+| S40    | two sites, then a new ring        | the owning site is retired from the ring       | value moved with zero comparisons at the target; the old ring refuses by name; the new ring grants 0 with `taken: 60` |
+| S41    | same                              | the target is killed between quiesce and adopt | `E_DECISION_MIGRATION` at stage `adopt`, key resumed, next grant is 0 rather than a second 60                         |
+| S42    | same, owner killed after the move | the paused site is restarted                   | still refuses the key by name; the value is at the new owner, untouched by the restart                                |
+
+Mutation, on the same tree: `DecisionMigration.ts` scores **100.00** (69 mutants, none survived),
+`src/decisions` 98.74, and `packages/federation` 98.99 as a target. The three survivors are in the other two
+decision files, and are the ones IT-277 recorded.
+
+**The design that was reversed while writing it.** The first sketch gave every key an epoch, so a site
+could refuse a request that had been routed to it before the move completed. It was cut, and the reason
+is worth recording: an epoch turns a placement problem into a distributed-agreement problem. What
+replaces it is smaller and stronger — `quiesce` is journalled at the owner, so the owner refuses the key
+even after a restart, and the ring is only changed after `migrateDecision` resolves. The window is then
+_unavailable_ by construction, without a second number that two sites could disagree about. A design
+that needs a new coordination primitive to be correct is a design that has not yet found the invariant.
+
+**What the harness found, and what it meant for the contract.** The first run of S40 reported
+`E_DECISION_WIRE` where it expected `E_NOT_ORDERED`: the site answered `409` with a body, and the
+harness's transport parsed that body as if it were a read reply. The fix is one `statusCode` check —
+but the finding belongs to the product, because it is the mistake every deployment will make. A
+`DecisionTransport` that hands back an error document makes a refusal indistinguishable from a wire
+fault, and the caller then retries a bug forever instead of retrying the site. The requirement is now
+stated where the port is defined, not left to the example: **not an answer must be a rejection.**
+
+**What this still does not claim.** The move is per key, and the package does not enumerate a keyspace:
+finding the keys to move is the deployment's loop, because only it knows what a key looks like. The
+sites in S39–S42 are gateways with journals rather than Raft groups — the group's ordering authority is
+measured in `cluster-decision-log.test.ts`, and these suites measure the routing and the move above it.
+And the ordering between "the move resolved" and "the ring changed" is still the caller's promise; the
+package can perform the first two steps atomically but cannot observe the third.
