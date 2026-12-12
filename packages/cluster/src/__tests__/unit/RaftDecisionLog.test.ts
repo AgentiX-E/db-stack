@@ -196,7 +196,7 @@ describe('the ports', () => {
       getLeader: vi.fn(async () => 4),
       // The barrier is the adapter's, and the group is what knows which adapter: a group
       // port that answered this itself would be a second definition of "current".
-      getRaftAdapter: vi.fn(() => ({ readBarrier: async () => 9 })),
+      getRaftAdapter: vi.fn(() => ({ readBarrier: async () => ({ proven: true, index: 9 }) })),
     };
     const port = raftGroupPort(group as unknown as RaftGroup);
     await expect(port.proposeAt({ msgId: 'a', command: 'c', type: 't', data: 'd' })).resolves.toEqual({
@@ -206,7 +206,7 @@ describe('the ports', () => {
     await expect(port.waitForApplied(4)).resolves.toBeUndefined();
     await expect(port.isLeader()).resolves.toBe(true);
     await expect(port.leaderId()).resolves.toBe(4);
-    await expect(port.readBarrier?.()).resolves.toBe(9);
+    await expect(port.readBarrier?.()).resolves.toStrictEqual({ proven: true, index: 9 });
     expect(group.getRaftAdapter).toHaveBeenCalled();
   });
 
@@ -216,14 +216,14 @@ describe('the ports', () => {
       getAppliedIndex: vi.fn(async () => 12),
       isLeader: vi.fn(async () => true),
       getLeader: vi.fn(async () => 1),
-      readBarrier: vi.fn(async () => 12),
+      readBarrier: vi.fn(async () => ({ proven: true, index: 12 })),
     };
     const port = raftAdapterPort(adapter as unknown as RaftAdapter);
     const position = await port.proposeAt({ msgId: 'a', command: 'c', type: 't', data: 'd' });
     expect(position).toStrictEqual({ index: 12, term: 3 });
     // The barrier is forwarded, not re-derived: the adapter is the only object that knows
     // who answered this node and when.
-    await expect(port.readBarrier?.()).resolves.toBe(12);
+    await expect(port.readBarrier?.()).resolves.toStrictEqual({ proven: true, index: 12 });
     expect(adapter.readBarrier).toHaveBeenCalled();
     // `"12" <= "9"` is true; every comparison against a position has to be a number.
     expect(typeof position.index).toBe('number');

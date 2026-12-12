@@ -11,9 +11,10 @@
  * a write too, **unless the port can prove this member's copy is current** — then the read
  * is answered from the register at no entry, because a read that proved its own freshness
  * is not reading a replica that may be behind. The proof is the port's, not this class's:
- * {@link DecisionReplicationPort.readBarrier} answers the index this member must have
- * applied, `null` when it cannot say. A port without a barrier keeps every read ordered,
- * which is the arrangement that shipped first and still the default.
+ * {@link DecisionReplicationPort.readBarrier} answers whether this member may serve a read
+ * from its own state, and the index to apply first; an unproven answer carries the reason
+ * and the read is ordered. A port without a barrier keeps every read ordered, which is the
+ * arrangement that shipped first and still the default.
  *
  * @module consensus/decisions/RaftDecisionLog
  */
@@ -22,7 +23,7 @@ import { randomUUID } from 'node:crypto';
 
 import type { DecisionOutcome, IDecisionLog } from '@agentix-e/db-extension';
 
-import type { RaftAdapter } from '../core/RaftAdapter';
+import type { RaftAdapter, ReadProof } from '../core/RaftAdapter';
 import type { RaftGroup } from '../core/RaftGroup';
 
 import { DECISION_ENTRY_TYPE, encodeDecision, type DecisionOperation } from './DecisionCommand';
@@ -99,19 +100,18 @@ export interface DecisionReplicationPort {
   /** Who orders them, when this member does not. */
   leaderId(): Promise<number | null>;
   /**
-   * The index this member must have applied before its own register may answer a read,
-   * or `null` when it cannot prove that its copy is current.
+   * Whether this member may answer a read from its own state, and the index to reach first.
    *
    * Optional, and the absence is a statement rather than an oversight: a port without a
    * barrier keeps every read ordered through the log, which is correct and costs an entry.
    *
-   * The number is a **proof obligation, not a hint**. Answering it says "everything
-   * committed when this call was made is in my state once I have applied this index", and a
-   * port that cannot establish that — no lease, no quorum, not the leader — answers `null`.
-   * Answering an index on anything less is the stale read this class exists to remove,
-   * arriving as a latency improvement.
+   * A proven answer is a **proof obligation, not a hint**. It says "everything committed
+   * when this call was made is in my state once I have applied this index"; an unproven one
+   * carries the reason, so a host that logs it can tell a deployment that asked for no lease
+   * from one whose quorum went away. Answering `proven` on anything less is the stale read
+   * this class exists to remove, arriving as a latency improvement.
    */
-  readBarrier?(): Promise<number | null>;
+  readBarrier?(): Promise<ReadProof>;
 }
 
 export interface RaftDecisionLogOptions {
@@ -159,11 +159,14 @@ export class RaftDecisionLog implements IDecisionLog {
    * was asked to prevent.
    */
   async read<T>(key: string): Promise<T | undefined> {
-    const barrier = await this.#port.readBarrier?.();
-    if (barrier !== undefined && barrier !== null) {
-      await this.#port.waitForApplied(barrier);
+    const proof = await this.#port.readBarrier?.();
+    if (proof?.proven === true) {
+      await this.#port.waitForApplied(proof.index);
       return this.#register.value(key) as T | undefined;
     }
+    // Everything else — no port barrier, no lease, no quorum, not the leader — orders the
+    // read. The reason is not printed: the caller of `read` asked for a value, and the port's
+    // host is the one that can act on why the fast path was unavailable.
     const outcome = await this.#order({ op: 'read', key });
     return outcome.value as T | undefined;
   }

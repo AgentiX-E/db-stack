@@ -159,7 +159,7 @@ class RaftAdapter {
   getLeader(): Promise<number | null>;
   getQuorumHealth(): QuorumHealth | null;
   getTerm(): Promise<number>;
-  readBarrier(): Promise<number | null>; // the index to wait for, or null: cannot prove
+  readBarrier(): Promise<ReadProof>; // { proven: true, index } or { proven: false, reason }
 
   // Status
   getStatus(): Promise<ClusterStatus>;
@@ -482,13 +482,13 @@ Every important operation emits structured logs and optional OTEL spans:
 ## Testing
 
 ```bash
-pnpm test                  # 3 344 tests, 258 test files
+pnpm test                  # 3 352 tests, 258 test files
 pnpm coverage              # the same, with per-file coverage gates
 pnpm test:perf             # performance benchmarks on a real 3-node TLS cluster
 pnpm tla-check             # TLA+ model checking
 ```
 
-- **258 test files, 3 344 tests** — unit, integration, boundary, chaos, LTS — 99.41 % lines,
+- **258 test files, 3 352 tests** — unit, integration, boundary, chaos, LTS — 99.42 % lines,
   99.66 % functions, 98.46 % branches, with a per-file floor of 95 %
 - **TLA+ formal verification** — JointConsensus elections + log replication
 - **Jepsen-style validation** — fuzzy register checker + end-state scanning

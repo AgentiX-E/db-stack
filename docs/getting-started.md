@@ -162,22 +162,23 @@ to hold: it either goes through the log, or it is answered locally **only** once
 proved its copy is current.
 
 ```js
-const barrier = await adapter.readBarrier();
-if (barrier === null) {
-  // No proof available on this node: order the read through the log, or ask the leader.
+const proof = await adapter.readBarrier();
+if (!proof.proven) {
+  // Not proven, for one of five reasons — `proof.reason` names it. Order the read through
+  // the log, or ask the leader.
 } else {
-  while ((await adapter.getAppliedIndex()) < barrier) await new Promise((r) => setTimeout(r, 1));
-  // Local state, at least as new as everything committed when the barrier was taken.
+  while ((await adapter.getAppliedIndex()) < proof.index) await new Promise((r) => setTimeout(r, 1));
+  // Local state, at least as new as everything committed when the lease was checked.
 }
 ```
 
-`readBarrier()` answers `null` unless a lease is configured (`readLeaseMs`), this node is the
-leader, **and** a majority answered it inside that lease. It is off by default: with
+`readBarrier()` answers `proven` only when a lease is configured (`readLeaseMs`), this node is
+the leader, **and** a majority answered it inside that lease. It is off by default: with
 `readLeaseMs` unset every read is ordered, which is correct and costs one log entry.
 
 Reading from a follower is not what this call makes safe. A follower's copy is behind by
 definition, and learning how far behind takes a ReadIndex round trip or a closed timestamp —
-neither of which `readBarrier()` performs, so a follower answers `null`. Reading without a
+neither of which `readBarrier()` performs, so a follower answers `not-leader`. Reading without a
 barrier is a *stale read* by definition, which is often exactly what you want for a dashboard
 and never what you want for a balance.
 

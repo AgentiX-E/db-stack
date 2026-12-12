@@ -53,13 +53,22 @@ A decision is one log entry carrying an envelope:
 themselves. `canonical` and `sameValue` are the equality the comparison uses: object key order is not part of
 a value, and a comparison that treated it as part of one would refuse a write that matches.
 
-## Reads cost a write, and why
+## A read costs a write, unless the member can prove its state is current
 
-`read` is an entry as well. Answering from the local applied value would be cheaper and wrong: a follower's
-copy is behind by entries it has not applied, which is the same defect with better latency. `RaftAdapter`
-exposes no ReadIndex round trip today, so a barrier entry is the correct answer that is available. A
-deployment that needs a free read path needs that round trip wired first; this is stated here rather than
-left to a latency graph.
+A read that answers from whatever this process holds is either ordered or it is stale, and the difference is
+evidence. `RaftAdapter.readBarrier()` supplies it: `{ proven: true, index }` when a leader lease is in force,
+this node is the leader and a majority answered inside that lease; `{ proven: false, reason }` otherwise, with
+the reason naming which of the five facts is missing.
+
+`RaftDecisionLog.read` asks for the proof first. Proven: it waits for `index` and answers from the register at
+**no entry**. Unproven: it orders the read through the log, which is correct in every one of the absences and
+is the arrangement that shipped first. The default is unproven — `readLeaseMs` is off — so a deployment that
+does nothing keeps the ordered read and pays for it, and one that configures a lease pays a comparison instead
+of an entry. `S50` measures ten lease reads against an unchanged commit index; `S51` measures a leader that
+lost its majority refusing rather than answering from its register.
+
+A follower is always unproven (`not-leader`), because its copy is behind by definition and learning how far
+behind is a ReadIndex round trip or a closed timestamp, neither of which `readBarrier()` performs.
 
 ## A member that cannot order says so
 
@@ -119,7 +128,7 @@ only the engine's would refuse itself at boot.
 | `RaftDecisionLog`                                                                                             | `IDecisionLog` over a `DecisionReplicationPort`                                                     |
 | `DecisionReplicationPort`                                                                                     | `proposeAt`, `waitForApplied`, `isLeader`, `leaderId`                                               |
 | `DecisionProposal`                                                                                            | One decision as the consensus layer receives it                                                     |
-| `DecisionNotOrderedByMemberError` / `NOT_ORDERED`                                                                     | The refusal, and its code                                                                           |
+| `DecisionNotOrderedByMemberError` / `NOT_ORDERED`                                                             | The refusal, and its code                                                                           |
 | `DecisionTimeoutError`                                                                                        | The entry committed and this member never applied it                                                |
 | `DEFAULT_DECISION_TIMEOUT_MS`                                                                                 | Five seconds: the apply deadline, not a consensus timeout                                           |
 | `DecisionCommand`, `DecisionOperation`, `DecisionDecodeFailure`                                               | The envelope, its operations and its refusals                                                       |

@@ -32,6 +32,7 @@ import {
   encodeDecision,
 } from '../../consensus/decisions';
 import type { DecisionProposal, DecisionReplicationPort } from '../../consensus/decisions';
+import type { ReadProof } from '../../consensus/core/RaftAdapter';
 
 /**
  * A `cas` entry, as an apply path would see it.
@@ -50,14 +51,14 @@ function casEntry(index: number, key: string, next: unknown, expect?: unknown): 
 /**
  * A log whose freshness is a value the case sets.
  *
- * `readBarrier` answers exactly what the case configured — an index, `null`, or a throw —
- * because the property under test is the log's behaviour *given* a proof, not the adapter's
- * ability to produce one. `applied` is the index this port claims to have applied; a
+ * `readBarrier` answers exactly what the case configured — a proven index, an unproven
+ * reason, or a throw — because the property under test is the log's behaviour *given* a
+ * proof, not the adapter's ability to produce one. `applied` is the index this port claims to have applied; a
  * `waitForApplied` above it applies the queued entries first, which is how a read that
  * waited can be told apart from a read that did not.
  */
 class ProvableLog implements DecisionReplicationPort {
-  barrier: number | null = null;
+  barrier: ReadProof = { proven: false, reason: 'no-lease' };
   barrierFails: Error | null = null;
   leader = true;
   leaderNode: number | null = 1;
@@ -109,7 +110,7 @@ class ProvableLog implements DecisionReplicationPort {
     return this.leaderNode;
   }
 
-  async readBarrier(): Promise<number | null> {
+  async readBarrier(): Promise<ReadProof> {
     if (this.barrierFails !== null) throw this.barrierFails;
     return this.barrier;
   }
@@ -154,7 +155,7 @@ describe('a read at a proven index', () => {
     const { port, log } = provable();
     port.seed(casEntry(1, 'quota', 60));
     port.applied = 1;
-    port.barrier = 1;
+    port.barrier = { proven: true, index: 1 };
 
     await expect(log.read<number>('quota')).resolves.toBe(60);
     // The whole point: a read that proved its freshness is not an entry. One proposal here
@@ -172,7 +173,7 @@ describe('a read at a proven index', () => {
     // read that answered before the wait would report the value this member is about to
     // replace.
     port.pending.push(casEntry(2, 'quota', 45, 60));
-    port.barrier = 2;
+    port.barrier = { proven: true, index: 2 };
 
     await expect(log.read<number>('quota')).resolves.toBe(45);
     expect(port.waited).toEqual([2]);
@@ -183,7 +184,7 @@ describe('a read at a proven index', () => {
     const { port, log } = provable();
     port.seed(casEntry(7, 'quota', 45));
     port.applied = 7;
-    port.barrier = 7;
+    port.barrier = { proven: true, index: 7 };
     port.leader = false;
     port.leaderNode = 2;
 
@@ -193,7 +194,7 @@ describe('a read at a proven index', () => {
 
   it('answers `undefined` for a key nobody has ordered, without an entry', async () => {
     const { port, log } = provable();
-    port.barrier = 3;
+    port.barrier = { proven: true, index: 3 };
     port.applied = 3;
 
     await expect(log.read('unknown')).resolves.toBeUndefined();
@@ -206,7 +207,7 @@ describe('a read with no proof', () => {
     const { port, log } = provable();
     port.seed(casEntry(1, 'quota', 60));
     port.applied = 1;
-    port.barrier = null;
+    port.barrier = { proven: false, reason: 'no-lease' };
 
     await expect(log.read<number>('quota')).resolves.toBe(60);
     expect(port.proposed).toHaveLength(1);
@@ -224,7 +225,7 @@ describe('a read with no proof', () => {
 
   it('is refused on a member that cannot order, naming the leader', async () => {
     const { port, log } = provable();
-    port.barrier = null;
+    port.barrier = { proven: false, reason: 'no-lease' };
     port.leader = false;
     port.leaderNode = 3;
 
@@ -252,7 +253,7 @@ describe('a proof that could not be honoured', () => {
     const { port, log } = provable();
     port.seed(casEntry(1, 'quota', 60));
     port.applied = 1;
-    port.barrier = 9;
+    port.barrier = { proven: true, index: 9 };
 
     await expect(log.read('quota')).rejects.toThrow(/index 9 was never applied here/);
     expect(port.proposed).toEqual([]);

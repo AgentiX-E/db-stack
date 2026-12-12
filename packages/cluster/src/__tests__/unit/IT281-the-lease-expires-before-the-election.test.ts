@@ -19,7 +19,8 @@
  * statement in arithmetic, with one tick for the round trip between a follower resetting its
  * timer and this node seeing the answer.
  *
- * Cases: A1–A8 the window, B1–B6 the barrier's six states, C1–C5 the ceiling.
+ * Cases: A1–A8 the window, B1–B7 the barrier's states and the reason each carries, C1–C6 the
+ * ceiling — including a lease that cannot be honoured at all because nothing is counted.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -147,7 +148,7 @@ describe('A — the window is a question, and it has to be asked on purpose', ()
 });
 
 describe('B — the six states the barrier answers', () => {
-  it('B1: no lease configured answers null, even as a leader with a majority', async () => {
+  it('B1: no lease configured answers no-lease, even as a leader with a majority', async () => {
     const adapter = adapterWith({ clock: () => 1_000 });
     (adapter as any).watchdog.observe(2, 999);
     (adapter as any).watchdog.observe(3, 999);
@@ -155,7 +156,7 @@ describe('B — the six states the barrier answers', () => {
     // The default arrangement: every read is ordered, and nothing about the cluster's health
     // can change that. A default that served local reads would change the meaning of a read
     // for every deployment that upgraded.
-    await expect(adapter.readBarrier()).resolves.toBeNull();
+    await expect(adapter.readBarrier()).resolves.toStrictEqual({ proven: false, reason: 'no-lease' });
   });
 
   it('B2: a lease, a majority, and the role answer the commit index', async () => {
@@ -163,38 +164,45 @@ describe('B — the six states the barrier answers', () => {
     (adapter as any).watchdog.observe(2, 900);
     (adapter as any).watchdog.observe(3, 950);
 
-    await expect(adapter.readBarrier()).resolves.toBe(100);
+    await expect(adapter.readBarrier()).resolves.toStrictEqual({ proven: true, index: 100 });
   });
 
-  it('B3: a follower answers null, whatever the lease says', async () => {
+  it('B3: a follower answers not-leader, whatever the lease says', async () => {
     const adapter = adapterWith({ clock: () => 1_000, lease: 500, node: { isLeader: () => false } });
     (adapter as any).watchdog.observe(2, 999);
 
-    await expect(adapter.readBarrier()).resolves.toBeNull();
+    await expect(adapter.readBarrier()).resolves.toStrictEqual({ proven: false, reason: 'not-leader' });
   });
 
-  it('B4: an expired lease answers null, because the evidence is what timed out', async () => {
+  it('B4: an expired lease answers no-quorum, because the evidence is what timed out', async () => {
     const adapter = adapterWith({ clock: () => 1_000, lease: 500 });
     (adapter as any).watchdog.observe(2, 100);
     (adapter as any).watchdog.observe(3, 100);
 
-    await expect(adapter.readBarrier()).resolves.toBeNull();
+    await expect(adapter.readBarrier()).resolves.toStrictEqual({ proven: false, reason: 'no-quorum' });
   });
 
-  it('B5: no watchdog answers null — unknown voters are not "no peers"', async () => {
+  it('B5: no watchdog answers no-members — unknown voters are not "no peers"', async () => {
     const adapter = adapterWith({ clock: () => 1_000, lease: 500 });
     (adapter as any).watchdog = null;
 
-    await expect(adapter.readBarrier()).resolves.toBeNull();
+    await expect(adapter.readBarrier()).resolves.toStrictEqual({ proven: false, reason: 'no-members' });
   });
 
-  it('B6: a forced leader answers null, because an operator is not evidence of a majority', async () => {
+  it('B5b: no node answers no-members too, because a replica is what a read would be from', async () => {
+    const adapter = adapterWith({ clock: () => 1_000, lease: 500 });
+    (adapter as any).node = null;
+
+    await expect(adapter.readBarrier()).resolves.toStrictEqual({ proven: false, reason: 'no-members' });
+  });
+
+  it('B6: a forced leader answers forced-leader, because an operator is not evidence of a majority', async () => {
     const adapter = adapterWith({ clock: () => 1_000, lease: 500 });
     (adapter as any).watchdog.observe(2, 999);
     (adapter as any).watchdog.observe(3, 999);
     adapter.setForceLeader(true);
 
-    await expect(adapter.readBarrier()).resolves.toBeNull();
+    await expect(adapter.readBarrier()).resolves.toStrictEqual({ proven: false, reason: 'forced-leader' });
   });
 });
 
@@ -227,6 +235,20 @@ describe('C — the ceiling is the shortest election timeout, less one tick', ()
     expect(ignored[0]!.setting).toBe('readLeaseMs');
     expect(ignored[0]!.reason).toContain('clamped to 900ms');
     expect(ignored[0]!.reason).toContain('1000ms');
+  });
+
+  it('C6: a lease with nothing to count is refused, because no contact is recorded', () => {
+    // `checkQuorum: false` is a deployment that answers leadership from the role alone. A
+    // lease is argued from the record of who answered; with accounting off there is no
+    // record, so accepting the number would produce a read path that can only ever answer
+    // `no-members` — a configuration that reads as "fast reads" and behaves as "no reads".
+    const adapter = adapterWith({ clock: () => 0, lease: 400, config: { checkQuorum: false } });
+
+    expect(resolve(adapter)).toBe(0);
+    const ignored = adapter.getIgnoredSettings();
+    expect(ignored).toHaveLength(1);
+    expect(ignored[0]!.setting).toBe('readLeaseMs');
+    expect(ignored[0]!.reason).toContain('quorum accounting is off');
   });
 
   it('C5: a configuration with no room for a lease refuses it rather than shortening the election', () => {

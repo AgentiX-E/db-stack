@@ -5179,3 +5179,98 @@ timestamp; `FollowerReadBarrier` and `FollowerReadGate` remain the host-supplied
 unchanged. And the lease assumes the round trip between a follower resetting its timer and this node observing
 the answer is shorter than one tick — an assumption a WAN deployment with a tick below its RTT must not make,
 which is why the number is a configuration rather than a constant.
+
+## IT-282 — The proof that says why it is absent, and the read that refused without one
+
+IT-281 shipped `readBarrier(): Promise<number | null>` and, one layer up, a manager comment that named the
+same call and never made it. Two things were wrong with that shape, and only one of them was in the comment.
+
+**A sentinel is not an answer.** `null` stood for five different facts — no lease configured, an operator-forced
+leadership, no member set, not the leader, no majority inside the lease. Two of the five are deployment choices
+and three are incidents, and a caller that logs, alerts or routes on the absence had no way to tell them apart.
+The shape is now a union, and every site spells it the same way:
+
+```ts
+type ReadProof =
+  | { proven: true; index: number }
+  | { proven: false; reason: 'no-lease' | 'forced-leader' | 'no-members' | 'not-leader' | 'no-quorum' };
+```
+
+This is the third time in this sequence that an optional field or a `null` was the defect: `CoreImport.target`
+became required, `DecisionNotOrderedError` stopped hiding `leaderId` on a `cause`, and now the proof stopped
+collapsing four distinctions into one falsy value. The pattern is the same each time — the shape of the return
+is the documentation, and a shape with less information than the function has is a bug in the type.
+
+**A lease that cannot be honoured is not a lease.** `readLeaseMs` with `checkQuorum: false` produced a
+configuration that read as "fast reads" and could only ever answer `no-members`: no contact is recorded, so no
+majority can be counted. That is now refused at `init` and reported through `getIgnoredSettings()`, exactly as
+the ceiling is, because a setting the node cannot keep must not be silently dropped at every read.
+
+**The read path that named a barrier.** `RaftGroupManager.proposeRead`'s leader branch documented itself as
+"linearizable reads with commitQuorum" in one sentence and, for a while, as "answered from applied state" in
+another. It now asks for the proof:
+
+| State | Answer | Why |
+| --- | --- | --- |
+| `proven` | wait for the index, then read | a leader commits an entry before applying it; reading at proof time answers state older than the proof allows |
+| `no-lease` | read locally, unchanged | every deployment that never configured a lease gets byte-for-byte the previous behaviour |
+| `forced-leader` | read locally | the operator replaced the argument with a decision; refusing would make a drill unable to read what it just forced |
+| `not-leader`, `no-quorum`, `no-members` | throw `ReadNotProvenError` (`E_READ_NOT_PROVEN`) | a lease was in force and could not be honoured; serving locally is the stale read the lease was configured to exclude |
+
+The follower branch is untouched, and that is a decision rather than an omission: `readQuorum` is the read
+policy and the lease is the leader's argument, so one knob keeps one meaning. A follower with `readQuorum <= 1`
+serves a stale read because that is what it was asked for.
+
+| Case | Where | Ask | Answer |
+| --- | --- | --- | --- |
+| `IT281` B1–B7, C6 | adapter on an injected clock | the five absences, and a lease with nothing to count | the reason, verbatim; `readLeaseMs` 0 with a recorded setting |
+| `IT282.1`–`IT282.6` | manager, fake group | a proven read, a failed wait, no lease, forced, no quorum, a role change | wait then read; propagate; read; read; `E_READ_NOT_PROVEN`; `E_READ_NOT_PROVEN` |
+| `S50` / `S51` | three OS processes over TLS | ten reads; then two followers killed | unchanged commit index; `E_NOT_ORDERED` |
+
+**What this still does not claim.** `proposeRead` has no e2e of its own: the harnesses that serve a manager
+either install an engine read hook (which makes the SQL path refuse by design) or drive the adapter directly.
+The branch is measured against a fake group, and the barrier underneath it is measured against three real
+processes. A SQL-mode multi-process drill is the missing measurement, and it is named here rather than implied
+by the unit suite.
+
+## IT-283 — The reply that never came, and the budget it did not cost twice
+
+Every federation suite before this one measured a link that was either working or gone. `S36` asked the owner
+and got an answer; `S37` and `S48` killed the owner and measured the refusal. A datacenter that is *down* is the
+easy half of the problem, because a connection that cannot be established is unambiguous. The hard half is the
+one an incident actually produces: the request arrives, the owner applies the decision and journals it, and the
+answer is lost on the way back. The caller holds neither the value nor the knowledge that anything happened.
+
+That state has a name in distributed systems and a cost in this product. If the member retries a transport
+failure the way it retries a lost comparison, one grant becomes two — against a budget that already spent the
+first. Nothing about the code made that impossible; it was simply never measured.
+
+**The measurement needed a broken link, not a broken site.** `reply-void.mjs` terminates mutual TLS, forwards
+each request to the owner as a client, waits for the owner's answer, and then destroys the caller's socket
+instead of writing it. The site is untouched, because the site is not the thing under test: it applied what it
+was asked to apply, exactly as it would in production. Arming is by request kind — `{ cmd: 'arm', match: 'cas' }`
+— so the ordered read that precedes the comparison still arrives and the case measures the lost *answer* rather
+than "the link is down", which `S37` already measured.
+
+| Case | Setup | What it asserts |
+| --- | --- | --- |
+| `S52` | two sites, a member, one link in front of the key's owner | the refusal names the owner; the owner's row is `{ taken: 30 }` with **one** comparison; the site that does not own the key has no row |
+| `S53` | same, healed with `{ cmd: 'pass' }` — no restart | the routed `read` answers the grant the member never saw; the next grant respects the cap; three comparisons for three requests |
+
+**Why one comparison is the whole assertion.** `MirroredStore.decide` retries only on `{ applied: false }` — a
+comparison that lost — and lets a transport failure escape. That is the right policy, and it is invisible until
+something counts. `comparisons` is that counter, read from the owner: one request, one comparison, one grant.
+A retry policy that treated an exception as a lost comparison would have compared twice and taken 60 from a
+cap of 60, which is exactly the failure the product exists to prevent — arriving during an incident, when
+nobody is watching the graph.
+
+**And the unknown is resolvable.** A lost reply leaves the outcome unknown rather than failed, so the recovery
+path is a read rather than a write: `log.read(key)` answers what the owner decided, and the next decision is
+computed against it. `S53` measures that path end to end — heal, probe, grant, and a third request that
+authorises nothing because the cap is already spent. The in-doubt window is bounded by the owner's journal,
+which is the only record that ever existed.
+
+**What this still does not claim.** A caller that never probes. The product cannot make an application read
+after a refusal; it can make the refusal honest, keep the record where the decision was taken, and document the
+recovery as a read. `S52`–`S53` measure that the record is there and that the retry that would have cost a
+second grant does not happen by default.

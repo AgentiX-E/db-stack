@@ -81,20 +81,22 @@ A read has two correct arrangements, and `readBarrier()` is the one that tells y
 available *now*:
 
 ```ts
-const barrier = await adapter.readBarrier(); // the index this node must apply, or null
-if (barrier === null) {
-  // This node cannot prove its copy is current: order the read through the log instead
-  // (a decision entry, a `RaftGroup.read`, or a retry on `getLeader()`).
+const proof = await adapter.readBarrier();
+if (!proof.proven) {
+  // `proof.reason` is one of no-lease | forced-leader | no-members | not-leader | no-quorum.
+  // Order the read through the log instead (a decision entry, a `RaftGroup.read`, or a
+  // retry on `getLeader()`), and log the reason: two of the five are deployment choices and
+  // three are incidents.
 } else {
-  while ((await adapter.getAppliedIndex()) < barrier) await new Promise((r) => setTimeout(r, 2));
-  // Safe: state at least as new as everything committed when the barrier was taken.
+  while ((await adapter.getAppliedIndex()) < proof.index) await new Promise((r) => setTimeout(r, 2));
+  // Safe: state at least as new as everything committed when the lease was checked.
 }
 ```
 
-`readBarrier()` answers a number only when **all three** hold: `readLeaseMs` is configured,
-this node is the Raft leader, and a majority answered it inside that lease. Anything else
-answers `null` — a follower answers `null` always, because a follower's copy is behind by
-definition and learning how far behind is a ReadIndex round trip or a closed timestamp, not
+`readBarrier()` answers `proven` only when **all three** hold: `readLeaseMs` is configured,
+this node is the Raft leader, and a majority answered it inside that lease. Anything else is
+unproven, with the reason stated: a follower is always `not-leader`, because its copy is behind
+by definition and learning how far behind is a ReadIndex round trip or a closed timestamp, not
 this call.
 
 The lease is bounded below the **shortest** election timeout (`electionTick × tickIntervalMs`,

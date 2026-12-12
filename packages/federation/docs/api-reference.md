@@ -1970,6 +1970,33 @@ nobody is watching. The routed log never falls back: `read` and `compareAndSet` 
 `DecisionNotOrderedAtSiteError` naming the site, which is what a caller needs in order
 to retry where ordering happens.
 
+#### The reply that never came
+
+Three failures are not the same failure, and only two of them are cheap to describe: the
+owner answers, or the owner cannot be reached at all. The third is the one an incident
+produces — the request arrives, the owner applies and journals the decision, and the answer
+is lost on the way back. The caller holds neither the value nor the knowledge that anything
+happened.
+
+`E_NOT_ORDERED` is the right answer there too, and it is deliberately **not** retried: a
+retry would be a second decision against a budget that already spent the first. So a lost
+reply leaves the outcome unknown, and the record of what happened is the owner's ordered
+value. The recovery path is `read`, not `write`:
+
+```ts
+try {
+  await store.decide('orders:budget', compute);
+} catch (error) {
+  if (error.code !== 'E_NOT_ORDERED') throw error;
+  // Unknown, not failed. Ask the owner what it decided before computing again.
+  const held = await log.read<Budget>('orders:budget');
+}
+```
+
+Measured end to end in `S52`–`S53`: one grant whose reply was destroyed after the owner
+applied it leaves the budget down by exactly one grant and one comparison, and the healed
+link answers the value the member never saw.
+
 ### `DecisionNotOrderedAtSiteError`
 
 ```typescript

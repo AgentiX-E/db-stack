@@ -397,6 +397,9 @@ jobs:
       # that case would read a sibling suite's crash as its own if they shared a slot.
       - name: One budget across three processes (S31..S35)
         run: pnpm --filter @agentix-e/db-e2e run test:cluster-decision
+
+      - name: The reply that never came (S52..S53)
+        run: pnpm --filter @agentix-e/db-e2e run test:federation-decision-in-doubt
       # S50/S51: the read path. A lease read that commits nothing, and a leader whose
       # majority is gone refusing to answer from its own register. The second case kills two
       # processes, so it owns an invocation: a sibling cluster competing for the same two

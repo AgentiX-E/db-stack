@@ -33,6 +33,7 @@ vi.mock('../../consensus/core/RaftGroup', () => {
       public _transferInProgress = false;
       public _health = { healthy: true, lastHeartbeatMs: 50, term: 1, leaderId: '1', leaderMonitorRunning: true };
       public _readRows: any[] = [{ id: 1 }];
+      public _readCalls = 0;
       public _isReadQuorum = vi.fn().mockReturnValue({ required: 2, quorumMet: true, commitQuorum: 2 });
       public _applyFromEventBusResult = true;
       public _membershipResult = { success: true, phase: 'NORMAL' };
@@ -44,7 +45,15 @@ vi.mock('../../consensus/core/RaftGroup', () => {
       public _proposeAndWaitCalls: any[] = [];
       public _proposeBatchCalls: any[][] = [];
       public _proposeCalls: any[] = [];
-      public _raftAdapter = { flushApplyQueue: vi.fn() };
+      // The adapter a leader consults before answering a read. `no-lease` is the default
+      // arrangement, and it is the answer this mock gives unless a case configures one:
+      // a fake that claimed a proof would let `proposeRead` pass for the wrong reason.
+      public _readProof: { proven: boolean; index?: number; reason?: string } = { proven: false, reason: 'no-lease' };
+      public _appliedWaits: number[] = [];
+      public _raftAdapter = {
+        flushApplyQueue: vi.fn(),
+        readBarrier: vi.fn(async () => this._readProof),
+      };
 
       constructor(
         shardId: number,
@@ -98,7 +107,11 @@ vi.mock('../../consensus/core/RaftGroup', () => {
         this._proposeBatchCalls.push(entries);
       }
       async read(_sql: string, _params?: any[]) {
+        this._readCalls++;
         return this._readRows;
+      }
+      async waitForApplied(index: number) {
+        this._appliedWaits.push(index);
       }
       isReadQuorumReached(...args: any[]) {
         return this._isReadQuorum(...args);
@@ -189,6 +202,7 @@ class MockReplica {
 
 describe('RaftGroupManager — interface/health/topology/learner/transfer/pipeline', () => {
   let RaftGroupManager: any;
+  let ReadNotProvenError: any;
   let manager: any;
 
   beforeEach(async () => {
@@ -196,6 +210,7 @@ describe('RaftGroupManager — interface/health/topology/learner/transfer/pipeli
     vi.resetModules();
     const mod = await import('../../consensus/core/RaftGroupManager');
     RaftGroupManager = mod.RaftGroupManager;
+    ReadNotProvenError = mod.ReadNotProvenError;
     manager = new RaftGroupManager({}, 100);
   });
 
@@ -395,6 +410,95 @@ describe('RaftGroupManager — interface/health/topology/learner/transfer/pipeli
       g._leader = null;
       g.flexQuorum = { writeQuorum: 2, readQuorum: 2, commitQuorum: 2 };
       await expect(manager.proposeRead(1, 'SELECT 1')).rejects.toThrow('readQuorum > 1');
+    });
+
+    // ── IT-282 — a read that must prove itself, and says why when it cannot ────
+    describe('a leader read under a lease', () => {
+      const proofOf = (g: any, proof: unknown) => {
+        g._readProof = proof;
+      };
+
+      it('IT-282.1 reaches the proven index before answering', async () => {
+        const g = registerOne();
+        g._leader = 1;
+        g._readProof = { proven: true, index: 42 };
+
+        const r = await manager.proposeRead(1, 'SELECT 1');
+
+        // The wait is the whole point: a leader commits an entry and applies it later, so a
+        // read taken at proof time would answer with state older than the proof allows.
+        expect(g._appliedWaits).toEqual([42]);
+        expect(r.rows).toEqual([{ id: 1 }]);
+        expect(r.quorumResult).toBeTruthy();
+      });
+
+      it('IT-282.2 refuses when the proven index never arrives, instead of reading anyway', async () => {
+        const g = registerOne();
+        g._leader = 1;
+        g._readProof = { proven: true, index: 42 };
+        g.waitForApplied = async () => {
+          throw new Error('apply stalled at 7');
+        };
+
+        await expect(manager.proposeRead(1, 'SELECT 1')).rejects.toThrow('apply stalled at 7');
+        // Reading after a failed wait would be the stale read with a proof attached to it.
+        expect(g._readCalls ?? 0).toBe(0);
+      });
+
+      it('IT-282.3 no lease is the previous arrangement, unchanged: local state, no wait', async () => {
+        const g = registerOne();
+        g._leader = 1;
+
+        const r = await manager.proposeRead(1, 'SELECT 1');
+
+        expect(r.rows).toEqual([{ id: 1 }]);
+        expect(g._appliedWaits).toEqual([]);
+      });
+
+      it('IT-282.4 a forced leader answers from the state the operator chose', async () => {
+        const g = registerOne();
+        g._leader = 1;
+        g._readProof = { proven: false, reason: 'forced-leader' };
+
+        // Refusing here would make a recovery drill unable to read what it just forced. The
+        // commit index of a forced leader is what the operator said to accept.
+        const r = await manager.proposeRead(1, 'SELECT 1');
+        expect(r.rows).toEqual([{ id: 1 }]);
+        expect(g._appliedWaits).toEqual([]);
+      });
+
+      it('IT-282.5 a lease that cannot be honoured is a refusal that names why', async () => {
+        const g = registerOne();
+        g._leader = 1;
+        g._readProof = { proven: false, reason: 'no-quorum' };
+
+        const failure = (await manager.proposeRead(1, 'SELECT 1').catch((error: unknown) => error)) as {
+          code?: string;
+          reason?: string;
+          shardId?: number;
+          message?: string;
+        };
+
+        // The class comes from the module under test loaded in `beforeEach`, so the instanceof
+        // is against that copy — and the fields are read structurally, which is what a caller
+        // in another package does.
+        expect(failure).toBeInstanceOf(ReadNotProvenError);
+        expect(failure.code).toBe('E_READ_NOT_PROVEN');
+        expect(failure.reason).toBe('no-quorum');
+        expect(failure.shardId).toBe(1);
+        expect(failure.message).toContain('no-quorum');
+      });
+
+      it('IT-282.6 the role can change between the check and the read, and that is a refusal too', async () => {
+        const g = registerOne();
+        g._leader = 1;
+        g._readProof = { proven: false, reason: 'not-leader' };
+
+        // `isLeader()` answered true a moment ago; the adapter, which asks the library
+        // rather than the contact record, says the node no longer holds the role. Serving
+        // local state here is exactly the deposed-leader read the barrier exists to stop.
+        await expect(manager.proposeRead(1, 'SELECT 1')).rejects.toBeInstanceOf(ReadNotProvenError);
+      });
     });
 
     it('applyFromEventBus returns false for unknown, delegates for known', async () => {

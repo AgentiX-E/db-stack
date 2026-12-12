@@ -18,6 +18,8 @@
 export { RaftAdapter } from './consensus/core/RaftAdapter';
 export type {
   RaftConfig,
+  ReadProof,
+  ReadProofAbsence,
   CommittedEntry,
   QuorumHealth,
   Membership,
@@ -34,7 +36,7 @@ export type {
   ProposedPosition,
   RaftGroupQuorumResult,
 } from './consensus/core/RaftGroup';
-export { RaftGroupManager } from './consensus/core/RaftGroupManager';
+export { RaftGroupManager, ReadNotProvenError } from './consensus/core/RaftGroupManager';
 export type {
   RaftGroupDescriptor,
   RaftHealthStatus,

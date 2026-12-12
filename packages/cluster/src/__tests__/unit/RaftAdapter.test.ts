@@ -18,7 +18,7 @@
  *   AC 34.10: encodeSnapshotData pure function
  *   AC 34.11: propose before init throws
  *   AC 34.12: stopHeartbeat before init is safe
- *   AC 34.13: readBarrier before init is safe
+ *   AC 34.13: readBarrier before init answers no-lease, and is safe
  *   AC 34.14: transferLeadership before init throws
  *   AC 34.15: checkQuorum / preVote config propagation
  *   AC 34.16: useInMemoryStorage config
@@ -205,8 +205,13 @@ describe('AC 34.12: stopHeartbeat before init', () => {
 });
 
 describe('AC 34.13: readBarrier before init', () => {
-  it('answers null, because there is no state to vouch for', async () => {
-    await expect(new RaftAdapter(minimalConfig()).readBarrier()).resolves.toBeNull();
+  it('answers no-lease, because a node that never started has nothing to vouch for', async () => {
+    // Before `init` the lease is zero by construction, so the answer is the same one every
+    // unconfigured deployment gets: nothing was asked, nothing is proven, the read is ordered.
+    await expect(new RaftAdapter(minimalConfig()).readBarrier()).resolves.toStrictEqual({
+      proven: false,
+      reason: 'no-lease',
+    });
   });
 });
 

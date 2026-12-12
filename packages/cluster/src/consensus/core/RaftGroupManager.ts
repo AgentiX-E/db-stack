@@ -16,7 +16,7 @@
 
 import { EventEmitter } from 'events';
 import { RaftGroup } from './RaftGroup';
-import { RaftConfig } from './RaftAdapter';
+import { RaftConfig, type ReadProofAbsence } from './RaftAdapter';
 import { IShardReplica, ApplyEntry } from '../../interfaces/IShardReplica';
 import type { EngineIOHooks } from '../../interfaces/EngineIO';
 import { IOutboxWriter } from '../../interfaces/IOutboxWriter';
@@ -43,6 +43,31 @@ import { AdaptiveElectionConfig, DEFAULT_ADAPTIVE_ELECTION_CONFIG } from '../../
 import pino from 'pino';
 import { resolveLogLevel } from '../../observability/logLevel';
 const logger = pino({ level: resolveLogLevel() });
+
+/**
+ * A read that asked this node for a proof of freshness and was refused one.
+ *
+ * The refusal is not a fault: it is the answer a node owes when it holds a lease and cannot
+ * honour it, because serving the local state instead would be the stale read the lease was
+ * configured to exclude — indistinguishable, at the caller, from a correct read. The
+ * `reason` is the adapter's, verbatim, so an operator can tell a lost majority
+ * (`no-quorum`) from a node that lost the role between the check and the read
+ * (`not-leader`) without reading two log lines.
+ */
+export class ReadNotProvenError extends Error {
+  readonly code = 'E_READ_NOT_PROVEN';
+
+  constructor(
+    readonly shardId: number,
+    readonly reason: ReadProofAbsence,
+  ) {
+    super(
+      `shard ${shardId} cannot prove its state is current (${reason}); ` +
+        `order the read through the log, or ask the leader this node last saw`,
+    );
+    this.name = 'ReadNotProvenError';
+  }
+}
 
 /**
  * Generate a randomized election tick count with jitter.
@@ -1317,11 +1342,26 @@ export class RaftGroupManager implements IConsensusLayer {
   }
 
   /**
-   * Lightweight quorum read — only needs readQuorum acks (not full log sync).
+   * A read with the quorum evidence attached, for a caller that can act on both.
    *
-   * On the leader: serves linearizable reads with commitQuorum for freshness.
-   * On followers (readQuorum ≤ 1): serves stale reads from local replica.
-   * On followers (readQuorum > 1): throws NOT_LEADER — must redirect to leader.
+   * The three arrangements, stated as what they guarantee rather than as adjectives:
+   *
+   *   - **Leader, lease honoured.** The read is taken after this node has applied the commit
+   *     index its lease names, so it reflects everything committed when the lease was
+   *     checked. This is a linearizable read, and it is only available when the adapter was
+   *     given `readLeaseMs`.
+   *   - **Leader, no lease configured.** The read reflects everything this node has
+   *     committed. That is a weaker statement — a deposed leader that has not yet noticed
+   *     can answer with state a newer leader has already replaced — and it is kept because
+   *     it is what every deployment without a lease has always received.
+   *   - **Follower.** `readQuorum <= 1` serves this replica's state, which is stale by
+   *     construction; `readQuorum > 1` throws, because only the leader can answer with the
+   *     quorum evidence this method promises. A follower never consults the lease: the lease
+   *     is the leader's argument, and `readQuorum` is the read policy.
+   *
+   * When a lease is in force and cannot be honoured the read is refused with
+   * {@link ReadNotProvenError} rather than downgraded — a silent downgrade is the stale read
+   * the lease was configured to exclude.
    */
   async proposeRead(
     shardId: number,
@@ -1346,16 +1386,32 @@ export class RaftGroupManager implements IConsensusLayer {
     const isLeader = await group.isLeader();
 
     if (isLeader) {
-      // Leader: answered from this node's applied state, which is at least as new as
-      // everything it has committed. It is **not** a barrier read: the comment here used to
-      // claim `readBarrier` was in this path and no such call has ever been made, so a leader
-      // that has been deposed but has not yet noticed can answer with state a newer leader has
-      // already replaced. A caller that needs that closed asks
-      // `group.getRaftAdapter().readBarrier()` and waits for the index it names; `null` means
-      // this node cannot prove freshness and the read belongs somewhere else.
-      const rows = await group.read(sql, params);
-      const quorumResult = group.isReadQuorumReached(group.flexQuorum.commitQuorum, group.flexQuorum.commitQuorum);
-      return { rows, quorumResult };
+      // The leader's applied state is at least as new as everything *it* has committed, and
+      // that is only a statement about the client's view while it is still the leader that
+      // committed it. `readBarrier()` is the argument for that, and asking for it here is
+      // free on a deployment that configured no lease: the answer is `no-lease`, which is
+      // exactly the arrangement this branch had before the barrier existed.
+      const proof = await group.getRaftAdapter().readBarrier();
+      if (proof.proven) {
+        // Reach the proven index before reading. A leader commits an entry and applies it
+        // later, so a read taken before the apply answers with state older than the proof
+        // allows — the fast path's own version of the bug it is here to exclude.
+        await group.waitForApplied(proof.index);
+        const rows = await group.read(sql, params);
+        const quorumResult = group.isReadQuorumReached(group.flexQuorum.commitQuorum, group.flexQuorum.commitQuorum);
+        return { rows, quorumResult };
+      }
+      // Two absences are answers rather than failures. `no-lease` is a deployment that never
+      // asked for a proof; `forced-leader` is an operator who replaced the argument with a
+      // decision — refusing there would make a recovery drill unable to read what it forced.
+      if (proof.reason === 'no-lease' || proof.reason === 'forced-leader') {
+        const rows = await group.read(sql, params);
+        const quorumResult = group.isReadQuorumReached(group.flexQuorum.commitQuorum, group.flexQuorum.commitQuorum);
+        return { rows, quorumResult };
+      }
+      // A lease was in force and could not be honoured: this node cannot tell whether its
+      // copy is current, so it says so instead of answering.
+      throw new ReadNotProvenError(shardId, proof.reason);
     }
 
     // Follower: allow stale reads when readQuorum ≤ 1

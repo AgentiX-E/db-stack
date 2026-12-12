@@ -141,6 +141,31 @@ export interface QuorumHealth {
   unheardPeers: number[];
 }
 
+/**
+ * Why a node could not argue that its own state is current.
+ *
+ * Each value is a different fact, and a caller that has to log, alert or route on the
+ * absence needs to tell them apart: `no-lease` is a deployment that never asked for a
+ * proof, `not-leader` is a role, `no-quorum` is a loss of contact, `no-members` is a node
+ * that does not know who would answer, and `forced-leader` is an operator who has already
+ * replaced the argument with a decision.
+ */
+export type ReadProofAbsence = 'no-lease' | 'forced-leader' | 'no-members' | 'not-leader' | 'no-quorum';
+
+/**
+ * Whether this node may answer a read from its own state, and the position to reach first.
+ *
+ * A `null` return used to stand for all five absences at once, which left a caller unable
+ * to say *why* a read had to be ordered — and a caller that cannot say why cannot tell a
+ * misconfiguration (`no-lease` on a deployment that meant to set one) from an incident
+ * (`no-quorum`). The union costs one object per read and answers the question.
+ */
+export type ReadProof =
+  { readonly proven: true; readonly index: number } | { readonly proven: false; readonly reason: ReadProofAbsence };
+
+/** The absence, as the type. One constructor so that every site spells it the same way. */
+const unproven = (reason: ReadProofAbsence): ReadProof => ({ proven: false, reason });
+
 export interface RaftConfig {
   id: number;
   peers: number[];
@@ -1332,33 +1357,38 @@ export class RaftAdapter {
   }
 
   /**
-   * The log index this node may answer a read from, or `null` when it cannot prove that
-   * its own state is current.
+   * Whether this node may answer a read from its own state, and the index it must have
+   * applied to do so.
    *
-   * Three ways to answer `null`, and each is a state this node cannot argue from rather
-   * than a state it has to guess about: no lease configured (the default), no evidence
-   * that a majority answered inside the lease, and not the leader. The role is checked
-   * at the library, not through {@link isLeader}, because that method's quorum test uses
-   * the *contact* window — which is the longest election timeout, and therefore not a
-   * lease (see {@link RaftConfig.readLeaseMs}).
+   * Five ways to answer "not proven", and each is a state this node cannot argue from
+   * rather than a state it has to guess about: no lease configured (the default), an
+   * operator-forced leadership (no election to argue from), no member set (nothing can be
+   * counted), not the leader, and a majority that has not answered inside the lease. The
+   * role is checked at the library, not through {@link isLeader}, because that method's
+   * quorum test uses the *contact* window — the longest election timeout, and therefore
+   * not a lease (see {@link RaftConfig.readLeaseMs}).
    *
    * The index returned is the commit index: a caller that has applied it is reading state
-   * at least as new as anything a client had been told was committed. Returning `null`
-   * rather than throwing is deliberate — the caller's fallback (order the read through the
-   * log) is correct in every one of these states, and an exception would make the fast
-   * path's absence look like a fault.
+   * at least as new as anything a client had been told was committed. Answering rather
+   * than throwing is deliberate — the caller's fallback (order the read through the log)
+   * is correct in every one of these states, and an exception would make the fast path's
+   * absence look like a fault.
    */
-  async readBarrier(): Promise<number | null> {
+  async readBarrier(): Promise<ReadProof> {
+    // A lease is the only thing that makes a local answer an argument, so its absence is
+    // answered first: everything below this line is a question about evidence this node
+    // was never asked to collect.
+    if (this.readLeaseMs <= 0) return unproven('no-lease');
     // A forced leader has no evidence of anything: it acts as the leader because an
     // operator said so, and its commit index is what that operator chose to accept.
-    if (this.readLeaseMs <= 0 || this._forceLeader || !this.node) return null;
+    if (this._forceLeader) return unproven('forced-leader');
     const watchdog = this.watchdog;
     // No watchdog is not "no peers": it is "this node does not know who the voters are",
     // which is the one state in which a majority cannot be counted at all.
-    if (!watchdog) return null;
-    if (!(await this.node.isLeader())) return null;
-    if (!watchdog.quorumWithin(this.readLeaseMs)) return null;
-    return this.getCommitIndex();
+    if (!this.node || !watchdog) return unproven('no-members');
+    if (!(await this.node.isLeader())) return unproven('not-leader');
+    if (!watchdog.quorumWithin(this.readLeaseMs)) return unproven('no-quorum');
+    return { proven: true, index: await this.getCommitIndex() };
   }
 
   /**
@@ -1369,6 +1399,18 @@ export class RaftAdapter {
     const configured = this.config.readLeaseMs;
     if (configured === undefined) return 0;
     if (configured <= 0) return 0;
+    // A lease is argued from the record of who answered. With accounting off there is no
+    // record to argue from, so the number would be accepted and then never honoured — a
+    // configuration that reads as "fast reads" and behaves as "no reads". Refusing it here
+    // is the same treatment the ceiling gets, and for the same reason: a setting the node
+    // cannot keep is reported rather than silently dropped at every read.
+    if (!this.accounting) {
+      this.ignoredSettings.push({
+        setting: 'readLeaseMs',
+        reason: 'quorum accounting is off (checkQuorum: false), so no majority contact is recorded to lease from',
+      });
+      return 0;
+    }
     // The shortest election timeout, less one tick for the round trip between a follower
     // resetting its timer and this node seeing the answer.
     const ceiling = this.electionTimeoutMinMs - this.tickIntervalMs;

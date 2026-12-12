@@ -9,23 +9,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **`RaftAdapter.readBarrier()` answers an index, or `null`.** It used to be
+- **`RaftAdapter.readBarrier()` returns a `ReadProof`, not nothing.** It used to be
   `async (): Promise<void>` with an empty body commented "@maboke123/raft-core guarantees
   linearizable reads natively", while `docs/getting-started.md`, `docs/user-guide/cluster.md`
   and `docs/user-guide/production-runbook.md` told a reader to `await` it and then read from a
   follower. Nothing failed, because a barrier that does nothing is indistinguishable from one
   that had nothing to do.
 
-  It now returns the log index this node must have applied before answering from its own
-  state, and `null` in the three states it cannot argue from: no lease configured, no majority
-  inside the lease, or not the leader. The lease is new — `RaftConfig.readLeaseMs`, **off by
+  ```ts
+  type ReadProof =
+    | { proven: true; index: number }
+    | { proven: false; reason: 'no-lease' | 'forced-leader' | 'no-members' | 'not-leader' | 'no-quorum' };
+  ```
+
+  `proven` is the log index this node must have applied before answering from its own state.
+  The five absences are separate facts rather than one sentinel, because two of them are
+  deployment choices and three are incidents, and a caller that logs or alerts on the failure
+  has to be able to tell them apart. The lease is new — `RaftConfig.readLeaseMs`, **off by
   default** — and is bounded by the shortest election timeout rather than the longest, which
   is the difference between "routing here will work" and "nobody else can have been elected".
-  A configured value above the ceiling is clamped and reported by `getIgnoredSettings()`.
+  A configured value above the ceiling, or a lease with quorum accounting off, is refused and
+  reported by `getIgnoredSettings()`.
 
   `RaftDecisionLog.read()` consumes it: a read at a proven index answers from the register
   with **no entry**, which removes the cost the module documented as unavoidable. A port
   without `readBarrier` keeps every read ordered, unchanged.
+
+- **`RaftGroupManager.proposeRead()` asks for the proof, and refuses without one.** The leader
+  path serves state this node has committed, which is a weaker statement than it looks: a
+  deposed leader that has not noticed yet can answer with state a newer leader has replaced.
+  It now asks the adapter, reaches the proven index before reading, and refuses with
+  `ReadNotProvenError` (`E_READ_NOT_PROVEN`, carrying `shardId` and the adapter's `reason`)
+  when a lease is in force and cannot be honoured. Two absences are still served rather than
+  refused: `no-lease` is every deployment that never configured one — byte for byte the
+  previous behaviour — and `forced-leader` is an operator who replaced the argument with a
+  decision, where a refusal would make a recovery drill unable to read what it just forced.
+  The follower branch is untouched: `readQuorum` is the read policy, the lease is the
+  leader's argument, and one knob keeps one meaning.
 
 - **`QuorumWatchdog.quorumWithin(windowMs)`** asks the contact question over a window of the
   caller's choosing; `hasQuorum()` is now that call at the record's own window, so the two

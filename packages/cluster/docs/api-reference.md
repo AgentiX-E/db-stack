@@ -75,7 +75,7 @@ class RaftAdapter {
   getQuorumHealth(): QuorumHealth;
   getApplyFailure(): ApplyFailure | null;
   partitionSeam(): PartitionSeam | null;
-  readBarrier(): Promise<number | null>;
+  readBarrier(): Promise<ReadProof>;
   stop(): Promise<void>;
   releaseResources(): Promise<void>;
 }
@@ -86,11 +86,21 @@ lower bound, returns an empty slice past the head, and returns an empty slice
 rather than throwing when compaction lands mid-read — a learner pulling entries
 must be able to tell "nothing there yet" from "I lost the race".
 
-`readBarrier()` answers the log index this node must have applied before its own state may
-answer a read, or `null` when it cannot prove that state is current. `null` is the answer in
-three states, and every one of them is a state the caller must handle rather than a fault: no
-lease configured (`readLeaseMs` is off by default), no majority answering inside that lease,
-or not the leader. A number is only returned when all three hold.
+`readBarrier()` answers whether this node may serve a read from its own state:
+
+```ts
+type ReadProof =
+  | { proven: true; index: number }
+  | { proven: false; reason: 'no-lease' | 'forced-leader' | 'no-members' | 'not-leader' | 'no-quorum' };
+```
+
+`proven` is returned only when a lease is configured (`readLeaseMs`), this node is the leader,
+and a majority answered it inside that lease; `index` is the commit index the caller must have
+applied before reading. The five absences are separate facts because a caller that logs, alerts
+or routes on the failure needs to tell them apart: `no-lease` is a deployment that never asked
+for a proof, `not-leader` is a role, `no-quorum` is a loss of contact, `no-members` is a node
+that does not know who would answer, and `forced-leader` is an operator who replaced the
+argument with a decision.
 
 The lease is bounded by the **shortest** election timeout — `electionTick × tickIntervalMs`,
 less one tick for the round trip between a follower resetting its timer and this node seeing
@@ -2199,6 +2209,21 @@ class SqlVecError extends Error {
 }
 ```
 
+### `ReadNotProvenError`
+
+Thrown by `RaftGroupManager.proposeRead()` when a lease is in force and the node cannot
+honour it. `reason` is the adapter's `ReadProof` reason verbatim, so an operator can tell a
+lost majority from a role change between the check and the read.
+
+```typescript
+class ReadNotProvenError extends Error {
+  readonly code: 'E_READ_NOT_PROVEN';
+  constructor(shardId: number, reason: ReadProofAbsence);
+  readonly shardId: number;
+  readonly reason: ReadProofAbsence;
+}
+```
+
 ### `ConsensusRole`
 
 The three Raft roles: `ConsensusRole.Follower`, `ConsensusRole.Candidate`,
@@ -2211,6 +2236,7 @@ The three Raft roles: `ConsensusRole.Follower`, `ConsensusRole.Candidate`,
 | `RaftConfig`                                                                             | Node id, peers, election and heartbeat ticks, storage, transport, snapshot interval, pre-vote and check-quorum flags                                                                                      |
 | `Membership` / `MembershipChange` / `MembershipChangeResult`                             | Voters, learners, the change being proposed, and whether it committed                                                                                                                                     |
 | `QuorumHealth`                                                                           | Window size, majority, whether a quorum was heard inside it, and which peers were not                                                                                                                     |
+| `ReadProof` / `ReadProofAbsence`                                                         | Whether a node may answer a read locally, the index to reach first, and the five reasons it may not                                                                                                       |
 | `CommittedEntry`                                                                         | `{ index, term, data }` — a log position and its payload                                                                                                                                                  |
 | `ApplyEntry`                                                                             | The entry shape a replica applies, including the idempotency `msgId`                                                                                                                                      |
 | `EngineIOHooks` / `EngineReadHandler` / `EntryForwardHandler` / `LeaderLocalityResolver` | Engine-supplied read, forward and locality callbacks that carry opaque bytes without SQL or PG-port assumptions                                                                                           |

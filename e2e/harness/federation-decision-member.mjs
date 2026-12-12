@@ -33,6 +33,8 @@
  * HTTP (mutual TLS, TLS 1.3, client certificate required)
  * ------------------------------------------------------
  *   /grant?amount=60      one budget request through `context.store.decide`
+ *   /budget?key=...       the ordered value, through `log.read` — the probe a caller uses
+ *                         after a reply was lost, and never the cell `store.get` returns
  *   /route?key=...        the site that owns a key, as this member computes it
  *   /migrate?key=..&to=.. hand a key to another site, then report the value that survived
  *   /state                what this member holds, and whether its store can order
@@ -205,6 +207,15 @@ const server = https.createServer(
         }
         const decision = await activation.grant(amount);
         answer(res, 200, { member: cfg.member, ...decision });
+        return;
+      }
+      if (url.pathname === '/budget') {
+        // Through the routed log, not the local cell: after a lost reply the cell is whatever
+        // this process last saw, and the truth is what the owner decided. A probe that read
+        // the cell would report the caller's hope as the budget.
+        const key = url.searchParams.get('key') ?? '';
+        const value = await log.read(key);
+        answer(res, 200, { member: cfg.member, key, value: value ?? null });
         return;
       }
       if (url.pathname === '/route') {
