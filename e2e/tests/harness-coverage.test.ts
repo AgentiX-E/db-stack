@@ -26,15 +26,18 @@
  * see.
  */
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import {
+  DUMPS,
+  FLOOR,
   PACKAGE_ROOT,
+  REPORT,
   check,
   coverageOf,
   coveredCommand,
@@ -43,6 +46,7 @@ import {
   isEntryPoint,
   main,
   passthrough,
+  plan,
   readDumps,
   render,
   report,
@@ -85,6 +89,10 @@ let dumpsCaller: string;
  */
 let solo: string;
 let dumpsSolo: string;
+/** Two programs in one dump directory, which is what makes a table a table. */
+let dumpsBoth: string;
+/** A root whose harness has a subdirectory, so the walk crosses a directory boundary. */
+let deep: string;
 
 /** Run one program under coverage and hand back the dump directory. */
 async function dump(directory: string, file: string): Promise<string> {
@@ -120,6 +128,15 @@ beforeAll(async () => {
   mkdirSync(join(solo, 'harness'), { recursive: true });
   writeFileSync(join(solo, 'harness', 'program.mjs'), PROGRAM);
   dumpsSolo = await dump(join(root, 'dumps-solo'), join(solo, 'harness', 'program.mjs'));
+
+  deep = join(root, 'deep');
+  mkdirSync(join(deep, 'harness', 'nested'), { recursive: true });
+  writeFileSync(join(deep, 'harness', 'nested', 'child.mjs'), 'export const answer = 42;\n');
+
+  dumpsBoth = join(root, 'dumps-both');
+  mkdirSync(dumpsBoth, { recursive: true });
+  for (const source of [dumpsOne, dumpsCaller])
+    for (const name of readdirSync(source)) copyFileSync(join(source, name), join(dumpsBoth, name));
 });
 
 afterAll(() => {
@@ -270,6 +287,23 @@ describe('IT-286 — the judgement', () => {
 
     const paid = judge([row('harness/a.mjs')], ['harness/a.mjs'], { belowFloor: [entry] });
     expect(paid.findings[0]).toContain('Delete its entry from BELOW_FLOOR');
+
+    // Two dimensions paid at once: the message has to say "those", not "that".
+    const twice = judge([row('harness/a.mjs', { lines: 90, statements: 97, functions: 96 })], ['harness/a.mjs'], {
+      belowFloor: [
+        { file: 'harness/a.mjs', measured: { lines: 90, statements: 90, functions: 90 }, roadmap: 'IT-999' },
+      ],
+    });
+    expect(twice.findings[0]).toContain('reached the floor on statements, functions');
+
+    // A short dimension the record does not mention is a debt nobody wrote down: it is
+    // reported as debt (not as a finding) because the file already has an entry, and the
+    // next iteration has to add the number rather than discover it.
+    const unrecorded = judge([row('harness/a.mjs', { lines: 92, branches: 60 })], ['harness/a.mjs'], {
+      belowFloor: [{ file: 'harness/a.mjs', measured: { lines: 90 }, roadmap: 'IT-999' }],
+    });
+    expect(unrecorded.findings).toEqual([]);
+    expect(unrecorded.debt[0]).toContain('branches 60.00%');
   });
 
   it('renders a table whose total is the aggregate, not a row that happens to be first', async () => {
@@ -295,6 +329,17 @@ describe('IT-286 — the programs the repository actually has', () => {
   it('lists a temporary root by the same rule, which is how the cases above read a fixture', () => {
     expect(harnessPrograms(root)).toEqual(['harness/caller.mjs', 'harness/program.mjs']);
   });
+
+  it('walks a subdirectory inside the harness rather than stopping at the top level', () => {
+    expect(harnessPrograms(deep)).toEqual(['harness/nested/child.mjs']);
+  });
+
+  it('answers an empty list for a root that has no harness directory at all', () => {
+    // The command is pointed at a checkout, and a checkout without a `harness/` is a
+    // checkout this tool must not throw on: the report would then be a stack trace
+    // rather than the sentence "nothing measured anything".
+    expect(harnessPrograms(join(root, 'no-harness-here'))).toEqual([]);
+  });
 });
 
 describe('IT-286 — the command', () => {
@@ -305,6 +350,9 @@ describe('IT-286 — the command', () => {
     ]);
     expect(passthrough(['run', 'tests/a.test.ts'])).toEqual(['tests/a.test.ts']);
     expect(passthrough(['run', '--dumps', '/tmp/x', '--floor', '90', 'tests/a.test.ts'])).toEqual(['tests/a.test.ts']);
+    // A vitest flag written without the separator is dropped rather than forwarded: the
+    // two vocabularies are only unambiguous after `--`.
+    expect(passthrough(['run', '--reporter=dot', 'tests/a.test.ts'])).toEqual(['tests/a.test.ts']);
   });
 
   it('reads a flag that is there and says nothing about the one that is not', () => {
@@ -325,6 +373,14 @@ describe('IT-286 — the command', () => {
     await expect(
       runCovered([join(root, 'not-a-binary')], { dumps: join(root, 'dumps-empty'), quiet: true }),
     ).rejects.toThrow();
+  });
+
+  it("inherits the child's output when it is not told to be quiet", async () => {
+    // `--coverage:harness` is a command a human runs, so the suite's output has to reach
+    // the terminal; the same call with `quiet: true` is the one CI takes.
+    const code = await runCovered([process.execPath, '-e', ''], { dumps: join(root, 'dumps-inherit'), quiet: false });
+    expect(code).toBe(0);
+    expect(readdirSync(join(root, 'dumps-inherit')).length).toBeGreaterThan(0);
   });
 
   it('reads a child killed by a signal as a failed run rather than as success', async () => {
@@ -350,9 +406,72 @@ describe('IT-286 — the command', () => {
 
     // And the judgement itself, without the debt lists: 50 % of two functions is the
     // number, and it is below the floor on the dimension the fixture varies.
-    const judged = await report({ dumps: dumpsSolo, root: solo, json: undefined, quiet: true });
+    const judged = await report({ dumps: dumpsSolo, root: solo, floor: 95, quiet: true });
     expect(judged.summary.total.functions).toBe(50);
   });
+
+  it('prints the table and the debts unless it is told to be quiet', async () => {
+    const written: string[] = [];
+    const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
+      written.push(String(chunk));
+      return true;
+    });
+    try {
+      // Two programs, so the table sorts more than one row: `render` orders by the
+      // worst dimension, and a one-row table never asks the comparator anything.
+      await report({ dumps: dumpsBoth, root, floor: 95, quiet: false });
+    } finally {
+      spy.mockRestore();
+    }
+    const output = written.join('');
+    expect(output).toContain('harness/program.mjs');
+    expect(output).toContain('harness/caller.mjs');
+    expect(output).toContain('total');
+    // Two programs, nothing below the floor: the second process called the function the
+    // first one left alone, which is the merge doing what a merge is for.
+    expect(output).toContain('2 program(s) measured; 0 below 95%.');
+  });
+
+  it('prints the debts it is carrying, one line each', async () => {
+    // The table says how many programs are below the floor; the debt lines say which
+    // ones and by how much. A run that printed the first and not the second would be a
+    // summary of a list nobody can act on.
+    const written: string[] = [];
+    const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
+      written.push(String(chunk));
+      return true;
+    });
+    try {
+      await report({
+        dumps: dumpsOne,
+        root,
+        floor: 95,
+        quiet: false,
+        belowFloor: [{ file: 'harness/program.mjs', measured: { functions: 50 }, roadmap: 'IT-999' }],
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    const output = written.join('');
+    expect(output).toContain('  debt: harness/program.mjs: ');
+    expect(output).toContain('IT-999');
+  });
+
+  it('refuses to judge a run whose suite failed, and says which code it was', async () => {
+    // A red suite is not a coverage measurement: the run stopped where the failure was,
+    // and every number after that point is a number about a different run.
+    const spy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      const code = await main(['run', '--', 'tests/no-such-suite.test.ts'], {
+        dumps: join(root, 'failed-dumps'),
+        json: join(root, 'failed-summary.json'),
+        quiet: true,
+      });
+      expect(code).not.toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+  }, 120_000);
 
   it('runs a suite, judges it, and fails it for the programs the suite did not load', async () => {
     // One suite, for real: this is the shape of the gate in CI, where nobody can
@@ -372,6 +491,75 @@ describe('IT-286 — the command', () => {
     expect(measured.length).toBeGreaterThan(0);
     expect(measured.every((key) => key.endsWith('.mjs'))).toBe(true);
   }, 300_000);
+
+  it('resolves every default from the arguments, from the caller, or from the constants', () => {
+    // The three sources, in the order they win. Written as a value rather than as an
+    // `if` inside the command: a default that only runs when nobody passes a flag is a
+    // branch no case can reach without reading whatever directory the repository has.
+    expect(plan([])).toEqual({
+      mode: 'run',
+      dumps: DUMPS,
+      json: REPORT,
+      root: PACKAGE_ROOT,
+      floor: FLOOR,
+      quiet: false,
+      passthrough: [],
+    });
+
+    expect(plan(['report', '--dumps', '/d', '--json', '/j', '--floor', '90', '--', 'tests/a.test.ts'])).toMatchObject({
+      mode: 'report',
+      dumps: '/d',
+      json: '/j',
+      floor: 90,
+      passthrough: ['tests/a.test.ts'],
+    });
+
+    expect(plan([], { dumps: '/base', json: '/base.json', floor: 70, root: '/r', quiet: true })).toMatchObject({
+      dumps: '/base',
+      json: '/base.json',
+      floor: 70,
+      root: '/r',
+      quiet: true,
+    });
+  });
+
+  it('answers 0 when every program is accounted for and above the floor', async () => {
+    // The one arrangement where the gate says nothing at all: one program measured, and
+    // the debt lists empty because the case is about the exit code, not about the repo.
+    const code = await main(['report', '--dumps', dumpsSolo], {
+      root: solo,
+      floor: 40,
+      quiet: true,
+      unmeasured: [],
+      belowFloor: [],
+    });
+    expect(code).toBe(0);
+  });
+
+  it('is a program when the shell starts it, and then it exits with the verdict', async () => {
+    // The entry guard is a branch, and a branch that only runs when the file is the
+    // entry point can only be covered by starting the file. `tsx` is how the package's
+    // own script starts it, so this is the arrangement `pnpm coverage:harness` uses.
+    const json = join(root, 'cli-summary.json');
+    const code = await runCovered(
+      [
+        process.execPath,
+        join(PACKAGE_ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs'),
+        join(PACKAGE_ROOT, 'harness', 'coverage.ts'),
+        'report',
+        '--dumps',
+        dumpsSolo,
+        '--json',
+        json,
+      ],
+      { dumps: join(root, 'cli-dumps'), quiet: true },
+    );
+    // Exit 1, not 0: the child judges the *package's* programs against dumps from one
+    // fixture, which is the same partial report the cases above refuse. What this case
+    // establishes is that the file runs as a program and reports a verdict at all.
+    expect(code).toBe(1);
+    expect(JSON.parse(readFileSync(json, 'utf8'))).toHaveProperty('total');
+  }, 120_000);
 
   it('knows whether it was started as the program', () => {
     const self = join(PACKAGE_ROOT, 'harness', 'coverage.ts');

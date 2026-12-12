@@ -39,3 +39,9 @@ cluster/data/
 # up, which does not exist inside it.
 .stryker-tmp/
 **/reports/mutation/
+
+# V8 coverage dumps from `pnpm coverage:harness` (a few hundred files, ~300 MB for a
+# full run). Deliberately outside `coverage/`: vitest's reporter cleans that directory
+# at the start of every `--coverage` run, which would delete the dumps the report is
+# about to read.
+.v8/

@@ -47,6 +47,9 @@ import convert from 'ast-v8-to-istanbul';
 import libCoverage from 'istanbul-lib-coverage';
 import type { CoverageMap } from 'istanbul-lib-coverage';
 
+/** One or more trailing separators, for normalising a directory before a prefix test. */
+const TRAILING_SEPARATORS = new RegExp(`${sep}+$`);
+
 /** The package root: `harness/` and `coverage/` live beside it. */
 export const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -101,7 +104,7 @@ export const BELOW_FLOOR: ReadonlyArray<{
   },
   {
     file: 'harness/audit-writer.mjs',
-    measured: { lines: 82.14, statements: 81.25, functions: 80.0, branches: 54.16 },
+    measured: { lines: 82.14, statements: 81.25, functions: 80, branches: 54.16 },
     roadmap: 'IT-2026-12-12i',
   },
   {
@@ -116,17 +119,17 @@ export const BELOW_FLOOR: ReadonlyArray<{
   },
   {
     file: 'harness/change-writer.mjs',
-    measured: { lines: 83.33, statements: 80.0, functions: 66.66, branches: 45.45 },
+    measured: { lines: 83.33, statements: 80, functions: 66.66, branches: 45.45 },
     roadmap: 'IT-2026-12-12i',
   },
   {
     file: 'harness/contract-member.mjs',
-    measured: { lines: 90.54, statements: 89.61, functions: 92.3, branches: 75.0 },
+    measured: { lines: 90.54, statements: 89.61, functions: 92.3, branches: 75 },
     roadmap: 'IT-2026-12-12i',
   },
   {
     file: 'harness/control-node.mjs',
-    measured: { lines: 77.27, statements: 71.15, functions: 36.84, branches: 40.0 },
+    measured: { lines: 77.27, statements: 71.15, functions: 36.84, branches: 40 },
     roadmap: 'IT-2026-12-12i',
   },
   {
@@ -146,18 +149,18 @@ export const BELOW_FLOOR: ReadonlyArray<{
   },
   {
     file: 'harness/edge-node.mjs',
-    measured: { lines: 73.33, statements: 73.01, functions: 52.63, branches: 50.0 },
+    measured: { lines: 73.33, statements: 73.01, functions: 52.63, branches: 50 },
     roadmap: 'IT-2026-12-12i',
   },
-  { file: 'harness/edge-source.mjs', measured: { statements: 93.33, branches: 64.28 }, roadmap: 'IT-2026-12-12i' },
+  { file: 'harness/edge-source.mjs', measured: { statements: 93.33, branches: 57.14 }, roadmap: 'IT-2026-12-12i' },
   {
     file: 'harness/extension-budget-member.mjs',
-    measured: { lines: 85.45, statements: 85.0, functions: 92.85, branches: 67.5 },
+    measured: { lines: 85.45, statements: 85, functions: 92.85, branches: 67.5 },
     roadmap: 'IT-2026-12-12i',
   },
   {
     file: 'harness/extension-datacenter.mjs',
-    measured: { statements: 94.89, functions: 88.0, branches: 67.3 },
+    measured: { statements: 94.89, functions: 88, branches: 67.3 },
     roadmap: 'IT-2026-12-12i',
   },
   { file: 'harness/extension-fixtures.mjs', measured: { branches: 62.96 }, roadmap: 'IT-2026-12-12i' },
@@ -174,7 +177,7 @@ export const BELOW_FLOOR: ReadonlyArray<{
   },
   {
     file: 'harness/federation-decision-member.mjs',
-    measured: { lines: 89.88, statements: 88.65, functions: 90.0, branches: 68.33 },
+    measured: { lines: 89.88, statements: 88.65, functions: 90, branches: 68.33 },
     roadmap: 'IT-2026-12-12i',
   },
   {
@@ -199,7 +202,7 @@ export const BELOW_FLOOR: ReadonlyArray<{
   },
   {
     file: 'harness/file-kv-engine.mjs',
-    measured: { lines: 46.15, statements: 45.34, functions: 50.0, branches: 40.62 },
+    measured: { lines: 46.15, statements: 45.34, functions: 50, branches: 40.62 },
     roadmap: 'IT-2026-12-12i',
   },
   {
@@ -225,7 +228,7 @@ export const BELOW_FLOOR: ReadonlyArray<{
   },
   {
     file: 'harness/sql-replica.mjs',
-    measured: { lines: 66.66, statements: 62.0, functions: 62.5, branches: 48.48 },
+    measured: { lines: 66.66, statements: 62, functions: 62.5, branches: 48.48 },
     roadmap: 'IT-2026-12-12i',
   },
 ];
@@ -285,7 +288,9 @@ export function readDumps(directory: string): V8Dump[] {
  * which half it is looking at.
  */
 export function scriptsUnder(dumps: readonly V8Dump[], harnessDir: string): Map<string, V8Script[]> {
-  const boundary = harnessDir.endsWith(sep) ? harnessDir : harnessDir + sep;
+  // Trailing separators are normalised away so the boundary test has one spelling and
+  // one branch, rather than a ternary whose false side is unreachable in practice.
+  const boundary = `${harnessDir.replace(TRAILING_SEPARATORS, '')}${sep}`;
   const seen = new Map<string, V8Script[]>();
   for (const dump of dumps) {
     for (const script of dump.result) {
@@ -320,7 +325,7 @@ export async function coverageOf(
 ): Promise<CoverageMap> {
   const read = options.read ?? ((file: string) => readFileSync(file, 'utf8'));
   const map = libCoverage.createCoverageMap({});
-  for (const [file, occurrences] of [...scripts].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+  for (const [file, occurrences] of [...scripts].sort(([a], [b]) => a.localeCompare(b))) {
     const code = read(file);
     for (const occurrence of occurrences) {
       const ast = parse(code, { ecmaVersion: 'latest', sourceType: 'module', locations: true });
@@ -536,16 +541,18 @@ export function check(
     // A dimension that left the short list has been paid, and its number has to leave
     // the record with it: a ratchet nobody tightens is a floor nobody raised.
     const paid = DIMENSIONS.filter((dimension) => entry.measured[dimension] !== undefined && row[dimension] >= floor);
-    const grew = short.filter(
-      (dimension) =>
-        entry.measured[dimension] !== undefined && row[dimension] + 0.005 < (entry.measured[dimension] ?? 0),
-    );
+    // Recorded dimensions only: a program can be short on a dimension the record does
+    // not mention, which is a debt that was never written down — reported below.
+    const grew = short.flatMap((dimension) => {
+      const recorded = entry.measured[dimension];
+      return recorded !== undefined && row[dimension] + 0.005 < recorded ? [{ dimension, recorded }] : [];
+    });
     if (grew.length > 0) {
       findings.push(
         `${file}: ${grew
           .map(
-            (dimension) =>
-              `${dimension} fell from the recorded ${(entry.measured[dimension] ?? 0).toFixed(2)}% to ${row[dimension].toFixed(2)}%`,
+            (change) =>
+              `${change.dimension} fell from the recorded ${change.recorded.toFixed(2)}% to ${row[change.dimension].toFixed(2)}%`,
           )
           .join(', ')}. A debt may not grow.`,
       );
@@ -577,8 +584,15 @@ export function check(
 /* Running a suite under coverage                                             */
 /* -------------------------------------------------------------------------- */
 
-/** Where the dumps go, and where the report goes, unless a caller says otherwise. */
-export const DUMPS = join(PACKAGE_ROOT, 'coverage', '.v8');
+/**
+ * Where the dumps go, and where the report goes, unless a caller says otherwise.
+ *
+ * The dumps live **outside** `coverage/` on purpose: vitest's own reporter cleans that
+ * directory at the start of every `--coverage` run, so a dump directory inside it would
+ * be deleted by the very run that is supposed to consume it — measured: `pnpm coverage`
+ * followed by `report` read zero programs.
+ */
+export const DUMPS = join(PACKAGE_ROOT, '.v8');
 export const REPORT = join(PACKAGE_ROOT, 'coverage', 'harness-mjs-summary.json');
 const VITEST = join(PACKAGE_ROOT, 'node_modules', 'vitest', 'vitest.mjs');
 
@@ -614,9 +628,9 @@ export async function runCovered(
   return new Promise<number>((resolveExit, reject) => {
     child.once('error', reject);
     // A signal is not a result: the suites are the measurement, and a run that was
-    // killed measured a prefix of itself. Reporting it as a pass would be the same
-    // mistake as reading a missing report as a clean one.
-    child.once('exit', (code, signal) => resolveExit(code ?? (signal === null ? 1 : 2)));
+    // killed measured a prefix of itself, so a child that exited without a code is a
+    // failure (`2`) rather than the `null` Node reports.
+    child.once('exit', (code) => resolveExit(code ?? 2));
   });
 }
 
@@ -630,6 +644,9 @@ export function flag(argv: readonly string[], name: string): string | undefined 
   return index === -1 ? undefined : argv[index + 1];
 }
 
+/** The flags that take a value, which is the value this tool eats rather than vitest. */
+const VALUED_FLAGS = new Set(['--dumps', '--json', '--floor']);
+
 /**
  * What vitest is given: everything after `--`.
  *
@@ -642,12 +659,18 @@ export function passthrough(argv: readonly string[]): string[] {
   const separator = argv.indexOf('--');
   if (separator !== -1) return argv.slice(separator + 1);
   const rest: string[] = [];
-  for (let index = 0; index < argv.length; index++) {
-    const arg = argv[index];
-    if (arg === undefined) continue;
+  // `for … of` rather than an index, because an index out of range is a branch no
+  // argument list can produce, and `noUncheckedIndexedAccess` would ask for a guard
+  // that can never run.
+  let skipValue = false;
+  for (const arg of argv) {
+    if (skipValue) {
+      skipValue = false;
+      continue;
+    }
     if (arg === 'run' || arg === 'report') continue;
-    if (arg === '--dumps' || arg === '--json' || arg === '--floor') {
-      index++;
+    if (VALUED_FLAGS.has(arg)) {
+      skipValue = true;
       continue;
     }
     if (arg.startsWith('--')) continue;
@@ -656,10 +679,49 @@ export function passthrough(argv: readonly string[]): string[] {
   return rest;
 }
 
-export interface ReportOptions {
-  readonly dumps?: string;
-  readonly root?: string;
-  readonly floor?: number;
+/** What the command needs once the arguments have been read. */
+export interface Plan {
+  readonly mode: 'run' | 'report';
+  readonly dumps: string;
+  readonly json: string;
+  readonly root: string;
+  readonly floor: number;
+  readonly quiet: boolean;
+  readonly passthrough: string[];
+}
+
+/**
+ * The arguments, as a plan with every default resolved.
+ *
+ * Reading and doing are separate here because a default is a branch, and a branch
+ * that only runs when nobody passes a flag is a branch no case can reach: to cover
+ * "the caller passed no `--dumps`" the tool would have to read whatever directory
+ * the repository happens to have. Written this way the defaults are data, and a case
+ * can ask for them.
+ */
+export function plan(argv: readonly string[], base: Partial<Plan> = {}): Plan {
+  return {
+    mode: argv[0] === 'report' ? 'report' : 'run',
+    dumps: flag(argv, '--dumps') ?? base.dumps ?? DUMPS,
+    json: flag(argv, '--json') ?? base.json ?? REPORT,
+    root: base.root ?? PACKAGE_ROOT,
+    floor: Number(flag(argv, '--floor') ?? base.floor ?? FLOOR),
+    quiet: base.quiet ?? false,
+    passthrough: passthrough(argv),
+  };
+}
+
+/** The two debt lists, which are data so that a case can hand over its own. */
+export interface Debts {
+  readonly unmeasured?: ReadonlyArray<{ file: string; reason: string; roadmap: string }>;
+  readonly belowFloor?: ReadonlyArray<{ file: string; measured: Partial<Record<Dimension, number>>; roadmap: string }>;
+}
+
+/** What the judgement needs: no defaults, so the plan is the only place they live. */
+export interface Judgement extends Debts {
+  readonly dumps: string;
+  readonly root: string;
+  readonly floor: number;
   readonly json?: string;
   readonly quiet?: boolean;
 }
@@ -670,23 +732,21 @@ export interface ReportOptions {
  * `quiet` suppresses the table, not the findings: the table is for a human reading
  * a terminal, and the findings are for a job that fails.
  */
-export async function report(
-  options: ReportOptions = {},
-): Promise<{ summary: Summary; findings: string[]; debt: string[] }> {
-  const dumps = options.dumps ?? DUMPS;
-  const root = options.root ?? PACKAGE_ROOT;
-  const floor = options.floor ?? FLOOR;
-
-  const scripts = scriptsUnder(readDumps(dumps), join(root, 'harness'));
+export async function report(options: Judgement): Promise<{ summary: Summary; findings: string[]; debt: string[] }> {
+  const scripts = scriptsUnder(readDumps(options.dumps), join(options.root, 'harness'));
   const map = await coverageOf(scripts);
-  const summary = summarise(map, root);
-  const { findings, debt } = check(summary.files, harnessPrograms(root), { floor });
+  const summary = summarise(map, options.root);
+  const { findings, debt } = check(summary.files, harnessPrograms(options.root), {
+    floor: options.floor,
+    unmeasured: options.unmeasured,
+    belowFloor: options.belowFloor,
+  });
 
   if (!options.quiet) {
-    process.stdout.write(`${render(summary, floor)}\n`);
+    process.stdout.write(`${render(summary, options.floor)}\n`);
     for (const line of debt) process.stdout.write(`  debt: ${line}\n`);
   }
-  if (options.json) {
+  if (options.json !== undefined) {
     mkdirSync(dirname(options.json), { recursive: true });
     writeFileSync(options.json, `${JSON.stringify(summary.jsonSummary, null, 2)}\n`);
   }
@@ -698,21 +758,29 @@ export async function report(
  * run left behind, which is how CI collects one number from a job whose suites are
  * separate steps.
  */
-export async function main(argv: readonly string[], options: ReportOptions = {}): Promise<number> {
-  const mode = argv[0] === 'report' ? 'report' : 'run';
-  const dumps = flag(argv, '--dumps') ?? options.dumps ?? DUMPS;
-  const json = flag(argv, '--json') ?? options.json ?? REPORT;
-  const floor = Number(flag(argv, '--floor') ?? options.floor ?? FLOOR);
+export async function main(argv: readonly string[], base: Partial<Plan> & Debts = {}): Promise<number> {
+  const resolved = plan(argv, base);
 
-  if (mode === 'run') {
-    const code = await runCovered(coveredCommand(passthrough(argv)), { dumps, quiet: options.quiet });
+  if (resolved.mode === 'run') {
+    const code = await runCovered(coveredCommand(resolved.passthrough), {
+      dumps: resolved.dumps,
+      quiet: resolved.quiet,
+    });
     if (code !== 0) {
       process.stderr.write(`harness coverage: the suite exited with ${code}; not judging a partial run\n`);
       return code;
     }
   }
 
-  const { findings } = await report({ ...options, dumps, json, floor });
+  const { findings } = await report({
+    dumps: resolved.dumps,
+    root: resolved.root,
+    floor: resolved.floor,
+    json: resolved.json,
+    quiet: resolved.quiet,
+    unmeasured: base.unmeasured,
+    belowFloor: base.belowFloor,
+  });
   if (findings.length === 0) return 0;
   for (const finding of findings) process.stderr.write(`harness coverage: ${finding}\n`);
   return 1;

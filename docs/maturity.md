@@ -5380,14 +5380,15 @@ programs as never loaded. Nine of them were not missing cases at all — they we
 | `jwks-provider`, `differential-worker` | `server.close()` and no exit: the IPC channel keeps the loop alive | close, then exit |
 | `fence-writer` | it answered `{ cmd: 'close' }` and not the harness's `{ cmd: 'stop' }` | both words, then exit |
 
-**What the number is now, measured on `master` under Node 22.15.1.** 47 suites, 327 cases in 3 min 25 s,
+**What the number is now, measured on `master` under Node 22.15.1.** 47 suites, 336 cases in 3 min 25 s,
 248 child dumps:
 
 | | lines | statements | functions | branches |
 | --- | --- | --- | --- | --- |
-| 30 programs measured | **87.72** | **86.00** | **81.17** | **65.19** |
+| 30 programs measured | **87.72** | **86.00** | **81.17** | **65.11** |
 | worst: `control-node.mjs` functions | — | — | **36.84** | — |
 | best: `extension-host.mjs` | 96.36 | 95.93 | 94.11 | 88.50 |
+| the tool itself (`coverage.ts`) | 100 | 100 | 100 | **99.27** |
 
 **It is not 95 %, and the gate says so rather than rounding it.** Every program below the floor is recorded in
 `BELOW_FLOOR` with its own four numbers, and `check` fails when a recorded dimension falls, when a dimension
