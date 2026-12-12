@@ -62,6 +62,18 @@ leader, `read_your_writes` requires the assignment that can see the caller's las
 write, `eventual` may go anywhere healthy. `skipUnhealthy` and `geoAffinity` in the
 `RoutingPolicy` narrow the candidate set before the strategy ranks it.
 
+`bounded_stale` is the fourth level and the only one that is a *bound* rather than a
+rule. It takes `maxStaleMs`, and a replica serves it only when the closed timestamp
+that node reports is at or after `now - maxStaleMs`; the verdict states that instant as
+`requiredTs`, so a refusal can say what the read had to beat. The signal itself comes
+from the host through `setFollowerReadGate()` — the router knows no consensus internals
+— while the arithmetic is the router's, and it is the arithmetic `FollowerReadBarrier`
+performs in the cluster package, which is what the cross-check between the two holds
+still. The level is in time on purpose: a session `minLsn` is a position in a log, and
+a log position cannot be compared with a clock (IT-288). A query that asks for the level
+without a duration is refused by name rather than served from whatever replica happens
+to be closest.
+
 ### Execute through a callback
 
 `NodeExecutor` is the seam; this package never opens a connection. The router

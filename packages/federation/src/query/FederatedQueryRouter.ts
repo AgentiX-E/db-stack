@@ -173,18 +173,42 @@ export class FederatedQueryRouter implements IFederatedQueryRouter {
       };
     }
 
-    // `bounded_stale` is governed solely by the follower gate: the group's
-    // closed timestamp must cover the query's minLsn. No gate (or no minLsn)
-    // is a named refusal, never an optimistic serve.
+    // `bounded_stale` is governed solely by the follower gate, and it is decided in
+    // time: the serving node's closed timestamp must be at or after `now - maxStaleMs`,
+    // which is the arithmetic the cluster barrier performs (IT-178). It used to compare
+    // the timestamp against `minLsn` — a position in a log — which is why a node a
+    // minute behind its leader was served under a five-second bound: sixteen digits
+    // always beat four. No gate, no duration and a duration that is not one are named
+    // refusals, never an optimistic serve.
     if (level === 'bounded_stale') {
       if (followerGate === undefined) {
         return this.followerRefusal(query, level, 'E_CAPABILITY_GAP', 'follower read gate is not registered');
       }
-      if (query.minLsn === undefined) {
-        return this.followerRefusal(query, level, 'E_CAPABILITY_GAP', 'bounded_stale requires minLsn');
+      const maxStaleMs = query.maxStaleMs;
+      if (maxStaleMs === undefined) {
+        return this.followerRefusal(
+          query,
+          level,
+          'E_CAPABILITY_GAP',
+          query.minLsn === undefined
+            ? 'bounded_stale requires maxStaleMs: the level is a bound, and a bound needs a duration'
+            : 'bounded_stale requires maxStaleMs: minLsn is a log position, and a bound is an instant on the clock',
+        );
       }
-      return this.followerVerdict(query, level, (nodeId, signal) =>
-        evaluateBoundedStaleSignal(query.id, nodeId, signal, query.minLsn!),
+      if (!Number.isFinite(maxStaleMs) || maxStaleMs < 0) {
+        return this.followerRefusal(
+          query,
+          level,
+          'E_CAPABILITY_GAP',
+          `maxStaleMs=${String(maxStaleMs)} is not a duration, so it cannot be a bound`,
+        );
+      }
+      const requiredTs = this._clock.nowMs() - maxStaleMs;
+      return this.followerVerdict(
+        query,
+        level,
+        (nodeId, signal) => evaluateBoundedStaleSignal(query.id, nodeId, signal, requiredTs),
+        requiredTs,
       );
     }
 
@@ -295,11 +319,18 @@ export class FederatedQueryRouter implements IFederatedQueryRouter {
     };
   }
 
-  /** Evaluate every node through the follower gate and one pure evaluator. */
+  /**
+   * Evaluate every node through the follower gate and one pure evaluator.
+   *
+   * `requiredTs` is the instant a staleness bound asked for, and is carried on the
+   * verdict so a caller can log what the read had to beat rather than only that it was
+   * refused. Levels that are decided by a log position leave it out.
+   */
   private followerVerdict(
     query: FederatedQuery,
     level: ConsistencyVerdict['level'],
     evaluate: (nodeId: string, signal: FollowerReadSignal | undefined) => FollowerReadDecision,
+    requiredTs?: number,
   ): ConsistencyVerdict {
     const requiredLsn = query.minLsn ?? 0;
     const eligibleNodeIds: string[] = [];
@@ -324,6 +355,7 @@ export class FederatedQueryRouter implements IFederatedQueryRouter {
       return {
         level,
         requiredLsn,
+        ...(requiredTs === undefined ? {} : { requiredTs }),
         satisfied: true,
         gateActive: true,
         eligibleNodeIds,
@@ -334,6 +366,7 @@ export class FederatedQueryRouter implements IFederatedQueryRouter {
     return {
       level,
       requiredLsn,
+      ...(requiredTs === undefined ? {} : { requiredTs }),
       satisfied: false,
       gateActive: true,
       eligibleNodeIds,

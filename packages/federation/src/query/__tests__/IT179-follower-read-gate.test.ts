@@ -42,6 +42,22 @@ function node(id: string): FederatedNode {
   };
 }
 
+/**
+ * An instant far from zero, and one second in milliseconds.
+ *
+ * The `bounded_stale` cases below were written in small integers — a closed timestamp of
+ * 1 000 against a requirement of 50 — and that is exactly why the unit error survived
+ * them: any two small numbers compare the way the case expected. IT-288 moved the level
+ * to the clock, and these cases now use the scale the level is decided on.
+ */
+const NOW = 1_767_000_000_000;
+const SECOND = 1_000;
+
+/** A router whose clock is the anchor above, so every bounded-stale case is repeatable. */
+function routerAt(nowMs = NOW): FederatedQueryRouter {
+  return new FederatedQueryRouter({ nowMs: () => nowMs });
+}
+
 function query(over: Partial<FederatedQuery> = {}): FederatedQuery {
   return {
     id: 'q-1',
@@ -163,25 +179,25 @@ describe('IT-179-C router integration', () => {
   });
 
   it('refuses bounded_stale by name when no gate is registered', () => {
-    const router = new FederatedQueryRouter();
+    const router = routerAt();
     router.registerNode(node('n1'));
-    const verdict = router.getConsistencyVerdict(query({ consistency: 'bounded_stale', minLsn: 50 }));
+    const verdict = router.getConsistencyVerdict(query({ consistency: 'bounded_stale', maxStaleMs: SECOND }));
     expect(verdict.satisfied).toBe(false);
     expect(verdict.reason).toBe('E_CAPABILITY_GAP');
     expect(verdict.eligibleNodeIds).toEqual([]);
   });
 
-  it('serves bounded_stale only from nodes whose closed timestamp covers minLsn', () => {
-    const router = new FederatedQueryRouter();
+  it('serves bounded_stale only from nodes whose closed timestamp covers the instant asked for', () => {
+    const router = routerAt();
     router.setFollowerReadGate(
       signalSource({
-        n1: { closedTs: 1000 },
-        n2: { closedTs: 40 },
+        n1: { closedTs: NOW - SECOND },
+        n2: { closedTs: NOW - 60 * SECOND },
       }),
     );
     router.registerNode(node('n1'));
     router.registerNode(node('n2'));
-    const verdict = router.getConsistencyVerdict(query({ consistency: 'bounded_stale', minLsn: 50 }));
+    const verdict = router.getConsistencyVerdict(query({ consistency: 'bounded_stale', maxStaleMs: 5 * SECOND }));
     expect(verdict.gateActive).toBe(true);
     expect(verdict.satisfied).toBe(true);
     expect(verdict.eligibleNodeIds).toEqual(['n1']);
@@ -189,13 +205,13 @@ describe('IT-179-C router integration', () => {
   });
 
   it('names the stale-bound breach through the verdict reason', () => {
-    const router = new FederatedQueryRouter();
-    router.setFollowerReadGate(signalSource({ n1: { closedTs: 10 } }));
+    const router = routerAt();
+    router.setFollowerReadGate(signalSource({ n1: { closedTs: NOW - 60 * SECOND } }));
     router.registerNode(node('n1'));
-    const verdict = router.getConsistencyVerdict(query({ consistency: 'bounded_stale', minLsn: 50 }));
+    const verdict = router.getConsistencyVerdict(query({ consistency: 'bounded_stale', maxStaleMs: 5 * SECOND }));
     expect(verdict.satisfied).toBe(false);
     expect(verdict.reason).toBe('E_STALE_BOUND_EXCEEDED');
-    expect(verdict.detail).toMatch(/closedTs=10/);
+    expect(verdict.detail).toContain(`closedTs=${NOW - 60 * SECOND}`);
   });
 
   it('tightens strong reads with a registered follower gate', () => {
@@ -233,36 +249,38 @@ describe('IT-179-C router integration', () => {
     expect(verdict.eligibleNodeIds).toEqual(['n1']);
   });
 
-  it('a bounded_stale query without minLsn is refused by name', () => {
-    const router = new FederatedQueryRouter();
-    router.setFollowerReadGate(signalSource({ n1: { closedTs: 1000 } }));
+  it('a bounded_stale query without a duration is refused by name', () => {
+    const router = routerAt();
+    router.setFollowerReadGate(signalSource({ n1: { closedTs: NOW } }));
     router.registerNode(node('n1'));
     const verdict = router.getConsistencyVerdict(query({ consistency: 'bounded_stale' }));
     expect(verdict.satisfied).toBe(false);
     expect(verdict.reason).toBe('E_CAPABILITY_GAP');
-    expect(verdict.detail).toMatch(/minLsn/i);
+    // The field it names is the one a caller has to supply. It used to be `minLsn`,
+    // which is the quantity the level does not use (IT-288).
+    expect(verdict.detail).toContain('maxStaleMs');
   });
 
   it('names the no-eligible-node case when the gate has no nodes to decide', () => {
-    const router = new FederatedQueryRouter();
+    const router = routerAt();
     router.setFollowerReadGate(signalSource({}));
-    const verdict = router.getConsistencyVerdict(query({ consistency: 'bounded_stale', minLsn: 10 }));
+    const verdict = router.getConsistencyVerdict(query({ consistency: 'bounded_stale', maxStaleMs: SECOND }));
     expect(verdict.satisfied).toBe(false);
     expect(verdict.reason).toBe('no-eligible-node');
     expect(verdict.detail).toMatch(/no nodes registered/i);
   });
 
   it('aggregates multiple named blockers into the verdict detail', () => {
-    const router = new FederatedQueryRouter();
+    const router = routerAt();
     router.setFollowerReadGate(
       signalSource({
-        n1: { closedTs: 1 },
-        n2: { closedTs: 2 },
+        n1: { closedTs: NOW - 60 * SECOND },
+        n2: { closedTs: NOW - 120 * SECOND },
       }),
     );
     router.registerNode(node('n1'));
     router.registerNode(node('n2'));
-    const verdict = router.getConsistencyVerdict(query({ consistency: 'bounded_stale', minLsn: 50 }));
+    const verdict = router.getConsistencyVerdict(query({ consistency: 'bounded_stale', maxStaleMs: 5 * SECOND }));
     expect(verdict.blockedNodeIds).toEqual(['n1', 'n2']);
     expect(verdict.reason).toBe('E_STALE_BOUND_EXCEEDED');
     expect(verdict.detail).toMatch(/n1:/);

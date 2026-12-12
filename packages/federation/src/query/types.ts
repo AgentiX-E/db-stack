@@ -129,6 +129,12 @@ export interface ConsistencyVerdict {
   level: ConsistencyLevel;
   /** The minimum applied LSN the query requires. */
   requiredLsn: number;
+  /**
+   * The instant a `bounded_stale` read had to beat, in epoch milliseconds
+   * (`now - maxStaleMs`). Present only for that level, because only that level is
+   * decided by a number on the clock rather than by a position in a log.
+   */
+  requiredTs?: number;
   /** True when at least one node can serve the query at this level. */
   satisfied: boolean;
   /** Whether a provider was consulted for this level (false for eventual / no provider). */
@@ -188,6 +194,17 @@ export interface FederatedQuery {
    * named refusal for `read_your_writes`.
    */
   minLsn?: number;
+  /**
+   * How stale a `bounded_stale` read may be, in milliseconds.
+   *
+   * Required for that level and meaningless for the others: the level *is* a bound,
+   * and a bound without a duration is the third read arrangement's promise without
+   * its cost. The router compares the serving node's closed timestamp against
+   * `now - maxStaleMs`, which is the same arithmetic the cluster's
+   * `FollowerReadBarrier` performs — a `minLsn` is a position in a log and cannot
+   * stand in for an instant (IT-288).
+   */
+  maxStaleMs?: number;
   /** Target shard IDs (empty = all). */
   targetShards: string[];
   /** Parameters for parameterized queries. */

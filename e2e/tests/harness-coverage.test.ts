@@ -41,6 +41,7 @@ import {
   check,
   coverageOf,
   coveredCommand,
+  environmentLabel,
   flag,
   harnessPrograms,
   isEntryPoint,
@@ -408,6 +409,27 @@ describe('IT-286 — the command', () => {
     // number, and it is below the floor on the dimension the fixture varies.
     const judged = await report({ dumps: dumpsSolo, root: solo, floor: 95, quiet: true });
     expect(judged.summary.total.functions).toBe(50);
+  });
+
+  it('says what the measurement was taken on, because the number is shaped by the machine', async () => {
+    // The record in `BELOW_FLOOR` is the runner's number: on a workstation the same 48
+    // suites enter the same functions and execute more statements inside them. A run
+    // judged against a record from another machine needs to be able to say so, so the
+    // environment is printed with the table rather than kept in a commit message.
+    expect(environmentLabel()).toContain(process.version);
+    expect(environmentLabel()).toMatch(/\d+ cpu\(s\)$/);
+
+    const written: string[] = [];
+    const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
+      written.push(String(chunk));
+      return true;
+    });
+    try {
+      await report({ dumps: dumpsOne, root, floor: 95, quiet: false });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(written.join('')).toContain(`env: ${environmentLabel()}`);
   });
 
   it('keeps a quiet verdict off stderr, because a quiet run answers with its exit code', async () => {

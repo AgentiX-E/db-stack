@@ -49,8 +49,14 @@ export function evaluateStrongSignal(
 }
 
 /**
- * Evaluate a `bounded_stale` follower read: the group closed timestamp must
- * cover the query's required timestamp (the session's `minLsn`).
+ * Evaluate a `bounded_stale` follower read: the group closed timestamp must cover the
+ * instant the caller asked for.
+ *
+ * `requiredTs` is an instant on the clock — `now - maxStaleMs` — and both names say so.
+ * The message used to print it as `minLsn=`, which was the unit error showing through
+ * the sentence an operator had to debug from: a log position and a closed timestamp are
+ * not comparable, and the comparison was satisfied by the difference in magnitude
+ * rather than by freshness (IT-288).
  */
 export function evaluateBoundedStaleSignal(
   _queryId: string,
@@ -65,7 +71,7 @@ export function evaluateBoundedStaleSignal(
     return {
       allowed: false,
       reason: 'E_STALE_BOUND_EXCEEDED',
-      detail: `closedTs=${signal.closedTs} below minLsn=${requiredTs} on node ${nodeId}`,
+      detail: `closedTs=${signal.closedTs} below requiredTs=${requiredTs} on node ${nodeId}`,
     };
   }
   return { allowed: true };

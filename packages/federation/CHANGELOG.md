@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`bounded_stale` compares two instants, not an instant and a log position.** The level asked
+  for `minLsn` — the session's last observed write position — and compared the serving node's
+  closed timestamp against it. A closed timestamp is epoch milliseconds; an LSN is four or five
+  digits, so sixteen digits beat four for **every** node, however far behind, and a replica a minute
+  old was served under a five-second bound. The level now takes `maxStaleMs`, states
+  `requiredTs = now - maxStaleMs` on the verdict, and refuses a missing, negative or non-finite
+  duration by name — the same arithmetic the cluster's `FollowerReadBarrier` performs, and the
+  cross-check between the two implementations can now fail on a real disagreement instead of
+  passing because both sides happened to be small integers. A caller who passes `minLsn` to this
+  level is told why it is not a bound rather than left to infer it.
+
 ### Changed
 
 - **`highest()` no longer carries two guards that could not fire.** The empty string sorts before
