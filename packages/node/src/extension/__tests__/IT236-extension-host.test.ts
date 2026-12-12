@@ -97,8 +97,13 @@ describe('startExtensionHost', () => {
 
     const started = await startExtensionHost({ host, extensions: [], probe, io });
     expect(started.copies?.ok).toBe(true);
-    expect(probe.asked).toHaveLength(1);
-    expect(probe.asked[0]).toMatch(/^@agentix-e\/db-node@/);
+    // One question per *distinct* directory: where the package lives and where the host was
+    // started are the same directory under `pnpm test`, and two under a runner that starts
+    // somewhere else — Stryker's dry run does, and this assertion read `[…] to have a length of
+    // 1 but got 2` there. The count is a property of the runner; the set is the contract.
+    expect(probe.asked).toEqual(
+      [...new Set([ownPackageRoot(), process.cwd()])].map((dir) => `@agentix-e/db-node@${dir}`),
+    );
 
     const skipped = await startExtensionHost({
       host,
@@ -127,10 +132,12 @@ describe('startExtensionHost', () => {
 
     // IT-292: the host's own package root is the first subject, because that is the directory
     // its copy of a shared package is in — and the one a host started from anywhere else still
-    // has. `process.cwd()` is the second, and under this runner the two coincide, which is why
-    // one entry is asked once rather than twice. A real host started elsewhere is S68's case.
-    expect(probe.asked).toEqual([`@acme/kit@${ownPackageRoot()}`, '@acme/kit@/app/ext/a']);
-    expect(ownPackageRoot()).toBe(process.cwd());
+    // has. `process.cwd()` is the second, and the two are deduplicated because one directory is
+    // one question. Under `pnpm test` they coincide and one entry is asked once; a runner that
+    // starts elsewhere makes them two, so the assertion is the ordered set rather than a count.
+    // A real host started outside its install root is S69's case.
+    const hostDirs = [...new Set([ownPackageRoot(), process.cwd()])];
+    expect(probe.asked).toEqual([...hostDirs.map((dir) => `@acme/kit@${dir}`), '@acme/kit@/app/ext/a']);
   });
 
   it('uses the subjects it was given instead of the defaults', async () => {
