@@ -61,6 +61,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   two no longer share a name: one means "this member does not order" and the other "this store was asked and
   its log refused", and a caller cannot discriminate them with `instanceof` across packages.
 
+### Fixed
+
+- **The layout diagnosis no longer answers "clean" about the layout it exists to report.** Issue #7 measured one
+  control — "the layout diagnosis runs by default" — reporting `ok: true` in all four deployments that produce
+  the reach it compensates for. Three separate defects, each measured on a real install:
+
+  | Defect                                                                                           | Measurement                               | Repair                                                                 |
+  | ------------------------------------------------------------------------------------------------ | ----------------------------------------- | ---------------------------------------------------------------------- |
+  | the package declared a contract and no state, so `riskOf(undefined)` returned `[]`                 | `copiesSeen=2  ok=true`                   | `novadb.singleton` in this package's manifest                          |
+  | `process.cwd()` was the definition of the install root                                           | `cwd=…/fixtures  copiesSeen=0  ok=true`   | the host's own package root is a subject, and `cwd` a second one       |
+  | the probe asked from inside the extension, was refused by the reach guard, and reported "absent"   | `first boot seen=2`, `second boot seen=0` | the probe asks as nobody's module and passes the subject as `paths`   |
+
+  `subjectsOf` now names `ownPackageRoot()` — the fact `OWN_ROOT` in the reach guard already uses, exported once
+  from `extension/own-root` — and asks `cwd` as well, deduplicated by directory so the common case is one
+  question. The probe's identity moved out of the subject's tree because both mechanisms that decide on a
+  resolution decide on the _caller_: Node answers a request that names the caller's own package from that
+  package (so a probe inside this one resolved `@agentix-e/db-node` to itself, whatever directory it was asked
+  about), and the guard refuses an extension asking. A directory that belongs to no package satisfies both by
+  construction.
+
+  `singleton` rather than the four export names issue #7 suggested, deliberately: `ProviderRegistry`,
+  `InterfaceRegistry` and `ExtensionRegistry` are classes, and a second copy gives a second class — identity,
+  which is what `singleton` states; `sharedStore()` keys its cell with `Symbol.for`, which is process-global on
+  purpose, so a second copy reaches the _same_ cell and declaring it would name a risk the symbol registry
+  already removes — and would make gate rule 10 refuse the host imports this repository legitimately makes.
+
+  Four cases in `e2e/tests/extension-boot-twice.test.ts` (S67–S70) boot a real host more than once in one
+  process; each was measured red with its own repair reverted.
+
 ### Added
 
 - **`IDecisionLog`, `MirroredStore.decide`, and the gate that requires them.** A register orders _values_ and

@@ -150,6 +150,10 @@ export default defineConfig({
       'src/extension/__tests__/IT246-the-runtime-reads-the-declaration.test.ts',
       'src/extension/__tests__/IT247-the-guard-follows-an-installed-extension.test.ts',
       'src/health/__tests__/IT235-copy-evidence.test.ts',
+      // IT-292: the probe's identity and the subjects a host asks from. The two repairs this
+      // iteration made are three lines of a health module, and a mutant that put the probe back
+      // inside the subject's directory would be reported as covered by nothing at all.
+      'src/health/__tests__/IT292-the-diagnosis-asks-as-the-host.test.ts',
       // IT-2026-12-10c: the cases written against the survivors the six files produced.
       // Each is named for the answer it pins rather than for the mutant it kills — the
       // mutant is the reason the sentence exists, not the sentence.

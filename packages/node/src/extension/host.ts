@@ -32,6 +32,7 @@ import { createExtensionContext, loadExtension } from './ExtensionContext.js';
 import type { ExtensionRegistry } from './ExtensionRegistry.js';
 import type { IExtensionStore } from './shared-store.js';
 import { CORE_PACKAGE } from './core-name.js';
+import { ownPackageRoot } from './own-root.js';
 
 /**
  * What the boot path does when a member's store cannot leave its process, or cannot
@@ -295,16 +296,28 @@ export async function startExtensionHost(options: ExtensionHostOptions): Promise
 }
 
 /**
- * The default subjects: the host's working directory, then one per extension.
+ * The default subjects: where the host lives, where it was started, then one per extension.
  *
- * `process.cwd()` is the host's install root — the place `npm ls` would be run — and
- * an extension's own directory is where a nested copy of a shared package lives. Both
- * are needed: the host sees the hoisted copy, the extension sees the one the
- * installer nested for it, and the split is the difference between them.
+ * Two directories name the host, and issue #7 is why both are needed. `ownPackageRoot()` is
+ * the install root — the directory the host's own copy of a shared package is in — and it is
+ * the fact the reach guard already uses to decide who may name the package. `process.cwd()` is
+ * where an operator would run `npm ls`, which is the same directory for `npm start` in the app
+ * directory and a different one for a systemd unit, a container `ENTRYPOINT`, a cron job, a
+ * supervisor, or `node /opt/host/main.js`. The previous version treated the second as the
+ * definition of the first, so a host started anywhere else had no copy at all: measured as
+ * `copiesSeen=0, ok=true` on a deployment with two real copies.
+ *
+ * Both are kept rather than one replacing the other: a host that is started from the app it
+ * serves sees the app's copy, and a host that is not sees its own — and a layout where those
+ * are two different copies is exactly the split this reports.
  */
 function subjectsOf(options: ExtensionHostOptions): CopySubject[] {
+  const declaredBy = options.host.name;
+  // One directory, one question: `npm start` in the app directory makes these the same
+  // directory, and asking twice would resolve the same copy twice for one answer.
+  const hostDirs = [...new Set([ownPackageRoot(), process.cwd()])];
   return [
-    { declaredBy: options.host.name, dir: process.cwd() },
+    ...hostDirs.map((dir) => ({ declaredBy, dir })),
     ...options.extensions.map((extension) => ({ declaredBy: extension.name, dir: dirname(extension.entry) })),
   ];
 }

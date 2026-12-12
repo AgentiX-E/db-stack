@@ -61,16 +61,17 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { CORE_PACKAGE } from './core-name.js';
+import { ownPackageRoot } from './own-root.js';
 
 /**
  * The package this module belongs to.
  *
- * Two levels up from `dist/extension/reach-guard.js` — and from
- * `src/extension/reach-guard.ts` under the test runner, which is the same two levels. A
- * module inside the package may resolve the package by name; nothing else may, and
- * "inside" is answered by a path prefix rather than by a list of files.
+ * Two levels up, which `ownPackageRoot` states once for the two modules that need it: the
+ * guard asks "may this caller name the package?", and the layout diagnosis asks "which copy
+ * does the host itself see?". Both are the same fact, and issue #7 measured what a second
+ * answer costs — the diagnosis's copy of it was `process.cwd()`.
  */
-const OWN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const OWN_ROOT = ownPackageRoot();
 
 /** The resolver this module patches, as the type Node does not publish. */
 interface ModuleResolver {

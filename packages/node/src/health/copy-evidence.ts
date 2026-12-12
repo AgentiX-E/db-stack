@@ -19,6 +19,7 @@
 
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve as resolvePath } from 'node:path';
 
 import type { CopyDiagnosis, CopyEvidence, DiagnoseCopiesOptions, SharedDeclaration } from './diagnose-copies.js';
@@ -77,6 +78,27 @@ async function readManifest(path: string): Promise<Manifest | null> {
 }
 
 /**
+ * The resolver the probe asks through, and the identity Node attributes the question to.
+ *
+ * `createRequire` binds a resolver to a path because that path is what Node reports as the
+ * caller, and the caller is what both mechanisms below decide on:
+ *
+ *   - **Node's own self-reference.** A request that names the caller's own package is answered
+ *     from that package, and `paths` is ignored. A probe file inside this package would
+ *     therefore resolve `@agentix-e/db-node` to *this* copy whatever directory it was asked
+ *     about — measured, not assumed: `require.resolve(name, { paths: [app] })` from a file in
+ *     `packages/node` returns `packages/node`.
+ *   - **The reach guard.** A probe file inside an extension is an extension asking, and is
+ *     refused — which is the refusal issue #7 §5 measured as "absent" on the second boot.
+ *
+ * A directory no package owns satisfies both by construction: nothing above it declares the
+ * package under test, and nothing above it is an extension root. `paths` then puts the subject
+ * back in charge of *where* the answer comes from, which is the only thing the diagnosis
+ * wanted in the first place.
+ */
+const probeRequire = createRequire(join(tmpdir(), '__novadb_copy_probe__.cjs'));
+
+/**
  * The nearest `package.json` at or above `dir`, choosing by name when given.
  *
  * Walking up is what makes this work for an extension loaded from `dist/`: its
@@ -100,21 +122,28 @@ const versionOf = (manifest: Manifest | null): string =>
   typeof manifest?.version === 'string' ? manifest.version : '';
 
 /**
- * Node's resolver, asked from a directory, as a probe.
+ * Node's resolver, as a probe, asked the way a host is entitled to ask.
  *
  * `<name>/package.json` is tried first because it works for every package that
  * publishes its manifest. Packages that block that subpath (`exports` without
  * `./package.json`) fall back to resolving the entry point and walking up until a
  * manifest with a matching name is found — which is the only way to answer for a
  * package that hides its manifest and still be correct.
+ *
+ * The question is asked from `probeRequire`'s identity and the subject's directory is passed
+ * as `paths`. Issue #7 measured what the previous shape cost: the probe file lived inside the
+ * directory it was asking about, so once the reach guard had been installed — the first
+ * extension loaded — the guard attributed the question to that extension and refused it. The
+ * probe then caught the refusal and reported the copy as absent, and a host that boots twice
+ * reported a healthy layout the second time. Asking as nobody's module is not a bypass: the
+ * guard refuses a *caller*, and this caller is not an extension.
  */
 export const nodeCopyProbe: ICopyProbe = {
   async resolve(packageName, dir): Promise<ResolvedCopy | null> {
     const from = isAbsolute(dir) ? dir : resolvePath(dir);
-    const require = createRequire(join(from, '__novadb_copy_probe__.cjs'));
 
     try {
-      const manifestPath = require.resolve(`${packageName}/package.json`);
+      const manifestPath = probeRequire.resolve(`${packageName}/package.json`, { paths: [from] });
       const manifest = await readManifest(manifestPath);
       return { path: dirname(manifestPath), version: versionOf(manifest) };
     } catch {
@@ -123,7 +152,7 @@ export const nodeCopyProbe: ICopyProbe = {
 
     let entry: string;
     try {
-      entry = require.resolve(packageName);
+      entry = probeRequire.resolve(packageName, { paths: [from] });
     } catch {
       return null;
     }

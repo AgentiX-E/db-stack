@@ -431,19 +431,48 @@ function installApp(dir, dependencies, overrides) {
  */
 const CORE_PACKAGE_DIR = resolve(import.meta.dirname, '..', '..', 'packages', 'node');
 
-/** A second installation of the core package, beside the extensions that must not reach it. */
-function installCoreCopy(app) {
-  const dist = join(CORE_PACKAGE_DIR, 'dist');
+/** The workspace's `@agentix-e/db-extension`, which `db-node` depends on. */
+const EXTENSION_PACKAGE_DIR = resolve(CORE_PACKAGE_DIR, '..', 'extension');
+
+/**
+ * A second installation of a workspace package.
+ *
+ * `under` places it inside an extension's own tree — the shape `npm` produces when an
+ * extension and its host declare disjoint ranges — instead of beside the app's, which is the
+ * hoisted shape. The copy is the built package, because a diagnosis resolves the manifest and
+ * the entry point and a copy without them is not an installation.
+ */
+function installCopy(app, sourceDir, options = {}) {
+  const dist = join(sourceDir, 'dist');
   if (!existsSync(dist)) {
     throw new Error(
-      `${dist} is missing: the reach fixtures resolve the built package, so this suite runs after 'pnpm build'`,
+      `${dist} is missing: the fixtures resolve the built package, so this suite runs after 'pnpm build'`,
     );
   }
-  const target = join(app, 'node_modules', '@agentix-e', 'db-node');
+  const name = JSON.parse(readFileSync(join(sourceDir, 'package.json'), 'utf8')).name;
+  const root = options.under === undefined ? app : join(app, 'node_modules', '@acme', options.under);
+  const target = join(root, 'node_modules', ...name.split('/'));
   mkdirSync(target, { recursive: true });
-  cpSync(join(CORE_PACKAGE_DIR, 'package.json'), join(target, 'package.json'));
+  cpSync(join(sourceDir, 'package.json'), join(target, 'package.json'));
   cpSync(dist, join(target, 'dist'), { recursive: true });
   return target;
+}
+
+/** A second installation of the core package, beside the extensions that must not reach it. */
+export function installCoreCopy(app, options = {}) {
+  return installCopy(app, CORE_PACKAGE_DIR, options);
+}
+
+/**
+ * A second installation of `@agentix-e/db-extension` — the hoisted dependency a host runs and
+ * an extension can end up with another copy of.
+ *
+ * Exported for the case that measures the host's own installation as a subject: `db-node`
+ * depends on this package, so a host sees its copy from where it lives and from nowhere else
+ * in a layout where the app's working directory holds the second one.
+ */
+export function installExtensionCopy(app, options = {}) {
+  return installCopy(app, EXTENSION_PACKAGE_DIR, options);
 }
 
 /**

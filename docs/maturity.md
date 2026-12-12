@@ -5664,3 +5664,73 @@ mechanism written down rather than an equality a loaded runner could break. The 
 the whole state — a real engine that can stream a delta would send less, and the port says nothing
 about that. And the drill stops one follower; a cluster that loses its leader mid-transfer is
 `AC-C51`'s subject, measured with the engine replica it was built for.
+
+## IT-292 — The control that was green where the defect was
+
+Issue #7 measured the reach the guard admits — a dependency hoisted out of an extension's tree
+resolves the core package from its own files, which are outside every extension root — and then
+measured the one control the documentation names for it:
+
+> "What covers it is the layout diagnosis, and since issue #6 that diagnosis runs **by default**"
+
+That control answered `ok: true` on a genuinely split install, `ok: true` from any working
+directory other than the install root, and saw **no copies at all** on the second boot of a
+process. Three defects, one story: the compensating control was green exactly where the reach it
+compensates for happens. Each is now a refusal, and each repair has a case that was measured red
+with that repair reverted.
+
+| Defect, as measured                                         | Why it was green                                                                                                                                                                                                                                            | Repair                                                                                                                            | Case         |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------ |
+| `copiesSeen=2  ok=true` — "1 split package(s) declare none" | the diagnosis looks for `novadb.singleton` / `moduleScopeState`, `riskOf(undefined)` returns `[]`, and `@agentix-e/db-node` published only `novadb.contract`                                                                                                | `novadb.singleton: true` in the package's own manifest                                                                            | `S67`        |
+| `cwd=…/fixtures  copiesSeen=0  ok=true`                     | `process.cwd()` _was_ the definition of the install root, which is true for `npm start` in the app directory and false for a systemd unit, a container `ENTRYPOINT`, a supervisor, or `node /opt/host/main.js`                                              | `subjectsOf` names `ownPackageRoot()` — the fact `OWN_ROOT` in the reach guard already uses — and keeps `cwd` as a second subject | `S69`        |
+| `first boot seen=2`, `second boot seen=0`                   | the probe created its file inside the subject's directory, so once any extension had been loaded the guard attributed the question to that extension and refused it; the probe caught the refusal and returned `null`, which the port documents as "absent" | the probe asks as nobody's module (`os.tmpdir()` identity) and passes the subject as `paths`                                      | `S68`, `S70` |
+
+**Two callers decide, and both read the caller.** The third repair is not stylistic. Node answers
+a request that names the _caller's own package_ from that package and ignores `paths` — measured:
+`createRequire('/…/packages/node/__probe__.cjs').resolve('@agentix-e/db-node/package.json',
+{ paths: [app] })` returns `packages/node` — so a probe file inside the package under test cannot
+ask about it at all. And the guard refuses a resolution made _from inside an extension root_,
+which is exactly where the old probe put itself. A directory that belongs to no package satisfies
+both by construction, and `paths` then decides only where the answer comes from.
+
+**The declaration is `singleton`, not four export names.** Issue #7 proposed
+`["ProviderRegistry", "InterfaceRegistry", "sharedStore", "ExtensionRegistry"]`. The three
+registries are classes: a second copy gives a second class, which is identity — what `singleton`
+states, and what `riskOf` turns into "process-unique identity". `sharedStore()` keys its cell with
+`Symbol.for`, which is process-global _on purpose_, so a second copy reaches the same cell and
+declaring it would name a risk the symbol registry already removes. It would also make gate rule
+10 refuse the imports `packages/cluster`'s integration test and three harnesses legitimately make
+— a gate that fires on the host for a rule about consumers.
+
+**Verification.** `e2e/tests/extension-boot-twice.test.ts` boots a real host, once or twice, in one
+process, on apps `npm install` produced (`installCoreCopy` places the second installation in the
+extension's own tree):
+
+| Case  | Setup                                                                                                      | What it asserts                                                                                                          |
+| ----- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `S67` | two installations of `@agentix-e/db-node`, working directory inside the app                                | refused `E_SHARED_DEP_MULTIPLE_COPIES`, both paths named, `at risk: process-unique identity`, and no extension evaluated |
+| `S68` | boot one loads an extension (`sharedPackages: []`), boot two diagnoses                                     | the second boot still refuses, and names the copy **only** the extension's directory can answer for                      |
+| `S69` | the working directory one level above the app, `@agentix-e/db-extension` installed twice, `failOnAnySplit` | refused, and both copies named — one of them reachable only from where the host lives                                    |
+| `S70` | one installation, two boots                                                                                | `ok: true` twice, the same message, both extensions loaded — the control against a diagnosis that refuses everything     |
+
+Each was measured red on its own: reverting the manifest declaration reddens `S67`; reverting the
+probe's identity reddens `S68` and `S70` (the second because a probe inside the package
+self-references, so the host's own root reports a _copy of itself_ as a second installation);
+reverting the subjects reddens `S69` alone.
+
+**A measurement hazard this iteration had to remove.** Vitest exports `NODE_PATH` pointing at
+pnpm's shadow store, where every package in the workspace resolves from every directory. Under it
+the third case passed with the subjects repair reverted: a host whose working directory was an
+empty temp directory still resolved `@agentix-e/db-extension` to `packages/extension`. The child
+is spawned with that variable deleted, because it is an artefact of the test runner and not a
+layout any deployment has; the same hazard applies to any suite that measures where a package
+resolves from, and it is worth remembering when one of them starts passing for no reason.
+
+**What this does not claim.** The hoisted reach itself is still admitted — no predicate on the
+caller can name a module that is not the extension — and the boundary is unchanged; what changed
+is that the deployment producing it no longer boots green. Issue #7's option (c), "let a refusal
+be `unknown` rather than `absent`", is not implemented: once the question is attributable a
+refusal cannot arise, and a channel that only fires when the probe is misattributed would be a
+branch no deployment reaches. Node 20's ESM gap is untouched. And the diagnosis still reports
+what it can see: a copy behind a `resolutions` override that no subject resolves is invisible to
+it, which is a property of asking Node rather than of this repair.

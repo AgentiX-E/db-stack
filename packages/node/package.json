@@ -218,6 +218,7 @@
     "@agentix-e/db-extension": "workspace:*"
   },
   "novadb": {
+    "singleton": true,
     "contract": {
       "contractId": "db-node.host",
       "contractVersion": "2.0.0",

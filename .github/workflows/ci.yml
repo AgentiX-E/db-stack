@@ -1015,6 +1015,12 @@ jobs:
       # measured on installed extensions in a child process.
       - name: The import guard, both directions (S29–S30)
         run: pnpm --filter @agentix-e/db-e2e run test:extension-guard
+      # Issue #7: the layout diagnosis, booted more than once in one process. A separate
+      # invocation because the claim is about sequence — the second boot runs with the reach
+      # guard already installed — and a suite that shared a process with another could not
+      # say which boot installed it.
+      - name: The diagnosis across boots (S67–S70)
+        run: pnpm --filter @agentix-e/db-e2e run test:extension-boot-twice
 
   # ── E2E — the store across a datacenter boundary (issue #2, S13) ────
   #

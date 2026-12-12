@@ -87,3 +87,7 @@ export function buildExtensionFixtures(root: string): BuiltFixtures;
 export function buildStoreFixtures(root: string): BuiltStoreFixtures;
 export function copiesOf(appDir: string, packageName?: string): ResolvedCopy[];
 export function declarationsOf(appDir: string): DeclarationEvidence[];
+
+/** Where a second installation was placed, as the directory a diagnosis resolves. */
+export function installCoreCopy(app: string, options?: { under?: string }): string;
+export function installExtensionCopy(app: string, options?: { under?: string }): string;

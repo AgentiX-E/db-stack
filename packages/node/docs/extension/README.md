@@ -165,12 +165,29 @@ The static walk still stops at two boundaries:
 The runtime guard inherits the same boundary from the other side: a dependency the installer hoisted out of the
 extension's tree resolves the package from its own files, which are outside every extension root, and is
 admitted. That is the same case as a bundled extension — no predicate can tell an inlined copy from one the
-extension wrote itself, because the module that reaches is not the extension. What covers it is the layout
-diagnosis, and since issue #6 that diagnosis runs **by default**: `startExtensionHost` resolves
-`@agentix-e/db-node` unless `sharedPackages` says otherwise, because a host that loads extensions can hold two
-copies of it and `copies: null` reads as "clean" to everyone who is not holding the type definition. An
-explicit `[]` turns it off, `failOnAnySplit` stays the operator's escalation, and a host that declares
-`sharedPackages` itself keeps its list.
+extension wrote itself, because the module that reaches is not the extension.
+
+What covers it is the layout diagnosis, and since issue #7 that control is a refusal rather than a report.
+`@agentix-e/db-node` now publishes what it holds — `novadb.singleton` — so a split installation of the package
+the guard protects is refused at boot, which is the one layout that makes the hoisted reach produce a second
+registry. Three things had to be true for that sentence to be worth writing, and each was measured as false
+before:
+
+| Requirement                                               | Before                                                                    | Now                                                                        |
+| --------------------------------------------------------- | ------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| the package declares what it holds                         | `novadb.contract` only — `riskOf(undefined)` returned `[]`                 | `novadb.singleton`, so a split copy is `at risk: process-unique identity`   |
+| the host's own copy is a subject                           | `process.cwd()` **was** the install root                                  | the host's own package root is a subject, and `cwd` is a second one         |
+| the diagnosis can see copies after one extension has loaded | the probe asked from inside the extension, was refused, and said "absent" | the probe asks as nobody's module and passes the subject as `paths`         |
+
+The diagnosis also runs **by default**: `startExtensionHost` resolves `@agentix-e/db-node` unless
+`sharedPackages` says otherwise, because a host that loads extensions can hold two copies of it and
+`copies: null` reads as "clean" to everyone who is not holding the type definition. An explicit `[]` turns it
+off, `failOnAnySplit` stays the operator's escalation, and a host that declares `sharedPackages` itself keeps
+its list.
+
+The boundary itself is unchanged and is still admitted: a helper hoisted beside the extensions can resolve the
+package from its own files, and no check on the caller can name it. What changed is that the deployment which
+produces that reach — two installations of the package in one process — no longer boots green.
 
 Exceeding the bound is a refusal (`E_EXTENSION_GRAPH_TOO_LARGE`), never a partial approval: "we checked what
 we had time for" is not a guarantee. The walk runs **before** the module is evaluated, so a refused

@@ -21,6 +21,7 @@ import { ProviderContractMismatchError, ProviderRegistry, token } from '../../co
 import type { ExtensionHostContract } from '../host.js';
 import { ExtensionLoadError, createExtensionContext } from '../ExtensionContext.js';
 import { ExtensionRegistry } from '../ExtensionRegistry.js';
+import { ownPackageRoot } from '../own-root.js';
 import { startExtensionHost } from '../host.js';
 import type { ICopyProbe } from '../../health/copy-evidence.js';
 import { SharedDependencyCopiesError } from '../../health/diagnose-copies.js';
@@ -109,7 +110,7 @@ describe('startExtensionHost', () => {
     expect(skipped.copies).toBeNull();
   });
 
-  it('resolves from the host directory and from each extension, by default', async () => {
+  it('resolves from where the host lives, where it was started, and each extension', async () => {
     const probe = new TableProbe({});
     const io = {
       readSource: async () => 'export const activate = () => 1;',
@@ -124,7 +125,12 @@ describe('startExtensionHost', () => {
       io,
     });
 
-    expect(probe.asked).toEqual([`@acme/kit@${process.cwd()}`, '@acme/kit@/app/ext/a']);
+    // IT-292: the host's own package root is the first subject, because that is the directory
+    // its copy of a shared package is in — and the one a host started from anywhere else still
+    // has. `process.cwd()` is the second, and under this runner the two coincide, which is why
+    // one entry is asked once rather than twice. A real host started elsewhere is S68's case.
+    expect(probe.asked).toEqual([`@acme/kit@${ownPackageRoot()}`, '@acme/kit@/app/ext/a']);
+    expect(ownPackageRoot()).toBe(process.cwd());
   });
 
   it('uses the subjects it was given instead of the defaults', async () => {
