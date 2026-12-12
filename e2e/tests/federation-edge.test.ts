@@ -43,10 +43,13 @@ const certs = makeCertificates(2);
 const tempDirs: string[] = [];
 const children: ChildNode[] = [];
 
-afterEach(() => {
-  for (const child of children.splice(0)) {
-    if (!child.exited) child.kill();
-  }
+afterEach(async () => {
+  // `terminate()`, because `kill()` defaults to SIGKILL and a SIGKILLed child writes
+  // no V8 coverage dump: `edge-source.mjs` was one of the programs `harness/coverage.ts`
+  // reported as never loaded, while this file loaded one after another.
+  await Promise.all(
+    children.splice(0).map((child) => (child.exited ? undefined : child.terminate().catch(() => undefined))),
+  );
   for (const dir of tempDirs.splice(0)) removeTempDir(dir);
 });
 

@@ -396,6 +396,11 @@ jobs:
       # stops reading a child's stdout produces confident, meaningless passes.
       - name: Harness contract (no cluster, seconds)
         run: pnpm --filter @agentix-e/db-e2e run test:harness
+      # The measurement is itself measured here, in the job that has a built tree and
+      # no cluster: a reader that cannot read a V8 dump would report every program as
+      # unmeasured, and the coverage job downstream would be judging a lie.
+      - name: Harness coverage — the reader, the merge and the ratchet (IT-286)
+        run: pnpm --filter @agentix-e/db-e2e run test:harness-coverage
       - name: Raft cluster over mTLS (AC-C1..C6)
         run: pnpm --filter @agentix-e/db-e2e run test:cluster
       # S31 … S35: the product's own decision log on three processes. The unit suite
@@ -686,7 +691,9 @@ jobs:
   coverage-e2e:
     name: Coverage (e2e harness)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # 45 minutes was the full suite under `--coverage`; the V8 dumps every child now
+    # writes cost I/O on top of that, so the budget grows with the measurement.
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -697,11 +704,29 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Build workspace packages (the harness loads the published dist)
         run: pnpm build
-      - run: pnpm --filter @agentix-e/db-e2e run coverage
+      # Two halves, one run. `--coverage` instruments the half vitest imports
+      # (harness/*.ts); `NODE_V8_COVERAGE` makes every child process write a V8 dump
+      # when it exits, which is the only way to see the half that is spawned rather
+      # than imported — 32 programs, ~7 000 lines, invisible to a report that can
+      # only name files the runner loaded. The dump directory is deliberately outside
+      # the uploaded artefact: a full run writes a few hundred dumps and the number is
+      # what the next step turns them into.
+      - name: Coverage (the .ts half, and a dump per child)
+        run: pnpm --filter @agentix-e/db-e2e run coverage
+        env:
+          NODE_V8_COVERAGE: ${{ runner.temp }}/harness-v8
+      # `always()`: the two halves are independent gates, and a red .ts floor must not
+      # hide the .mjs number — the failure that matters is the one nobody could see.
+      - name: Harness programs — per file, 95 % (IT-286)
+        if: always()
+        run: pnpm --filter @agentix-e/db-e2e run coverage:harness:report -- --dumps "${{ runner.temp }}/harness-v8"
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: coverage-e2e
-          path: e2e/coverage/
+          path: |
+            e2e/coverage/coverage-summary.json
+            e2e/coverage/harness-mjs-summary.json
           retention-days: 14
       - name: Upload E2E logs
         if: failure()

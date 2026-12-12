@@ -100,5 +100,12 @@ server.listen(cfg.port, cfg.host ?? '127.0.0.1', () => {
 server.on('error', (err) => send({ type: 'error', data: { message: err.message } }));
 
 process.on('message', (msg) => {
-  if (msg && msg.cmd === 'stop') server.close();
+  // `close` without an exit is a process that never leaves: the IPC channel keeps
+  // the loop alive, so the harness has to SIGKILL it five seconds later — and a
+  // SIGKILLed child writes no V8 coverage dump, which is how this program stayed
+  // invisible to `harness/coverage.ts` for as long as the report existed.
+  if (msg && msg.cmd === 'stop') {
+    server.close();
+    setTimeout(() => process.exit(0), 50);
+  }
 });

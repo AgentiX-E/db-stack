@@ -52,16 +52,13 @@ import {
 const dirs: string[] = [];
 const children: ChildNode[] = [];
 
-afterAll(() => {
-  for (const child of children) {
-    if (!child.exited) {
-      try {
-        child.process.kill('SIGKILL');
-      } catch {
-        // already gone
-      }
-    }
-  }
+afterAll(async () => {
+  // `terminate()`, not `kill('SIGKILL')`: the cases below kill a face and a node on
+  // purpose — that is the crash they measure — but the teardown is not a crash, and a
+  // SIGKILLed child writes no V8 coverage dump. This file used to leave `edge-face.mjs`
+  // and `edge-node.mjs` unmeasurable by `harness/coverage.ts`, which named them as
+  // programs no suite loads even though this suite loads both.
+  await Promise.all(children.map((child) => (child.exited ? undefined : child.terminate().catch(() => undefined))));
   for (const dir of dirs) removeTempDir(dir);
 });
 

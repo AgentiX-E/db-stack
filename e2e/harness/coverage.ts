@@ -1,0 +1,726 @@
+/**
+ * The `.mjs` half of the harness, measured.
+ *
+ * `pnpm --filter @agentix-e/db-e2e coverage` instruments the `harness` tree's `.ts` files — the
+ * in-process half, imported by the suites, so vitest's own report can name it. The
+ * other half is the ~7 000 lines of `.mjs` programs in this directory: each is
+ * spawned as its own OS process, so vitest never loads it, and a file that never
+ * appears in a coverage report is a file no gate can fail. That was the largest gap
+ * between "gated" and "measured" in this repository, and it was invisible precisely
+ * because the report was green.
+ *
+ * Node writes a V8 coverage dump for a process when that process exits, if
+ * `NODE_V8_COVERAGE` names a directory. Every spawn in `support.ts` passes
+ * `{ ...process.env }`, so the children inherit the variable for free — the
+ * measurement costs a variable, not a change to the harness. Two consequences are
+ * worth stating, because they are the difference between a number and a guess:
+ *
+ *   1. **`kill('SIGKILL')` writes nothing.** The exit hooks never run. Suites that
+ *      crash a node on purpose are therefore not contributing that child's coverage,
+ *      which is correct — the code it executed is measured by the children that
+ *      *were* allowed to exit — but it does mean a file loaded only by deliberately
+ *      killed children is *unmeasured* rather than 0 %, and the gate says which.
+ *   2. **A process that is still alive at the end of the run wrote nothing either.**
+ *      Suites end with `terminate()` (`stop` over IPC, then `process.exit(0)`), so
+ *      the harness has to keep doing that: a teardown that escalates to `SIGKILL`
+ *      before the child answers costs the measurement, not just the tidiness.
+ *
+ * The rule this gate applies is the one `check-script-coverage.mjs` applies to the
+ * gate scripts, for the same reason: a coverage report names the files that were
+ * *loaded*, so a suite can lose all coverage of a program and the report gets
+ * shorter instead of redder. So a program is either measured and above the floor,
+ * or it is listed in `UNMEASURED` with a reason and a roadmap id, and an entry that
+ * is no longer true fails the gate.
+ *
+ * Usage:
+ *   tsx harness/coverage.ts run            # run every suite under coverage, then judge it
+ *   tsx harness/coverage.ts report         # judge the dumps an earlier run left behind
+ */
+
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+import { parse } from 'acorn';
+import convert from 'ast-v8-to-istanbul';
+import libCoverage from 'istanbul-lib-coverage';
+import type { CoverageMap } from 'istanbul-lib-coverage';
+
+/** The package root: `harness/` and `coverage/` live beside it. */
+export const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+/** Every dimension the floor applies to, in the order the table prints them. */
+export type Dimension = 'lines' | 'statements' | 'functions' | 'branches';
+export const DIMENSIONS: readonly Dimension[] = ['lines', 'statements', 'functions', 'branches'];
+
+/** The floor, and the same number every package's coverage gate uses. */
+export const FLOOR = 95;
+
+/**
+ * Programs no suite loads, and why.
+ *
+ * A debt list, not an allowlist: `check` fails when an entry is paid, so the only
+ * way to keep a line here is to keep the reason true.
+ */
+export const UNMEASURED: ReadonlyArray<{ file: string; reason: string; roadmap: string }> = [
+  {
+    file: 'harness/blackhole.mjs',
+    reason:
+      'it freezes its own event loop with `Atomics.wait` the moment it listens — that freeze is the ' +
+      'condition the connect timeout exists for, so no stop handler and no exit hook can ever run. ' +
+      'The behaviour is one `listen(backlog)` call and one `Atomics.wait`; what varies is the client',
+    roadmap: 'IT-2026-12-12i',
+  },
+  {
+    file: 'harness/pg-rls-client.mjs',
+    reason:
+      'it needs `DBSTACK_PG_URL`, and the coverage job has no PostgreSQL. It is measured in the ' +
+      'host-infrastructure job, which supplies a real server, so the number exists — just not in this report',
+    roadmap: 'IT-2026-12-12i',
+  },
+];
+
+/**
+ * Measured and below the floor, with the numbers recorded: a ratchet.
+ *
+ * One entry per program, holding only the dimensions that are short — so a dimension
+ * that reaches the floor has to leave the record, and the record tightens itself as
+ * the campaign lands. A dimension may not fall below its recorded value: a debt that
+ * grows silently is the defect this table exists to make loud.
+ */
+export const BELOW_FLOOR: ReadonlyArray<{
+  file: string;
+  measured: Partial<Record<Dimension, number>>;
+  roadmap: string;
+}> = [
+  {
+    file: 'harness/audit-reader.mjs',
+    measured: { lines: 85.18, statements: 83.33, functions: 88.88, branches: 55.55 },
+    roadmap: 'IT-2026-12-12i',
+  },
+  {
+    file: 'harness/audit-writer.mjs',
+    measured: { lines: 82.14, statements: 81.25, functions: 80.0, branches: 54.16 },
+    roadmap: 'IT-2026-12-12i',
+  },
+  {
+    file: 'harness/cdc-relay.mjs',
+    measured: { lines: 88.04, statements: 87.12, functions: 86.66, branches: 65.62 },
+    roadmap: 'IT-2026-12-12i',
+  },
+  {
+    file: 'harness/cdc-sink-server.mjs',
+    measured: { lines: 93.87, statements: 90.9, functions: 88.88, branches: 68.18 },
+    roadmap: 'IT-2026-12-12i',
+  },
+  {
+    file: 'harness/change-writer.mjs',
+    measured: { lines: 83.33, statements: 80.0, functions: 66.66, branches: 45.45 },
+    roadmap: 'IT-2026-12-12i',
+  },
+  {
+    file: 'harness/contract-member.mjs',
+    measured: { lines: 90.54, statements: 89.61, functions: 92.3, branches: 75.0 },
+    roadmap: 'IT-2026-12-12i',
+  },
+  {
+    file: 'harness/control-node.mjs',
+    measured: { lines: 77.27, statements: 71.15, functions: 36.84, branches: 40.0 },
+    roadmap: 'IT-2026-12-12i',
+  },
+  {
+    file: 'harness/decision-log-server.mjs',
+    measured: { lines: 94.23, statements: 93.22, functions: 93.33, branches: 77.77 },
+    roadmap: 'IT-2026-12-12i',
+  },
+  {
+    file: 'harness/differential-worker.mjs',
+    measured: { lines: 93.02, statements: 91.66, functions: 87.5, branches: 77.77 },
+    roadmap: 'IT-2026-12-12i',
+  },
+  {
+    file: 'harness/edge-face.mjs',
+    measured: { lines: 75.86, statements: 71.87, functions: 66.66, branches: 52.94 },
+    roadmap: 'IT-2026-12-12i',
+  },
+  {
+    file: 'harness/edge-node.mjs',
+    measured: { lines: 73.33, statements: 73.01, functions: 52.63, branches: 50.0 },
+    roadmap: 'IT-2026-12-12i',
+  },
+  { file: 'harness/edge-source.mjs', measured: { statements: 93.33, branches: 64.28 }, roadmap: 'IT-2026-12-12i' },
+  {
+    file: 'harness/extension-budget-member.mjs',
+    measured: { lines: 85.45, statements: 85.0, functions: 92.85, branches: 67.5 },
+    roadmap: 'IT-2026-12-12i',
+  },
+  {
+    file: 'harness/extension-datacenter.mjs',
+    measured: { statements: 94.89, functions: 88.0, branches: 67.3 },
+    roadmap: 'IT-2026-12-12i',
+  },
+  { file: 'harness/extension-fixtures.mjs', measured: { branches: 62.96 }, roadmap: 'IT-2026-12-12i' },
+  { file: 'harness/extension-host.mjs', measured: { functions: 94.11, branches: 88.5 }, roadmap: 'IT-2026-12-12i' },
+  {
+    file: 'harness/extension-member.mjs',
+    measured: { statements: 94.23, functions: 85.71, branches: 79.48 },
+    roadmap: 'IT-2026-12-12i',
+  },
+  {
+    file: 'harness/face-supervisor.mjs',
+    measured: { lines: 83.33, statements: 80.41, functions: 74.07, branches: 59.57 },
+    roadmap: 'IT-2026-12-12i',
+  },
+  {
+    file: 'harness/federation-decision-member.mjs',
+    measured: { lines: 89.88, statements: 88.65, functions: 90.0, branches: 68.33 },
+    roadmap: 'IT-2026-12-12i',
+  },
+  {
+    file: 'harness/federation-decision-site.mjs',
+    measured: { lines: 90.43, statements: 89.6, branches: 71.79 },
+    roadmap: 'IT-2026-12-12i',
+  },
+  {
+    file: 'harness/federation-gateway.mjs',
+    measured: { lines: 89.65, statements: 88.07, functions: 84.61, branches: 69.87 },
+    roadmap: 'IT-2026-12-12i',
+  },
+  {
+    file: 'harness/fence-writer.mjs',
+    measured: { statements: 93.54, functions: 83.33, branches: 71.42 },
+    roadmap: 'IT-2026-12-12i',
+  },
+  {
+    file: 'harness/fenced-store.mjs',
+    measured: { lines: 87.67, statements: 85.71, functions: 84.61, branches: 65.62 },
+    roadmap: 'IT-2026-12-12i',
+  },
+  {
+    file: 'harness/file-kv-engine.mjs',
+    measured: { lines: 46.15, statements: 45.34, functions: 50.0, branches: 40.62 },
+    roadmap: 'IT-2026-12-12i',
+  },
+  {
+    file: 'harness/jwks-provider.mjs',
+    measured: { lines: 94.73, statements: 92.68, functions: 87.5, branches: 77.27 },
+    roadmap: 'IT-2026-12-12i',
+  },
+  {
+    file: 'harness/manager-node.mjs',
+    measured: { lines: 90.64, statements: 84.07, functions: 73.33, branches: 61.62 },
+    roadmap: 'IT-2026-12-12i',
+  },
+  { file: 'harness/published-probes.mjs', measured: { functions: 84.61 }, roadmap: 'IT-2026-12-12i' },
+  {
+    file: 'harness/raft-node.mjs',
+    measured: { lines: 86.87, statements: 86.47, functions: 91.66, branches: 65.55 },
+    roadmap: 'IT-2026-12-12i',
+  },
+  {
+    file: 'harness/reply-void.mjs',
+    measured: { lines: 88.13, statements: 89.06, functions: 92.85, branches: 61.29 },
+    roadmap: 'IT-2026-12-12i',
+  },
+  {
+    file: 'harness/sql-replica.mjs',
+    measured: { lines: 66.66, statements: 62.0, functions: 62.5, branches: 48.48 },
+    roadmap: 'IT-2026-12-12i',
+  },
+];
+
+/* -------------------------------------------------------------------------- */
+/* V8 dumps                                                                   */
+/* -------------------------------------------------------------------------- */
+
+export interface V8Range {
+  readonly startOffset: number;
+  readonly endOffset: number;
+  readonly count: number;
+}
+
+export interface V8Function {
+  readonly functionName: string;
+  // Mutable, because it is handed to the converter, whose own declaration takes the
+  // shape Node writes rather than a readonly view of it.
+  readonly ranges: V8Range[];
+  readonly isBlockCoverage: boolean;
+}
+
+export interface V8Script {
+  readonly scriptId: string;
+  readonly url: string;
+  readonly functions: V8Function[];
+}
+
+export interface V8Dump {
+  readonly result: readonly V8Script[];
+}
+
+/**
+ * Every dump in a directory, in name order.
+ *
+ * The order matters only for reproducibility: the summary is a merge, so the order
+ * of the merge cannot change a count. It can change the *bytes* of the report, and
+ * a report whose bytes move between two runs of the same commit is a report nobody
+ * can diff.
+ */
+export function readDumps(directory: string): V8Dump[] {
+  if (!existsSync(directory)) return [];
+  return readdirSync(directory)
+    .filter((name) => name.endsWith('.json'))
+    .sort()
+    .map((name) => JSON.parse(readFileSync(join(directory, name), 'utf8')) as V8Dump);
+}
+
+/**
+ * The harness programs a set of dumps saw, each with every script occurrence.
+ *
+ * A program appears once per process that loaded it, and the merge is what makes
+ * "covered here, missed there" read as covered: coverage is a property of the
+ * suite, not of a process. Non-`file:` URLs (Node's internal scripts), anything
+ * outside the harness directory, and the `.ts` half — already measured by vitest —
+ * are dropped here rather than filtered later, so nothing downstream has to know
+ * which half it is looking at.
+ */
+export function scriptsUnder(dumps: readonly V8Dump[], harnessDir: string): Map<string, V8Script[]> {
+  const boundary = harnessDir.endsWith(sep) ? harnessDir : harnessDir + sep;
+  const seen = new Map<string, V8Script[]>();
+  for (const dump of dumps) {
+    for (const script of dump.result) {
+      if (!script.url.startsWith('file://') || !script.url.endsWith('.mjs')) continue;
+      const file = fileURLToPath(script.url);
+      if (!file.startsWith(boundary)) continue;
+      const occurrences = seen.get(file);
+      if (occurrences) occurrences.push(script);
+      else seen.set(file, [script]);
+    }
+  }
+  return seen;
+}
+
+/**
+ * The istanbul map for the programs a run measured.
+ *
+ * Each occurrence is converted on its own and merged, which is the standard way to
+ * combine V8 dumps from several processes: the counters are summed, so a line
+ * executed in any process counts as executed and a branch taken anywhere counts as
+ * taken. Merging the *ranges* first would be equivalent and cheaper; merging the
+ * counters keeps the conversion input identical to what a single process would
+ * produce, which is the input `ast-v8-to-istanbul` is tested against.
+ *
+ * The AST is parsed from the file on disk. These are plain ES modules with no build
+ * step and no source map, so the code V8 measured *is* the code on disk — and that
+ * is why this half can be measured at all without a bundler in the loop.
+ */
+export async function coverageOf(
+  scripts: Map<string, V8Script[]>,
+  options: { read?: (file: string) => string } = {},
+): Promise<CoverageMap> {
+  const read = options.read ?? ((file: string) => readFileSync(file, 'utf8'));
+  const map = libCoverage.createCoverageMap({});
+  for (const [file, occurrences] of [...scripts].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    const code = read(file);
+    for (const occurrence of occurrences) {
+      const ast = parse(code, { ecmaVersion: 'latest', sourceType: 'module', locations: true });
+      // `ast` is acorn's Program, which is the ESTree shape the converter walks. The
+      // cast is for the vendored `@types/estree` copy the converter declares its own
+      // `Options` against: two copies of the same interfaces, nominally distinct.
+      map.merge(
+        await convert({ code, coverage: { url: occurrence.url, functions: occurrence.functions }, ast: ast as never }),
+      );
+    }
+  }
+  return map;
+}
+
+/* -------------------------------------------------------------------------- */
+/* The report                                                                 */
+/* -------------------------------------------------------------------------- */
+
+export interface FileSummary {
+  readonly total: number;
+  readonly covered: number;
+  readonly skipped: number;
+  readonly pct: number;
+}
+
+export interface Row {
+  readonly path: string;
+  readonly lines: number;
+  readonly statements: number;
+  readonly functions: number;
+  readonly branches: number;
+}
+
+export interface Summary {
+  /** Percentages over every measured file, plus how many files that was. */
+  readonly total: Row & { readonly files: number };
+  readonly files: readonly Row[];
+  /** The shape vitest and `coverage-gate.mjs` already read, keyed by absolute path. */
+  readonly jsonSummary: Record<string, unknown>;
+}
+
+function percentage(covered: number, total: number): number {
+  return total === 0 ? 100 : (100 * covered) / total;
+}
+
+/**
+ * Percentages from a coverage map, in both shapes this repository reads.
+ *
+ * The per-file floor is the point: a package total hides its own worst files, which
+ * is why `coverage-gate.mjs` refuses to accept an average, and the same argument
+ * holds here — one unexercised branch in `federation-gateway.mjs` is a gap whatever
+ * the aggregate says.
+ */
+export function summarise(map: CoverageMap, root: string): Summary {
+  const jsonSummary: Record<string, unknown> = {};
+  const files: Row[] = [];
+  const covered: Record<Dimension, number> = { lines: 0, statements: 0, functions: 0, branches: 0 };
+  const total: Record<Dimension, number> = { lines: 0, statements: 0, functions: 0, branches: 0 };
+
+  for (const file of [...map.files()].sort()) {
+    const entry = map.fileCoverageFor(file).toSummary() as Record<Dimension, FileSummary>;
+    jsonSummary[file] = entry;
+    files.push({
+      path: relative(root, file).split(sep).join('/'),
+      lines: entry.lines.pct,
+      statements: entry.statements.pct,
+      functions: entry.functions.pct,
+      branches: entry.branches.pct,
+    });
+    for (const dimension of DIMENSIONS) {
+      covered[dimension] += entry[dimension].covered;
+      total[dimension] += entry[dimension].total;
+    }
+  }
+
+  const totals: Record<Dimension, FileSummary> = {} as Record<Dimension, FileSummary>;
+  for (const dimension of DIMENSIONS) {
+    totals[dimension] = {
+      total: total[dimension],
+      covered: covered[dimension],
+      skipped: 0,
+      pct: percentage(covered[dimension], total[dimension]),
+    };
+  }
+  jsonSummary.total = totals;
+
+  return {
+    total: {
+      path: 'total',
+      files: files.length,
+      lines: totals.lines.pct,
+      statements: totals.statements.pct,
+      functions: totals.functions.pct,
+      branches: totals.branches.pct,
+    },
+    files,
+    jsonSummary,
+  };
+}
+
+/**
+ * Every `.mjs` program in the harness, as paths relative to the package root.
+ *
+ * Read from disk, not from the report, because the question the gate asks is what
+ * *should* be measured. A list built from the report would always agree with the
+ * report.
+ */
+export function harnessPrograms(root = PACKAGE_ROOT): string[] {
+  const found: string[] = [];
+  const walk = (directory: string): void => {
+    for (const name of readdirSync(directory).sort()) {
+      const path = join(directory, name);
+      if (statSync(path).isDirectory()) walk(path);
+      else if (name.endsWith('.mjs')) found.push(relative(root, path).split(sep).join('/'));
+    }
+  };
+  const harness = join(root, 'harness');
+  if (existsSync(harness)) walk(harness);
+  return found;
+}
+
+/** The lowest of a file's four percentages: what the row is judged by when sorting. */
+function floorDistance(row: Row): number {
+  return Math.min(...DIMENSIONS.map((dimension) => row[dimension]));
+}
+
+/** The table, and the rows that are below the floor at the end of it. */
+export function render(summary: Summary, floor = FLOOR): string {
+  const rows = [...summary.files].sort((a, b) => floorDistance(a) - floorDistance(b) || a.path.localeCompare(b.path));
+  const width = Math.max(...rows.map((row) => row.path.length), 'total'.length);
+  const line = (name: string, pcts: Record<Dimension, number>): string =>
+    `${name.padEnd(width)}  ${DIMENSIONS.map((dimension) => pcts[dimension].toFixed(2).padStart(7)).join('  ')}`;
+  const header = `${'file'.padEnd(width)}  ${DIMENSIONS.map((dimension) => dimension.padStart(7)).join('  ')}`;
+  const under = rows.filter((row) => DIMENSIONS.some((dimension) => row[dimension] < floor));
+  return [
+    header,
+    '-'.repeat(header.length),
+    line('total', summary.total),
+    ...rows.map((row) => line(row.path, row)),
+    '',
+    `${summary.files.length} program(s) measured; ${under.length} below ${floor}%.`,
+  ].join('\n');
+}
+
+/* -------------------------------------------------------------------------- */
+/* The judgement                                                              */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * What the gate decides, as a function of what was measured.
+ *
+ * `rows` and `files` are the two halves of the question — what the run saw, and
+ * what is on disk — and everything below is decided from them, so a case can write
+ * a row instead of producing one.
+ */
+export function check(
+  rows: readonly Row[],
+  files: readonly string[],
+  options: {
+    floor?: number;
+    unmeasured?: ReadonlyArray<{ file: string; reason: string; roadmap: string }>;
+    belowFloor?: ReadonlyArray<{ file: string; measured: Partial<Record<Dimension, number>>; roadmap: string }>;
+  } = {},
+): { findings: string[]; debt: string[] } {
+  const floor = options.floor ?? FLOOR;
+  const unmeasured = options.unmeasured ?? UNMEASURED;
+  const belowFloor = options.belowFloor ?? BELOW_FLOOR;
+
+  const measured = new Map(rows.map((row) => [row.path, row]));
+  const listed = new Map(unmeasured.map((entry) => [entry.file, entry]));
+  const excused = new Map(belowFloor.map((entry) => [entry.file, entry]));
+  const findings: string[] = [];
+  const debt: string[] = [];
+
+  for (const file of files) {
+    const row = measured.get(file);
+    if (!row) {
+      const entry = listed.get(file);
+      if (!entry) {
+        findings.push(
+          `${file}: no suite loads it, so nothing measured it. A program that never runs in an ` +
+            `acceptance run is the failure this gate exists to name.`,
+        );
+      } else {
+        debt.push(`${file}: unmeasured (${entry.roadmap}) — ${entry.reason}`);
+      }
+      continue;
+    }
+
+    if (listed.has(file)) {
+      findings.push(`${file}: is listed as unmeasured and appears in the report. The debt is paid — delete the entry.`);
+      continue;
+    }
+
+    const short = DIMENSIONS.filter((dimension) => row[dimension] < floor);
+    const entry = excused.get(file);
+    if (short.length === 0) {
+      if (entry) {
+        findings.push(
+          `${file}: now meets the floor on every dimension (${DIMENSIONS.map((d) => `${d} ${row[d].toFixed(2)}`).join(', ')}). ` +
+            `Delete its entry from BELOW_FLOOR — a paid debt that stays on the books hides the next one.`,
+        );
+      }
+      continue;
+    }
+    if (!entry) {
+      findings.push(
+        `${file}: ${short.map((dimension) => `${dimension} ${row[dimension].toFixed(2)}%`).join(', ')} < ${floor}%`,
+      );
+      continue;
+    }
+
+    // A dimension that left the short list has been paid, and its number has to leave
+    // the record with it: a ratchet nobody tightens is a floor nobody raised.
+    const paid = DIMENSIONS.filter((dimension) => entry.measured[dimension] !== undefined && row[dimension] >= floor);
+    const grew = short.filter(
+      (dimension) =>
+        entry.measured[dimension] !== undefined && row[dimension] + 0.005 < (entry.measured[dimension] ?? 0),
+    );
+    if (grew.length > 0) {
+      findings.push(
+        `${file}: ${grew
+          .map(
+            (dimension) =>
+              `${dimension} fell from the recorded ${(entry.measured[dimension] ?? 0).toFixed(2)}% to ${row[dimension].toFixed(2)}%`,
+          )
+          .join(', ')}. A debt may not grow.`,
+      );
+      continue;
+    }
+    if (paid.length > 0) {
+      findings.push(
+        `${file}: reached the floor on ${paid.join(', ')} — remove ${paid.length === 1 ? 'that dimension' : 'those dimensions'} ` +
+          `from its BELOW_FLOOR entry.`,
+      );
+      continue;
+    }
+    debt.push(
+      `${file}: ${short.map((dimension) => `${dimension} ${row[dimension].toFixed(2)}%`).join(', ')} — ${entry.roadmap}`,
+    );
+  }
+
+  for (const entry of unmeasured)
+    if (!files.includes(entry.file))
+      findings.push(`${entry.file}: listed as unmeasured and there is no such program. Remove the entry.`);
+  for (const entry of belowFloor)
+    if (!files.includes(entry.file))
+      findings.push(`${entry.file}: recorded below the floor and there is no such program. Remove the entry.`);
+
+  return { findings, debt };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Running a suite under coverage                                             */
+/* -------------------------------------------------------------------------- */
+
+/** Where the dumps go, and where the report goes, unless a caller says otherwise. */
+export const DUMPS = join(PACKAGE_ROOT, 'coverage', '.v8');
+export const REPORT = join(PACKAGE_ROOT, 'coverage', 'harness-mjs-summary.json');
+const VITEST = join(PACKAGE_ROOT, 'node_modules', 'vitest', 'vitest.mjs');
+
+/**
+ * The command a `run` starts: this package's own vitest, over whatever the caller
+ * passed after `--`.
+ */
+export function coveredCommand(args: readonly string[]): string[] {
+  return [process.execPath, VITEST, 'run', ...args];
+}
+
+/**
+ * Spawn a command with `NODE_V8_COVERAGE` pointing at `dumps`, and wait for it.
+ *
+ * An inherited `NODE_V8_COVERAGE` is *overridden* rather than respected: a coverage
+ * run that contributes to an ancestor's report produces a number that is a property
+ * of the caller. `check-script-coverage.mjs` learned this the expensive way — the
+ * same commit read 94.74 % in CI and 96.36 % locally, and one of the two was a merge.
+ */
+export async function runCovered(
+  command: readonly string[],
+  options: { dumps: string; cwd?: string; quiet?: boolean },
+): Promise<number> {
+  const [file, ...args] = command;
+  if (file === undefined) throw new Error('runCovered: no command');
+  rmSync(options.dumps, { recursive: true, force: true });
+  mkdirSync(options.dumps, { recursive: true });
+  const child = spawn(file, args, {
+    cwd: options.cwd ?? PACKAGE_ROOT,
+    stdio: options.quiet ? 'ignore' : 'inherit',
+    env: { ...process.env, NODE_V8_COVERAGE: options.dumps },
+  });
+  return new Promise<number>((resolveExit, reject) => {
+    child.once('error', reject);
+    // A signal is not a result: the suites are the measurement, and a run that was
+    // killed measured a prefix of itself. Reporting it as a pass would be the same
+    // mistake as reading a missing report as a clean one.
+    child.once('exit', (code, signal) => resolveExit(code ?? (signal === null ? 1 : 2)));
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/* The command                                                                */
+/* -------------------------------------------------------------------------- */
+
+/** The value of `--name value`, if it is there. */
+export function flag(argv: readonly string[], name: string): string | undefined {
+  const index = argv.indexOf(name);
+  return index === -1 ? undefined : argv[index + 1];
+}
+
+/**
+ * What vitest is given: everything after `--`.
+ *
+ * Without the separator, the mode word and this tool's own flags are dropped and
+ * everything else is passed through — so `tsx harness/coverage.ts run tests/a.ts`
+ * works, and a vitest flag has to be written `-- --reporter=dot`, because `--` is
+ * the only place where the two vocabularies cannot collide.
+ */
+export function passthrough(argv: readonly string[]): string[] {
+  const separator = argv.indexOf('--');
+  if (separator !== -1) return argv.slice(separator + 1);
+  const rest: string[] = [];
+  for (let index = 0; index < argv.length; index++) {
+    const arg = argv[index];
+    if (arg === undefined) continue;
+    if (arg === 'run' || arg === 'report') continue;
+    if (arg === '--dumps' || arg === '--json' || arg === '--floor') {
+      index++;
+      continue;
+    }
+    if (arg.startsWith('--')) continue;
+    rest.push(arg);
+  }
+  return rest;
+}
+
+export interface ReportOptions {
+  readonly dumps?: string;
+  readonly root?: string;
+  readonly floor?: number;
+  readonly json?: string;
+  readonly quiet?: boolean;
+}
+
+/**
+ * Read the dumps, judge them, and say what was found.
+ *
+ * `quiet` suppresses the table, not the findings: the table is for a human reading
+ * a terminal, and the findings are for a job that fails.
+ */
+export async function report(
+  options: ReportOptions = {},
+): Promise<{ summary: Summary; findings: string[]; debt: string[] }> {
+  const dumps = options.dumps ?? DUMPS;
+  const root = options.root ?? PACKAGE_ROOT;
+  const floor = options.floor ?? FLOOR;
+
+  const scripts = scriptsUnder(readDumps(dumps), join(root, 'harness'));
+  const map = await coverageOf(scripts);
+  const summary = summarise(map, root);
+  const { findings, debt } = check(summary.files, harnessPrograms(root), { floor });
+
+  if (!options.quiet) {
+    process.stdout.write(`${render(summary, floor)}\n`);
+    for (const line of debt) process.stdout.write(`  debt: ${line}\n`);
+  }
+  if (options.json) {
+    mkdirSync(dirname(options.json), { recursive: true });
+    writeFileSync(options.json, `${JSON.stringify(summary.jsonSummary, null, 2)}\n`);
+  }
+  return { summary, findings, debt };
+}
+
+/**
+ * `run` executes the suites and then judges them; `report` judges what a previous
+ * run left behind, which is how CI collects one number from a job whose suites are
+ * separate steps.
+ */
+export async function main(argv: readonly string[], options: ReportOptions = {}): Promise<number> {
+  const mode = argv[0] === 'report' ? 'report' : 'run';
+  const dumps = flag(argv, '--dumps') ?? options.dumps ?? DUMPS;
+  const json = flag(argv, '--json') ?? options.json ?? REPORT;
+  const floor = Number(flag(argv, '--floor') ?? options.floor ?? FLOOR);
+
+  if (mode === 'run') {
+    const code = await runCovered(coveredCommand(passthrough(argv)), { dumps, quiet: options.quiet });
+    if (code !== 0) {
+      process.stderr.write(`harness coverage: the suite exited with ${code}; not judging a partial run\n`);
+      return code;
+    }
+  }
+
+  const { findings } = await report({ ...options, dumps, json, floor });
+  if (findings.length === 0) return 0;
+  for (const finding of findings) process.stderr.write(`harness coverage: ${finding}\n`);
+  return 1;
+}
+
+/** Whether this module was started as the program. */
+export function isEntryPoint(entry: string | undefined, moduleUrl = import.meta.url): boolean {
+  return entry ? moduleUrl === pathToFileURL(resolve(entry)).href : false;
+}
+
+if (isEntryPoint(process.argv[1])) process.exitCode = await main(process.argv.slice(2));

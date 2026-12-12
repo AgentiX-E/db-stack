@@ -17,6 +17,8 @@
     "test:cdc": "vitest run tests/cdc-stream.test.ts tests/cdc-refusal.test.ts tests/cdc-ack.test.ts",
     "test:operations": "vitest run tests/operations-real-process.test.ts",
     "coverage": "vitest run --coverage",
+    "coverage:harness": "tsx harness/coverage.ts run",
+    "coverage:harness:report": "tsx harness/coverage.ts report",
     "bench": "tsx bench/real-ycsb.ts",
     "bench:all": "tsx bench/real-ycsb.ts --workload A,B,C,D,E,F --records 300 --ops 900 --threads 4",
     "test:engine": "vitest run tests/cluster-engine-durability.test.ts",
@@ -31,6 +33,7 @@
     "test:membership": "vitest run tests/cluster-membership.test.ts",
     "test:artefact": "vitest run tests/published-artefact.test.ts",
     "test:harness": "vitest run tests/harness-contract.test.ts",
+    "test:harness-coverage": "vitest run tests/harness-coverage.test.ts",
     "test:extension": "vitest run tests/extension-shared-deps.test.ts",
     "test:extension-guard": "vitest run tests/extension-guard-reach.test.ts",
     "test:extension-budget": "vitest run tests/extension-budget-concurrency.test.ts",
@@ -58,13 +61,17 @@
     "better-sqlite3": "^12.11.1"
   },
   "devDependencies": {
+    "@agentix-e/db-specs": "workspace:*",
+    "@types/istanbul-lib-coverage": "^2.0.6",
     "@types/node": "^22.15.0",
-    "@vitest/coverage-v8": "3.2.6",
-    "typescript": "^5.7.3",
-    "vitest": "3.2.6",
-    "tsx": "^4.23.0",
-    "pg": "^8.23.0",
     "@types/pg": "^8.11.0",
-    "@agentix-e/db-specs": "workspace:*"
+    "@vitest/coverage-v8": "3.2.6",
+    "acorn": "^8.19.0",
+    "ast-v8-to-istanbul": "^0.3.12",
+    "istanbul-lib-coverage": "^3.2.2",
+    "pg": "^8.23.0",
+    "tsx": "^4.23.0",
+    "typescript": "^5.7.3",
+    "vitest": "3.2.6"
   }
 }

@@ -33,7 +33,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { RingDecisionSites } from '@agentix-e/db-federation';
 
-import { makeCertificates, makeTempDir, removeTempDir } from '../harness/support';
+import { makeCertificates, makeTempDir, removeTempDir, stopProcess } from '../harness/support';
 
 const SITE = join(import.meta.dirname, '..', 'harness', 'federation-decision-site.mjs');
 const MEMBER = join(import.meta.dirname, '..', 'harness', 'federation-decision-member.mjs');
@@ -267,9 +267,11 @@ async function boot(suffix: string): Promise<Cluster> {
 }
 
 afterAll(async () => {
-  for (const entry of running.splice(0)) {
-    if (entry.child.exitCode === null && entry.child.signalCode === null) entry.child.kill('SIGKILL');
-  }
+  // Graceful, not SIGKILL: a killed child writes no V8 coverage dump, so the four
+  // programs these suites load were the ones `harness/coverage.ts` could not name.
+  // `stopProcess` sends the same handshake the rest of the harness uses and keeps the
+  // kill as the answer to a child that ignores it.
+  await Promise.all(running.splice(0).map((entry) => stopProcess(entry.child)));
   if (dir !== undefined) removeTempDir(dir);
 });
 

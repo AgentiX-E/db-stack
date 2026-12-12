@@ -12,7 +12,7 @@
  *
  * IPC contract
  * ------------
- *   parent → writer : { cmd: 'write', id, token, key, value } | { cmd: 'close' }
+ *   parent → writer : { cmd: 'write', id, token, key, value } | { cmd: 'close' } | { cmd: 'stop' }
  *   writer → parent : { type: 'ready', data: { protocol } }
  *                     { type: 'reply', data: { id, admitted, reason?, detail?, highest } }
  *                     { type: 'error', data: { message } }
@@ -74,7 +74,12 @@ process.on('message', (msg) => {
     return;
   }
 
-  if (msg.cmd === 'close') {
+  if (msg.cmd === 'close' || msg.cmd === 'stop') {
+    // `stop` is the harness's word for "leave now" (`ChildNode.terminate`), and it
+    // has to exit rather than wait for the socket to close: an open IPC channel
+    // keeps the loop alive, the harness escalates to SIGKILL after five seconds,
+    // and a SIGKILLed child writes no V8 coverage dump.
     socket.end();
+    setTimeout(() => process.exit(0), 50);
   }
 });

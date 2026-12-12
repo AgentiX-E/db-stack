@@ -40,6 +40,7 @@ pnpm typecheck:tests # the same, for every test and benchmark in the tree
 pnpm test           # unit + integration suites (turbo)
 pnpm coverage       # v8 coverage per package
 pnpm coverage:gate  # fails unless EVERY dimension is ≥ 95% in EVERY package
+pnpm coverage:harness # the spawned half of the e2e harness: per program, 95 %
 pnpm e2e            # real multi-process clusters over mutual TLS
 pnpm verify         # the whole local gate: gates → lint → format → typecheck → coverage → e2e
 pnpm bench:real     # YCSB workloads against a real 3-node cluster

@@ -591,6 +591,31 @@ export class ChildNode {
   }
 }
 
+/**
+ * Stop a child that a suite spawned itself, and wait for it to be gone.
+ *
+ * `ChildNode.terminate()` is this for the nodes; the three federation-decision
+ * suites build their own `spawn` calls and their teardown was `kill('SIGKILL')`,
+ * which is not the same thing: SIGKILL does not run the exit hooks, so the child
+ * writes no V8 coverage dump and the program becomes one of the twelve that
+ * `harness/coverage.ts` could not name. The handshake is the same one the rest of
+ * the harness uses — `{ cmd: 'stop' }`, then a five-second margin, then the kill
+ * that is only for a child that did not honour it.
+ */
+export async function stopProcess(child: ChildProcess, timeoutMs = 5_000): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise<void>((resolveExit) => child.once('exit', () => resolveExit()));
+  try {
+    child.send({ cmd: 'stop' });
+  } catch {
+    // The channel is already closed; the exit below is the only thing left to wait for.
+  }
+  const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
+  timer.unref?.();
+  await exited;
+  clearTimeout(timer);
+}
+
 export interface ClusterNodeSpec {
   id: number;
   host: string;

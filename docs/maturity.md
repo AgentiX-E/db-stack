@@ -437,6 +437,7 @@ pnpm audit:policy                                    # production tree to zero, 
 (cd federation && pnpm coverage)
 (cd node && pnpm coverage)
 pnpm coverage:e2e                                    # e2e harness, same 95 % thresholds
+pnpm coverage:harness                                # the half of the harness that is spawned, per program
 pnpm coverage:gate                                   # all four packages, every dimension
 pnpm check:test-counts                               # the numbers on the README are this run's numbers
 pnpm e2e                                             # 90 real-process acceptance tests (TLS, HTTP, SIGKILL)
@@ -5349,3 +5350,59 @@ direction. Measured on 22.15.1: node **99.72** lines / 99.92 functions / 98.98 b
 cannot work — the edge is ESM → CJS, `module.parent` is unset, so walking the parent chain stops at the helper
 and never reaches the extension — and the answer there is the layout diagnosis, which now runs by default
 rather than on request.
+
+## IT-286 — The other half of the harness, which had no number
+
+`pnpm coverage:e2e` has reported ≥95 % on the harness for several iterations, and the report was true about
+the half it could see. `vitest --coverage` instruments what the runner **imports**; the harness's other
+~7 000 lines are 32 `.mjs` programs that are **spawned**, one OS process each. A coverage report names the
+files that were loaded, so a program that no suite loads never shortens the report — it simply never appears
+in it. A suite could have stopped spawning `federation-gateway.mjs` altogether and every gate in this
+repository would have stayed green.
+
+**The measurement costs a variable.** Node writes a V8 coverage dump when a process exits, if
+`NODE_V8_COVERAGE` names a directory, and every spawn in `support.ts` passes `{ ...process.env }`. The dumps
+are converted per script and merged per file, so a line executed in any process counts as executed and a
+branch taken anywhere counts as taken. `harness/coverage.ts` does the reading, the conversion and the
+judgement; `pnpm coverage:harness` runs the suites and then judges them, and `…:report` judges the dumps an
+earlier run left behind — which is how CI collects one number from a job whose suites are separate steps.
+
+**Two consequences of "the dump is written by the exit hook" are the whole finding.** `kill('SIGKILL')` runs
+no hooks, so a killed child contributes nothing; and a child whose stop handler closes its server but never
+exits is killed five seconds later and contributes nothing either. The first measurement named **twelve**
+programs as never loaded. Nine of them were not missing cases at all — they were **teardown**:
+
+| Program | Why it had no dump | Fix |
+| --- | --- | --- |
+| `edge-face`, `edge-node` | the suite's `afterAll` SIGKILLed every child, crash cases included | `terminate()`, which sends `{ cmd: 'stop' }` and keeps the kill for a child that ignores it |
+| `edge-source` | `afterEach` called `kill()`, which defaults to SIGKILL | `terminate()` |
+| `federation-decision-member`, `-site`, `reply-void` | the three suites spawned their own processes and killed them at teardown | one `stopProcess()` helper, the same handshake the `ChildNode`s use |
+| `jwks-provider`, `differential-worker` | `server.close()` and no exit: the IPC channel keeps the loop alive | close, then exit |
+| `fence-writer` | it answered `{ cmd: 'close' }` and not the harness's `{ cmd: 'stop' }` | both words, then exit |
+
+**What the number is now, measured on `master` under Node 22.15.1.** 47 suites, 327 cases in 3 min 25 s,
+248 child dumps:
+
+| | lines | statements | functions | branches |
+| --- | --- | --- | --- | --- |
+| 30 programs measured | **87.72** | **86.00** | **81.17** | **65.19** |
+| worst: `control-node.mjs` functions | — | — | **36.84** | — |
+| best: `extension-host.mjs` | 96.36 | 95.93 | 94.11 | 88.50 |
+
+**It is not 95 %, and the gate says so rather than rounding it.** Every program below the floor is recorded in
+`BELOW_FLOOR` with its own four numbers, and `check` fails when a recorded dimension falls, when a dimension
+reaches the floor (the record must shrink), and when a program is below the floor without being recorded. The
+two programs with no number are named with a reason in `UNMEASURED`: `blackhole.mjs` freezes its own event
+loop with `Atomics.wait` — the freeze *is* the condition the connect timeout exists for, so no exit hook can
+ever run — and `pg-rls-client.mjs` needs a PostgreSQL server the coverage job does not provide.
+
+**A partial run cannot pass.** `main` refuses to judge a suite that exited non-zero, because a run that was
+killed measured a prefix of itself, and the gate's own case runs one suite and asserts the failure: 32 programs
+on disk, 2 in the report, exit 1. That is the shape of the defect this iteration started from.
+
+**What this still does not claim.** That the harness is at 95 %. The campaign is `IT-2026-12-12i`, and its list
+is the ratchet table: fifteen programs sit between 85 % and 95 % on lines, where the remaining work is the
+error paths and the second endpoint; the three at the bottom — `control-node` (77 % lines, 36.84 % functions),
+`file-kv-engine` (46 %), `sql-replica` (66 %) — are the ones where the next question is whether the code is
+untested or unused. It also does not claim coverage of the paths inside a child that was killed on purpose:
+those instances write nothing, and what they executed is measured by the instances that were allowed to exit.
