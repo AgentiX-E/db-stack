@@ -5798,3 +5798,60 @@ transform is not the gate's to remove — a runner that rewrites a module is doi
 rule is refusal, not repair. And the other programs in the directory are unaffected: each is
 spawned, so the text V8 ran is the text on disk, and `extension-host.mjs`'s 20-byte tail is the
 measured size of the asymmetry the rule allows.
+
+## IT-294 — The dimension that read two numbers for one commit
+
+The gate's first real run after `IT-293` failed on five programs it had been passing, and on the
+program `IT-293` had just brought to 100 %: `extension-host-twice.mjs` read **64.28 % branches**
+on the runner against **100 %** on the workstation, at the same commit, with the same six cases
+passing. Five programs had *fallen* — `sql-replica.mjs` from 69.69 % to 36.36 %,
+`cdc-relay.mjs` from 65.62 % to 57.81 %, `file-kv-engine.mjs` from 40.62 % to 32.81 %,
+`federation-gateway.mjs` by 2.41 points, `published-probes.mjs` from 100 % to 0 % — and none of
+them had been edited.
+
+**The two logs side by side named the dimension.** Same runner image, same Node 22.15.1, same 52
+suites:
+
+| Program                    | lines  | statements | functions | branches          |
+| -------------------------- | ------ | ---------- | --------- | ----------------- |
+| `cdc-relay.mjs`            | 85.86  | 85.14      | 86.66     | 65.62 → **57.81** |
+| `sql-replica.mjs`          | 86.66  | 82.00      | 75.00     | 69.69 → **36.36** |
+| `raft-node.mjs`            | 85.62  | 85.29      | 91.66     | 65.55 → **78.88** |
+| `extension-host-twice.mjs` | 100.00 | 100.00     | 100.00    | 64.28             |
+| `published-probes.mjs`     | 93.18  | 93.61      | 76.92     | 0.00              |
+
+Thirteen of thirty programs moved, all of them on `branches`, none of them on the other three
+dimensions by a hundredth. The last two rows are the ones that read a *different* number for the
+same file in the two runs: the program `IT-293` had just repaired, and the one whose only
+block-covered child disappeared (`published-probes.mjs`, whose lines, statements and functions fell
+because `IT-293`'s refusal dropped the transform's record — that part is deterministic). The mechanism is in the instrument: V8 writes **block** coverage only
+for the functions a process had compiled when it wrote its dump, `ast-v8-to-istanbul` can only
+count a branch from a block record, and the merged branch count is therefore a union over whichever
+children happened to have compiled the function. `published-probes.mjs` is the clean case: one run
+had one child with block coverage, the next had none, and the dimension read 100 % and then 0 % for
+an unchanged file.
+
+**The decision is to stop judging a number that is not a measurement.** `JUDGED` names the three
+dimensions the floor and the ratchet act on — lines, statements, functions — and `branches` is
+printed in the table and excluded from both. It is not a retreat from branch discipline: branch
+coverage is judged where it reproduces, by vitest's own v8 numbers over each package at the same
+95 % floor, and by Stryker over their branches. It is a refusal to spend a gate's authority on a
+coin flip — a red that arrives because the runner scheduled four workers differently teaches the
+team to ignore the gate.
+
+`BELOW_FLOOR` was then re-recorded from the runner, judged dimensions only. Twenty-nine of the
+thirty programs are short on at least one of them — the harness is the campaign's real debt, and
+`IT-2026-12-12i` is where it is paid — and the table now tightens itself only on numbers that
+repeat: `federation-decision-site.mjs` reaches 95.00 % functions exactly, so its entry keeps lines
+and statements and drops the dimension that is paid.
+
+**Verification.** `check` run against the runner's own rows and the new table: **0 findings** and
+32 debt lines (29 below floor, 3 unmeasured). `harness-coverage` is 42 cases, one of them new: a
+program at 12.34 % branches produces neither a finding nor a debt, and the table prints the number
+and says `0 below 95 %`. The local sweep is unchanged — this file only decides what a number means.
+
+**What this does not claim.** The branch number is not trusted; it is reported because a reader
+wants it and because a program that reaches 0 % is telling you something even if the exact value is
+noise. Nothing here makes the other three dimensions reproducible across *machines* — the record is
+runner-measured and `report` prints the environment beside it, which is why a workstation that
+measures lower is not evidence of erosion.

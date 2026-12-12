@@ -58,6 +58,7 @@ import {
   summarise,
   type Drift,
   type Row,
+  type Summary,
   type V8Dump,
   type V8Script,
 } from '../harness/coverage';
@@ -307,9 +308,24 @@ describe('IT-286 — the judgement', () => {
   });
 
   it('fails a measured program below the floor, and names the dimension and the number', () => {
-    const { findings } = judge([row('harness/a.mjs', { branches: 80 })], ['harness/a.mjs']);
+    const { findings } = judge([row('harness/a.mjs', { statements: 80 })], ['harness/a.mjs']);
     expect(findings).toHaveLength(1);
-    expect(findings[0]).toContain('harness/a.mjs: branches 80.00% < 95%');
+    expect(findings[0]).toContain('harness/a.mjs: statements 80.00% < 95%');
+  });
+
+  // IT-294: branch coverage from a V8 dump is not reproducible, so it is reported and
+  // not judged. Two runs at one commit moved it by up to 33 points on files whose other
+  // three numbers were identical — a gate that judged it would fail on the schedule.
+  it('prints branches and does not judge them', () => {
+    const short = row('harness/a.mjs', { branches: 12.34 });
+    expect(judge([short], ['harness/a.mjs'])).toEqual({ findings: [], debt: [] });
+
+    // Reported, so a reader sees it — and not counted, so the table's own summary line
+    // and the list of programs below the floor both stay about the judged three.
+    const summary: Summary = { total: { ...short, path: 'total', files: 1 }, files: [short], jsonSummary: {} };
+    const table = render(summary, 95);
+    expect(table).toContain('12.34');
+    expect(table).toContain('0 below 95%');
   });
 
   it('fails a program nothing loaded, because a shorter report is not a better one', () => {
@@ -343,18 +359,22 @@ describe('IT-286 — the judgement', () => {
   });
 
   it('ratchets every recorded dimension: none may fall, each must leave when it is paid', () => {
-    const entry = { file: 'harness/a.mjs', measured: { lines: 90, branches: 80 }, roadmap: 'IT-999' };
+    const entry = { file: 'harness/a.mjs', measured: { lines: 90, statements: 80 }, roadmap: 'IT-999' };
 
-    const fell = judge([row('harness/a.mjs', { lines: 88, branches: 82 })], ['harness/a.mjs'], { belowFloor: [entry] });
+    const fell = judge([row('harness/a.mjs', { lines: 88, statements: 82 })], ['harness/a.mjs'], {
+      belowFloor: [entry],
+    });
     expect(fell.findings[0]).toContain('lines fell from the recorded 90.00% to 88.00%');
 
-    const held = judge([row('harness/a.mjs', { lines: 92, branches: 82 })], ['harness/a.mjs'], { belowFloor: [entry] });
+    const held = judge([row('harness/a.mjs', { lines: 92, statements: 82 })], ['harness/a.mjs'], {
+      belowFloor: [entry],
+    });
     expect(held.findings).toEqual([]);
     expect(held.debt[0]).toContain('IT-999');
 
     // One dimension paid, one still short: the record has to shrink, or the ratchet
     // never tightens and the entry outlives the reason for it.
-    const halfPaid = judge([row('harness/a.mjs', { lines: 96, branches: 82 })], ['harness/a.mjs'], {
+    const halfPaid = judge([row('harness/a.mjs', { lines: 96, statements: 82 })], ['harness/a.mjs'], {
       belowFloor: [entry],
     });
     expect(halfPaid.findings[0]).toContain('reached the floor on lines');
@@ -373,11 +393,11 @@ describe('IT-286 — the judgement', () => {
     // A short dimension the record does not mention is a debt nobody wrote down: it is
     // reported as debt (not as a finding) because the file already has an entry, and the
     // next iteration has to add the number rather than discover it.
-    const unrecorded = judge([row('harness/a.mjs', { lines: 92, branches: 60 })], ['harness/a.mjs'], {
+    const unrecorded = judge([row('harness/a.mjs', { lines: 92, statements: 60 })], ['harness/a.mjs'], {
       belowFloor: [{ file: 'harness/a.mjs', measured: { lines: 90 }, roadmap: 'IT-999' }],
     });
     expect(unrecorded.findings).toEqual([]);
-    expect(unrecorded.debt[0]).toContain('branches 60.00%');
+    expect(unrecorded.debt[0]).toContain('statements 60.00%');
   });
 
   it('renders a table whose total is the aggregate, not a row that happens to be first', async () => {
