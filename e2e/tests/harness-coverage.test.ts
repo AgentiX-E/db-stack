@@ -38,6 +38,7 @@ import {
   FLOOR,
   PACKAGE_ROOT,
   REPORT,
+  addressesFile,
   check,
   coverageOf,
   coveredCommand,
@@ -53,8 +54,12 @@ import {
   report,
   runCovered,
   scriptsUnder,
+  spanOf,
   summarise,
+  type Drift,
   type Row,
+  type V8Dump,
+  type V8Script,
 } from '../harness/coverage';
 
 /** A program with exactly two functions: one runs, one does not. */
@@ -211,6 +216,74 @@ describe('IT-286 — reading what a child process wrote', () => {
     expect(summary.total.files).toBe(2);
     expect(summary.total.functions).toBe(100);
     expect(functionsOf(programPath, merged)['skipped']).toBe(1);
+  });
+});
+
+describe('IT-293 — a record that addresses another text', () => {
+  /** A one-function record whose last offset is `end` bytes into the text the engine ran. */
+  const record = (end: number): V8Script => ({
+    scriptId: '1',
+    url: pathToFileURL(programPath).href,
+    functions: [{ functionName: '', ranges: [{ startOffset: 0, endOffset: end, count: 1 }], isBlockCoverage: true }],
+  });
+
+  /** The same dump, with every range stretched past the end of the file it claims to describe. */
+  const stretch = (from: string, into: string): string => {
+    mkdirSync(into, { recursive: true });
+    for (const name of readdirSync(from)) {
+      const dump = JSON.parse(readFileSync(join(from, name), 'utf8')) as V8Dump;
+      const stretched: V8Dump = {
+        result: dump.result.map((script) => ({
+          ...script,
+          functions: script.functions.map((fn) => ({
+            ...fn,
+            ranges: fn.ranges.map((range) => ({ ...range, endOffset: range.endOffset + 4096 })),
+          })),
+        })),
+      };
+      writeFileSync(join(into, name), JSON.stringify(stretched));
+    }
+    return into;
+  };
+
+  it('admits a record that is shorter than the file, and refuses one that is longer', () => {
+    // The two directions are not symmetric, and the asymmetry is the whole rule: V8's last
+    // range stops before a trailing comment, so a faithful record ends a few bytes early.
+    // A record *longer* than the file cannot be about the file.
+    expect(addressesFile(record(100), 120)).toBe(true);
+    expect(addressesFile(record(4000), 120)).toBe(false);
+    expect(spanOf(record(4000))).toBe(4000);
+  });
+
+  it('measures nothing rather than something wrong, and names the two byte counts', async () => {
+    // What Vitest does to a module before Node runs it, stood in for by a stretched range:
+    // every offset in the record then addresses a different text, and the conversion would
+    // attribute each node to whatever sits at that offset in the file.
+    const into = stretch(dumpsOne, join(root, 'dumps-stretched'));
+    const drift: Drift[] = [];
+    const map = await coverageOf(scriptsUnder(readDumps(into), harness), { onDrift: (seen) => drift.push(seen) });
+
+    expect(map.files()).toEqual([]);
+    expect(drift).toHaveLength(1);
+    expect(drift[0]?.file).toBe(programPath);
+    expect(drift[0]!.span).toBeGreaterThan(drift[0]!.size);
+  });
+
+  it('turns a drifted program into a named debt rather than a silent absence', async () => {
+    // The gate's own answer to a file whose record was dropped: with the program listed as
+    // unmeasured, the drift is a sentence with a reason instead of "no suite loads it".
+    const into = stretch(dumpsSolo, join(root, 'dumps-stretched-solo'));
+    const judged = await report({
+      dumps: into,
+      root: solo,
+      floor: FLOOR,
+      quiet: true,
+      unmeasured: [{ file: 'harness/program.mjs', reason: 'loaded through a transform', roadmap: 'IT-999' }],
+      belowFloor: [],
+    });
+
+    expect(judged.findings).toEqual([]);
+    expect(judged.debt[0]).toContain('loaded through a transform');
   });
 });
 

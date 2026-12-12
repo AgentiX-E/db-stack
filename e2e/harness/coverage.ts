@@ -83,6 +83,16 @@ export const UNMEASURED: ReadonlyArray<{ file: string; reason: string; roadmap: 
       'host-infrastructure job, which supplies a real server, so the number exists — just not in this report',
     roadmap: 'IT-2026-12-12i',
   },
+  {
+    file: 'harness/extension-fixtures.mjs',
+    reason:
+      'it is the one program in this directory that suites *import* rather than spawn, so V8 records the ' +
+      'text Vitest rewrote before Node ran it — five times the size of the file on disk when measured — and ' +
+      'every offset in that record addresses the rewritten module. Attributing it to the file is how a ' +
+      'function every suite calls (`buildExtensionFixtures`) reads as never called, so the record is not ' +
+      'used. A program is measured once a suite spawns it instead of importing it',
+    roadmap: 'IT-2026-12-12i',
+  },
 ];
 
 /**
@@ -111,10 +121,11 @@ export const UNMEASURED: ReadonlyArray<{ file: string; reason: string; roadmap: 
  * **A record is also a number about a *scope*, so only a full `run` can judge one.** A
  * program is measured by the suites that load it, and `run -- tests/a.test.ts` measures
  * every other program not at all — so a subset reports the programs it did load at fewer
- * counts, and `extension-fixtures.mjs` reads 54 % over two suites against its recorded
- * 62.96 % over five, at an unchanged file. Nothing eroded; two children stopped importing
- * it. Use a subset to see which branches a change touched, and the sweep to judge the
- * number — a red on a subset says the scope was narrow, not that the debt grew.
+ * counts. Measured on one file, unchanged: `extension-fixtures.mjs` reads 51.61 % branches
+ * over one suite, 67.74 % over four, and 68.75 % over the five that import it locally. Nothing
+ * eroded; four children stopped importing it. Use a subset to see which branches a change
+ * touched, and the sweep to judge the number — a red on a subset says the scope was narrow,
+ * not that the debt grew.
  */
 export const BELOW_FLOOR: ReadonlyArray<{
   file: string;
@@ -187,7 +198,6 @@ export const BELOW_FLOOR: ReadonlyArray<{
     measured: { statements: 90.81, functions: 88, branches: 57.69 },
     roadmap: 'IT-2026-12-12i',
   },
-  { file: 'harness/extension-fixtures.mjs', measured: { branches: 62.96 }, roadmap: 'IT-2026-12-12i' },
   { file: 'harness/extension-host.mjs', measured: { functions: 94.11, branches: 71.26 }, roadmap: 'IT-2026-12-12i' },
   {
     file: 'harness/extension-member.mjs',
@@ -290,6 +300,26 @@ export interface V8Dump {
 }
 
 /**
+ * A record whose offsets address a text that is not the file on disk.
+ *
+ * `span` is the last offset the record names and `size` the file's length in bytes, so the
+ * two numbers a reader needs to see the discrepancy are the two the line carries.
+ */
+export interface Drift {
+  readonly file: string;
+  readonly span: number;
+  readonly size: number;
+}
+
+/** The last byte a record names: the length of the text the engine ran, in effect. */
+export function spanOf(occurrence: V8Script): number {
+  let end = 0;
+  for (const fn of occurrence.functions)
+    for (const range of fn.ranges) if (range.endOffset > end) end = range.endOffset;
+  return end;
+}
+
+/**
  * Every dump in a directory, in name order.
  *
  * The order matters only for reproducibility: the summary is a merge, so the order
@@ -334,6 +364,27 @@ export function scriptsUnder(dumps: readonly V8Dump[], harnessDir: string): Map<
 }
 
 /**
+ * Whether a V8 record can be about the file on disk.
+ *
+ * V8 reports byte offsets into the text the engine actually ran, and the conversion
+ * attributes them to AST nodes parsed from the file. Those are the same text for a program
+ * a suite *spawns* — every program in this directory but one — and different for a program a
+ * runner *transforms* first: Vitest rewrites ESM into its own module shape before Node sees
+ * it, and `extension-fixtures.mjs` is recorded at 157 313 bytes against 28 962 on disk. The
+ * conversion then attributes each node to whatever sits at that offset in the *other* text,
+ * which is how `buildExtensionFixtures` — called by every suite that imports this file —
+ * came to be reported as never called, and how its branch count came to be the lowest in
+ * the tree.
+ *
+ * The test is one comparison rather than a tolerance: a faithful record cannot be *longer*
+ * than the file it describes. A few bytes shorter is normal — V8's last range stops before a
+ * trailing comment — so only the impossible direction is refused.
+ */
+export function addressesFile(occurrence: V8Script, size: number): boolean {
+  return spanOf(occurrence) <= size;
+}
+
+/**
  * The istanbul map for the programs a run measured.
  *
  * Each occurrence is converted on its own and merged, which is the standard way to
@@ -343,20 +394,28 @@ export function scriptsUnder(dumps: readonly V8Dump[], harnessDir: string): Map<
  * counters keeps the conversion input identical to what a single process would
  * produce, which is the input `ast-v8-to-istanbul` is tested against.
  *
- * The AST is parsed from the file on disk. These are plain ES modules with no build
- * step and no source map, so the code V8 measured *is* the code on disk — and that
- * is why this half can be measured at all without a bundler in the loop.
+ * The AST is parsed from the file on disk, and `addressesFile` is what keeps that
+ * honest: an occurrence whose offsets address a longer text is dropped rather than
+ * attributed, and `onDrift` is told, so a program that reaches the run through a
+ * transform is reported as unmeasurable instead of measured wrongly.
  */
 export async function coverageOf(
   scripts: Map<string, V8Script[]>,
-  options: { read?: (file: string) => string } = {},
+  options: { read?: (file: string) => string; onDrift?: (drift: Drift) => void } = {},
 ): Promise<CoverageMap> {
   const read = options.read ?? ((file: string) => readFileSync(file, 'utf8'));
   const map = libCoverage.createCoverageMap({});
   for (const [file, occurrences] of [...scripts].sort(([a], [b]) => a.localeCompare(b))) {
     const code = read(file);
-    for (const occurrence of occurrences) {
-      const ast = parse(code, { ecmaVersion: 'latest', sourceType: 'module', locations: true });
+    const size = Buffer.byteLength(code, 'utf8');
+    const usable = occurrences.filter((occurrence) => {
+      if (addressesFile(occurrence, size)) return true;
+      options.onDrift?.({ file, span: spanOf(occurrence), size });
+      return false;
+    });
+    if (usable.length === 0) continue;
+    const ast = parse(code, { ecmaVersion: 'latest', sourceType: 'module', locations: true });
+    for (const occurrence of usable) {
       // `ast` is acorn's Program, which is the ESTree shape the converter walks. The
       // cast is for the vendored `@types/estree` copy the converter declares its own
       // `Options` against: two copies of the same interfaces, nominally distinct.
@@ -796,7 +855,13 @@ export async function report(options: Judgement): Promise<{ summary: Summary; fi
   }
 
   const scripts = scriptsUnder(dumps, join(options.root, 'harness'));
-  const map = await coverageOf(scripts);
+  // A record that addresses another text is named rather than converted: a program whose
+  // number would be about a file that is not this one is the measurement defect
+  // `addressesFile` exists for, and a reader needs the two byte counts to see it.
+  const drift: Drift[] = [];
+  const map = await coverageOf(scripts, {
+    onDrift: (record) => drift.push(record),
+  });
   const summary = summarise(map, options.root);
   const { findings, debt } = check(summary.files, harnessPrograms(options.root), {
     floor: options.floor,
@@ -811,6 +876,11 @@ export async function report(options: Judgement): Promise<{ summary: Summary; fi
     process.stdout.write(`env: ${environmentLabel()}\n`);
     process.stdout.write(`${render(summary, options.floor)}\n`);
     for (const line of debt) process.stdout.write(`  debt: ${line}\n`);
+    for (const record of drift)
+      process.stdout.write(
+        `  drift: ${relative(options.root, record.file).split(sep).join('/')}: ` +
+          `${record.span} bytes measured against ${record.size} on disk, so its offsets name other nodes\n`,
+      );
   }
   if (options.json !== undefined) {
     mkdirSync(dirname(options.json), { recursive: true });

@@ -5734,3 +5734,67 @@ refusal cannot arise, and a channel that only fires when the probe is misattribu
 branch no deployment reaches. Node 20's ESM gap is untouched. And the diagnosis still reports
 what it can see: a copy behind a `resolutions` override that no subject resolves is invisible to
 it, which is a property of asking Node rather than of this repair.
+
+## IT-293 — The program that was measured as a different program
+
+The harness gate said `harness/extension-host-twice.mjs` — the program the four boots of issue
+#7 run in — was at **91.66 % branches**, and nothing in it was unused. The one arm no run could
+take was the second half of `if (!RAW) { …exit(2) }`: an `if` without an `else` is a two-way
+branch, and the absent `else` is a path that does not exist. The file was repaired by stating the
+same decision as one branch whose two arms are both real cases:
+
+| Arm                     | Case  | Assertion                                                                       |
+| ----------------------- | ----- | ------------------------------------------------------------------------------- |
+| no configuration        | `S71` | the sentence on stderr names the variable, and the exit is `2`                   |
+| no configuration's twin | `S72` | with no IPC channel the report goes to **stdout** and the exit is `0`            |
+
+`S72` exists because the cheaper repair — delete the stdout fallback and keep one arm — would
+have bought the number with a capability: running the program by hand is how a layout gets read
+outside the suite that asserts it. The program now reads 100 % on all four dimensions.
+
+**The larger finding came from trying to judge the fixtures.** `harness/extension-fixtures.mjs`
+reported `functions 94.44 %`, with `buildExtensionFixtures` named as never called — a function
+every suite that imports the file calls in `beforeAll`. It is not uncalled. V8 records byte
+offsets into the text the engine actually ran; the conversion parses the file **on disk**; and
+this program is the one in the directory that suites _import_ rather than _spawn_, so Vitest
+rewrote it before Node saw it. Measured: **157 313 bytes** of record against **28 962 bytes** of
+file, so every node was attributable to whatever sits at that offset in the other text — a number
+about a file that is not the one named.
+
+A record is now refused when it cannot be about the file: `addressesFile` compares the last
+offset the record names with the file's length, in one direction only. A faithful record may end
+a **few bytes short** — V8's last range stops before a trailing comment, measured at 20 bytes in
+`extension-host.mjs` — and a record that is _longer_ than the file is the impossible case, which
+is the one Vitest's transform produces. A refused record is dropped rather than attributed, so
+the program is reported as unmeasured with its reason instead of measured wrongly, and `report`
+prints the discrepancy for a reader:
+
+```
+  drift: harness/extension-fixtures.mjs: 156973 bytes measured against 28962 on disk, so its offsets name other nodes
+```
+
+**A record is also a number about a scope.** The same file at the same commit, over the suites
+that import it:
+
+| Suites that imported it | 1      | 2      | 4      | 5      |
+| ----------------------- | ------ | ------ | ------ | ------ |
+| branches                | 51.61% | 54.83% | 67.74% | 68.75% |
+
+Nothing eroded between those runs; children stopped importing the file. A subset says which
+branches a change touched — it cannot judge a record, and the gate's own docstring now says so
+next to the numbers, because a red on a subset is a report about the measurement rather than
+about the debt.
+
+**Verification.** `S71` and `S72` are the two arms above; `S72` was measured red by deleting the
+stdout fallback (`SyntaxError: Unexpected end of JSON input` — the report is simply not there).
+Three cases in `harness-coverage.test.ts` cover the drift rule: a record shorter than the file is
+admitted, a longer one refused, a refused one measures nothing and names both byte counts, and a
+drifted program whose entry is in `UNMEASURED` becomes a sentence with a reason rather than the
+finding "no suite loads it".
+
+**What this does not claim.** `extension-fixtures.mjs` has no measured number until a suite
+spawns it instead of importing it; the entry says that rather than carrying a percentage. The
+transform is not the gate's to remove — a runner that rewrites a module is doing its job — so the
+rule is refusal, not repair. And the other programs in the directory are unaffected: each is
+spawned, so the text V8 ran is the text on disk, and `extension-host.mjs`'s 20-byte tail is the
+measured size of the asymmetry the rule allows.
