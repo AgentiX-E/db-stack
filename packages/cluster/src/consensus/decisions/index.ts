@@ -30,7 +30,7 @@ export type { DecisionSnapshot } from './DecisionReplica';
 
 export {
   DEFAULT_DECISION_TIMEOUT_MS,
-  DecisionNotOrderedError,
+  DecisionNotOrderedByMemberError,
   NOT_ORDERED,
   RaftDecisionLog,
   raftAdapterPort,

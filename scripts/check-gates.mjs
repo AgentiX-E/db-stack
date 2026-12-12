@@ -60,6 +60,17 @@
  *      nothing, so a specifier equal to a package's name resolves to a `dist` the run
  *      never produced: the case then asserts the artefact, and its verdict depends on
  *      whether somebody built in the same tree.
+ *  17. the reach guard is asked about one target in three spellings — the name, a path that
+ *      resolves to it, and a `..` that walks to it — and the suite names every case the
+ *      fixture list declares. Issue #5 is the reason: a predicate on the *request* and a
+ *      predicate on the *resolution* are indistinguishable to a suite that only ever spells
+ *      the name, and the string-deciding version passed every case it had.
+ *  18. an error class is exported by one package and no more. A refusal is the one class a
+ *      caller discriminates by `instanceof` and by `name`, so two packages shipping one name
+ *      means the error a caller catches is not the error it was checking for — which is how
+ *      `leaderId` came to live one level down on a `cause` of the same name (issue #5, G4).
+ *      Classes that are not errors are out of scope: a duplicated helper costs nothing at the
+ *      call site, and this rule is not a duplication report.
  *
  * Usage: node scripts/check-gates.mjs [--verbose]
  */
@@ -1669,6 +1680,79 @@ export async function audit(root, options = {}) {
       }
     }
   }
+
+  // ── 17. the reach guard is asked in three spellings ────────────────
+  //
+  // One target, three ways to name it: the package's name, an absolute path that resolves to
+  // it, and a `..` that walks to it. The three are not redundant — a guard that reads the
+  // request cannot see the path, and a guard that reads the resolution can — and issue #5's
+  // whole content is that the suite could not tell them apart because it only ever spelled
+  // the name. The fixture list declares the spelling and the suite has to name every case, so
+  // a declaration nobody asserts is a failure rather than a comment.
+  if (existsSync(guardSuite) && existsSync(guardFixtures)) {
+    const suiteText = readText(guardSuite);
+    const declaredSpellings = [
+      ...readText(guardFixtures).matchAll(
+        /name:\s*'([^']+)',\s*expect:\s*'(refused|admitted)'[^}]*spelling:\s*'(\w+)'/g,
+      ),
+    ].map((match) => ({
+      name: match[1],
+      expect: match[2],
+      spelling: match[3],
+    }));
+    for (const spelling of ["name", "absolute", "relative"]) {
+      const matching = declaredSpellings.filter(
+        (entry) => entry.spelling === spelling && entry.expect === "refused",
+      );
+      if (matching.length === 0) {
+        failures.push(
+          `guard rule: no fixture declares a reach by '${spelling}' — one target has three spellings, and a suite that only names it cannot tell a request predicate from a resolution predicate`,
+        );
+      }
+      for (const entry of matching) {
+        if (!suiteText.includes(entry.name)) {
+          failures.push(
+            `e2e/tests/extension-guard-reach.test.ts does not name '${entry.name}' — a declared '${spelling}' spelling no case asserts is a comment`,
+          );
+        }
+      }
+    }
+    if (verbose)
+      notes.push(`guard spellings: ${declaredSpellings.length} declared`);
+  }
+
+  // ── 18. an error class belongs to one package ─────────────────────
+  //
+  // A caller discriminates a refusal by `instanceof` and by `name`, and neither works across
+  // two packages that ship the same one. This is not hypothetical: `@agentix-e/db-cluster` and
+  // `@agentix-e/db-node` each exported a `DecisionNotOrderedError`, so the store's wrapper held
+  // the cluster's refusal on `cause` and `error.leaderId` was `null` on every member — issue
+  // #5's fourth finding, found by reading a stack trace rather than by a failing test.
+  const errorOwners = new Map();
+  for (const pkg of packages) {
+    const src = join(pkg.dir, "src");
+    if (!existsSync(src)) continue;
+    for (const file of walk(
+      src,
+      (entry) => entry.endsWith(".ts") && !entry.includes("/__tests__/"),
+    )) {
+      for (const match of readText(file).matchAll(
+        /export class (\w*Error)\b/g,
+      )) {
+        const owners = errorOwners.get(match[1]) ?? new Set();
+        owners.add(pkg.name);
+        errorOwners.set(match[1], owners);
+      }
+    }
+  }
+  for (const [name, owners] of errorOwners) {
+    if (owners.size > 1) {
+      failures.push(
+        `error class '${name}' is exported by ${[...owners].join(", ")} — a caller cannot discriminate it by instanceof or by name; rename one, and forward the fields a caller retries on`,
+      );
+    }
+  }
+  if (verbose) notes.push(`error classes: ${errorOwners.size} unique names`);
 
   return { failures, notes, packages, turboTasks };
 }

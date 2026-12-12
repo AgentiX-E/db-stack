@@ -110,7 +110,7 @@ describe('AC 3.2 — the walk answers an import, and says so for a call it canno
     const source = `import { ProviderRegistry } from '${CORE}';`;
     const reach = await findCoreImport('/ext/index.js', readerOf({ '/ext/index.js': source }));
 
-    expect(reach).toEqual({ file: '/ext/index.js', specifier: CORE, via: 'specifier' });
+    expect(reach).toEqual({ file: '/ext/index.js', specifier: CORE, via: 'specifier', target: CORE });
   });
 
   it("answers nothing for a renamed call, which is the runtime guard's half and not this one", async () => {
@@ -135,6 +135,7 @@ describe('AC 3.2 — the walk answers an import, and says so for a call it canno
       file: '/ext/bridge.js',
       specifier: CORE,
       via: 'specifier',
+      target: CORE,
     });
   });
 });

@@ -14,7 +14,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { RaftAdapter } from '../../consensus/core/RaftAdapter';
 import type { RaftGroup } from '../../consensus/core/RaftGroup';
 import {
-  DecisionNotOrderedError,
+  DecisionNotOrderedByMemberError,
   DecisionRegister,
   DecisionTimeoutError,
   NOT_ORDERED,
@@ -119,7 +119,7 @@ describe('a decision through the log', () => {
     port.leader = false;
     port.leaderNode = 2;
     const attempt = log.compareAndSet('quota', undefined, 60);
-    await expect(attempt).rejects.toBeInstanceOf(DecisionNotOrderedError);
+    await expect(attempt).rejects.toBeInstanceOf(DecisionNotOrderedByMemberError);
     await expect(attempt).rejects.toMatchObject({ code: NOT_ORDERED, key: 'quota', leaderId: 2 });
     await expect(attempt).rejects.toThrow(/the leader is 2/);
   });

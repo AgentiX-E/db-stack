@@ -75,6 +75,10 @@ export interface NodeMessage {
     | 'decision'
     | 'decision:refused'
     | 'decision:state'
+    // A decision taken through the *store* rather than the log: the answer, and the refusal
+    // a caller catches, which is where issue #5 measured `leaderId` going missing.
+    | 'decision:grant'
+    | 'decision:grant:refused'
     | 'rejected-client';
   nodeId: number | string;
   data?: unknown;

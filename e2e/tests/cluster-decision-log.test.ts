@@ -13,6 +13,9 @@
  *   S32  every replica orders the same value, though only one of them was asked;
  *   S33  a follower refuses to answer and names the leader, which is the whole of what a
  *        caller needs in order to retry somewhere useful;
+ *   S48  the refusal a **store** hands back carries `leaderId` in a field, not only in a
+ *        sentence: issue #5 measured the field on `cause`, one level down, where a retry loop
+ *        cannot read it;
  *   S34  a restarted member rebuilds the register from the log — the decision is in the
  *        log, not in the process that computed it;
  *   S35  the decision never reached the engine: a budget is not a row.
@@ -191,6 +194,30 @@ describe('decisions on a real cluster of processes', () => {
     const leaderId = (await statusOf(leader)).id;
     expect(answer.message).toContain(`the leader is ${leaderId}`);
   }, 30_000);
+
+  it('S48: a store refusal carries the leader in a field', async () => {
+    const leader = await findLeader(nodes);
+    const follower = nodes.find((node) => node !== leader)!;
+    const leaderId = (await statusOf(leader)).id;
+    const request = nextId('store-grant');
+
+    follower.send({ cmd: 'decision:grant', key: KEY, amount: 1, request });
+    const answer = await follower.waitFor(
+      (m) =>
+        (m.type === 'decision:grant:refused' || m.type === 'decision:grant') &&
+        (m.data as { request?: string })?.request === request,
+      30_000,
+      `the store's answer to ${request}`,
+    );
+    const refusal = answer.data as { code: string | null; leaderId: number | null; site: string | null };
+
+    // The store, not the log: this is the error a deployment's code catches, and the leader
+    // has to be readable from it. `site` is present and null — a cluster names a member, and
+    // "no site" is a different answer from "the field is missing".
+    expect(refusal.code).toBe('E_NOT_ORDERED');
+    expect(refusal.leaderId).toBe(leaderId);
+    expect(refusal.site).toBeNull();
+  }, 60_000);
 
   it('S34: a restarted member rebuilds the register from the log', async () => {
     const leader = await findLeader(nodes);

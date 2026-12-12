@@ -21,6 +21,14 @@
  *   S30  the refusal says which guard fired: `specifier` for a literal in import
  *        position, `reach` for a resolution caught at run time, and nothing at all for a
  *        value
+ *   S43  the same target named by an **absolute path** is refused — the reach is decided on
+ *        the file that was resolved, and a comparison against the name cannot see it
+ *   S44  the same target reached through `../` is refused, and the message says which file
+ *        the path resolved to, because a relative path is unreadable without it
+ *   S45  the same reach taken from a closure `activate` returned, after the host is up, is
+ *        refused — the guard is a lifetime, and a window is the defect issue #5 measured
+ *   S47  the deployment's own application still resolves the package with the guard
+ *        installed, so a permanent patch has no collateral a deployment notices
  *
  * The `reach` answer is the one this iteration adds, and the late fixture is why it is a
  * run-time guard rather than a load-time check: `ext-late` reaches from inside `activate`,
@@ -51,6 +59,14 @@ interface Ready {
   port: number;
   loaded: Array<{ name: string; activation: unknown }>;
   refused: Refusal[];
+  afterBoot: Array<{
+    name: string;
+    outcome: 'reached' | 'refused';
+    code: string | null;
+    error: string;
+    message: string;
+  }>;
+  selfReach: { resolved?: string; error?: string; message?: string };
 }
 
 let dir: string;
@@ -133,6 +149,9 @@ afterAll(async () => {
 describe('S29 — both directions, from the one list the gate reads', () => {
   it('refuses every fixture it must refuse, and admits every fixture it must admit', () => {
     for (const fixture of GUARD_FIXTURES) {
+      // The after-boot reach is admitted at boot by construction — that is what makes it a
+      // window — and S45 asserts the refusal it produces when it runs.
+      if (fixture.when === 'after-boot') continue;
       const refused = host.ready.refused.find((entry) => entry.name === fixture.name);
       const loaded = host.ready.loaded.find((entry) => entry.name === fixture.name);
 
@@ -173,5 +192,49 @@ describe('S30 — the refusal names the guard that fired', () => {
     expect(refused?.via).toBe('reach');
     // Not `E_EXTENSION_ACTIVATE_FAILED`: the extension ran, and what it did was reach.
     expect(refused?.code).toBe('E_EXTENSION_IMPORTS_CORE');
+  });
+});
+
+describe('S43–S45 — the same target, three spellings, and one of them after boot', () => {
+  it('S43: refuses an absolute path to the package', () => {
+    const refused = host.ready.refused.find((entry) => entry.name === 'ext-reach-absolute');
+
+    expect(refused?.code).toBe('E_EXTENSION_IMPORTS_CORE');
+    expect(refused?.via).toBe('reach');
+    // The path, printed: the request *is* the path, so there is no second path to name.
+    expect(refused?.message).toMatch(/@agentix-e[\\/]db-node[\\/]dist[\\/]core[\\/]index\.js/);
+    expect(refused?.message).toMatch(/ext-reach-absolute/);
+  });
+
+  it('S44: refuses a `../` that resolves into the package, and names the file it reached', () => {
+    const refused = host.ready.refused.find((entry) => entry.name === 'ext-reach-relative');
+
+    expect(refused?.code).toBe('E_EXTENSION_IMPORTS_CORE');
+    expect(refused?.via).toBe('reach');
+    // Both halves: the spelling the author wrote, then the file it resolved to. A message
+    // that printed only the request would send the reader to a path that does not exist.
+    expect(refused?.message).toMatch(/resolved '\.\.\/\.\.\/@agentix-e\/db-node\/dist\/core\/index\.js'/);
+    expect(refused?.message).toMatch(/the file it reached: .*@agentix-e[\\/]db-node[\\/]dist[\\/]core[\\/]index\.js/);
+  });
+
+  it('S45: refuses a reach taken from a closure after the host has started', () => {
+    const answer = host.ready.afterBoot.find((entry) => entry.name === 'ext-reach-after-boot');
+    const loaded = host.ready.loaded.find((entry) => entry.name === 'ext-reach-after-boot');
+
+    // Admitted at boot, because nothing in it reaches at boot: the closure is the reach.
+    expect(loaded, 'the after-boot fixture never activated').toBeDefined();
+    expect(answer?.outcome).toBe('refused');
+    expect(answer?.code).toBe('E_EXTENSION_REACH');
+    expect(answer?.message).toMatch(/resolved '@agentix-e\/db-node\/core' at run time/);
+  });
+});
+
+describe('S47 — the application that installed the guard is not refused by it', () => {
+  it('resolves the package from the host, with every extension root registered', () => {
+    // The guard is installed and knows six extension roots by the time this answers. A
+    // resolution from this process is admitted because the question is *who is asking*:
+    // the deployment's own code is outside every extension root.
+    expect(host.ready.selfReach.error).toBeUndefined();
+    expect(host.ready.selfReach.resolved).toBe('function');
   });
 });

@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`DecisionNotOrderedError` is `DecisionNotOrderedByMemberError`.** `@agentix-e/db-node` exports a class of
+  the same name meaning a different thing — "this store was asked and its log refused" — so the store wrapped
+  this refusal and kept it on `cause`, where `leaderId` was unreadable by the retry loop that needed it
+  (issue #5, G4). The two classes now say where the ordering happens: the member this one names, the site the
+  federation's `DecisionNotOrderedAtSiteError` names. The fields are unchanged; only the name a caller
+  discriminates by is.
+
 - **`SqliteStorage` answers once, in one place.** The file carried 42 mutation survivors at 92.29 %,
   and read one at a time they were not forty-two questions. `stats()` read four statements the class
   already had accessors for — `MIN()`, `COUNT(*)`, the last row and its term — so "an empty table is

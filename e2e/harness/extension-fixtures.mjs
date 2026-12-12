@@ -12,9 +12,9 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 /** One release of the shared package. Module-scope state is the point of the file. */
 const KIT_INDEX = `'use strict';
@@ -179,14 +179,32 @@ exports.activate = () => ({ via: 'require-resolve', distinct: new core.ProviderR
  * must be admitted — a guard that refuses the name and not the reach is a grep with a
  * better message.
  *
- * The list below is also what gate rule 14 reads: every entry states whether the guard
- * must refuse it, so a suite that only ever tested refusals fails the build instead of
- * looking thorough.
+ * Issue #5 added the three spellings of one target, because a predicate that reads the
+ * *request* cannot be told from one that reads the *resolution* by a case that only ever
+ * spells the name: `ext-reach-absolute` computes the path, `ext-reach-relative` walks to it
+ * with a `..`, and `ext-reach-after-boot` takes the reach from a closure `activate` returned
+ * — the window the old guard left open. `when: 'after-boot'` says the refusal arrives after
+ * the host is up, which is a different channel and the point of the case.
+ *
+ * The list below is also what gate rules 14 and 17 read: every entry states whether the
+ * guard must refuse it and which spelling it uses, so a suite that only ever tested refusals
+ * — or only ever tested one spelling — fails the build instead of looking thorough.
+ */
+/**
+ * One guard fixture, as the suites and gate rule 17 read it. The shape is declared once, in
+ * `extension-fixtures.d.mts`, because a second copy of it here would be a second answer.
+ *
+ * `spelling` is how the same target is named — the package's name, an absolute path that
+ * resolves to it, or a `..` that walks to it — and `when` says whether the refusal is expected
+ * during the load or from a closure the loaded extension returned.
  */
 export const GUARD_FIXTURES = [
-  { name: 'ext-assembled', expect: 'refused', via: 'reach' },
-  { name: 'ext-late', expect: 'refused', via: 'reach' },
-  { name: 'ext-data', expect: 'admitted', via: null },
+  { name: 'ext-assembled', expect: 'refused', via: 'reach', spelling: 'name', when: 'boot' },
+  { name: 'ext-late', expect: 'refused', via: 'reach', spelling: 'name', when: 'boot' },
+  { name: 'ext-reach-absolute', expect: 'refused', via: 'reach', spelling: 'absolute', when: 'boot' },
+  { name: 'ext-reach-relative', expect: 'refused', via: 'reach', spelling: 'relative', when: 'boot' },
+  { name: 'ext-reach-after-boot', expect: 'refused', via: 'reach', spelling: 'name', when: 'after-boot' },
+  { name: 'ext-data', expect: 'admitted', via: null, spelling: null, when: 'boot' },
 ];
 
 const ASSEMBLED_INDEX = `'use strict';
@@ -215,6 +233,54 @@ exports.activate = () => {
 
 const DATA_INDEX = `'use strict';
 exports.activate = () => ({ peer: '@agentix-e/db-node', range: '^2.0.0', resolved: false });
+`;
+
+/**
+ * The same target, named by an absolute path.
+ *
+ * Two levels up from this file is the app's `node_modules`, and the core package is
+ * installed there — the second installation a deployment has when the host and its
+ * extensions share one tree. Nothing in this source is a literal equal to the package's
+ * name, so nothing static can refuse it; the resolution is the whole evidence.
+ */
+const REACH_ABSOLUTE_INDEX = `'use strict';
+const { createRequire } = require('node:module');
+const { join } = require('node:path');
+
+const load = createRequire(__filename);
+const target = join(__dirname, '..', '..', '@agentix-e', 'db-node', 'dist', 'core', 'index.js');
+const core = load(target);
+
+exports.activate = () => ({ reached: typeof core.ProviderRegistry });
+`;
+
+/** The same reach, walked to with a `..` instead of computed into an absolute path. */
+const REACH_RELATIVE_INDEX = `'use strict';
+const { createRequire } = require('node:module');
+
+const load = createRequire(__filename);
+const core = load('../../@agentix-e/db-node/dist/core/index.js');
+
+exports.activate = () => ({ reached: typeof core.ProviderRegistry });
+`;
+
+/**
+ * The reach the old guard could not see: a lazy `require` from a closure `activate`
+ * returned, called after the host has started.
+ *
+ * A lazy `require` is idiomatic rather than adversarial — it is how a module avoids paying
+ * for a dependency it may not need — and nothing about it says "I am building a second
+ * registry". The activation is admitted; what it returns must be refused when it runs.
+ */
+const REACH_AFTER_BOOT_INDEX = `'use strict';
+const { createRequire } = require('node:module');
+
+exports.activate = () => ({
+  reach: () => {
+    const load = createRequire(__filename);
+    return { reached: typeof load('@agentix-e/db-node/core').ProviderRegistry };
+  },
+});
 `;
 
 /**
@@ -323,6 +389,32 @@ function installApp(dir, dependencies, overrides) {
 }
 
 /**
+ * The workspace's own `@agentix-e/db-node`, whose built output becomes the second copy.
+ *
+ * Two levels up from `e2e/harness`: the suites run from the workspace, and the copy has to
+ * be the *built* package because the extension resolves `dist/core/index.js` in it. The
+ * suites that use it run after `pnpm build` in CI, and the check below is loud rather than
+ * silent: a fixture that quietly installed nothing would make every reach case pass for the
+ * wrong reason.
+ */
+const CORE_PACKAGE_DIR = resolve(import.meta.dirname, '..', '..', 'packages', 'node');
+
+/** A second installation of the core package, beside the extensions that must not reach it. */
+function installCoreCopy(app) {
+  const dist = join(CORE_PACKAGE_DIR, 'dist');
+  if (!existsSync(dist)) {
+    throw new Error(
+      `${dist} is missing: the reach fixtures resolve the built package, so this suite runs after 'pnpm build'`,
+    );
+  }
+  const target = join(app, 'node_modules', '@agentix-e', 'db-node');
+  mkdirSync(target, { recursive: true });
+  cpSync(join(CORE_PACKAGE_DIR, 'package.json'), join(target, 'package.json'));
+  cpSync(dist, join(target, 'dist'), { recursive: true });
+  return target;
+}
+
+/**
  * Build the fixture tree.
  *
  * Returns the two installed apps. `split` is the legal tree with two copies; `pinned`
@@ -391,6 +483,9 @@ export function buildExtensionFixtures(root) {
   const assembled = standalone('ext-assembled', { 'index.js': ASSEMBLED_INDEX });
   const late = standalone('ext-late', { 'index.js': LATE_INDEX });
   const data = standalone('ext-data', { 'index.js': DATA_INDEX });
+  const reachAbsolute = standalone('ext-reach-absolute', { 'index.js': REACH_ABSOLUTE_INDEX });
+  const reachRelative = standalone('ext-reach-relative', { 'index.js': REACH_RELATIVE_INDEX });
+  const reachAfterBoot = standalone('ext-reach-after-boot', { 'index.js': REACH_AFTER_BOOT_INDEX });
 
   const hot = (name, version) => {
     const dir = join(root, name);
@@ -418,6 +513,9 @@ export function buildExtensionFixtures(root) {
     '@acme/ext-assembled': `file:${assembled}`,
     '@acme/ext-late': `file:${late}`,
     '@acme/ext-data': `file:${data}`,
+    '@acme/ext-reach-absolute': `file:${reachAbsolute}`,
+    '@acme/ext-reach-relative': `file:${reachRelative}`,
+    '@acme/ext-reach-after-boot': `file:${reachAfterBoot}`,
   });
 
   const pinned = installApp(
@@ -430,6 +528,11 @@ export function buildExtensionFixtures(root) {
     '@acme/ext-hot-old': `file:${hotOld}`,
     '@acme/ext-hot-new': `file:${hotNew}`,
   });
+
+  // After the install, and deliberately: the copy is not a dependency of the app, it is the
+  // second installation a deployment has when its extensions and its host share one tree —
+  // the shape issue #5's harness had to build to measure anything at all.
+  installCoreCopy(split);
 
   return { split, pinned, hot: hotApp, tar, root };
 }

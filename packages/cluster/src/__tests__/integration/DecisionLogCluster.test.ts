@@ -29,7 +29,7 @@ import { NodeTransport } from '../../consensus/transport/NodeTransport';
 import { EngineBackedReplica } from '../../engines/EngineBackedReplica';
 import { MemoryStorageEngine } from '../../engines/MemoryStorageEngine';
 import {
-  DecisionNotOrderedError,
+  DecisionNotOrderedByMemberError,
   DecisionReplica,
   DecisionRegister,
   RaftDecisionLog,
@@ -219,7 +219,7 @@ describe('a budget on a real cluster', () => {
     const followerLog = logOf(follower);
 
     const attempt = followerLog.read('quota:cluster');
-    await expect(attempt).rejects.toBeInstanceOf(DecisionNotOrderedError);
+    await expect(attempt).rejects.toBeInstanceOf(DecisionNotOrderedByMemberError);
     await expect(attempt).rejects.toMatchObject({ code: NOT_ORDERED, key: 'quota:cluster', leaderId: leader.nodeId });
   }, 30_000);
 

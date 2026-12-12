@@ -492,12 +492,26 @@ export const NOT_ORDERED = 'E_NOT_ORDERED';
  *
  * Two causes, and they are one class because the caller's answer is the same: retry
  * where the deployment says ordering happens, or refuse the decision. The `cause` is the
- * implementation's own error — a follower's `E_NOT_ORDERED`, a transport's timeout — kept
- * rather than flattened, because the operator needs to know which.
+ * implementation's own error — a follower's refusal, a transport's timeout — kept rather
+ * than flattened, because the operator needs to know which.
+ *
+ * The two fields a caller acts on are **forwarded** rather than left one level down, and
+ * issue #5 measured why: a retry loop has to read `leaderId` to reach the member that
+ * orders, and `site` to reach the datacenter that owns the key. Both used to live only on
+ * the `cause`, which is a cast at best — and in prose at worst, because the cluster and the
+ * federation each ship a refusal under a name of their own. Read from the refusing error
+ * rather than passed in, because the store is engine-agnostic: it does not know which
+ * package refused, only that a refusal may name where the ordering happens.
  */
 export class DecisionNotOrderedError extends Error {
   /** The code an implementation and a caller both grep for. */
   readonly code = NOT_ORDERED;
+
+  /** The member that orders this deployment, when the refusal named one. */
+  readonly leaderId: number | null;
+
+  /** The site that owns the key, when the refusal named one. */
+  readonly site: string | null;
 
   constructor(
     readonly key: string,
@@ -506,7 +520,22 @@ export class DecisionNotOrderedError extends Error {
   ) {
     super(`${NOT_ORDERED}: ${detail}`, options);
     this.name = 'DecisionNotOrderedError';
+    const leaderId = refusalField(options?.cause, 'leaderId');
+    const site = refusalField(options?.cause, 'site');
+    this.leaderId = typeof leaderId === 'number' ? leaderId : null;
+    this.site = typeof site === 'string' ? site : null;
   }
+}
+
+/**
+ * One field of a refusal, when it has one.
+ *
+ * `undefined` for a cause that is not an object, which the constructor turns into `null`: a
+ * refusal that named nothing and a refusal carried as a string are the same fact for a
+ * retry loop, and "absent" is `null` rather than "the field is the string 'null'".
+ */
+function refusalField(cause: unknown, name: string): unknown {
+  return typeof cause === 'object' && cause !== null ? (cause as Record<string, unknown>)[name] : undefined;
 }
 
 /**

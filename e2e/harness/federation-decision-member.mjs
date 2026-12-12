@@ -236,13 +236,16 @@ const server = https.createServer(
       answer(res, 404, { error: 'not found' });
     } catch (error) {
       // `E_NOT_ORDERED` is an answer, not a crash: the caller is told which site could not
-      // order, which is the whole of S37. The store wraps the router's refusal, so the site
-      // is one level down the cause chain.
+      // order, which is the whole of S37. The site is read from the error the store hands
+      // back and never from its `cause`: that indirection is what issue #5 recorded as G4,
+      // and a harness that unwrapped it would report the old shape as working.
+      const refusal = error;
       answer(res, 409, {
         member: cfg.member,
-        code: typeof error?.code === 'string' ? error.code : 'E_UNEXPECTED',
-        stage: typeof error?.stage === 'string' ? error.stage : null,
-        site: error?.site ?? error?.cause?.site ?? null,
+        code: typeof refusal?.code === 'string' ? refusal.code : 'E_UNEXPECTED',
+        stage: typeof refusal?.stage === 'string' ? refusal.stage : null,
+        site: refusal?.site ?? null,
+        leaderId: refusal?.leaderId ?? null,
         message: error instanceof Error ? error.message : String(error),
       });
     }

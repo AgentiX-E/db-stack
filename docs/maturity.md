@@ -5067,3 +5067,66 @@ sites in S39–S42 are gateways with journals rather than Raft groups — the gr
 measured in `cluster-decision-log.test.ts`, and these suites measure the routing and the move above it.
 And the ordering between "the move resolved" and "the ring changed" is still the caller's promise; the
 package can perform the first two steps atomically but cannot observe the third.
+
+## IT-279 — The guard that read the request, and the window it called a contract
+
+IT-274 moved the question to the moment a module is resolved, and left two answers inside the contract the
+README stated. Issue #5 measured both, in processes with TLS between them, and neither was an evasion:
+
+- **the same package named by a path.** `load('../../@agentix-e/db-node/dist/core/index.js')` is a literal
+  `require` of the package by every meaning that matters, and `specifier === CORE_PACKAGE || startsWith(...)`
+  cannot see it. Measured: `{"loaded":true,"distinct":true,"ownHas":true,"hostHas":false}`.
+- **the guard was a window, not a lifetime.** The resolver was patched around one load and restored in a
+  `finally`, so a `require` from a closure `activate` returned ran with nothing installed. Measured:
+  `{"afterBoot":{"distinct":true,"ownHas":true,"hostHas":false}}`. A lazy `require` is idiomatic; nothing
+  about it says "I am building a second registry".
+
+**Two changes, and neither is a better predicate.** The question moved to facts that cannot be spelled:
+
+| Question         | Asked of                                                          | Why it is the one that decides                                                 |
+| ---------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| what was reached | the file `_resolveFilename` returned                              | a request is a spelling; the resolution is the reach                           |
+| which package    | the nearest manifest's `name`, for a file outside this package    | a second installation is a second registry, and it is not this module's path   |
+| who is asking    | the caller's file against the extension roots the host registered | the contract is about extensions, so the host and the application are admitted |
+
+The patch is installed for the process. What makes that safe is the third row rather than a `finally`: the host's
+own modules are inside the package and the deployment's application is outside every extension root, so a
+permanent patch refuses nobody who was allowed. The release exists for a host that unloads an extension for
+good, and for a suite that has to leave the process as it found it.
+
+| Case | Where                              | Ask                                                           | Answer                                                                        |
+| ---- | ---------------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| S43  | installed extension, child process | the package named by an **absolute path**                     | refused, `via: 'reach'`, message prints the path once                         |
+| S44  | same                               | the package reached through `../`                             | refused, and the message prints the spelling **and** the file it reached      |
+| S45  | same, host already serving         | a `require` from a closure `activate` returned                | admitted at boot, refused when it runs, `code: 'E_EXTENSION_REACH'`           |
+| S47  | same                               | the application that installed the guard resolves the package | resolved — the guard asks who is asking, and this process is not an extension |
+| S48  | three Raft processes, TLS          | a **store** refusal on a follower                             | `E_NOT_ORDERED` with `leaderId` on the error, `site: null`                    |
+| S48  | two sites, two members, TLS        | a **store** refusal when the owner is killed                  | `E_NOT_ORDERED` with `site` on the error, `leaderId: null`                    |
+
+Unit, in the suite that owns the decision (`IT279`): the same target by absolute path, by `..`, and through a
+second installation; a copy of another package admitted; a manifest that cannot be read and one that parses to
+`null`; a caller the guard cannot attribute; a sibling directory `ext-compat` that is not `ext`; the root of an
+entry with a manifest and one without; a release that arrives after shutdown. `reach-guard.ts` is at **100 %
+statements and 100 % branches**, and the whole `src/extension` module at 100 % branches — the two dead branches
+this iteration removed were a `?? 'a module'` for a caller that can no longer be nameless, and an `own root`
+equality for a file that is always inside it.
+
+**The design that was cut while writing it.** The first sketch kept the guard installed only while a root was
+registered _and_ counted roots as a `Set`. Two `loadExtension` calls for one entry then produced two releases and
+one root, and the first release disarmed the guard for the second load — the window again, moved inside the fix.
+Counted per root instead, which is the fact the old module-level counter was standing in for.
+
+**Gate.** Rule 17 asks the guard about one target in three spellings, because a suite that only ever spells the
+name cannot tell a request predicate from a resolution predicate — the shape that let the old guard pass every
+case it had. Rule 18 refuses an error class exported by two packages: a caller discriminates a refusal by
+`instanceof` and by `name`, and neither works across a package boundary, which is how `leaderId` came to live on
+a `cause` of the same name (G4). `DecisionNotOrderedError` in the cluster is now
+`DecisionNotOrderedByMemberError`; the store's wrapper keeps the general name and forwards both fields.
+
+**What this still does not claim.** The ESM half: an `import()` whose specifier is computed at run time is
+admitted, and the README says so in those words rather than leaving an operator to compare a module list. It is a
+loader-level problem — `module.register` is process-wide and permanent — and the fix belongs to the process that
+owns the loader (a child process per extension, or a manifest capability), not to a wider predicate. Nor does the
+caller check cover a dependency the installer hoisted out of the extension's tree: it resolves the package from
+its own files, which are outside every extension root, and that is the same boundary the boot diagnosis reports
+two copies for.

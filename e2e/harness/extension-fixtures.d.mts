@@ -29,7 +29,7 @@ export interface BuiltStoreFixtures {
 /**
  * One extension the import guard is asked about, and the answer it must get.
  *
- * `expect` is what gate rule 11 reads: a suite that only tested refusals would look
+ * `expect` is what gate rule 14 reads: a suite that only tested refusals would look
  * thorough and could only ever get stricter, so both directions are named here rather
  * than in the suite's prose.
  */
@@ -38,6 +38,21 @@ export interface GuardFixture {
   readonly expect: 'refused' | 'admitted';
   /** The `via` the refusal must name, or `null` when the fixture is admitted. */
   readonly via: 'specifier' | 'reach' | null;
+  /**
+   * How the same target is named, which is what gate rule 17 reads.
+   *
+   * `name` is a specifier equal to the package's name, `absolute` a path that resolves to it,
+   * `relative` a `..` that walks to it. One target, three spellings: a suite that only ever
+   * spells the name cannot tell a predicate on the request from one on the resolution.
+   */
+  readonly spelling: 'name' | 'absolute' | 'relative' | null;
+  /**
+   * When the refusal is expected: during the load, or from a closure the extension returned.
+   *
+   * The second is a different channel — the activation is admitted and the reach happens when
+   * it runs — which is why it is declared rather than inferred from the fixture's name.
+   */
+  readonly when: 'boot' | 'after-boot';
 }
 
 export const GUARD_FIXTURES: readonly GuardFixture[];

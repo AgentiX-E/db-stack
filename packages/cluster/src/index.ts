@@ -72,7 +72,7 @@ export {
   DECISION_MARKER,
   DECISION_VERSION,
   DEFAULT_DECISION_TIMEOUT_MS,
-  DecisionNotOrderedError,
+  DecisionNotOrderedByMemberError,
   DecisionRegister,
   DecisionReplica,
   DecisionTimeoutError,

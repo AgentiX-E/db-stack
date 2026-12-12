@@ -16,7 +16,8 @@
  *   S36  two members, one key, both asking at once: 60, and the site that does not own the
  *        key never sees the budget — while a second key is owned by the *other* site, which
  *        is what makes "routed" a property rather than a label
- *   S37  the owning site is killed: both members refuse with `E_NOT_ORDERED` naming it, and
+ *   S37/S48 the owning site is killed: both members refuse with `E_NOT_ORDERED` naming it in a
+ *        **field** on the error the store hands back (not on its `cause`), and
  *        neither grants anything from its own copy of the row
  *   S38  the owner comes back with its journal: the budget is still 60, and the next request
  *        is told it granted nothing — a restart is not a fresh budget
@@ -74,6 +75,7 @@ interface GrantAnswer {
   taken?: number | null;
   code?: string;
   site?: string | null;
+  leaderId?: number | null;
   message?: string;
   error?: string;
 }
@@ -330,7 +332,12 @@ describe('S37 — the owner is unreachable, and no member decides for it', () =>
       // A member that granted from its own copy would answer 60 here, and the deployment
       // would have authorised 120 during an incident. That is the case this asserts against.
       expect(refused.code).toBe('E_NOT_ORDERED');
+      // S48 — read from the error a caller catches. The store used to wrap the router's
+      // refusal and keep the site one level down on `cause`, which is a cast at best.
       expect(refused.site).toBe(owner);
+      // A routed log names a site and no member: the field exists and is null, which is a
+      // different answer from "the store dropped it".
+      expect(refused.leaderId).toBeNull();
       expect(refused.granted).toBeUndefined();
     }
 

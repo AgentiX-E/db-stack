@@ -37,7 +37,7 @@ anywhere reports the difference.
 | `StoreRow`                | type     | One row a store believes: `key`, `value`, `stamp`, `deleted`               |
 | `IStoreSnapshot`          | type     | `snapshot()` — what a replication transport needs from a store             |
 | `IStoreAdoption`          | type     | `adopt(rows)` — the receiving half: a peer's rows, decided locally         |
-| `DecisionNotOrderedError` | class    | `E_NOT_ORDERED`: the log refused to order this decision                    |
+| `DecisionNotOrderedError` | class    | `E_NOT_ORDERED`: the log refused; forwards `leaderId` and `site`           |
 | `NOT_ORDERED`             | constant | The code an implementation uses when it cannot order                       |
 | `FileStoreBackend`        | class    | The shipped backend: one file per key in a directory                       |
 | `FileStoreBackendOptions` | type     | `directory`, and the quiet window a burst is collected over                |
@@ -99,31 +99,47 @@ else — a renamed `require`, an aliased binding, `createRequire`, `require.reso
 parts — is refused **at the moment the module is resolved**, which is the only point where the question has an
 answer:
 
-| The extension does                                    | How it is refused                                         |
-| ----------------------------------------------------- | --------------------------------------------------------- |
-| `import core from '@agentix-e/db-node/core'`          | `findCoreImport`, `via: 'specifier'`, before evaluation   |
-| `const core = load('@agentix-e/db-node/core')`        | `guardReach`, `via: 'reach'`, when `load` resolves        |
-| `load(['@agentix-e', 'db-node'].join('/') + '/core')` | `guardReach`, `via: 'reach'` — no literal to scan         |
-| `() => ({ peer: '@agentix-e/db-node' })` (a value)    | admitted — a string that is never resolved is not a reach |
+| The extension does                                                          | How it is refused                                                         |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `import core from '@agentix-e/db-node/core'`                                | `findCoreImport`, `via: 'specifier'`, before evaluation                   |
+| `const core = load('@agentix-e/db-node/core')`                              | `guardReach`, `via: 'reach'`, when `load` resolves                        |
+| `load(['@agentix-e', 'db-node'].join('/') + '/core')`                       | `guardReach`, `via: 'reach'` — no literal to scan                         |
+| `load('../../@agentix-e/db-node/dist/core/index.js')`                       | `guardReach`, `via: 'reach'` — decided on the file, not on the request    |
+| `return { reach: () => load('@agentix-e/db-node/core') }`, called after boot | `guardReach` — the guard is installed for the process, not for the load   |
+| `() => ({ peer: '@agentix-e/db-node' })` (a value)                          | admitted — a string that is never resolved is not a reach                 |
 
 The last row is the direction issue #4 measured: the name-only rule refused a compatibility report, a version
 string and an error message along with the reach, which is a grep with a better message. The third row is the
 other direction: four literals and a `join` are not any literal, so no scanner sees them, and the module was
-admitted with a second registry the host never consults (`ownHas: true`, `hostHas: false`).
+admitted with a second registry the host never consults (`ownHas: true`, `hostHas: false`). The fourth and
+fifth are what issue #5 measured — the same reach named by a path, and the same reach taken after the loader
+had finished looking.
 
 Two mechanisms because the reach has two halves. `findCoreImport` reads the graph — an extension whose entry
 requires `./bridge.js`, where the bridge imports the core package, is refused and the message names the
-bridge. `guardReach` patches Node's CommonJS resolver for the duration of one load and removes it afterwards,
-which is why the host's own imports are not affected and why an extension that reaches inside `activate` is
-still refused. Neither replaces the other: the runtime cannot see an ESM `import` statement, and the scanner
-cannot see a computed specifier.
+bridge. `guardReach` patches Node's `Module._resolveFilename` and **leaves it installed**, because the
+contract is about what an extension *can* do and a closure it returned outlives the call that returned it.
+Three questions decide each resolution, in this order:
 
-**The boundary that remains, stated rather than papered over:** an ESM `import()` whose specifier is computed
-at run time — `await import(scope + '/core')` in a `.mjs` extension — is out of scope. Node offers no
-per-load ESM hook that can be removed again (`module.register` is process-wide and permanent), so this release
-does not claim it. The contract is therefore "no import statement, and no CommonJS resolution of the core
-package at any spelling"; an extension that means to break it can still write the ESM form, and the mitigation
-is the manifest capability a future release adds, not a scanner rule.
+1. **who is asking** — a module inside the package admits itself, so the host's own imports never pay for the
+   guard; a module inside an extension's root is an extension, which is the only caller this refuses;
+2. **what was resolved** — the file, not the request, so `'../../@agentix-e/db-node/dist/core/index.js'` is the
+   reach that naming the package could not see;
+3. **which package that file belongs to** — the nearest manifest's `name`, so a *second installation* of the
+   package (`app/node_modules/@agentix-e/db-node`, next to the host's own copy) is a reach too.
+
+The root a caller is attributed to is the extension's own package — the nearest ancestor with a manifest, or
+its own directory when it has none — resolved through `realpath`, because that is the path Node resolves from.
+
+**Which half of the contract this covers, in the words issue #5 asked for:** the runtime guard covers
+**CommonJS resolutions of the core package at any spelling** — a `require`, an aliased binding,
+`createRequire`, `require.resolve`, a name assembled from parts, a path, a second installation, at load or
+long after it. The guard does **not** cover the ESM half: an `import()` whose specifier is computed at run
+time — `await import(scope + '/core')` in a `.mjs` extension — is admitted. Node offers no per-load ESM hook
+that can be removed again (`module.register` is process-wide and permanent), so closing that is a job for the
+process that owns the loader — a child process per extension, or a manifest capability — and not for a
+predicate in this package. An operator reading this page should assume the CJS half is enforced and the ESM
+half is not.
 
 The static walk still stops at two boundaries:
 
@@ -132,9 +148,10 @@ The static walk still stops at two boundaries:
 | a bare specifier (`@acme/kit`)         | a dependency's imports are that dependency's business, and it cannot hand the extension a registry the extension does not import |
 | a path outside the extension's package | the same rule, one level down: a `../` escape or a nested `node_modules` install is somebody else's module graph                 |
 
-The root is the extension's own package — the nearest ancestor with a manifest — and not "whatever is outside
-`node_modules`", because an installed extension lives inside it: bounding the walk that way read one file for
-every real install and passed only for fixtures in a temporary directory.
+The runtime guard inherits the same boundary from the other side: a dependency the installer hoisted out of the
+extension's tree resolves the package from its own files, which are outside every extension root, and is
+admitted. That is the same case as a bundled extension — the boot diagnosis reports the two copies, and no
+runtime check can tell an inlined copy from one the extension wrote itself.
 
 Exceeding the bound is a refusal (`E_EXTENSION_GRAPH_TOO_LARGE`), never a partial approval: "we checked what
 we had time for" is not a guarantee. The walk runs **before** the module is evaluated, so a refused
@@ -436,8 +453,11 @@ Four properties, and each one is a place a distributed read-modify-write usually
 - **The comparison is atomic and it is the log's.** Not "serialised by the store's queue" and not "eventually
   consistent": two callers that overlap may not both see the same `expect` and both apply. A log that cannot
   order — a follower, a site with no route — throws with `code: 'E_NOT_ORDERED'`, which this store rethrows as
-  `DecisionNotOrderedError` carrying the key and the cause. It never invents a local order, because a local
-  order is the defect above spelled with more confidence.
+  `DecisionNotOrderedError` carrying the key, the cause, and **the two fields a caller retries on**:
+  `leaderId` (the member that orders, from `@agentix-e/db-cluster`) and `site` (the datacenter that owns the
+  key, from `@agentix-e/db-federation`). Both are `null` when the refusal named neither, so a retry loop reads
+  a field instead of unwrapping a `cause` of the same name from another package. It never invents a local
+  order, because a local order is the defect above spelled with more confidence.
 - **`compute` is a function of its argument.** It runs in this process, it is called again after a lost
   comparison with the winning value, and it must not read `get`: a decision computed from the cell while it is
   compared against the log would agree with the log only until the first member wrote.

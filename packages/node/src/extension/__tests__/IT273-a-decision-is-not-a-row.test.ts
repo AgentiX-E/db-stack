@@ -313,6 +313,45 @@ describe('AC 3/6 — a log that cannot order says so, and one that is broken is 
     await expect(attempt).rejects.toThrow(/member 2 is not the leader/);
   });
 
+  it('forwards the leader and the site a refusal names, so a caller retries in a field', async () => {
+    // The two shapes a deployment produces: a cluster names the member that orders, and a
+    // federation names the site that owns the key. Issue #5 measured both living one level
+    // down on `cause`, where a retry loop cannot read them.
+    const cluster = storeWith({
+      read: async <T>() => undefined as T | undefined,
+      compareAndSet: async <T>() => {
+        throw Object.assign(new Error('this member does not order decisions; the leader is 7'), {
+          code: NOT_ORDERED,
+          leaderId: 7,
+        });
+      },
+    } as IDecisionLog);
+    const federation = storeWith({
+      read: async <T>() => undefined as T | undefined,
+      compareAndSet: async <T>() => {
+        throw Object.assign(new Error("not ordered: site 'dc-b' owns 'quota:taken'"), {
+          code: NOT_ORDERED,
+          site: 'dc-b',
+        });
+      },
+    } as IDecisionLog);
+
+    await expect(cluster.decide!<number>('quota:taken', () => 1)).rejects.toMatchObject({ leaderId: 7, site: null });
+    await expect(federation.decide!<number>('quota:taken', () => 1)).rejects.toMatchObject({
+      leaderId: null,
+      site: 'dc-b',
+    });
+  });
+
+  it('answers null for both fields when the refusal is not an object at all', () => {
+    // A class a caller can construct, so its own guard is asserted rather than assumed: a
+    // cause that is not an object names nothing, and "absent" is null rather than a string.
+    const error = new DecisionNotOrderedError('quota:taken', 'a refusal carried as text', { cause: 'not ordered' });
+
+    expect(error.leaderId).toBeNull();
+    expect(error.site).toBeNull();
+  });
+
   it('reports a refusal that arrives at the comparison, not only at the read', async () => {
     const store = storeWith(new DemotedLog());
 

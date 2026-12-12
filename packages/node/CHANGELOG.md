@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The reach guard decides on the resolution, and on who is asking.** Issue #5 measured two ways past the
+  guard IT-274 shipped, and both were inside the contract the docs stated: `load('../../@agentix-e/db-node/
+  dist/core/index.js')` named the package by a *path*, which a comparison against its *name* cannot see; and a
+  `require` from a closure `activate` returned ran after the resolver had been restored, because the guard was
+  a window rather than a lifetime. The decision moved twice. `Module._resolveFilename` now returns first and
+  the guard asks about the *file* — the copy this package is, or any copy whose nearest manifest is named
+  `@agentix-e/db-node`, because a second installation is a second registry with extra steps. And the patch is
+  installed for the process, refusing a resolution made from inside an *extension root*: the package admits
+  itself, the deployment's application is outside every extension root and is admitted, and an extension is
+  refused whenever it resolves the package. That is the contract stated as what an extension **can** do, not
+  as what it did during one call. `E_EXTENSION_IMPORTS_CORE` now reports the file it reached when the request
+  was a name, and `CoreReachError` carries `code: 'E_EXTENSION_REACH'` for the case that arrives after the
+  load, when there is no loader left to translate it. What is *not* covered is now one sentence in the README:
+  the guard covers CommonJS resolutions at any spelling, and the ESM half — a computed `import()` — is out of
+  scope, because `module.register` is process-wide and permanent.
+
+- **`DecisionNotOrderedError` forwards `leaderId` and `site`.** A caller that catches the store's refusal had
+  `key`, `code`, `name` and `cause`, and the two fields it would retry on lived one level down on a `cause` of
+  the same name from another package — a cast at best. Both are read off the refusing error and forwarded as
+  fields, `null` when the refusal named neither, because the store is engine-agnostic and does not know which
+  package refused. `@agentix-e/db-cluster` renamed its own class to `DecisionNotOrderedByMemberError` so the
+  two no longer share a name: one means "this member does not order" and the other "this store was asked and
+  its log refused", and a caller cannot discriminate them with `instanceof` across packages.
+
 ### Added
 
 - **`IDecisionLog`, `MirroredStore.decide`, and the gate that requires them.** A register orders _values_ and

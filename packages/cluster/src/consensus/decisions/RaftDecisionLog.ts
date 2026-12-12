@@ -37,8 +37,17 @@ export const NOT_ORDERED = 'E_NOT_ORDERED';
  * more confidence: the deployment would keep granting while the log it believes it is
  * using is not the log that is ordering. Naming the leader is the actionable half — the
  * caller can retry there instead of guessing which member to ask.
+ *
+ * **`...ByMember` since IT-279**, and the suffix is the fix rather than a taste: this
+ * package and `@agentix-e/db-node` each shipped a class named `DecisionNotOrderedError`,
+ * one meaning "this member does not order" and one meaning "this store was asked and its log
+ * refused". A caller caught the second and looked for `leaderId` on it, found `null`, and had
+ * to unwrap a `cause` of the same name from another package — which is neither a field nor a
+ * cast, and is the finding issue #5 recorded as G4. The federation's refusal was already
+ * named `DecisionNotOrderedAtSiteError`, so the two producer-side refusals now say where the
+ * ordering happens and the store's wrapper keeps the general name.
  */
-export class DecisionNotOrderedError extends Error {
+export class DecisionNotOrderedByMemberError extends Error {
   readonly code = NOT_ORDERED;
 
   constructor(
@@ -50,7 +59,7 @@ export class DecisionNotOrderedError extends Error {
         ? `this member does not order decisions and knows of no leader (key '${key}')`
         : `this member does not order decisions; the leader is ${leaderId} (key '${key}')`,
     );
-    this.name = 'DecisionNotOrderedError';
+    this.name = 'DecisionNotOrderedByMemberError';
   }
 }
 
@@ -144,7 +153,7 @@ export class RaftDecisionLog implements IDecisionLog {
     if (!(await this.#port.isLeader())) {
       // Asked only on the refusal path: a member that orders does not need to know who
       // else might have, and the extra round trip would sit in front of every decision.
-      throw new DecisionNotOrderedError(command.key, await this.#port.leaderId());
+      throw new DecisionNotOrderedByMemberError(command.key, await this.#port.leaderId());
     }
 
     const id = randomUUID();

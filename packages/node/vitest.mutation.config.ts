@@ -179,8 +179,12 @@ export default defineConfig({
       // get wrong, the comparison loop, and the two ways a log can refuse to order.
       'src/extension/__tests__/IT273-a-decision-is-not-a-row.test.ts',
       // IT-274: the runtime reach guard — a name assembled from parts, a reach inside
-      // `activate`, a value that must be admitted, and the resolver put back afterwards.
+      // `activate`, a value that must be admitted, and the guard surviving the load.
       'src/extension/__tests__/IT274-the-guard-reads-the-reach.test.ts',
+      // IT-279: the same guard deciding on the resolution and on the caller — an absolute
+      // path, a `..`, a second installation, the package admitting itself, and a sibling
+      // directory that must not be mistaken for the extension beside it.
+      'src/extension/__tests__/IT279-the-guard-decides-on-the-resolution.test.ts',
       // IT-242: derived, not curated — every unit-level suite that imports a file in
       // `mutation/targets.mjs`, minus the four declared in
       // `mutation/exclusions.json` (two spawn a child process per case, two are a

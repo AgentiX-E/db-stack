@@ -2450,3 +2450,140 @@ test("a loader call for a package outside the workspace is somebody else's build
   );
   assert.deepEqual(artefactFailures(result), []);
 });
+
+/**
+ * Rule 17 — one target, three spellings.
+ *
+ * The guard issue #5 measured decided on a request string, and every case it had spelled the
+ * name. A suite in that shape cannot tell a request predicate from a resolution predicate, so
+ * the rule reads both halves: the fixture list has to declare the three spellings, and the
+ * suite has to name each case. The cases below are the ways that goes wrong — and they use the
+ * `guardTree` helper defined beside rule 14, because a rule and its test should read one tree.
+ */
+const THREE_SPELLINGS = `
+export const GUARD_FIXTURES = [
+  { name: 'ext-named', expect: 'refused', via: 'reach', spelling: 'name' },
+  { name: 'ext-path', expect: 'refused', via: 'reach', spelling: 'absolute' },
+  { name: 'ext-relative', expect: 'refused', via: 'reach', spelling: 'relative' },
+  { name: 'ext-data', expect: 'admitted', via: null, spelling: null },
+];
+`;
+
+test("a guard asked about one target in three spellings passes", async () => {
+  const result = await guardTree(
+    THREE_SPELLINGS,
+    SUITE_READS_THE_LIST + "// ext-named, ext-path, ext-relative\n",
+  );
+
+  assert.deepEqual(
+    result.failures.filter((failure) => failure.includes("spelling")),
+    [],
+  );
+});
+
+test("a guard asked about one spelling only is a finding", async () => {
+  // Two refusals, both by name: exactly the suite the string-deciding predicate passed.
+  const result = await guardTree(
+    "export const GUARD_FIXTURES = [\n" +
+      "  { name: 'ext-named', expect: 'refused', via: 'reach', spelling: 'name' },\n" +
+      "  { name: 'ext-late', expect: 'refused', via: 'reach', spelling: 'name' },\n" +
+      "];\n",
+    SUITE_READS_THE_LIST + "// ext-named, ext-late\n",
+  );
+
+  assert.match(
+    result.failures.join("\n"),
+    /no fixture declares a reach by 'absolute'/,
+  );
+  assert.match(
+    result.failures.join("\n"),
+    /no fixture declares a reach by 'relative'/,
+  );
+});
+
+test("a declared spelling no case names is a finding", async () => {
+  const result = await guardTree(
+    THREE_SPELLINGS,
+    // The list is read (rule 14 is satisfied); the absolute case is never named.
+    SUITE_READS_THE_LIST + "// ext-named, ext-relative\n",
+  );
+
+  assert.match(result.failures.join("\n"), /does not name 'ext-path'/);
+});
+
+/**
+ * Rule 18 — an error class belongs to one package.
+ *
+ * The clean tree has one package and one error-free source file, so each case adds the
+ * duplication and asserts the sentence that names both owners.
+ */
+const secondPackage = (name) => ({
+  [`${name}/package.json`]: JSON.stringify({
+    name: `@scope/${name}`,
+    novadb: {
+      contract: {
+        contractId: name,
+        contractVersion: "1.0.0",
+        compatibilityLevel: "exact",
+        scope: "process",
+        ownedBy: `@scope/${name}`,
+      },
+    },
+    scripts: {
+      build: "tsc -p tsconfig.json",
+      lint: "eslint .",
+      test: "vitest run",
+    },
+  }),
+  [`${name}/tsconfig.json`]: "{}\n",
+  [`${name}/vitest.config.ts`]:
+    "export default {\n  test: {\n    include: ['src/**/*.test.ts'],\n" +
+    "    testTimeout: 10000,\n    hookTimeout: 10000,\n  },\n};\n",
+  [`${name}/src/${name}.ts`]:
+    "export class SharedRefusalError extends Error {}\n",
+  [`${name}/src/__tests__/${name}.test.ts`]: "export const covered = true;\n",
+});
+
+test("an error class exported by two packages is a finding", async () => {
+  const result = await withTree(
+    {
+      ...FILES,
+      ...secondPackage("two"),
+      "pnpm-workspace.yaml": "packages:\n  - one\n  - two\n",
+    },
+    (dir) => {
+      write(
+        dir,
+        "one/src/one.ts",
+        "export class SharedRefusalError extends Error {}\n",
+      );
+      return audit(dir);
+    },
+  );
+
+  assert.ok(
+    result.failures.some(
+      (failure) =>
+        failure.includes("'SharedRefusalError' is exported by") &&
+        failure.includes("@scope/one") &&
+        failure.includes("@scope/two"),
+    ),
+    result.failures.join("\n"),
+  );
+});
+
+test("an error class in one package only is not a finding", async () => {
+  const result = await withTree(FILES, (dir) => {
+    write(
+      dir,
+      "one/src/one.ts",
+      "export class SharedRefusalError extends Error {}\n",
+    );
+    return audit(dir);
+  });
+
+  assert.ok(
+    !result.failures.some((failure) => failure.includes("SharedRefusalError")),
+    result.failures.join("\n"),
+  );
+});

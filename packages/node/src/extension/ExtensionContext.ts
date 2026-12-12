@@ -12,11 +12,11 @@
  * covers one of them. A literal in import position is refused **before evaluation** — the
  * import is one line in one file, Node resolves it in a loader this module cannot see, and
  * `findCoreImport` reads the graph for it. Everything else — a renamed `require`, an
- * aliased binding, `createRequire`, `require.resolve`, a name assembled from parts — is
- * refused **at resolution**, by `guardReach`, because a computed specifier is a value and a
- * value is only decidable when something tries to resolve it. A string that is never
- * resolved is a value: it is admitted, which is the half issue #4 measured in the other
- * direction.
+ * aliased binding, `createRequire`, `require.resolve`, a name assembled from parts, a path
+ * to the package, a resolution made from a closure months later — is refused **at
+ * resolution**, by `guardReach`, because a computed specifier is a value and a value is only
+ * decidable when something tries to resolve it. A string that is never resolved is a value:
+ * it is admitted, which is the half issue #4 measured in the other direction.
  *
  * Nothing here knows what an engine is. The context carries objects and a string
  * key/value store; the loader takes its file access and its module import as ports,
@@ -373,6 +373,16 @@ export interface CoreImport {
    * Two sentences because they are two different conversations with the extension author.
    */
   readonly via: 'specifier' | 'reach';
+  /**
+   * The file the request resolved to.
+   *
+   * The request is what the author deletes; this is what an operator needs when the same name
+   * resolves to a *second installation* of the package, which is a path no reader could have
+   * guessed. The static half resolves nothing, so it records the request here — the sentence
+   * prints one path either way, and a field that meant "resolved" in one branch and "absent"
+   * in the other would be two shapes for one answer.
+   */
+  readonly target: string;
 }
 
 /**
@@ -443,7 +453,7 @@ export async function findCoreImport(
     // #4 measured in the other direction: the mention rule refused data and could still be
     // stepped around by four literals and a `join`.
     const specifier = scan.specifiers.find((candidate) => isCoreSpecifier(candidate));
-    if (specifier !== undefined) return { file, specifier, via: 'specifier' };
+    if (specifier !== undefined) return { file, specifier, via: 'specifier', target: specifier };
 
     for (const specifier of scan.specifiers) {
       if (!specifier.startsWith('.')) continue;
@@ -661,10 +671,16 @@ async function assertContractAccepted(
  * author can fix without being told twice.
  */
 function describeReach(reach: CoreImport): string {
-  return reach.via === 'specifier'
-    ? `imports '${reach.specifier}'`
-    : `resolved '${reach.specifier}' at run time, which is how a renamed \`require\`, an aliased binding, ` +
-        '`createRequire`, `require.resolve` and a name assembled from parts reach it';
+  if (reach.via === 'specifier') return `imports '${reach.specifier}'`;
+  // The two spellings of one reach: when the request was the path there is nothing more to
+  // say, and when it was a name the file it resolved to is the only way to tell which copy
+  // was reached.
+  const reachedFile = reach.target === reach.specifier ? '' : ` (the file it reached: ${reach.target})`;
+  return (
+    `resolved '${reach.specifier}' at run time${reachedFile}, which is how a renamed \`require\`, an aliased ` +
+    'binding, `createRequire`, `require.resolve`, a name assembled from parts, a path and a second installation ' +
+    'all reach it'
+  );
 }
 
 /**
@@ -711,37 +727,41 @@ export async function loadExtension(
   // the same package may also have. Before evaluation, because that is the whole point.
   await assertContractAccepted(entry, context, readOnce);
 
-  // From here to the end of `activate`, every CommonJS resolution of the core package is
-  // refused — whatever the module calls it. The static rule above sees import statements
-  // and nothing else, which is exactly the half Node resolves in a loader this cannot
-  // reach; the other half is a `require` whose argument is a value, and a value is only
-  // decidable at the moment it is resolved.
-  const release = guardReach();
-  try {
-    const module = await evaluate(entry, importModule);
-    const activate = module?.['activate'];
-    if (typeof activate !== 'function') {
-      throw new ExtensionLoadError(
-        'E_EXTENSION_NO_ACTIVATE',
-        entry,
-        `${entry} exports no activate(context) function, so the host has nothing to hand its context to`,
-      );
-    }
+  // From here on — and for the rest of the process, which is the part IT-279 changed —
+  // every CommonJS resolution of the core package made *from this extension's root* is
+  // refused, whatever the module calls it. The static rule above sees import statements and
+  // nothing else, which is exactly the half Node resolves in a loader this cannot reach; the
+  // other half is a `require` whose argument is a value, and a value is only decidable at the
+  // moment it is resolved.
+  //
+  // Nothing is released on the way out, because the guard is not a property of this call: an
+  // extension that returns `{ reach: () => load('@agentix-e/db-node/core') }` reaches after
+  // `activate` has returned, and a resolver restored at the end of the load would admit it.
+  // What keeps that from refusing the host is the caller check — the host's own modules are
+  // inside the package and the deployment's application is outside every extension root.
+  guardReach(entry);
 
-    try {
-      const activation = await (activate as (given: ExtensionContext) => unknown)(context);
-      return { module, activation };
-    } catch (cause) {
-      // A reach inside `activate` is still a reach: the extension is doing its own
-      // requiring late, which is the shape a load-time check would miss.
-      if (cause instanceof CoreReachError) throw refusal(entry, reached(cause));
-      const reason = cause instanceof Error ? cause.message : String(cause);
-      throw new ExtensionLoadError('E_EXTENSION_ACTIVATE_FAILED', entry, `${entry} failed to activate: ${reason}`, {
-        cause,
-      });
-    }
-  } finally {
-    release();
+  const module = await evaluate(entry, importModule);
+  const activate = module?.['activate'];
+  if (typeof activate !== 'function') {
+    throw new ExtensionLoadError(
+      'E_EXTENSION_NO_ACTIVATE',
+      entry,
+      `${entry} exports no activate(context) function, so the host has nothing to hand its context to`,
+    );
+  }
+
+  try {
+    const activation = await (activate as (given: ExtensionContext) => unknown)(context);
+    return { module, activation };
+  } catch (cause) {
+    // A reach inside `activate` is still a reach: the extension is doing its own requiring
+    // late, which is the shape a load-time check would miss.
+    if (cause instanceof CoreReachError) throw refusal(entry, reached(cause));
+    const reason = cause instanceof Error ? cause.message : String(cause);
+    throw new ExtensionLoadError('E_EXTENSION_ACTIVATE_FAILED', entry, `${entry} failed to activate: ${reason}`, {
+      cause,
+    });
   }
 }
 
@@ -760,7 +780,7 @@ async function evaluate(
 
 /** The reach a runtime refusal describes, in the shape the loader reports. */
 function reached(cause: CoreReachError): CoreImport {
-  return { file: cause.from ?? '', specifier: cause.specifier, via: 'reach' };
+  return { file: cause.from, specifier: cause.specifier, via: 'reach', target: cause.target };
 }
 
 /** The refusal both guards produce, worded once. */
@@ -768,7 +788,7 @@ function refusal(entry: string, reach: CoreImport): ExtensionLoadError {
   return new ExtensionLoadError(
     'E_EXTENSION_IMPORTS_CORE',
     entry,
-    `${reach.file === '' ? 'a module' : reach.file} ${describeReach(reach)} — an extension takes its registries ` +
+    `${reach.file} ${describeReach(reach)} — an extension takes its registries ` +
       'and its shared store from the context it is given; constructing its own gives it a second registry that ' +
       "shares nothing with the host's, and nothing reports the difference",
     { reach },

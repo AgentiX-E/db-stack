@@ -14,11 +14,12 @@
  * IPC contract
  * ------------
  *   parent -> host : { cmd: 'stop' }
- *   host -> parent : { type: 'ready', data: { port, loaded, refused, diagnosis, duplicate } }
+ *   host -> parent : { type: 'ready', data: { port, loaded, refused, afterBoot, selfReach, diagnosis, duplicate } }
  *                    { type: 'error', data: { message } }
  */
 
 import https from 'node:https';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 
 import { token } from '@agentix-e/db-node/core';
@@ -122,6 +123,47 @@ try {
   duplicate = { refused: true, code: error.code, message: error.message };
 }
 const summary = context.providers.getSummary();
+
+/**
+ * S45 — the reach the loader cannot see, taken after the loader has finished.
+ *
+ * The activation is admitted at boot and hands back a closure; the reach is taken here, with
+ * the host already serving. A guard installed for the duration of one load answers
+ * `reached` here, which is the window issue #5 measured.
+ */
+const afterBoot = [];
+for (const entry of loaded) {
+  const reach = entry.activation?.reach;
+  if (typeof reach !== 'function') continue;
+  try {
+    afterBoot.push({ name: entry.name, outcome: 'reached', value: plain(reach()) });
+  } catch (error) {
+    afterBoot.push({
+      name: entry.name,
+      outcome: 'refused',
+      // The refusal is the guard's own class rather than a load error: there is no loader
+      // left to translate it, which is why the class carries a code of its own.
+      code: typeof error?.code === 'string' ? error.code : null,
+      error: error?.name ?? 'Error',
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+/**
+ * S47 — the deployment's own application, while the guard is installed.
+ *
+ * This process is the application: it lives outside every extension root, it already
+ * imported the package at boot, and it resolves it again here. A guard that refused this
+ * would refuse the code that installed it.
+ */
+const appRequire = createRequire(import.meta.url);
+let selfReach;
+try {
+  selfReach = { resolved: typeof appRequire('@agentix-e/db-node/core').token };
+} catch (error) {
+  selfReach = { error: error?.name ?? 'Error', message: error instanceof Error ? error.message : String(error) };
+}
 
 // S8 — the layout the installer produced, read from the process that lives in it.
 // `declarationSource: 'manifest'` is the natural boot call: nothing is supplied, so the
@@ -282,6 +324,8 @@ server.listen(cfg.port ?? 0, cfg.host ?? '127.0.0.1', () => {
         activation: plain(entry.activation),
       })),
       refused,
+      afterBoot,
+      selfReach,
       duplicate,
       diagnosis,
       storeEntries: context.store.size,

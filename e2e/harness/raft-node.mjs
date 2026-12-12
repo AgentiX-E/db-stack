@@ -22,7 +22,7 @@
  */
 
 import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   RaftAdapter,
   MemoryStorageEngine,
@@ -234,6 +234,13 @@ async function main() {
 
   const decisionLog = new RaftDecisionLog({ port: raftAdapterPort(adapter), register });
 
+  /**
+   * S48 — a decision taken through the *store*, which is the layer a caller catches errors
+   * from. Built on first use and not at boot: only one suite asks, and the other cluster
+   * suites should not pay a store's boot for a case they never measure.
+   */
+  let decisionStore = null;
+
   send({ type: 'ready', nodeId: cfg.id, data: { port: cfg.port } });
 
   process.on('message', async (msg) => {
@@ -363,6 +370,38 @@ async function main() {
             type: 'decision:refused',
             nodeId: cfg.id,
             data: { code: error?.code ?? null, message: String(error?.message ?? error), request: msg.request },
+          });
+        }
+      } else if (msg.cmd === 'decision:grant') {
+        // The whole path a deployment uses: `decide` on a mirrored store whose log is the
+        // consensus group. A follower's refusal is the store's, and the store is where issue
+        // #5 measured `leaderId` going missing — the field was on `cause`, one level down.
+        if (decisionStore === null) {
+          const { FileStoreBackend, MirroredStore, sharedStore } = await import('@agentix-e/db-node/extension');
+          decisionStore = new MirroredStore(
+            sharedStore(),
+            await FileStoreBackend.open({ directory: join(cfg.dataDir, 'decisions') }),
+            { writer: `node-${cfg.id}`, log: decisionLog },
+          );
+        }
+        try {
+          const outcome = await decisionStore.decide(msg.key, (held) => ({
+            held: (held?.held ?? 0) + (msg.amount ?? 60),
+          }));
+          send({ type: 'decision:grant', nodeId: cfg.id, data: { ...outcome, request: msg.request } });
+        } catch (error) {
+          send({
+            type: 'decision:grant:refused',
+            nodeId: cfg.id,
+            data: {
+              code: error?.code ?? null,
+              // Read from the error the caller catches, never from its cause: that indirection
+              // is the defect, and a harness that unwrapped it would hide a regression.
+              leaderId: error?.leaderId ?? null,
+              site: error?.site ?? null,
+              message: String(error?.message ?? error),
+              request: msg.request,
+            },
           });
         }
       } else if (msg.cmd === 'decision:read') {

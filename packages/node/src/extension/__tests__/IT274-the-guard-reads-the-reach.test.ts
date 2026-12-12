@@ -25,7 +25,7 @@
  *     resolve it in a loader this guard cannot see.
  */
 
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import Module from 'node:module';
 import { tmpdir } from 'node:os';
@@ -33,22 +33,37 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { createExtensionContext, loadExtension } from '../ExtensionContext.js';
-import { CoreReachError, guardReach, reachGuardInstalled } from '../reach-guard.js';
+import { CoreReachError, guardReach, guardedRoots, reachGuardInstalled } from '../reach-guard.js';
 
 const host = { name: 'db-node-host', version: '2.0.0' };
 const CORE = '@agentix-e/db-node/core';
+/** The package's own name, which is what the second installation declares. */
+const CORE_PACKAGE_ROOT = '@agentix-e/db-node';
 const roots: string[] = [];
 
-/** A directory this file owns, removed with the process. */
+/**
+ * A directory this file owns, removed with the process — with the core package installed
+ * beside the extension, because the guard now decides on the *resolution*.
+ *
+ * IT-279 changed what absence means: a `require` of a package nothing provides answers
+ * `MODULE_NOT_FOUND`, which is the truth and is measured in IT-279. What these cases are
+ * about is the reach that *does* resolve — to a second installation, which is the shape a
+ * deployment has when the host and its extensions share one tree.
+ */
 const workspace = (): string => {
   const dir = mkdtempSync(join(tmpdir(), 'IT274-'));
   roots.push(dir);
+  const installed = join(dir, 'node_modules', '@agentix-e', 'db-node');
+  mkdirSync(join(installed, 'core'), { recursive: true });
+  writeFileSync(join(installed, 'package.json'), JSON.stringify({ name: CORE_PACKAGE_ROOT, version: '2.0.0' }));
+  writeFileSync(join(installed, 'core', 'index.js'), 'exports.ProviderRegistry = class ProviderRegistry {};\n');
   return dir;
 };
 
 /** Write one file, as the extension a deployment would really install. */
 const write = (dir: string, name: string, source: string): string => {
   const file = join(dir, name);
+  mkdirSync(dir, { recursive: true });
   writeFileSync(file, source);
   return file;
 };
@@ -140,35 +155,60 @@ describe('AC 1/2 — a reach is refused wherever it is spelled, and a value is a
   });
 });
 
-describe('AC 1 — the guard is installed for one load and removed afterwards', () => {
-  it('puts the resolver back, so the host imports are not refused afterwards', async () => {
-    const before = (Module as unknown as { _resolveFilename: unknown })._resolveFilename;
+describe('AC 1 — the guard is installed for the process, and asks who is calling', () => {
+  it('S49: stays installed after the load, because a closure runs after the load has returned', async () => {
     const dir = workspace();
+    const entry = write(dir, 'index.cjs', LATE);
 
-    await expect(
-      loadExtension(write(dir, 'index.cjs', ASSEMBLED), createExtensionContext({ host })),
-    ).rejects.toMatchObject({ code: 'E_EXTENSION_IMPORTS_CORE' });
+    await expect(loadExtension(entry, createExtensionContext({ host }))).rejects.toMatchObject({
+      code: 'E_EXTENSION_IMPORTS_CORE',
+    });
 
-    expect((Module as unknown as { _resolveFilename: unknown })._resolveFilename).toBe(before);
-    expect(reachGuardInstalled()).toBe(false);
+    // Issue #5 measured the window this replaced: the resolver was restored in a `finally`,
+    // so `() => load('@agentix-e/db-node/core')` handed back from `activate` ran unguarded.
+    expect(reachGuardInstalled()).toBe(true);
   });
 
-  it('survives two overlapping guards: the first release does not disarm the second', () => {
-    const before = (Module as unknown as { _resolveFilename: unknown })._resolveFilename;
-    const first = guardReach();
-    const second = guardReach();
+  it('S49: patches the resolver once, however many loads install it', async () => {
+    const dir = workspace();
+    await expect(loadExtension(write(dir, 'a.cjs', LATE), createExtensionContext({ host }))).rejects.toMatchObject({
+      code: 'E_EXTENSION_IMPORTS_CORE',
+    });
+    const patched = (Module as unknown as { _resolveFilename: unknown })._resolveFilename;
+
+    await expect(loadExtension(write(dir, 'b.cjs', LATE), createExtensionContext({ host }))).rejects.toMatchObject({
+      code: 'E_EXTENSION_IMPORTS_CORE',
+    });
+
+    // One patch, not one per load: the second install found the resolver already wrapped, so
+    // the identity of the patched function did not change and the release cannot be counted
+    // twice by two loads that both think they installed it.
+    expect((Module as unknown as { _resolveFilename: unknown })._resolveFilename).toBe(patched);
+    expect(reachGuardInstalled()).toBe(true);
+  });
+
+  it('releases one root of two without disarming the guard for the other', () => {
+    const dir = workspace();
+    const first = guardReach(write(join(dir, 'one'), 'index.cjs', AS_DATA));
+    const second = guardReach(write(join(dir, 'two'), 'index.cjs', AS_DATA));
 
     first();
+    // The other root still held: a guard released by the first load to finish would be a
+    // window for the second one, which is the defect this counting replaced.
+    expect(guardedRoots()).not.toContain(realpathSync(join(dir, 'one')));
+    expect(guardedRoots()).toContain(realpathSync(join(dir, 'two')));
     expect(reachGuardInstalled()).toBe(true);
-    expect((Module as unknown as { _resolveFilename: unknown })._resolveFilename).not.toBe(before);
 
     second();
-    expect(reachGuardInstalled()).toBe(false);
-    expect((Module as unknown as { _resolveFilename: unknown })._resolveFilename).toBe(before);
+    expect(guardedRoots()).not.toContain(realpathSync(join(dir, 'two')));
+
+    // Releasing twice is the same as releasing once: a caller that unwinds twice must not
+    // restore the resolver under a load that is still running.
+    expect(() => second()).not.toThrow();
   });
 
-  it('lets this package name itself, and refuses the same specifier one file outside it', () => {
-    const release = guardReach();
+  it('S46: lets the host name itself, and admits a caller it cannot attribute', () => {
+    const release = guardReach(write(workspace(), 'index.cjs', AS_DATA));
     try {
       // The guard's boundary is a path prefix, not a list of files: a module inside the
       // package may resolve it, which is what the host's own code does. The extension in
@@ -187,34 +227,21 @@ describe('AC 1 — the guard is installed for one load and removed afterwards', 
         thrown = error;
       }
       expect(thrown).not.toBeInstanceOf(CoreReachError);
-    } finally {
-      release();
-    }
-  });
 
-  it('blames the module it can name, and says so when the resolver has no parent', () => {
-    const release = guardReach();
-    try {
+      // No parent is no attribution, and the contract is about extensions: an extension
+      // always resolves from a file, so a caller the guard cannot name is not one.
       const resolve = (Module as unknown as { _resolveFilename: (request: string, parent?: unknown) => string })
         ._resolveFilename;
-
-      // A resolution with no parent is a caller the guard cannot name. It is still a
-      // reach, and the sentence says what it knows rather than inventing a file.
-      expect(() => resolve('@agentix-e/db-node/core', undefined)).toThrow(CoreReachError);
-      expect(() => resolve('@agentix-e/db-node/core', undefined)).toThrow(/a module resolved/);
+      let unattributed: unknown;
+      try {
+        resolve('@agentix-e/db-node/core', undefined);
+      } catch (error) {
+        unattributed = error;
+      }
+      expect(unattributed).not.toBeInstanceOf(CoreReachError);
     } finally {
       release();
     }
-  });
-
-  it('ignores a second release, so a caller that releases twice cannot disarm the guard early', () => {
-    const release = guardReach();
-
-    release();
-    // The second call is a no-op: without the flag it would decrement the counter again,
-    // and two overlapping loads would end with the resolver restored while one still runs.
-    expect(() => release()).not.toThrow();
-    expect(reachGuardInstalled()).toBe(false);
   });
 
   it('does not refuse a package whose name merely starts the same way', async () => {

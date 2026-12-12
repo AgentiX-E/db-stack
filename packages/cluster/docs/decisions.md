@@ -63,7 +63,7 @@ left to a latency graph.
 
 ## A member that cannot order says so
 
-`RaftDecisionLog` throws `DecisionNotOrderedError` (code `NOT_ORDERED`, i.e. `E_NOT_ORDERED`) from a member
+`RaftDecisionLog` throws `DecisionNotOrderedByMemberError` (code `NOT_ORDERED`, i.e. `E_NOT_ORDERED`) from a member
 that is not the leader, naming the leader it knows of. It never invents a local order: a local order is the
 defect this module exists to prevent, spelled with more confidence. Route decisions to the leader, or retry
 there.
@@ -119,7 +119,7 @@ only the engine's would refuse itself at boot.
 | `RaftDecisionLog`                                                                                             | `IDecisionLog` over a `DecisionReplicationPort`                                                     |
 | `DecisionReplicationPort`                                                                                     | `proposeAt`, `waitForApplied`, `isLeader`, `leaderId`                                               |
 | `DecisionProposal`                                                                                            | One decision as the consensus layer receives it                                                     |
-| `DecisionNotOrderedError` / `NOT_ORDERED`                                                                     | The refusal, and its code                                                                           |
+| `DecisionNotOrderedByMemberError` / `NOT_ORDERED`                                                                     | The refusal, and its code                                                                           |
 | `DecisionTimeoutError`                                                                                        | The entry committed and this member never applied it                                                |
 | `DEFAULT_DECISION_TIMEOUT_MS`                                                                                 | Five seconds: the apply deadline, not a consensus timeout                                           |
 | `DecisionCommand`, `DecisionOperation`, `DecisionDecodeFailure`                                               | The envelope, its operations and its refusals                                                       |

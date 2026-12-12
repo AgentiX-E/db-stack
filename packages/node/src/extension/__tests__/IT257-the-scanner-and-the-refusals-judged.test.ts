@@ -171,6 +171,7 @@ describe('the graph walk is bounded, and says which bound it hit', () => {
       file: '/ext/bridge.js',
       specifier: '@agentix-e/db-node/core',
       via: 'specifier',
+      target: '@agentix-e/db-node/core',
     });
   });
 });
