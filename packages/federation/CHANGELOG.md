@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`ClosedTimestampLedger`: the closed timestamp a `bounded_stale` read needs, without making
+  the router asynchronous.** The gate is a synchronous callback and the fact arrives from a socket,
+  so the package now ships the seam between them. A host fills the ledger — either one fact at a
+  time with `observe()`, or one round over its own transport with `refresh(nodes, reader)` — and
+  registers `ledger.gate` with the router.
+
+  ```ts
+  const ledger = new ClosedTimestampLedger();
+  router.setFollowerReadGate(ledger.gate);
+  await ledger.refresh(['east-1', 'west-1'], async (nodeId) => {
+    const page = await controlPlane.status(nodeId);
+    return page.closedTimestamp === undefined ? null : { nodeId, ...page.closedTimestamp, observedAt: Date.now() };
+  });
+  ```
+
+  `observe()` keeps the largest `closedTs` per node and never expires it, which is sound because a
+  closed timestamp is monotonic: a fact observed at `T` is still true at `T' > T`. An old fact
+  cannot serve a read that a newer one would refuse, because `requiredTs` comes from the query's
+  clock — the failure mode is a refusal, never a stale answer presented as a fresh one.
+  `refresh()` reports each node as `observed`, `missing` (it answered and can prove nothing) or
+  `failed` (the transport refused), so one unreachable member cannot discard the facts from the
+  others. Malformed facts are refused quietly for the same reason.
+
+  Measured end to end by `S62`/`S63`: two real clusters of three processes over mTLS, a control
+  plane on every node, and the router's gate fed by status pages read over HTTP — then one whole
+  datacenter is stopped and the same query is refused at a short bound while the survivor serves.
+
 ### Fixed
 
 - **`bounded_stale` compares two instants, not an instant and a log position.** The level asked

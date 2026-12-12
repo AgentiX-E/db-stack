@@ -39,6 +39,7 @@
 import type {
   CheckpointReport,
   ClusterPort,
+  GroupClosedTimestamp,
   GroupDetail,
   GroupSummary,
   LeaderInfo,
@@ -172,6 +173,27 @@ export function clusterControlPort(options: ClusterControlOptions): ClusterPort 
 
   const liveGroup = (groupId: string): RaftGroup | undefined => liveGroupOf(manager, groupId);
 
+  /**
+   * The group's closed timestamp in the shape the control plane publishes.
+   *
+   * Empty object rather than `{ closedTimestamp: undefined }`: the field is absent on the
+   * wire when the node cannot answer, and a key set to `undefined` disappears from JSON
+   * anyway — returning the record makes that behaviour explicit instead of leaving it to
+   * `JSON.stringify`.
+   */
+  const closedTimestampOf = async (live: RaftGroup): Promise<{ closedTimestamp?: GroupClosedTimestamp }> => {
+    const closed = await live.closedTimestamp();
+    if (closed === null) return {};
+    return {
+      closedTimestamp: {
+        closedTs: closed.ts,
+        closedIndex: closed.index,
+        observedAt: closed.observedAt,
+        marginMs: closed.marginMs,
+      },
+    };
+  };
+
   const groups = async (): Promise<readonly GroupSummary[]> => {
     const summaries: GroupSummary[] = [];
     for (const [shardId, live] of localGroups()) {
@@ -186,6 +208,7 @@ export function clusterControlPort(options: ClusterControlOptions): ClusterPort 
         leaderId: leader === null ? null : nameOf(groupId, leader, ids),
         term: await live.getTerm(),
         commitIndex: progress.commit,
+        ...(await closedTimestampOf(live)),
       });
     }
     return summaries;
@@ -243,6 +266,7 @@ export function clusterControlPort(options: ClusterControlOptions): ClusterPort 
       // node that has stopped both show the same gap, and only this record says
       // which one the reader is looking at.
       applyFailure: live.getApplyFailure(),
+      ...(await closedTimestampOf(live)),
       replicas,
     };
   };

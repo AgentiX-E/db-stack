@@ -5540,3 +5540,62 @@ an owner that applied a decision and then became unreachable through the link is
 its answer is a refusal at the member, not a 502 at the link. Nor does this make the body useful to a
 machine: `502` and one fixed string are all a caller may rely on, and a caller that branches on the
 text of a forwarder's error is a caller this contract does not serve.
+
+## IT-290 — The fact and the decision, with a socket between them
+
+IT-287 gave the cluster a fact and IT-288 gave the router a unit, and each was measured. Between
+them sat a gap nobody had named: `setFollowerReadGate()` is a synchronous callback, the fact arrives
+from a socket, and every case that exercised the level handed the router a number the test had
+typed. A `bounded_stale` read against a live federation therefore could not be served from a
+member's own proof at all — a host would have had to invent one, and would have been free to invent
+one that disagreed with what the cluster actually proved.
+
+Two halves, one seam:
+
+| Half | What it is | Where it lives |
+| --- | --- | --- |
+| the statement | `RaftGroup.closedTimestamp()`: a leader reports its own commit index at `now` with a zero margin, a follower reports the tracker's value, `null` means this node can prove nothing | `cluster/consensus/core/RaftGroup.ts` |
+| the publication | an optional `closedTimestamp` on `GroupSummary` and `GroupDetail`: `closedTs`, `closedIndex`, `observedAt`, `marginMs` — **absent** when the node cannot answer, never zeroed | `cluster/assemblers/control/ClusterControlPort.ts`, `node/control/ports.ts` |
+| the seam | `ClosedTimestampLedger`: `observe()` a fact, or `refresh(nodes, reader)` a round, then register `ledger.gate` with the router | `federation/query/ClosedTimestampLedger.ts` |
+| the proof | `S62`/`S63`: two clusters of three processes over mTLS, a control plane on every node, facts read over HTTP, then one whole datacenter stopped | `e2e/tests/federation-bounded-stale-witness.test.ts` |
+
+`readBoundedStale()` now calls the same accessor the control plane publishes, so a status page and a
+served read cannot disagree about what the node proved. The field's absence is load-bearing: `ts: 0`
+is the epoch, a real instant, and a reader that saw it could not tell "never heard from a leader"
+from "the proof is ancient" — the two need different reactions, and one of them is a named refusal.
+
+**Why a cache with no expiry is sound.** A closed timestamp is monotonic: the claim is about what is
+already applied, and applying only moves forward, so a fact observed at `T` is still true at
+`T' > T`. What an old fact cannot do is prove a *tighter* bound — `requiredTs` is computed from the
+query's clock, so the same fact proves less as time passes and the read refuses. The failure mode is
+a refusal, never a stale answer dressed as a fresh one, and the ledger needs no timer, no expiry
+sweep and no clock comparison between datacenters: `observedAt` is the reader's own clock, and the
+remote node's instant is already inside `closedTs`.
+
+**A round fails by node, not by round.** `refresh()` reports each member as `observed`, `missing`
+(it answered and can prove nothing) or `failed` (the transport refused, with the reason it gave), so
+one unreachable datacenter cannot discard the facts the others delivered. A malformed fact — `NaN`,
+a negative margin, a non-integer index — is refused quietly for the same reason.
+
+**Verification.** Three layers, each measuring what only it can:
+
+| Case | Setup | What it asserts |
+| --- | --- | --- |
+| AC-C12 | a live single-voter group | the leader's `closedTs` equals its `observedAt`, its margin is 0, and the index it covers is the commit index the same page reports |
+| AC-C12b | a follower that has heard from no leader | the field is **absent** on both pages and on the wire, and the JSON has no key |
+| AC-C12c | a follower's fact at a known instant | the page publishes the group's numbers, including the 40 ms margin, unchanged |
+| IT-289 | the ledger and a real router | served from a fact, refused `E_STALE_BOUND_EXCEEDED` when the bound tightens past it, served again after a round brings a newer fact; `E_NO_CLOSED_TS` before any fact; one failed node does not hide its peers |
+| S62 | a real three-process cluster | a follower's `closedIndex` is the group's commit index and `closedTs` is at least two heartbeats older than `observedAt` — a leader's `now` would have made this true for the wrong reason |
+| S62b | two real clusters, six processes, two CAs | the verdict is satisfied from facts that crossed sockets, with both members eligible and `requiredTs` five seconds behind its own clock |
+| S63 | one datacenter stopped mid-run | the round reports it as `failed` and keeps the survivor; the aged fact blocks that member while the survivor still serves, and the same query against that member alone is refused with both instants |
+
+Measured: cluster **260 files / 3 408 cases** at 99.37 / 99.37 / 99.67 / 98.41 with no file below
+95; federation **169 files / 2 256 cases** at 99.53 / 99.53 / 100 / 98.72; the new ledger at
+**100 / 100 / 100 / 100**.
+
+**What this does not claim.** The ledger does not poll — cadence and transport stay with the host,
+because a router that starts a timer is a router nobody can stop. `bounded_stale` remains a bound
+and not a guarantee: an aged fact refuses rather than warns, which is the intended cost. And the
+federation still decides per member, not per replica: a datacenter whose *leader* is fresh and whose
+serving follower is not will be admitted here, and the follower's own barrier is what refuses the
+read — two layers, both stated, and only the second one sees the replica.

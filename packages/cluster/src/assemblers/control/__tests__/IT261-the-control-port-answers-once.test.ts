@@ -47,6 +47,9 @@ function staticManager(options: {
     getLeader: async () => 1,
     isLeader: async () => true,
     getApplyFailure: () => null,
+    // A group that cannot state a closed timestamp: the page leaves the field out, and
+    // this suite counts reads, so the absence must not add one.
+    closedTimestamp: async () => null,
     getRaftAdapter: () => ({
       getNodeId: () => 1,
       getMembership: async () => ({ voters: [1], learners: [] }),
@@ -76,6 +79,9 @@ function stuckManager() {
     getTerm: async () => 1,
     isLeader: async () => true,
     getApplyFailure: () => null,
+    // A group that cannot state a closed timestamp: the page leaves the field out, and
+    // this suite counts reads, so the absence must not add one.
+    closedTimestamp: async () => null,
     getRaftAdapter: () => ({
       getNodeId: () => 1,
       getMembership: async () => ({ voters: [1], learners: [] }),
@@ -108,6 +114,9 @@ function leaderlessManager() {
     isLeader: async () => true,
     getProgress: async () => ({ commit: 7, applied: 7, lastLog: 7 }),
     getApplyFailure: () => null,
+    // A group that cannot state a closed timestamp: the page leaves the field out, and
+    // this suite counts reads, so the absence must not add one.
+    closedTimestamp: async () => null,
   };
   return {
     getLocalShardIds: () => [1],

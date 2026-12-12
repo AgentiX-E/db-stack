@@ -101,6 +101,7 @@ export type {
   FederationPort,
   FederationReport,
   FederationSweepReport,
+  GroupClosedTimestamp,
   GroupDetail,
   GroupSummary,
   ImplementationQuery,

@@ -93,7 +93,7 @@ requires, a one-line summary and the fields its response guarantees.
 | #    | Method | Path                                        | Idempotent | Scope | Response                                                                                                 |
 | ---- | ------ | ------------------------------------------- | :--------: | :---: | -------------------------------------------------------------------------------------------------------- |
 | C-01 | GET    | `/control/health`                           |    yes     | read  | alive, pid, role, uptimeMs, modules                                                                      |
-| C-02 | GET    | `/control/status`                           |    yes     | read  | faces[], groups[], federation, queue, positions                                                          |
+| C-02 | GET    | `/control/status`                           |    yes     | read  | faces[], groups[], federation, queue, positions; a group also reports `closedTimestamp`                  |
 | C-03 | GET    | `/control/config`                           |    yes     | read  | config tree                                                                                              |
 | C-04 | PUT    | `/control/config`                           |    yes     | admin | applied, rejected[], restartRequired[]                                                                   |
 | C-05 | GET    | `/control/config/schema`                    |    yes     | read  | JSON Schema document                                                                                     |

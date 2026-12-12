@@ -1257,6 +1257,31 @@ export class RaftGroup {
   }
 
   /**
+   * What this node can prove about its own freshness, or `null` if it can prove nothing.
+   *
+   * The proof is one instant: everything committed before `ts` is in this node's applied
+   * state at `index`. Two roles answer it differently and both answers are total — a
+   * leader's own commit index *is* current, so its closed timestamp is `now` with no
+   * margin; a follower answers from the last message the leader sent it, minus the margin
+   * `ClosedTimestamp.ts` documents.
+   *
+   * Extracted from `readBoundedStale` so the control plane can report the same number the
+   * read path decides on. A second implementation of "what can this node prove" would be
+   * free to disagree with the first, and an operator reading a status page would have no
+   * way to tell which one was late.
+   *
+   * `null` and not a zeroed record: `ts: 0` is the epoch, which is a real instant, and a
+   * reader could not distinguish "this node never heard from a leader" from "this node's
+   * proof is ancient" — the two need different reactions.
+   */
+  async closedTimestamp(nowMs: number = Date.now()): Promise<ClosedTimestamp | null> {
+    if (await this.isLeader()) {
+      return { index: await this.raft.getCommitIndex(), observedAt: nowMs, ts: nowMs, marginMs: 0 };
+    }
+    return this.raft.getClosedTimestamp() ?? null;
+  }
+
+  /**
    * Read at a staleness the caller states, and report what was actually served.
    *
    * The two other ways to read are the leader's lease (`proposeRead`, which needs a
@@ -1293,12 +1318,9 @@ export class RaftGroup {
     }
 
     const nowMs = options.nowMs ?? Date.now();
-    // A leader that committed an entry has it in its own log: the proof is its own
-    // commit index, observed now, with nothing subtracted. A follower has only what the
-    // leader last told it, which is what the tracker holds.
-    const closed = (await this.isLeader())
-      ? { index: await this.raft.getCommitIndex(), observedAt: nowMs, ts: nowMs, marginMs: 0 }
-      : this.raft.getClosedTimestamp();
+    // One answer, from one place: the same call the control plane reports, so the number
+    // a status page shows is the number this read decides on.
+    const closed = await this.closedTimestamp(nowMs);
 
     // Constructed per call because the signal is per call: the barrier is a policy over
     // numbers, and the numbers are this node's answer at this moment.

@@ -573,6 +573,33 @@ const barrier = new FollowerReadBarrier({
 });
 ```
 
+### `RaftGroup.closedTimestamp()`
+
+The same answer the read path decides on, for a host that reports it rather than reads
+it — a control plane, or a federation deciding which member may serve a stale read:
+
+```typescript
+class RaftGroup {
+  /** Everything committed before `ts` is applied here at `index`; `null` when this node can prove nothing. */
+  closedTimestamp(nowMs?: number): Promise<ClosedTimestamp | null>;
+}
+```
+
+A leader answers `{ ts: nowMs, observedAt: nowMs, index: commitIndex, marginMs: 0 }`,
+because its own commit index is current; a follower answers from the tracker above, or
+`null` when it has never heard from a leader. `null` rather than a zeroed record: `ts: 0`
+is the epoch — a real instant — and a reader could not tell it from "nothing was ever
+observed", which needs a different reaction.
+
+`readBoundedStale()` is built on this call, so a status page and a served read cannot
+disagree about what this node proved.
+
+```typescript
+// A control plane reports it beside the commit index it already reports.
+const proof = await group.closedTimestamp();
+const summary = { groupId, commitIndex, ...(proof === null ? {} : { closedTimestamp: toWire(proof) }) };
+```
+
 ### `ShardStateMachine`
 
 The adapter between raft-core's `ApplicationStateMachine` and the apply handler

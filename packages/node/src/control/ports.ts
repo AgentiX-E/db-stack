@@ -99,6 +99,39 @@ export interface GroupSummary {
   readonly leaderId: string | null;
   readonly term: number;
   readonly commitIndex: number;
+  /**
+   * What this node can prove about its own freshness, when it can prove anything.
+   *
+   * Absent rather than zeroed: `closedTs: 0` is a real instant (the epoch) and would be
+   * indistinguishable from "this node never observed one", which is the answer a reader
+   * has to act on differently.
+   */
+  readonly closedTimestamp?: GroupClosedTimestamp;
+}
+
+/**
+ * A group's freshness as one instant, stated by the node that holds it.
+ *
+ * `closedTs` is an instant on *this node's* clock, and the claim it supports is narrow
+ * and useful: every write committed before it is in this node's applied state.
+ * `closedIndex` is the position that claim covers; `observedAt` and `marginMs` are what
+ * let a reader separate a proof made a millisecond ago from one made a minute ago — a
+ * closed timestamp is only as good as the moment the node learned it, and a leader's own
+ * commit index is current by construction (zero margin).
+ *
+ * The vocabulary is deliberately the smallest one that a non-consensus engine can also
+ * answer: an engine that has no log reports nothing here, which is why the field is
+ * optional on {@link GroupSummary}.
+ */
+export interface GroupClosedTimestamp {
+  /** Every write committed before this instant is applied on this node. */
+  readonly closedTs: number;
+  /** The log position the claim covers. */
+  readonly closedIndex: number;
+  /** This node's clock when it learned the position; `closedTs` is this minus the margin. */
+  readonly observedAt: number;
+  /** The margin the node subtracted, reported so a reader can see the assumption. */
+  readonly marginMs: number;
 }
 
 /**
@@ -162,6 +195,13 @@ export interface GroupDetail {
    * everything. See {@link ApplyFailure}.
    */
   readonly applyFailure: ApplyFailure | null;
+  /**
+   * The same answer the summary carries, on the page an operator debugs from.
+   *
+   * Optional for the same reason: a group whose node cannot state a closed timestamp
+   * says so by leaving the field out.
+   */
+  readonly closedTimestamp?: GroupClosedTimestamp;
   readonly replicas: readonly ReplicaProgress[];
 }
 

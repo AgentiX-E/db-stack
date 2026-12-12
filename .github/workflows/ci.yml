@@ -437,6 +437,15 @@ jobs:
       - name: The stale read that states its bound (S60..S61)
         run: pnpm --filter @agentix-e/db-e2e run test:cluster-bounded-stale
 
+      # S62/S63: the bounded-stale read decided from a member's own proof, across two real
+      # clusters. Six processes, two CAs, a control plane on every node, and the router's gate
+      # fed by status pages read over HTTP — the first case in the repository where the fact
+      # the federation decides on crossed a socket instead of being typed into a fixture. It
+      # owns an invocation because it ends by stopping one whole datacenter: a sibling suite
+      # sharing those seconds would be measuring that shutdown rather than the bound.
+      - name: A bounded-stale read across two datacenters (S62..S63)
+        run: pnpm --filter @agentix-e/db-e2e run test:federation-stale-witness
+
       # S52/S53: the reply that never came. `reply-void.mjs` delivers a question over mutual
       # TLS, waits for the owner's answer, and then destroys the caller's socket — so the
       # decision exists and the caller's knowledge of it does not. Its own invocation because

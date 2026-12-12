@@ -78,6 +78,14 @@ function followerManager(options: {
   peerPort: number | null;
   quorumHealth?: { hasQuorum: boolean } | null;
   isLeader?: boolean;
+  /**
+   * What the group can prove about its freshness, or `null` for a node that cannot.
+   *
+   * The shim has to answer this because the adapter asks it: a follower that has never
+   * heard from a leader is the one role a single-voter cluster cannot produce, and the
+   * page's answer for it — the field is *absent*, not zeroed — is the subject of a case.
+   */
+  closedTimestamp?: { ts: number; index: number; observedAt: number; marginMs: number } | null;
 }) {
   const adapter = {
     getMembership: async () => ({ voters: [...options.voters], learners: [] }),
@@ -92,6 +100,7 @@ function followerManager(options: {
     isLeader: async () => options.isLeader ?? true,
     getProgress: async () => ({ commit: 7, applied: 7, lastLog: 7 }),
     getApplyFailure: () => null,
+    closedTimestamp: async () => options.closedTimestamp ?? null,
   };
   return {
     getLocalShardIds: () => [1],
@@ -121,6 +130,7 @@ function tiedGroups(order: readonly number[], terms: Readonly<Record<number, num
     getProgress: async () => ({ commit: 24, applied: 24, lastLog: 24 }),
     getTerm: async () => terms[shardId] ?? 0,
     isLeader: async () => true,
+    closedTimestamp: async () => null,
     getRaftAdapter: () => ({
       getNodeId: () => 1,
       getMembership: async () => ({ voters: [1], learners: [] }),
@@ -268,6 +278,70 @@ describe('the cluster control port over a live node', () => {
       'node-3:peer',
     ]);
     expect(detail!.replicas.filter((replica) => replica.nextIndex !== null)).toEqual([]);
+  });
+
+  it('AC-C12: a leader states its own freshness, and the claim is its own commit index at now', async () => {
+    await writeAndWait('d', '4');
+    const port = clusterControlPort({ manager });
+
+    const before = Date.now();
+    const summary = (await port.groups!()).find((group) => group.groupId === '1')!;
+    const detail = await port.group!('1');
+    const after = Date.now();
+
+    const stated = summary.closedTimestamp;
+    expect(stated).toBeDefined();
+    // A leader's own state is current by construction, so nothing is subtracted and the
+    // instant of the proof is the instant of the answer.
+    expect(stated!.marginMs).toBe(0);
+    expect(stated!.closedTs).toBe(stated!.observedAt);
+    // And the position it covers is the commit index the same page reports: a proof that
+    // covered a different index would be a second, disagreeing answer.
+    expect(stated!.closedIndex).toBe(summary.commitIndex);
+    expect(stated!.closedTs).toBeGreaterThanOrEqual(before);
+    expect(stated!.closedTs).toBeLessThanOrEqual(after);
+
+    // The detail page carries the same field, with its own valid proof.
+    expect(detail!.closedTimestamp).toBeDefined();
+    expect(detail!.closedTimestamp!.closedIndex).toBe(detail!.commitIndex);
+    expect(detail!.closedTimestamp!.closedTs).toBe(detail!.closedTimestamp!.observedAt);
+  });
+
+  it('AC-C12b: a node that cannot prove its freshness omits the field, and never zeroes it', async () => {
+    // A follower that has not heard from its leader has no proof at all. `closedTs: 0`
+    // would be the epoch — a real instant — and a reader could not tell the two apart.
+    const following = followerManager({ leader: 1, self: 2, voters: [1, 2, 3], peerPort: 6_600, isLeader: false });
+    const port = clusterControlPort({ manager: following });
+
+    const summary = (await port.groups!())[0]!;
+    const detail = await port.group!('1');
+
+    expect('closedTimestamp' in summary).toBe(false);
+    expect('closedTimestamp' in detail!).toBe(false);
+    expect(JSON.parse(JSON.stringify(summary))).not.toHaveProperty('closedTimestamp');
+  });
+
+  it('AC-C12c: a follower’s fact is published as the group computed it, margin and all', async () => {
+    const at = 1_767_000_000_000;
+    const following = followerManager({
+      leader: 1,
+      self: 2,
+      voters: [1, 2, 3],
+      peerPort: 6_600,
+      isLeader: false,
+      closedTimestamp: { ts: at - 40, index: 91, observedAt: at, marginMs: 40 },
+    });
+
+    const summary = (await clusterControlPort({ manager: following }).groups!())[0]!;
+
+    // The page is a report, not a second opinion: the instant, the index and the margin
+    // are the group's own numbers, in the field names the control surface publishes.
+    expect(summary.closedTimestamp).toEqual({
+      closedTs: at - 40,
+      closedIndex: 91,
+      observedAt: at,
+      marginMs: 40,
+    });
   });
 
   it('AC-C3: a group this node does not own is absent, and only canonical ids name one', async () => {

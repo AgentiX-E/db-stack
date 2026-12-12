@@ -74,6 +74,44 @@ a log position cannot be compared with a clock (IT-288). A query that asks for t
 without a duration is refused by name rather than served from whatever replica happens
 to be closest.
 
+### Where the closed timestamp comes from
+
+The gate is a synchronous callback and the fact arrives from a socket, so the package
+ships the seam that holds the two apart: `ClosedTimestampLedger`. A host fills it with
+`observe()` — or with one round of `refresh()` over its own transport — and registers
+`ledger.gate` with the router:
+
+```ts
+const ledger = new ClosedTimestampLedger();
+router.setFollowerReadGate(ledger.gate);
+
+// One round, on a cadence the deployment already keeps for its health checks.
+await ledger.refresh(['east-1', 'west-1'], async (nodeId) => {
+  const page = await controlPlane.status(nodeId); // the host's own transport
+  if (page.closedTimestamp === undefined) return null;
+  return { nodeId, ...page.closedTimestamp, observedAt: Date.now() };
+});
+```
+
+`ClosedTimestampReader` is the host's half: `(nodeId) => Promise<ClosedTimestampFact |
+null>`. `null` means *the node answered and can prove nothing* — a follower that has never
+heard from its leader — and is reported as `missing`, never as a failure. A rejection is
+the transport's own answer and is reported as `failed`, node by node, so one unreachable
+member cannot discard the facts the others delivered.
+
+`observe()` keeps the largest `closedTs` each node has ever reported and never expires it.
+That is sound rather than convenient: a closed timestamp is monotonic, because the claim
+is about what is already applied and applying only moves forward, so a fact observed at
+`T` is still true at `T' > T`. What an old fact cannot do is *prove a tighter bound*: the
+required instant is computed from the query's clock, so as wall time advances the same fact
+proves less and the read refuses. The failure mode is a refusal, never a stale answer
+presented as a fresh one. A malformed fact (`NaN`, a negative margin, a non-integer index)
+is refused quietly, because one broken reporter must not cost the good ones.
+
+What the ledger does not do: it does not poll, schedule or own a timer. Cadence and
+transport are the host's, and `refresh()` is one round of that decision rather than a
+background task the router started and nobody can stop.
+
 ### Execute through a callback
 
 `NodeExecutor` is the seam; this package never opens a connection. The router

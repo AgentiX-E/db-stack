@@ -40,6 +40,7 @@
     "test:extension-budget": "vitest run tests/extension-budget-concurrency.test.ts",
     "test:federation-decision": "vitest run tests/federation-decision-budget.test.ts",
     "test:federation-decision-in-doubt": "vitest run tests/federation-decision-in-doubt.test.ts",
+    "test:federation-stale-witness": "vitest run tests/federation-bounded-stale-witness.test.ts",
     "test:federation-migration": "vitest run tests/federation-decision-migration.test.ts",
     "test:extension-cluster": "vitest run tests/extension-cluster.test.ts",
     "test:extension-federation": "vitest run tests/extension-federation.test.ts",

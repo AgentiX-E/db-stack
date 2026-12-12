@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`RaftGroup.closedTimestamp()`: the proof a read decides on, for a host that reports it.**
+  `readBoundedStale()` computed it inline, so nothing else could state it, and the group a control
+  plane described had no way to say what it could prove. The call answers in both roles — a leader
+  reports its own commit index at `now` with a zero margin, a follower reports the tracker's value,
+  and `null` means "this node can prove nothing" rather than an epoch timestamp that reads like a
+  real instant. `readBoundedStale()` now uses it, so a status page and a served read cannot
+  disagree.
+
+- **C-02 and C-12 report it.** A `GroupSummary` and a `GroupDetail` carry an optional
+  `closedTimestamp` (`closedTs`, `closedIndex`, `observedAt`, `marginMs`). The field is *absent*
+  when the node cannot answer, never zeroed — the distinction a federation needs in order to
+  refuse a read by name instead of serving it from a node that heard from no leader.
+
 ### Changed
 
 - **The SQL read path states the port it needs, and checks it first.** `RaftGroup.read()` ended in
