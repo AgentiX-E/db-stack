@@ -205,8 +205,8 @@ describe('AC 34.12: stopHeartbeat before init', () => {
 });
 
 describe('AC 34.13: readBarrier before init', () => {
-  it('resolves', async () => {
-    await expect(new RaftAdapter(minimalConfig()).readBarrier()).resolves.toBeUndefined();
+  it('answers null, because there is no state to vouch for', async () => {
+    await expect(new RaftAdapter(minimalConfig()).readBarrier()).resolves.toBeNull();
   });
 });
 

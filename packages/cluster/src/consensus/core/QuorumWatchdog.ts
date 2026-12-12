@@ -77,15 +77,34 @@ export class QuorumWatchdog {
 
   /** Whether enough members answered recently to form a majority. */
   hasQuorum(at: number = this.clock()): boolean {
-    let heard = 1; // this node is a member too
-    const majority = this.majority;
-    if (heard >= majority) return true;
+    return this.quorumWithin(this.windowMs, at);
+  }
+
+  /**
+   * Whether a majority answered within the last `windowMs`, for a caller whose window
+   * is not this record's own.
+   *
+   * The window is an argument because there are two different questions, and only one
+   * of them is this class's: `hasQuorum` asks "can this node still commit", which is a
+   * statement about whether routing to it will work; a leader lease asks "could another
+   * node have become leader", which is bounded by the *election* timeout instead. A
+   * window as long as the longest election timeout answers the first question and not
+   * the second — a leader that has heard nothing for slightly less than one election
+   * can still write nothing, while a new leader may already exist.
+   *
+   * `at` defaults to this record's clock, so a lease read and a quorum check never
+   * disagree about what time it is.
+   */
+  quorumWithin(windowMs: number, at: number = this.clock()): boolean {
+    const needed = this.majority - 1; // this node always counts as having answered itself
+    if (needed <= 0) return true;
+    let heard = 0;
     // `observe` is the only writer and it drops non-members, so every entry here is a
     // member: re-checking that would be a branch no input can reach.
     for (const when of this.lastHeard.values()) {
-      if (at - when >= this.windowMs) continue;
+      if (at - when >= windowMs) continue;
       heard++;
-      if (heard >= majority) return true;
+      if (heard >= needed) return true;
     }
     return false;
   }

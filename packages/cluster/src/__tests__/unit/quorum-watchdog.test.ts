@@ -36,6 +36,8 @@
  *   AC 48.16 a promotion raises the majority, and the same answers stop being a quorum
  *   AC 48.17 a removal lowers it and drops the departed member's evidence
  *   AC 48.18 setMembers keeps the observations of members that stayed
+ *   AC 48.19 unheardPeers answers in numeric order, whatever order the members were declared in
+ *   AC 48.20 an answer exactly one window old is stale for unheardPeers too, not only for a quorum
  */
 
 import { describe, expect, it } from 'vitest';
@@ -251,5 +253,28 @@ describe('QuorumWatchdog', () => {
     expect(subject.unheardPeers()).toEqual([4]);
     clock.advance(999);
     expect(subject.hasQuorum()).toBe(true);
+  });
+
+  it('AC 48.19 — unheardPeers answers in numeric order, whatever order the members were declared in', () => {
+    // Declared 9, 5, 2 on purpose: a `sort` that is dropped, replaced by its receiver or
+    // given a `+` instead of a `-` answers in insertion order, and this is the only case
+    // where insertion order and numeric order differ. The list is an operator-facing
+    // answer ("who is silent"), so an unstable order is a page that changes wording
+    // between two reads of the same cluster state.
+    const { watchdog: subject } = watchdog([9, 5, 2]);
+
+    expect(subject.unheardPeers()).toEqual([2, 5, 9]);
+  });
+
+  it('AC 48.20 — an answer exactly one window old is stale for unheardPeers too', () => {
+    const { clock, watchdog: subject } = watchdog([2, 3]);
+
+    subject.observe(2);
+    clock.advance(1_000);
+
+    // The same boundary AC 48.3 measures for a quorum, asked of the list: `hasQuorum` at
+    // exactly the window is false, so `unheardPeers` at exactly the window must name the
+    // peer. A `>` here would let the two answers disagree about one peer at one instant.
+    expect(subject.unheardPeers()).toEqual([2, 3]);
   });
 });

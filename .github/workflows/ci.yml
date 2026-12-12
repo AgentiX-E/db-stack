@@ -397,6 +397,12 @@ jobs:
       # that case would read a sibling suite's crash as its own if they shared a slot.
       - name: One budget across three processes (S31..S35)
         run: pnpm --filter @agentix-e/db-e2e run test:cluster-decision
+      # S50/S51: the read path. A lease read that commits nothing, and a leader whose
+      # majority is gone refusing to answer from its own register. The second case kills two
+      # processes, so it owns an invocation: a sibling cluster competing for the same two
+      # seconds would make the lease's expiry a measurement of the runner.
+      - name: Lease reads and the leader that loses its majority (S50..S51)
+        run: pnpm --filter @agentix-e/db-e2e run test:cluster-decision-lease
       # Own invocation, not a third file in the same vitest process: this suite
       # restarts every node and drives snapshots every 15 entries, and running it
       # beside two other multi-process clusters made the result depend on how many

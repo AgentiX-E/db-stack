@@ -157,6 +157,9 @@ async function main() {
     preVote: true,
     checkQuorum: true,
     enableInstallSnapshot: cfg.enableInstallSnapshot ?? false,
+    // Absent means "no lease", which is the shipped default: the process reports what every
+    // deployment gets unless a suite asks for the fast path by name.
+    readLeaseMs: cfg.readLeaseMs,
   });
 
   // The engine's applied state, not the log, is what has to survive a restart.

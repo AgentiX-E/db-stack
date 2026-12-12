@@ -84,6 +84,17 @@ export default defineConfig({
       // case, and a mutant has to be judged in one.
       'src/__tests__/unit/DecisionRegister.test.ts',
       'src/__tests__/unit/RaftDecisionLog.test.ts',
+      // IT-280/IT-281: the read path added to the same file — a barrier that answers an
+      // index and a log that answers from it — and the watchdog arithmetic the lease
+      // rests on. Judged here rather than in a separate run because a mutant in the read
+      // path and a mutant in the register are the same question: does the suite object?
+      'src/__tests__/unit/IT280-the-read-that-proved-itself.test.ts',
+      'src/__tests__/unit/IT281-the-lease-expires-before-the-election.test.ts',
+      // The watchdog's own suite and the membership suite that reaches it through the
+      // adapter: both import the file `QuorumWatchdog.ts` became a mutation target for,
+      // and without them its mutants would be reported as "no test was asked".
+      'src/__tests__/unit/quorum-watchdog.test.ts',
+      'src/__tests__/unit/RaftAdapter.membership.test.ts',
       // IT-261: the answers that must not depend on the map's order. The live
       // suite has two groups that tie; three groups is what separates "the lowest
       // boundary" from "the last one read", and a leader without an id is the one

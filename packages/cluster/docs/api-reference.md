@@ -75,7 +75,7 @@ class RaftAdapter {
   getQuorumHealth(): QuorumHealth;
   getApplyFailure(): ApplyFailure | null;
   partitionSeam(): PartitionSeam | null;
-  readBarrier(): Promise<void>;
+  readBarrier(): Promise<number | null>;
   stop(): Promise<void>;
   releaseResources(): Promise<void>;
 }
@@ -85,6 +85,22 @@ class RaftAdapter {
 lower bound, returns an empty slice past the head, and returns an empty slice
 rather than throwing when compaction lands mid-read — a learner pulling entries
 must be able to tell "nothing there yet" from "I lost the race".
+
+`readBarrier()` answers the log index this node must have applied before its own state may
+answer a read, or `null` when it cannot prove that state is current. `null` is the answer in
+three states, and every one of them is a state the caller must handle rather than a fault: no
+lease configured (`readLeaseMs` is off by default), no majority answering inside that lease,
+or not the leader. A number is only returned when all three hold.
+
+The lease is bounded by the **shortest** election timeout — `electionTick × tickIntervalMs`,
+less one tick for the round trip between a follower resetting its timer and this node seeing
+the answer — not by the contact window `getQuorumHealth()` reports, which is the longest.
+The two are different questions: contact says "routing here will work", a lease says "nobody
+else can have been elected". A configured value above the ceiling is clamped and appears in
+`getIgnoredSettings()` with the arithmetic that produced it.
+
+Before IT-281 this method returned `undefined` unconditionally and three user documents
+described it as a quorum round trip it never performed.
 
 `init()` ends with a check the adapter can only make with the application's help:
 that the engine's state is where Raft says the node is. The optional
@@ -1701,8 +1717,8 @@ class RaftLogWalStorage implements IWalStorage {
 ```
 
 Five writes — `append`, `appendBatch`, `truncate`, `deleteFrom`,
-`storeSnapshot` — refuse by name: *this view of the Raft log is read-only:
-consensus decides every index*. A component handed the log to read that could
+`storeSnapshot` — refuse by name: _this view of the Raft log is read-only:
+consensus decides every index_. A component handed the log to read that could
 still append to it would be a second writer on a log whose positions are agreed
 by quorum.
 
@@ -1714,8 +1730,7 @@ Two numbers read differently here than on a WAL the caller owns:
 - `close()` releases nothing. The log belongs to the node, so a relay that stops
   must not end it.
 
-`timestamp` is `0` when the source records none — "not recorded", not an event in
-1970. A view that stamped `Date.now()` at read time would give the same entry a
+`timestamp` is `0` when the source records none — "not recorded", not an event in 1970. A view that stamped `Date.now()` at read time would give the same entry a
 different timestamp on every poll, and a consumer de-duplicating on it would see
 a new entry each time.
 

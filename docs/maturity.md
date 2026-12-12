@@ -5130,3 +5130,52 @@ owns the loader (a child process per extension, or a manifest capability), not t
 caller check cover a dependency the installer hoisted out of the extension's tree: it resolves the package from
 its own files, which are outside every extension root, and that is the same boundary the boot diagnosis reports
 two copies for.
+
+## IT-281 — The barrier that returned nothing, in three documents that said it did
+
+`RaftAdapter.readBarrier()` was an empty `async` method returning `void`, commented
+"@maboke123/raft-core guarantees linearizable reads natively". Three user-facing pages told a reader to
+`await adapter.readBarrier()` and then read from a follower — `docs/getting-started.md` called it a round trip
+through the leader's quorum, `docs/user-guide/cluster.md` called it a "linearizable barrier",
+`docs/user-guide/production-runbook.md` answered "reads stale" with "use `readBarrier()`". The method's entire
+effect was to return `undefined` slightly later, and nothing failed, because a barrier that does nothing is
+indistinguishable from a barrier that had nothing to do.
+
+**What the word has to mean.** A read is linearizable if it is ordered: through the log, or locally under a
+proof that no newer value exists elsewhere. The proof available to a leader is a **lease** — a majority answered
+it recently enough that no other node could have won an election — and the whole safety argument is the length
+of "recently enough". This repository already had the wrong length in the right place: `QuorumWatchdog` counts
+an answer as contact for the **longest** election timeout, which is what a router needs and is not a lease. A
+follower's election timer is drawn from `[min, max]`, so the bound is the **shortest** one.
+
+The barrier therefore returns the log index a reader must have applied, and `null` in the three states it cannot
+argue from: no lease configured, no majority inside the lease, or not the leader. The lease is opt-in
+(`RaftConfig.readLeaseMs`, off by default) and clamped to `electionTimeoutMin − tickInterval`, with the clamp
+reported by `getIgnoredSettings()` rather than swallowed.
+
+| Case | Where | Ask | Answer |
+| --- | --- | --- | --- |
+| `IT281` A1–A8 | `QuorumWatchdog` on an injected clock | a window other than the record's own | the order statistic, with the boundary at exactly `windowMs` |
+| `IT281` B1–B6 | adapter, watchdog, fake node | the six states | `null` for five of them, the commit index for the sixth |
+| `IT281` C1–C5 | adapter, configured lease | absent / 0 / inside / above / no room | `0`, `0`, unchanged, clamped with a reason, refused with a reason |
+| `IT280` 1–9 | `RaftDecisionLog` on a port with a barrier | a read, with and without proof | no entry at a proven index; an entry or a refusal without one |
+| `S50` | three OS processes over TLS | ten reads on the leader | the commit index does not move, and every read answers the ordered value |
+| `S51` | same, two followers killed | one read after the lease expires | `E_NOT_ORDERED` — not a value from the register |
+
+**The consumer, not just the producer.** The barrier exists for a reader, and the reader in this package is the
+decision log: its `read` was documented as "a write too, because the adapter exposes no ReadIndex round trip".
+It is not any more. `DecisionReplicationPort.readBarrier` is optional; when the port answers an index, the read
+waits for it and answers from the register, and a port that cannot answer keeps the ordered arrangement. `S50`
+measures the difference the only way it can be measured: ten reads, zero entries.
+
+**The comment that claimed a barrier in `proposeRead`.** The same sentence appeared a second time in
+`RaftGroupManager.proposeRead`, on a leader path that also never called it. That comment now states what the
+path does — leader-local read, at least as new as everything this node has committed, and not a barrier read —
+rather than naming a call that is not there.
+
+**What this still does not claim.** Follower reads. `readBarrier()` answers `null` on a follower, because a
+follower's copy is behind by definition and learning how far behind needs a ReadIndex round trip or a closed
+timestamp; `FollowerReadBarrier` and `FollowerReadGate` remain the host-supplied signals for that arrangement,
+unchanged. And the lease assumes the round trip between a follower resetting its timer and this node observing
+the answer is shorter than one tick — an assumption a WAN deployment with a tick below its RTT must not make,
+which is why the number is a configuration rather than a constant.

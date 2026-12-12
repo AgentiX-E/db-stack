@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`RaftAdapter.readBarrier()` answers an index, or `null`.** It used to be
+  `async (): Promise<void>` with an empty body commented "@maboke123/raft-core guarantees
+  linearizable reads natively", while `docs/getting-started.md`, `docs/user-guide/cluster.md`
+  and `docs/user-guide/production-runbook.md` told a reader to `await` it and then read from a
+  follower. Nothing failed, because a barrier that does nothing is indistinguishable from one
+  that had nothing to do.
+
+  It now returns the log index this node must have applied before answering from its own
+  state, and `null` in the three states it cannot argue from: no lease configured, no majority
+  inside the lease, or not the leader. The lease is new — `RaftConfig.readLeaseMs`, **off by
+  default** — and is bounded by the shortest election timeout rather than the longest, which
+  is the difference between "routing here will work" and "nobody else can have been elected".
+  A configured value above the ceiling is clamped and reported by `getIgnoredSettings()`.
+
+  `RaftDecisionLog.read()` consumes it: a read at a proven index answers from the register
+  with **no entry**, which removes the cost the module documented as unavoidable. A port
+  without `readBarrier` keeps every read ordered, unchanged.
+
+- **`QuorumWatchdog.quorumWithin(windowMs)`** asks the contact question over a window of the
+  caller's choosing; `hasQuorum()` is now that call at the record's own window, so the two
+  cannot disagree about what time it is or who answered.
+
 - **`DecisionNotOrderedError` is `DecisionNotOrderedByMemberError`.** `@agentix-e/db-node` exports a class of
   the same name meaning a different thing — "this store was asked and its log refused" — so the store wrapped
   this refusal and kept it on `cause`, where `leaderId` was unreadable by the retry loop that needed it

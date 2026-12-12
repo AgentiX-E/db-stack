@@ -175,7 +175,7 @@ read-only query set. A drill that has never been executed is a plan, not a capab
 | Control call answered `501 E_CAPABILITY_GAP` | what this deployment loaded | `detail` names the callback the host did not supply |
 | Writes rejected | `isLeader()`, `getLeader()` | Client should retry on the leader |
 | Writes slow | fsync latency, peer RTT | `RaftMetricsCollector` |
-| Reads stale | read mode used | Use `readBarrier()` or `ReadIndexManager` |
+| Reads stale | read mode used | `readBarrier()` answers `null` when it cannot prove freshness — a locally-served read that ignored that is the stale read |
 | Cluster unreachable | process, ports, certificates | Handshake test from §2 |
 | Disk filling | log growth vs snapshots | `snapshotInterval`, `maxLogEntries` |
 | Elections looping | election timeout vs GC pause | Increase `tickIntervalMs` |

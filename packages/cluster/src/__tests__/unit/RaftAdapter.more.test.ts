@@ -552,13 +552,13 @@ describe('RaftAdapter — snapshot API & resource teardown', () => {
     expect(() => adapter.stop()).not.toThrow();
   });
 
-  // AC 34.36
+  // AC 34.36 — `readBarrier` used to be asserted here as a third no-op. It is not one
+  // any more: it answers an index or `null`, and its own suite covers all six states.
   it('no-op methods resolve without error', async () => {
     const adapter = new RaftAdapter(minimalConfig());
     expect(() => adapter.step({ msgType: 1 })).not.toThrow();
     expect(() => adapter.flushApplyQueue()).not.toThrow();
     await expect(adapter.campaign()).resolves.toBeUndefined();
-    await expect(adapter.readBarrier()).resolves.toBeUndefined();
   });
 
   // AC 34.37

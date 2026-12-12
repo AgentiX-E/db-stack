@@ -93,6 +93,16 @@ describe('a decision through the log', () => {
     await expect(log.compareAndSet('quota', 0, 120)).resolves.toEqual({ applied: false, value: 60, attempts: 1 });
   });
 
+  it('applies a write whose expectation matches, which is the other half of a comparison', async () => {
+    const { log } = logFor();
+    await log.compareAndSet('quota', undefined, 60);
+
+    // The stale-expectation case above is the *losing* half. A predicate that always
+    // answered "the key is absent" would refuse this write as well as that one and look
+    // correct on every case that only ever loses.
+    await expect(log.compareAndSet('quota', 60, 45)).resolves.toEqual({ applied: true, value: 45, attempts: 1 });
+  });
+
   it('reads through the log, not from a copy', async () => {
     const { log, port } = logFor();
     await log.compareAndSet('quota', undefined, 60);
@@ -122,6 +132,18 @@ describe('a decision through the log', () => {
     await expect(attempt).rejects.toBeInstanceOf(DecisionNotOrderedByMemberError);
     await expect(attempt).rejects.toMatchObject({ code: NOT_ORDERED, key: 'quota', leaderId: 2 });
     await expect(attempt).rejects.toThrow(/the leader is 2/);
+  });
+
+  it('carries its own name, which is what a caller across a package boundary reads', async () => {
+    const { log, port } = logFor();
+    port.leader = false;
+
+    // `instanceof` does not cross a package boundary and neither does the class: the name
+    // is the only thing a caller in another package can discriminate by, and it is the
+    // reason issue #5's G4 hurt — two classes, one name, and a field on a `cause`.
+    await expect(log.compareAndSet('quota', undefined, 60)).rejects.toMatchObject({
+      name: 'DecisionNotOrderedByMemberError',
+    });
   });
 
   it('names the absence of a leader when it knows of none', async () => {
@@ -162,7 +184,7 @@ describe('a decision through the log', () => {
 });
 
 describe('the ports', () => {
-  it("forwards a group's four calls, in the group's own vocabulary", async () => {
+  it("forwards a group's calls, in the group's own vocabulary", async () => {
     const register = new DecisionRegister();
     const group = {
       proposeAt: vi.fn(async (entry: DecisionProposal) => {
@@ -172,6 +194,9 @@ describe('the ports', () => {
       waitForApplied: vi.fn(async () => undefined),
       isLeader: vi.fn(async () => true),
       getLeader: vi.fn(async () => 4),
+      // The barrier is the adapter's, and the group is what knows which adapter: a group
+      // port that answered this itself would be a second definition of "current".
+      getRaftAdapter: vi.fn(() => ({ readBarrier: async () => 9 })),
     };
     const port = raftGroupPort(group as unknown as RaftGroup);
     await expect(port.proposeAt({ msgId: 'a', command: 'c', type: 't', data: 'd' })).resolves.toEqual({
@@ -181,6 +206,8 @@ describe('the ports', () => {
     await expect(port.waitForApplied(4)).resolves.toBeUndefined();
     await expect(port.isLeader()).resolves.toBe(true);
     await expect(port.leaderId()).resolves.toBe(4);
+    await expect(port.readBarrier?.()).resolves.toBe(9);
+    expect(group.getRaftAdapter).toHaveBeenCalled();
   });
 
   it("reads an adapter's string position as a number", async () => {
@@ -189,10 +216,15 @@ describe('the ports', () => {
       getAppliedIndex: vi.fn(async () => 12),
       isLeader: vi.fn(async () => true),
       getLeader: vi.fn(async () => 1),
+      readBarrier: vi.fn(async () => 12),
     };
     const port = raftAdapterPort(adapter as unknown as RaftAdapter);
     const position = await port.proposeAt({ msgId: 'a', command: 'c', type: 't', data: 'd' });
     expect(position).toStrictEqual({ index: 12, term: 3 });
+    // The barrier is forwarded, not re-derived: the adapter is the only object that knows
+    // who answered this node and when.
+    await expect(port.readBarrier?.()).resolves.toBe(12);
+    expect(adapter.readBarrier).toHaveBeenCalled();
     // `"12" <= "9"` is true; every comparison against a position has to be a number.
     expect(typeof position.index).toBe('number');
   });
@@ -212,6 +244,52 @@ describe('the ports', () => {
     await expect(port.waitForApplied(9)).rejects.toThrow(/stopped applying short of it/);
     await expect(port.isLeader()).resolves.toBe(true);
     await expect(port.leaderId()).resolves.toBe(1);
+  });
+
+  it('a zero budget buys no second round trip, because the deadline is inclusive', async () => {
+    const read = vi.fn(async () => 0);
+    const adapter = {
+      propose: vi.fn(async () => ({ index: '1', term: '1' })),
+      getAppliedIndex: read,
+      isLeader: vi.fn(async () => true),
+      getLeader: vi.fn(async () => 1),
+    };
+    const port = raftAdapterPort(adapter as unknown as RaftAdapter, { appliedTimeoutMs: 0 });
+
+    // A budget of zero has to refuse on the first look. A deadline that only fired *past*
+    // its instant (`>` rather than `>=`) would spend another 2ms sleep and another read on
+    // a replica that has already been given no time at all — which is the difference
+    // between a timeout that means "I asked once and gave up" and one that means nothing.
+    await expect(port.waitForApplied(9)).rejects.toThrow(/stopped applying short of it/);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the deadline a decision waits under', () => {
+  it('falls back to the default rather than to no deadline at all', async () => {
+    const register = new DecisionRegister();
+    // An apply that lands on the next macrotask, which is the only arrangement that can
+    // tell the default apart from nothing: `setTimeout(fn, undefined)` fires at once, so a
+    // fallback that became `undefined` would time out a decision that was answered. The
+    // register's own timer is armed before this one exists, so the two are ordered.
+    const port: DecisionReplicationPort = {
+      async proposeAt(entry) {
+        setTimeout(() => register.absorb({ index: 1, data: entry.data }), 0);
+        return { index: 1, term: 1 };
+      },
+      async waitForApplied() {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      },
+      async isLeader() {
+        return true;
+      },
+      async leaderId() {
+        return 1;
+      },
+    };
+    const log = new RaftDecisionLog({ port, register });
+
+    await expect(log.compareAndSet('quota', undefined, 60)).resolves.toMatchObject({ applied: true });
   });
 });
 

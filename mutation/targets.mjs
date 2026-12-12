@@ -186,6 +186,14 @@ export const TARGETS = {
       "packages/cluster/src/consensus/decisions/DecisionRegister.ts",
       "packages/cluster/src/consensus/decisions/DecisionReplica.ts",
       "packages/cluster/src/consensus/decisions/RaftDecisionLog.ts",
+      // IT-281: the record a leader lease is argued from. `quorumWithin` is the same
+      // arithmetic as `hasQuorum` with the window as an argument, and the argument is the
+      // whole safety property: a `>=` that becomes `>` counts an answer at exactly the
+      // window's edge as contact, a dropped `needed <= 0` refuses a cluster of one, and a
+      // loop that stops counting early makes a four-member cluster decide on one answer.
+      // Every one of those is a stale read with better numbers, and no coverage line can
+      // see the difference.
+      "packages/cluster/src/consensus/core/QuorumWatchdog.ts",
     ],
     testConfig: "packages/cluster/vitest.mutation.config.ts",
     // Raised with the assemblers rather than lowered around them. Every file in

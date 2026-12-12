@@ -1346,7 +1346,13 @@ export class RaftGroupManager implements IConsensusLayer {
     const isLeader = await group.isLeader();
 
     if (isLeader) {
-      // Leader: linearizable read with readBarrier
+      // Leader: answered from this node's applied state, which is at least as new as
+      // everything it has committed. It is **not** a barrier read: the comment here used to
+      // claim `readBarrier` was in this path and no such call has ever been made, so a leader
+      // that has been deposed but has not yet noticed can answer with state a newer leader has
+      // already replaced. A caller that needs that closed asks
+      // `group.getRaftAdapter().readBarrier()` and waits for the index it names; `null` means
+      // this node cannot prove freshness and the read belongs somewhere else.
       const rows = await group.read(sql, params);
       const quorumResult = group.isReadQuorumReached(group.flexQuorum.commitQuorum, group.flexQuorum.commitQuorum);
       return { rows, quorumResult };

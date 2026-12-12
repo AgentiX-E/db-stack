@@ -605,6 +605,15 @@ export interface ClusterNodeSpec {
    * and that peer can never vote again.
    */
   enableInstallSnapshot?: boolean;
+  /**
+   * How long a leader may answer a read from its own copy, in milliseconds.
+   *
+   * Absent means every read is ordered through the log, which is the default this project
+   * ships. The lease is what makes a read cost a comparison instead of an entry, and the
+   * adapter clamps anything above the shortest election timeout — so a suite that sets it
+   * here is measuring the fast path, not asking for an unsafe one.
+   */
+  readLeaseMs?: number;
 }
 
 /** Spawn one Raft node process. */

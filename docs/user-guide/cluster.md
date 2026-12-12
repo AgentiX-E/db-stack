@@ -77,13 +77,34 @@ instead of hiding them behind retries.
 
 ### 1.4 Reading
 
+A read has two correct arrangements, and `readBarrier()` is the one that tells you which is
+available *now*:
+
 ```ts
-await adapter.readBarrier();            // linearizable barrier
-const status = await adapter.getStatus(); // { term, commitIndex, appliedIndex, ... }
+const barrier = await adapter.readBarrier(); // the index this node must apply, or null
+if (barrier === null) {
+  // This node cannot prove its copy is current: order the read through the log instead
+  // (a decision entry, a `RaftGroup.read`, or a retry on `getLeader()`).
+} else {
+  while ((await adapter.getAppliedIndex()) < barrier) await new Promise((r) => setTimeout(r, 2));
+  // Safe: state at least as new as everything committed when the barrier was taken.
+}
 ```
 
-For high read throughput use `ReadIndexManager` (no clock assumption) or
-`LeaseReadManager` (one fewer round-trip, requires bounded clock drift).
+`readBarrier()` answers a number only when **all three** hold: `readLeaseMs` is configured,
+this node is the Raft leader, and a majority answered it inside that lease. Anything else
+answers `null` — a follower answers `null` always, because a follower's copy is behind by
+definition and learning how far behind is a ReadIndex round trip or a closed timestamp, not
+this call.
+
+The lease is bounded below the **shortest** election timeout (`electionTick × tickIntervalMs`,
+less one tick for the round trip), not the longest: a follower that voted for another leader
+must have stopped hearing from this node for at least its own election timeout, and that one
+is drawn from the short end. A configured lease above the ceiling is clamped and recorded in
+`getIgnoredSettings()`.
+
+For a policy rather than a call, `ReadIndexManager` and `LeaseReadManager` remain available;
+`LeaseReadManager` needs bounded clock drift and is not wired into `readBarrier()`.
 
 ### 1.5 Proposing many entries
 

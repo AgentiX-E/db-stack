@@ -173,6 +173,31 @@ export interface RaftConfig {
    */
   checkQuorum?: boolean;
   /**
+   * How long a read may be answered from this node's own state, in milliseconds.
+   *
+   * **Off by default**, and it is a real trade rather than a switch: with a lease, a read
+   * on the leader costs a comparison instead of a log entry; without one, every read is
+   * ordered.
+   *
+   * What the number means is exact, and it is why this cannot default to "the election
+   * timeout". The evidence a lease rests on is a response from a majority: every member
+   * that answered received a heartbeat from this node moments earlier and reset its own
+   * election timer then, so none of them can have voted for another leader unless that
+   * heartbeat is older than *their* election timeout. Their timeouts are drawn from
+   * `[electionTick × tickIntervalMs, … + 2 ticks]`, so the bound is the **shortest** one,
+   * less the delay between the reset and this node observing the answer — one round trip,
+   * accounted for as one tick.
+   *
+   * Values above `electionTimeoutMin − tickInterval` are clamped to that ceiling and
+   * recorded in {@link RaftAdapter.getIgnoredSettings}: a lease longer than the shortest
+   * election timeout is a promise the cluster cannot keep, and the read it would permit is
+   * a read of a node that may already have been replaced.
+   *
+   * `0` disables the lease explicitly. Absent leaves it disabled, which is what every
+   * deployment predating this option gets.
+   */
+  readLeaseMs?: number;
+  /**
    * The other voting members, for modes that do not declare them in `peers`.
    *
    * A group on a shared transport keeps its membership in the manager that routes
@@ -417,6 +442,16 @@ export class RaftAdapter {
   private watchdog: QuorumWatchdog | null = null;
   /** How long an answer counts as contact, kept so a watchdog can be built later. */
   private quorumWindowMs = 0;
+  /** The shortest election timeout a follower of this node may use, in milliseconds. */
+  private electionTimeoutMinMs = 0;
+  /** The tick interval raft-core was configured with, in milliseconds. */
+  private tickIntervalMs = 0;
+  /**
+   * How long a read may be answered from this node's own state, in milliseconds.
+   *
+   * Zero means "never", which is the default: see {@link RaftConfig.readLeaseMs}.
+   */
+  private readLeaseMs = 0;
   private originalTcpTransport: OriginalRaftTcpTransport | null = null;
   /**
    * Where a shared transport keeps the links this node can cut.
@@ -749,6 +784,9 @@ export class RaftAdapter {
       const tickIntervalMs = this.config.tickIntervalMs || 100;
       const electionTimeoutMinMs = Math.max(100, this.config.electionTick * tickIntervalMs);
       const electionTimeoutMaxMs = Math.max(150, electionTimeoutMinMs + tickIntervalMs * 2);
+      this.tickIntervalMs = tickIntervalMs;
+      this.electionTimeoutMinMs = electionTimeoutMinMs;
+      this.readLeaseMs = this.resolveReadLeaseMs();
 
       // Build peer list
       const nodeId = String(this.config.id);
@@ -1291,6 +1329,68 @@ export class RaftAdapter {
     } catch {
       return false;
     }
+  }
+
+  /**
+   * The log index this node may answer a read from, or `null` when it cannot prove that
+   * its own state is current.
+   *
+   * Three ways to answer `null`, and each is a state this node cannot argue from rather
+   * than a state it has to guess about: no lease configured (the default), no evidence
+   * that a majority answered inside the lease, and not the leader. The role is checked
+   * at the library, not through {@link isLeader}, because that method's quorum test uses
+   * the *contact* window — which is the longest election timeout, and therefore not a
+   * lease (see {@link RaftConfig.readLeaseMs}).
+   *
+   * The index returned is the commit index: a caller that has applied it is reading state
+   * at least as new as anything a client had been told was committed. Returning `null`
+   * rather than throwing is deliberate — the caller's fallback (order the read through the
+   * log) is correct in every one of these states, and an exception would make the fast
+   * path's absence look like a fault.
+   */
+  async readBarrier(): Promise<number | null> {
+    // A forced leader has no evidence of anything: it acts as the leader because an
+    // operator said so, and its commit index is what that operator chose to accept.
+    if (this.readLeaseMs <= 0 || this._forceLeader || !this.node) return null;
+    const watchdog = this.watchdog;
+    // No watchdog is not "no peers": it is "this node does not know who the voters are",
+    // which is the one state in which a majority cannot be counted at all.
+    if (!watchdog) return null;
+    if (!(await this.node.isLeader())) return null;
+    if (!watchdog.quorumWithin(this.readLeaseMs)) return null;
+    return this.getCommitIndex();
+  }
+
+  /**
+   * The lease this node may use, given what it was asked for and what its followers can
+   * be relied on to do. See {@link RaftConfig.readLeaseMs} for why the ceiling exists.
+   */
+  private resolveReadLeaseMs(): number {
+    const configured = this.config.readLeaseMs;
+    if (configured === undefined) return 0;
+    if (configured <= 0) return 0;
+    // The shortest election timeout, less one tick for the round trip between a follower
+    // resetting its timer and this node seeing the answer.
+    const ceiling = this.electionTimeoutMinMs - this.tickIntervalMs;
+    if (ceiling <= 0) {
+      this.ignoredSettings.push({
+        setting: 'readLeaseMs',
+        reason: `no lease fits inside the shortest election timeout (${this.electionTimeoutMinMs}ms) minus one tick (${this.tickIntervalMs}ms)`,
+      });
+      return 0;
+    }
+    if (configured > ceiling) {
+      this.ignoredSettings.push({
+        setting: 'readLeaseMs',
+        reason: `clamped to ${ceiling}ms: a lease must expire before the shortest election timeout (${this.electionTimeoutMinMs}ms) does`,
+      });
+      logger.warn(
+        { nodeId: this.config.id, requested: configured, applied: ceiling },
+        '[RaftAdapter] readLeaseMs clamped — a lease longer than the shortest election timeout cannot be honoured',
+      );
+      return ceiling;
+    }
+    return configured;
   }
 
   /**
@@ -2142,14 +2242,6 @@ export class RaftAdapter {
    */
   getStorage(): any {
     return this.sqliteStorage || this.config.storage || null;
-  }
-
-  /**
-   * Read index barrier for linearizable reads.
-   * @maboke123/raft-core guarantees linearizable reads natively.
-   */
-  async readBarrier(): Promise<void> {
-    // @maboke123/raft-core guarantees linearizable reads without manual barrier.
   }
 
   // ──────────────────────────────────────────

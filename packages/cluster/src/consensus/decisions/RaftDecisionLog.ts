@@ -8,11 +8,12 @@
  * both get an answer, and exactly one of those answers is `applied`.
  *
  * What this costs is stated plainly rather than hidden: a decision is a write. A read is
- * a write too, because a read that does not go through the log is a read of a replica that
- * may be behind — which is the defect with better latency. A deployment that needs the
- * read path to be free needs a ReadIndex round trip wired to the adapter, which this
- * package does not expose yet; a barrier entry is the correct answer that is available
- * today, and it is the one shipped.
+ * a write too, **unless the port can prove this member's copy is current** — then the read
+ * is answered from the register at no entry, because a read that proved its own freshness
+ * is not reading a replica that may be behind. The proof is the port's, not this class's:
+ * {@link DecisionReplicationPort.readBarrier} answers the index this member must have
+ * applied, `null` when it cannot say. A port without a barrier keeps every read ordered,
+ * which is the arrangement that shipped first and still the default.
  *
  * @module consensus/decisions/RaftDecisionLog
  */
@@ -80,11 +81,13 @@ export interface DecisionProposal {
 /**
  * What the log needs from the consensus layer, and nothing else.
  *
- * Four calls, all of which any replicated log has: submit an entry and say where it
- * landed, wait until this member has applied it, and answer whether this member is the one
- * that orders. A port rather than a direct dependency on `RaftGroup` so that a deployment
- * driving `RaftAdapter` directly — a single-shard process, an embedded host — can hand in
- * the same four functions instead of constructing a group it does not otherwise need.
+ * Four calls every replicated log has — submit an entry and say where it landed, wait
+ * until this member has applied it, answer whether this member is the one that orders, and
+ * say who is — plus an optional fifth that is the difference between a read that costs an
+ * entry and one that costs a comparison. A port rather than a direct dependency on
+ * `RaftGroup` so that a deployment driving `RaftAdapter` directly — a single-shard process,
+ * an embedded host — can hand in the same functions instead of constructing a group it does
+ * not otherwise need.
  */
 export interface DecisionReplicationPort {
   /** Submit an entry and report the position it committed at. */
@@ -95,6 +98,20 @@ export interface DecisionReplicationPort {
   isLeader(): Promise<boolean>;
   /** Who orders them, when this member does not. */
   leaderId(): Promise<number | null>;
+  /**
+   * The index this member must have applied before its own register may answer a read,
+   * or `null` when it cannot prove that its copy is current.
+   *
+   * Optional, and the absence is a statement rather than an oversight: a port without a
+   * barrier keeps every read ordered through the log, which is correct and costs an entry.
+   *
+   * The number is a **proof obligation, not a hint**. Answering it says "everything
+   * committed when this call was made is in my state once I have applied this index", and a
+   * port that cannot establish that — no lease, no quorum, not the leader — answers `null`.
+   * Answering an index on anything less is the stale read this class exists to remove,
+   * arriving as a latency improvement.
+   */
+  readBarrier?(): Promise<number | null>;
 }
 
 export interface RaftDecisionLogOptions {
@@ -125,13 +142,28 @@ export class RaftDecisionLog implements IDecisionLog {
   }
 
   /**
-   * What the log has ordered for a key, through the log.
+   * What the log has ordered for a key.
    *
-   * A follower refuses instead of answering from its own copy. The copy may be behind the
-   * leader by entries this member has not applied yet, and a decision computed from a
-   * stale value is the 180 this class exists to remove — arriving by a different road.
+   * Two arrangements, and which one a deployment gets is decided by its port rather than
+   * by this class. With a barrier, the read is answered from the register after this
+   * member has applied the barrier's index — no entry, and no stale answer, because the
+   * index *is* the proof that the register is at least as new as the last commit. Without
+   * one, the read is ordered like a decision, which is correct and costs an entry; and a
+   * follower that cannot prove freshness still refuses instead of answering from its own
+   * copy, because a copy behind the leader is the 180 this class exists to remove,
+   * arriving by a different road.
+   *
+   * A barrier that answers an index this member cannot reach is not silently downgraded to
+   * the ordered read: the wait fails and the failure is the answer. Reporting "I should be
+   * current" and then serving an older value would be exactly the substitution the barrier
+   * was asked to prevent.
    */
   async read<T>(key: string): Promise<T | undefined> {
+    const barrier = await this.#port.readBarrier?.();
+    if (barrier !== undefined && barrier !== null) {
+      await this.#port.waitForApplied(barrier);
+      return this.#register.value(key) as T | undefined;
+    }
     const outcome = await this.#order({ op: 'read', key });
     return outcome.value as T | undefined;
   }
@@ -196,6 +228,10 @@ export function raftGroupPort(group: RaftGroup): DecisionReplicationPort {
     waitForApplied: (index) => group.waitForApplied(index),
     isLeader: () => group.isLeader(),
     leaderId: () => group.getLeader(),
+    // The barrier is the adapter's, because the evidence is: the group owns the replica,
+    // the adapter owns the record of who answered and when. Delegating keeps one
+    // definition of "current" for both the group and the bare-adapter arrangement.
+    readBarrier: () => group.getRaftAdapter().readBarrier(),
   };
 }
 
@@ -228,5 +264,6 @@ export function raftAdapterPort(
     },
     isLeader: () => adapter.isLeader(),
     leaderId: () => adapter.getLeader(),
+    readBarrier: () => adapter.readBarrier(),
   };
 }

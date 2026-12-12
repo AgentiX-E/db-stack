@@ -157,18 +157,29 @@ starting a node per write — see the [cluster guide](user-guide/cluster.md#13-w
 
 ## 5. Read it back
 
-A read that must not return stale data is a **read barrier**: it round-trips through the
-leader's quorum before answering.
+A read that must not return stale data cannot be answered from whatever this process happens
+to hold: it either goes through the log, or it is answered locally **only** once this node has
+proved its copy is current.
 
 ```js
-await adapter.readBarrier();          // wait until this node has applied the leader's commit index
-const status = await adapter.getStatus();
-console.log(status.commitIndex, status.appliedIndex);
+const barrier = await adapter.readBarrier();
+if (barrier === null) {
+  // No proof available on this node: order the read through the log, or ask the leader.
+} else {
+  while ((await adapter.getAppliedIndex()) < barrier) await new Promise((r) => setTimeout(r, 1));
+  // Local state, at least as new as everything committed when the barrier was taken.
+}
 ```
 
-Reading from a follower after `readBarrier()` is safe if the follower is in the same
-term as the leader; reading without a barrier is a *stale read* by definition, which is
-often exactly what you want for a dashboard and never what you want for a balance.
+`readBarrier()` answers `null` unless a lease is configured (`readLeaseMs`), this node is the
+leader, **and** a majority answered it inside that lease. It is off by default: with
+`readLeaseMs` unset every read is ordered, which is correct and costs one log entry.
+
+Reading from a follower is not what this call makes safe. A follower's copy is behind by
+definition, and learning how far behind takes a ReadIndex round trip or a closed timestamp —
+neither of which `readBarrier()` performs, so a follower answers `null`. Reading without a
+barrier is a *stale read* by definition, which is often exactly what you want for a dashboard
+and never what you want for a balance.
 
 ---
 
