@@ -558,8 +558,14 @@ jobs:
       # a kill-and-restart, and two independent clusters. Own invocation because it
       # kills a cluster's leader and then a second node, and the election timings
       # only mean something if nothing else is competing for the machine.
-      - name: Access face in front of a real Raft group (AC-E1..E12)
+      - name: Access face in front of a real Raft group (AC-E1..E17)
         run: pnpm --filter @agentix-e/db-e2e run test:edge-face
+      # The face's own control plane, which no suite drove directly: the six commands a
+      # supervisor sends it, each on a face that ends through the path the case asserts.
+      # A face killed by a failover case writes no dump, which is how this program came to
+      # read 75.86 % lines while every one of its commands was in use.
+      - name: Stand-alone face control plane (AC-E18..E25)
+        run: pnpm --filter @agentix-e/db-e2e run test:face-standalone-control
       # The client's connect timeout, reached by a peer that really drops the SYN:
       # a listener with a one-deep accept queue whose event loop is frozen, so the
       # kernel parks a couple of handshakes and drops the rest. No privileges, no

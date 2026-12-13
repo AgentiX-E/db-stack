@@ -231,11 +231,6 @@ export const BELOW_FLOOR: ReadonlyArray<{
     roadmap: 'IT-2026-12-12i',
   },
   {
-    file: 'harness/edge-face.mjs',
-    measured: { lines: 68.96, statements: 65.62, functions: 66.66 },
-    roadmap: 'IT-2026-12-12i',
-  },
-  {
     // IT-2026-12-13g drove the frames this program answers but no case had ever sent:
     // `applyBatch` (AC-E13), the batch refusal (AC-E14), the whole surface once more after
     // a crash-and-restart (AC-E15), a supervisor's SIGTERM (AC-E16) and a boot that cannot
@@ -592,6 +587,48 @@ export function summarise(map: CoverageMap, root: string): Summary {
 }
 
 /**
+ * The lines a run left unexecuted, as ranges a reader can open in an editor.
+ *
+ * A finding that says "lines 94.93 % < 95 %" leaves the operator to work out which
+ * line, on which machine, and the only machine that can answer is the one that took
+ * the measurement — so a gate that is red on a runner and green on a workstation
+ * sends its reader hunting a number they cannot reproduce. The ranges come from the
+ * statement map, which is what the percentage is computed from, so the two agree by
+ * construction rather than by intention.
+ *
+ * Consecutive lines are collapsed: the answer to "what should I cover" is a block of
+ * code, and a list of twelve individual line numbers reads as twelve problems.
+ */
+export function missedLines(map: CoverageMap, file: string): string[] {
+  if (!map.files().includes(file)) return [];
+  const data = map.fileCoverageFor(file).data;
+  const lines = new Set<number>();
+  // Built from the span map rather than from the counters: every span has a line, and a
+  // missing count is a statement that never ran. Reading it the other way round — counter
+  // ids looked up in the map — needs a guard for an id the two records cannot disagree on.
+  for (const [id, span] of Object.entries(data.statementMap)) if (data.s[id] === 0) lines.add(span.start.line);
+  return lineRanges([...lines]);
+}
+
+/** Line numbers as the ranges a reader opens: `1,2,3,7` is `1-3, 7`. */
+export function lineRanges(lines: readonly number[]): string[] {
+  const sorted = [...lines].sort((a, b) => a - b);
+  const ranges: string[] = [];
+  for (let index = 0; index < sorted.length; index += 1) {
+    const first = sorted[index] as number;
+    let last = first;
+    // A range grows while the next line is the next statement: `1,2,3` is one place to
+    // look, and `1,2,4` is two.
+    while (index + 1 < sorted.length && (sorted[index + 1] as number) === last + 1) {
+      index += 1;
+      last = sorted[index] as number;
+    }
+    ranges.push(last === first ? String(first) : `${first}-${last}`);
+  }
+  return ranges;
+}
+
+/**
  * Every `.mjs` program in the harness, as paths relative to the package root.
  *
  * Read from disk, not from the report, because the question the gate asks is what
@@ -653,6 +690,12 @@ export function check(
     floor?: number;
     unmeasured?: ReadonlyArray<{ file: string; reason: string; roadmap: string }>;
     belowFloor?: ReadonlyArray<{ file: string; measured: Partial<Record<Dimension, number>>; roadmap: string }>;
+    /**
+     * What to add to a finding about a file that is short: the lines, and how many
+     * processes recorded it. Optional because `check` is a pure function over rows and
+     * a case can judge a table it wrote by hand, which has no coverage map behind it.
+     */
+    explain?: (file: string) => string;
   } = {},
 ): { findings: string[]; debt: string[] } {
   const floor = options.floor ?? FLOOR;
@@ -698,7 +741,8 @@ export function check(
     }
     if (!entry) {
       findings.push(
-        `${file}: ${short.map((dimension) => `${dimension} ${row[dimension].toFixed(2)}%`).join(', ')} < ${floor}%`,
+        `${file}: ${short.map((dimension) => `${dimension} ${row[dimension].toFixed(2)}%`).join(', ')} < ${floor}%` +
+          (options.explain?.(file) ?? ''),
       );
       continue;
     }
@@ -719,7 +763,7 @@ export function check(
             (change) =>
               `${change.dimension} fell from the recorded ${change.recorded.toFixed(2)}% to ${row[change.dimension].toFixed(2)}%`,
           )
-          .join(', ')} — more than the ${TOLERANCE}-point band, so a debt grew.`,
+          .join(', ')} — more than the ${TOLERANCE}-point band, so a debt grew.` + (options.explain?.(file) ?? ''),
       );
       continue;
     }
@@ -941,10 +985,24 @@ export async function report(options: Judgement): Promise<{ summary: Summary; fi
     onDrift: (record) => drift.push(record),
   });
   const summary = summarise(map, options.root);
+  // The number of processes that recorded a program is part of the diagnosis: a file
+  // whose coverage fell between two runs of the same commit is either a runtime that
+  // instrumented it differently or a child whose dump never arrived, and the count is
+  // what tells those two apart.
+  const explain = (file: string): string => {
+    const absolute = join(options.root, file);
+    // A file is short on a judged dimension only when some statement did not run, so this
+    // list is never empty at a call site. The sentence is built without a branch for the
+    // empty case: a branch no run can take is a branch no case can cover.
+    const lines = missedLines(map, absolute);
+    const processes = scripts.get(absolute)?.length ?? 0;
+    return ` — lines not executed: ${lines.join(', ')}; ${processes} process(es) recorded it`;
+  };
   const { findings, debt } = check(summary.files, harnessPrograms(options.root), {
     floor: options.floor,
     unmeasured: options.unmeasured,
     belowFloor: options.belowFloor,
+    explain,
   });
 
   if (!options.quiet) {

@@ -6224,3 +6224,62 @@ family is measured.
 the rule that an unknown count refuses the boot exactly as a split does. The number was wrong in the
 direction that reads worse — an operator counting directories from the sentence found one where it
 said two — and it is the same class of error as #8's, one copy smaller.
+
+## IT-2026-12-13i — the control plane nobody measured, and a gate that names the line
+
+`edge-face.mjs` is 77 lines and read 68.96 / 65.62 / 66.66 on the runner. The missing twenty-odd
+lines were not decoration: `drain`, `reload`, the `catch` that answers a command it could not apply,
+`stop`, `SIGTERM` and `SIGINT`, the `main().catch` that reports a bind failure, and the two boot
+refusals. Every one of those commands was **in use** — `face-control.test.ts` drives all of them
+through `face-supervisor.mjs` — and the measurement could not see them for the reason this campaign
+already recorded once for `edge-node.mjs`: the face that served the control plane was the one a
+failover case killed on purpose, and a `SIGKILL`ed child writes no V8 dump.
+
+### The suite that ends where it looks
+
+`face-standalone-control.test.ts` spawns a face per case and ends it through the path the case
+asserts: `stop`, `SIGTERM`, or a refusal that must not kill it. Two one-voter Raft groups stand
+upstream, each with its own frame host, so a reload is proved by fact rather than by a counter — a
+key written straight to the second state owner reads back through the face, and a key only the first
+one ever had reads `null` afterwards, on a client that never reconnected.
+
+| Case | What it produces |
+| --- | --- |
+| `AC-E18` | `status` names the face's own pid, port and upstream; one frame moves `served` to 1 |
+| `AC-E19` | an idle drain answers `{drained: true, inFlight: 0, queueDepth: 0}`; the next frame is refused `E_FACE_DRAINING`; the port still accepts a connection; `rejected` is 1 |
+| `AC-E20` | a reload moves the state owner, and `status` reports the new upstream on the same port |
+| `AC-E21` | a reload with `maxQueueDepth: -1` is answered with the validation's own sentence, the upstream is unchanged, and the face still commits |
+| `AC-E22` | `{cmd:'teleport'}` and `{}` produce no message at all — the next message is the `status` reply |
+| `AC-E23` | `stop` answers, then exits 0, then the port is free |
+| `AC-E24` | `SIGTERM` exits 0 — the signal a supervisor actually sends |
+| `AC-E25` | no `FACE_CONFIG` exits 2 naming it; a taken port reports `[edge-face] fatal` and exits 1 |
+
+**Measured.** lines 68.96 → 100, statements 65.62 → 100, functions 66.66 → 100. The ledger entry is
+deleted, because the gate fails on an entry that stays after it is paid.
+
+### A number that is true on one machine and false on another
+
+The same commit read `engine-conformance.mjs` at 94.93 % lines on the runner and 100.00 % on a
+workstation, and `edge-node.mjs` at 91.66 against 95.00. Neither is a flake: the runner is Node
+22.15.1 on four cores and the workstation is Node 22.13.1 on thirty-two, and V8's block coverage is
+a statement about the text a runtime compiled. A gate that prints `lines 94.93% < 95%` therefore
+sends its reader to reproduce a measurement taken on a machine they do not have — which is the one
+thing they cannot do.
+
+So the finding now carries the answer instead of the question: the unexecuted lines, read from the
+same statement map the percentage is computed from, collapsed into ranges (`12-14, 30`), and the
+number of **processes that recorded the file**. The two halves answer two different repairs — a
+runtime that attributed a block differently is a record, a child whose dump never arrived is a suite
+that killed the wrong process — and telling them apart from the log is the whole point.
+
+`missedLines` and `lineRanges` are exported and tested directly: ranges against hand-written line
+lists, and the lines against a **real dump** of the two-function fixture whose second function no
+process called.
+
+### What this does not claim
+
+The local sweep cannot reproduce the runner's numbers, and it cannot even run to completion on Node
+22.13: `extension-guard-reach.test.ts` fails three cases because `module.registerHooks` arrives in
+22.15, which `IT-285` already documents as a version matrix rather than a claim. That is a known
+boundary of the ESM half, not a regression — and it is why the numbers above were recorded from the
+runner and why the gate now prints the lines rather than only the percentage.

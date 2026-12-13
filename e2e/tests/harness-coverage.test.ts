@@ -46,7 +46,9 @@ import {
   flag,
   harnessPrograms,
   isEntryPoint,
+  lineRanges,
   main,
+  missedLines,
   passthrough,
   plan,
   readDumps,
@@ -418,6 +420,73 @@ describe('IT-286 — the judgement', () => {
     // One program, and it is listed as below the floor: the fixture's second
     // function never ran, which is the same fact the totals carry.
     expect(table).toContain('1 program(s) measured; 1 below 95%.');
+  });
+});
+
+describe('IT-2026-12-13i — a finding that names a file also names the lines', () => {
+  it('collapses a run of unexecuted lines into one range, and keeps a gap a gap', () => {
+    expect(lineRanges([])).toEqual([]);
+    expect(lineRanges([6])).toEqual(['6']);
+    expect(lineRanges([3, 1, 2, 7, 9, 10])).toEqual(['1-3', '7', '9-10']);
+  });
+
+  it('answers the lines a real dump left unexecuted, and none once another process ran them', async () => {
+    const one = await coverageOf(scriptsUnder(readDumps(dumpsOne), harness));
+    // `skipped()` is never called by the first process; its body is the program's line 6.
+    expect(missedLines(one, programPath)).toEqual(['6']);
+
+    const both = await coverageOf(scriptsUnder(readDumps(dumpsBoth), harness));
+    expect(missedLines(both, programPath)).toEqual([]);
+  });
+
+  it('answers nothing for a file no dump measured, rather than inventing line 0', async () => {
+    const one = await coverageOf(scriptsUnder(readDumps(dumpsOne), harness));
+    expect(missedLines(one, join(harness, 'absent.mjs'))).toEqual([]);
+  });
+
+  it('appends the diagnosis to the finding, and to a debt that grew', () => {
+    const diagnose = ' — lines not executed: 6; 1 process(es) recorded it';
+    const explain = (): string => diagnose;
+    const short = check(
+      [{ path: 'harness/a.mjs', lines: 100, statements: 80, functions: 100, branches: 100 }],
+      ['harness/a.mjs'],
+      { unmeasured: [], belowFloor: [], explain },
+    );
+    expect(short.findings[0]).toBe(`harness/a.mjs: statements 80.00% < 95%${diagnose}`);
+
+    const grew = check(
+      [{ path: 'harness/a.mjs', lines: 80, statements: 80, functions: 80, branches: 80 }],
+      ['harness/a.mjs'],
+      {
+        unmeasured: [],
+        belowFloor: [
+          { file: 'harness/a.mjs', measured: { lines: 90, statements: 90, functions: 90 }, roadmap: 'IT-999' },
+        ],
+        explain,
+      },
+    );
+    expect(grew.findings[0]).toContain(`so a debt grew.${diagnose}`);
+  });
+
+  it('says the lines and the process count when it judges a real report', async () => {
+    const json = join(root, 'judged', 'summary.json');
+    const judged = await report({
+      dumps: dumpsOne,
+      root,
+      floor: 95,
+      unmeasured: [],
+      belowFloor: [],
+      quiet: true,
+      json,
+    });
+    const finding = judged.findings.find((line) => line.startsWith('harness/program.mjs:'));
+    // The suffix is the point: the number alone sent a reader hunting a machine they
+    // could not reproduce, and this is the machine that took the measurement.
+    expect(finding).toContain('lines not executed: 6');
+    expect(finding).toContain('1 process(es) recorded it');
+    // The summary is written where the caller asked, and its keys are absolute paths, which
+    // is the shape `coverage-gate.mjs` reads.
+    expect(JSON.parse(readFileSync(json, 'utf8'))).toHaveProperty('total');
   });
 });
 

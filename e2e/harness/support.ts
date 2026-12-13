@@ -97,6 +97,10 @@ export interface NodeMessage {
     // a caller catches, which is where issue #5 measured `leaderId` going missing.
     | 'decision:grant'
     | 'decision:grant:refused'
+    // The stand-alone face's answers to its supervisor: a drain's verdict, and a reload
+    // that was applied. Both are the face's own words, so the harness has to know them.
+    | 'drained'
+    | 'reloaded'
     | 'rejected-client';
   nodeId: number | string;
   data?: unknown;
