@@ -6276,6 +6276,31 @@ that killed the wrong process — and telling them apart from the log is the who
 lists, and the lines against a **real dump** of the two-function fixture whose second function no
 process called.
 
+### The lines the runner named
+
+The first run with the new sentence answered the question it was built for, in one line:
+
+```
+harness/engine-conformance.mjs: lines 94.93% < 95% —
+  lines not executed: 62-63, 69-70, 86-87, 384-385; 8 process(es) recorded it
+```
+
+Those are the program's four boot refusals: no `ENGINE_CONFORMANCE_CONFIG`, a configuration
+that is not JSON, an export the module does not have, and a phase the switch does not know. All
+four were unreachable from the suite — `AC-K8` covers the fifth (`dir` absent) — and they are
+exactly the paths an operator meets first when they run the program by hand, which is the use the
+file's own header advertises.
+
+`AC-K11`, `AC-K12` and `AC-K13` now drive them, and `runPhase` gained `config: null` (start with
+no configuration) and a verbatim string (start with one that is not JSON). The eight processes did
+not change: the gap was never a missing child, it was four arms no child had been asked to take —
+which is the answer the process count was there to give.
+
+Two things follow from the honest version of this story. The first is that the workstation's
+100.00 % was *wrong*, not merely different: those four arms had never run there either. The second
+is that a measurement which cannot say "these lines never ran" cannot be argued with, and the
+argument is worth more than the number.
+
 ### What this does not claim
 
 The local sweep cannot reproduce the runner's numbers, and it cannot even run to completion on Node

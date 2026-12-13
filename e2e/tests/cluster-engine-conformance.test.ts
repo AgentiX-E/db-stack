@@ -25,6 +25,10 @@
  *   AC-K7  writing resumes at the index the engine recovered, not at zero
  *   AC-K8  a program started without a directory refuses to run, and names what it needs
  *   AC-K9  a snapshot on disk that no longer matches its checksum stops the next process
+ *   AC-K10 the refusal table can fail — an engine that accepts mangled commands is named
+ *   AC-K11 no configuration, or one that is not JSON, refuses to run and says which
+ *   AC-K12 an export the module does not have refuses to run, naming the module
+ *   AC-K13 an unknown phase refuses to run rather than defaulting to one that writes
  *
  * AC-K2 is the one that keeps the rest honest: a conformance runner that reports success
  * for every engine is not a test, so the same program is pointed at an engine that ignores
@@ -56,15 +60,26 @@ interface Outcome {
   verdict: Verdict | null;
 }
 
-/** Run one phase in its own process, over a real directory, and read the verdict. */
+/**
+ * Run one phase in its own process, over a real directory, and read the verdict.
+ *
+ * `config: null` starts the program with no configuration at all, which is one of the two
+ * ways a caller gets it wrong before any engine is loaded; a string is used verbatim, so a
+ * case can hand over something that is not JSON.
+ */
 function runPhase(
   phase: string,
-  options: { dir?: string; engine?: string; export?: string; config?: string } = {},
+  options: { dir?: string; engine?: string; export?: string; config?: string | null } = {},
 ): Promise<Outcome> {
   const config =
-    options.config ?? JSON.stringify({ dir: options.dir, phase, engine: options.engine, export: options.export });
+    options.config === null
+      ? undefined
+      : (options.config ?? JSON.stringify({ dir: options.dir, phase, engine: options.engine, export: options.export }));
+  const env = { ...process.env };
+  if (config === undefined) delete env['ENGINE_CONFORMANCE_CONFIG'];
+  else env['ENGINE_CONFORMANCE_CONFIG'] = config;
   const child = spawn(process.execPath, [PROGRAM], {
-    env: { ...process.env, ...(config === undefined ? {} : { ENGINE_CONFORMANCE_CONFIG: config }) },
+    env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let stdout = '';
@@ -276,5 +291,40 @@ describe('engine conformance — the published kit, run from outside the package
       .map((result) => result.error ?? '')
       .join('\n');
     expect(reasons).toMatch(/expected a refusal/);
+  });
+
+  it('AC-K11: no configuration, or one that is not JSON, refuses to run and says which', async () => {
+    // The program is what an operator runs by hand against their own engine, so the four
+    // ways to invoke it wrongly are part of its contract: each one has to name what it
+    // could not read, because the alternative is a stack from somewhere inside the kit.
+    const unconfigured = await runPhase('contract', { config: null });
+    expect(unconfigured.code).toBe(2);
+    expect(unconfigured.stderr).toContain('[engine-conformance] ENGINE_CONFORMANCE_CONFIG missing');
+
+    const notJson = await runPhase('contract', { config: '{not json' });
+    expect(notJson.code).toBe(2);
+    expect(notJson.stderr).toContain('ENGINE_CONFORMANCE_CONFIG is not JSON');
+  });
+
+  it('AC-K12: an export the module does not have refuses to run, naming the module', async () => {
+    // A typo in `export` is the mistake a second engine invites. The default module is the
+    // harness engine, which has no such export; the message has to name both halves so the
+    // operator knows which file and which name disagreed.
+    const missing = await runPhase('contract', {
+      dir: join(tempDir('engine-conformance-export'), 'data'),
+      export: 'NoSuchEngine',
+    });
+    expect(missing.code).toBe(2);
+    expect(missing.stderr).toContain('has no export NoSuchEngine');
+    expect(missing.stderr).toContain('file-kv-engine.mjs');
+  });
+
+  it('AC-K13: an unknown phase refuses to run rather than defaulting to one that writes', async () => {
+    // `phase` decides what the process *writes*: `restart-write` installs a snapshot over a
+    // journal. A default that ran anyway would make a typo the cause of state nobody meant
+    // to commit, so the switch's last arm is a refusal.
+    const unknown = await runPhase('teleport', { dir: join(tempDir('engine-conformance-unknown'), 'data') });
+    expect(unknown.code).toBe(2);
+    expect(unknown.stderr).toContain('unknown phase teleport');
   });
 });
