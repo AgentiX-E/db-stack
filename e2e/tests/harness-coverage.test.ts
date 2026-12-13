@@ -372,6 +372,16 @@ describe('IT-286 — the judgement', () => {
     expect(held.findings).toEqual([]);
     expect(held.debt[0]).toContain('IT-999');
 
+    // IT-294 follow-up: a band around the record, because one runner run read
+    // `manager-node.mjs` at statements 87.93 % after 88.50 % with its lines and functions
+    // unchanged — one scenario finishing a statement sooner. Half a point below the record
+    // is that, and two points below it is erosion.
+    const withinBand = judge([row('harness/a.mjs', { lines: 89.5, statements: 82 })], ['harness/a.mjs'], {
+      belowFloor: [entry],
+    });
+    expect(withinBand.findings).toEqual([]);
+    expect(withinBand.debt[0]).toContain('IT-999');
+
     // One dimension paid, one still short: the record has to shrink, or the ratchet
     // never tightens and the entry outlives the reason for it.
     const halfPaid = judge([row('harness/a.mjs', { lines: 96, statements: 82 })], ['harness/a.mjs'], {

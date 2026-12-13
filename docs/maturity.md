@@ -5850,6 +5850,15 @@ and statements and drops the dimension that is paid.
 program at 12.34 % branches produces neither a finding nor a debt, and the table prints the number
 and says `0 below 95 %`. The local sweep is unchanged — this file only decides what a number means.
 
+**One run later — the band.** The next runner run moved one number the first two had held:
+`manager-node.mjs` read `statements 88.50 %` and then `87.93 %`, with its lines and functions
+unchanged, and the gate failed it by 0.57 of a point. The mechanism is the same one `12p` recorded
+for the harness as a whole — a scenario that waits for a convergence takes the paths it reaches in
+the time it has — so an exact comparison on a path-sensitive number is a gate that fails when the
+machine is busy. `TOLERANCE` is one percentage point, and the comparison now reads "more than a
+point below the record", not "below it". The band does not accumulate: the record does not move, so
+two runs each a point lower read two points down and trip it.
+
 **What this does not claim.** The branch number is not trusted; it is reported because a reader
 wants it and because a program that reaches 0 % is telling you something even if the exact value is
 noise. Nothing here makes the other three dimensions reproducible across *machines* — the record is

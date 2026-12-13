@@ -79,6 +79,20 @@ export const DIMENSIONS: readonly Dimension[] = ['lines', 'statements', 'functio
  */
 export const JUDGED: readonly Dimension[] = ['lines', 'statements', 'functions'];
 
+/**
+ * How far below its record a judged dimension may read before the gate calls it erosion.
+ *
+ * Branch coverage was excluded from `JUDGED` because it moved by tens of points between
+ * runs; the dimensions that remain still move, by a little. Four runner runs at one commit
+ * produced one such move: `manager-node.mjs` read `statements 88.50 %` and then `87.93 %`,
+ * with its lines and functions unchanged — one scenario finishing a statement earlier on a
+ * busier machine. A ratchet that fails on that is a ratchet that fails on the scheduler, so
+ * the comparison keeps a one-point band and calls a drop *beyond* it erosion. The band does
+ * not accumulate: the record does not move, so two runs each one point lower would read two
+ * points down and trip it.
+ */
+export const TOLERANCE = 1;
+
 /** The floor, and the same number every package's coverage gate uses. */
 export const FLOOR = 95;
 
@@ -675,7 +689,7 @@ export function check(
     // not mention, which is a debt that was never written down — reported below.
     const grew = short.flatMap((dimension) => {
       const recorded = entry.measured[dimension];
-      return recorded !== undefined && row[dimension] + 0.005 < recorded ? [{ dimension, recorded }] : [];
+      return recorded !== undefined && row[dimension] + TOLERANCE < recorded ? [{ dimension, recorded }] : [];
     });
     if (grew.length > 0) {
       findings.push(
@@ -684,7 +698,7 @@ export function check(
             (change) =>
               `${change.dimension} fell from the recorded ${change.recorded.toFixed(2)}% to ${row[change.dimension].toFixed(2)}%`,
           )
-          .join(', ')}. A debt may not grow.`,
+          .join(', ')} — more than the ${TOLERANCE}-point band, so a debt grew.`,
       );
       continue;
     }
