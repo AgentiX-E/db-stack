@@ -408,7 +408,7 @@ rule that never fires.
 | **CDC delivery over a network** | Not covered | The pump hands events to an `ICDCSink` the deployment supplies; the sinks exercised in CI are in-process (a recording sink, `InMemoryCDCSink`, the resolver, the failure injector). A webhook or Kafka sink is application code, and no suite here drives one over a real socket. The ordering, retry and loss properties are measured against the sink contract; a sink that lies about accepting a batch is outside it, and the contract says so. |
 | **Coverage of the gates** | Covered | `pnpm test:scripts && pnpm check:script-coverage` runs the gate suite a second time under Node's own coverage and judges the result: every `scripts/*.mjs` must appear in the report, or be listed with a reason and a roadmap id; every measured gate must clear 95 % on lines, branches and functions; and a recorded debt that was paid — or that grew — fails the gate. It found why nobody could quote a number before: a coverage report lists the files that were **loaded**, so six of the fifteen gates were simply absent from it, and losing all coverage of a gate made the report _shorter_ rather than red — the same shape as the documentation gate that used to skip packages with no `docs/`. **Fifteen** scripts are measured, and **both** lists are now empty. `check-package` was the last entry in `UNMEASURED` (importing it _ran_ the check) and `package-targets.mjs` the last in `BELOW_FLOOR` (three `behaviour` closures that called the built artefact, in a job with no `dist/`). The first is a driver whose process, sinks and target table are parameters, judged by 21 cases that build throwaway packages with a real `dist/` — including the rule that a package ships its docs, which now has a case in which it fires. The second is gone: its closures became `e2e/harness/published-probes.mjs`, a child programme run in the E2E job where there is a build, so the table they lived in had no reason left to be a module of its own. Eight scripts are at 100 % on all three dimensions and every other one clears the floor. The floor is measured on a pinned engine (`22.13.1`) and the gate prints that engine in its header, because V8's branch accounting moved inside the 22.x line: the same commit read 95.45 % for `audit-policy` on one minor and 93.48 % on another. Writing the cases found three defects in gates that predate them, and one in the code they were written against: `check-public-types` reported a type declared inside an exported namespace as one a consumer cannot name, `check-gates` never read the root manifest, `check-docs-api` discovered packages from three hard-coded directory names, and `check-package`'s new summary printed four frames of `node:internal` as the whole diagnosis of a failed probe — the first fixture said so. |
 
-| **Harness `.mjs` child programs** | Gated, campaign open (IT-286, `IT-2026-12-12i`) | Each program is spawned by a suite and its V8 dump merged, so every one is either measured and above the floor or named in `UNMEASURED`/`BELOW_FLOOR` with a reason a gate re-checks (`pnpm coverage:harness`). Twenty-one programs were still below 95 % on the judged dimensions at IT-303; `branches` is printed and not judged, because it is the one dimension that moves between two runs of one commit. |
+| **Harness `.mjs` child programs** | Gated, campaign open (IT-286, `IT-2026-12-12i`) | Each program is spawned by a suite and its V8 dump merged, so every one is either measured and above the floor or named in `UNMEASURED`/`BELOW_FLOOR` with a reason a gate re-checks (`pnpm coverage:harness`). Twenty-three programs were still below 95 % on the judged dimensions at IT-303; `branches` is printed and not judged, because it is the one dimension that moves between two runs of one commit. |
 
 Each row is tracked in the roadmap in
 [`db-stack-docs`](https://github.com/AgentiX-E/db-stack-docs/blob/main/plan/ROADMAP.md) with
@@ -6177,8 +6177,10 @@ whose data directory cannot be created, which must say so and exit 1 rather than
 52.63 → 84.21 %. What remained was four statements and three functions, and three of the four were
 *the interface's* fault rather than the suite's: the outbox's `appendBatch`, `write` and
 `getLastWrittenIndex` were declared by `IOutboxWriter` and called by no component. IT-303 removed
-them from the declaration (see below), and with them the program reads **98.27 / 96.72 / 100.00**
-on the three judged dimensions — the debt entry is gone.
+them from the declaration (see below). Functions left the record with them — 84.21 → **100.00**,
+three unreached functions gone — and what remains is the boot refusal, the `!msg.cmd` guard and the
+dispatcher's `catch`: the record now names those two dimensions, at the numbers the runner measured
+(**94.82 / 93.44**), not the 98.27 / 96.72 one local suite read for the same commit.
 
 **One thing `AC-E15` taught about `AC-E10`.** The bounded-stale refusal is *returned* as a verdict
 with `reason: 'E_NO_CLOSED_TS'`, not thrown, and `AC-E10`'s `.catch(...)` shape meant it would have
@@ -6572,7 +6574,7 @@ already exists for engines, and its framing (CRC, shard binding) is a different 
 suites depend on and which no cluster suite could fail.
 
 `manager-node.mjs` was the largest entry in the ledger at 92.45 / 88.50 / 75.00 when this
-section was written. IT-303 paid it — 98.80 / 97.23 / 100.00 — and most of the arms that took it
+section was written. IT-303 paid it — 97.61 / 96.13 / 100.00 on the runner — and most of the arms that took it
 there were not arms a cluster suite could reach from outside the process at all; they were its own
 lifecycle. The section below says which.
 
@@ -6628,6 +6630,16 @@ with none.
 | `S91` / `AC-C56` | a write drill on a node that has won no election: `failed: 1`, `distinctIndices: 0`, and the group's `commitIndex` unmoved                       |
 | `S92` / `AC-C57` | a payload the engine cannot decode: the caller is told the entry never applied, `commitIndex` moved, `appliedIndex` did not                      |
 | `S93` / `AC-C58` | on a SQL replica, `read` answers from SQLite over the state the apply loop built — and a key nobody wrote answers `null`                         |
+| `S94` / `AC-C59` | the same boot refusal for `raft-node.mjs`: `EEXIST`, exit 1, no `ready`, port never held |
+| `S95` / `AC-C60` | `raft-node.mjs` after `ready`: `SIGTERM` ends it with status 0 and the TLS listener goes with it |
+| `S96` / `AC-C61` | `raft-node.mjs` ignores a message with no command, and answers the next one |
+
+`S94`–`S96` are the same three questions asked of the other cluster program. `raft-node.mjs` drives
+`RaftAdapter` directly — no manager, no control plane — so its boot, its signal handler and its
+dispatcher are separate copies of code the manager's cases never touch, and a copy is where one of
+them gets fixed and the other does not. The record for that program lost its `functions` dimension
+because of them: the two unreached functions were exactly its `SIGTERM` handler and its
+`main().catch`.
 
 `S87` and `S88` are the same two shapes `AC-E16`/`AC-E17` assert for `edge-node.mjs`, and that is
 deliberate rather than duplicated: the two programs have different boot trees — one builds a
@@ -6652,16 +6664,25 @@ ids, and the position raft returned to the caller.
 
 | Command / suite                         | Result                                                                              |
 | --------------------------------------- | ----------------------------------------------------------------------------------- |
-| `test:process-lifecycle`                | 7 green, 26.6 s (one case waits out the 20 s apply deadline)                        |
-| `harness/manager-node.mjs`              | 92.45 / 88.50 / 75.00 → **98.80 / 97.23 / 100.00**; `BELOW_FLOOR` entry deleted     |
-| `harness/edge-node.mjs`                 | 98.27 / 96.72 / 100.00; entry deleted                                               |
+| `test:process-lifecycle` | 10 green, 27.4 s (one case waits out the 20 s apply deadline) |
+| `harness/manager-node.mjs` | 92.45 / 88.50 / 75.00 → **97.61 / 96.13 / 100.00** on the runner (98.80 / 97.23 over the eight suites that spawn it); entry deleted |
+| `harness/edge-node.mjs` | 91.66 / 90.47 / 84.21 → **94.82 / 93.44 / 100.00**; the entry keeps the two dimensions the runner still reads below the floor |
 | `test:harness`, `test:harness-coverage` | 51 and 47 green                                                                     |
 | `packages/cluster`                      | `typecheck`, `typecheck:tests` clean after three fixtures dropped the three members |
 
 ### What this does not claim
 
-Twenty-one programs are still below the floor, and two of the four dimensions that used to be
+Twenty-three programs are still below the floor, and two of the four dimensions that used to be
 unreachable in `manager-node.mjs` remain so: `servedGroup`'s refusal needs a shard the process
 registered no replica for, and the non-numeric `groupId` arm inside `partitions` is guarded by
 `liveGroupOf` before it is ever called. Neither is worth a case that lies about how the process
 is configured. `branches` is measured and still not judged, for the reason the ledger gives.
+
+The one correction this iteration owes its own record: `edge-node.mjs` was written down as paid on a
+local run of one suite (**98.27 / 96.72**), and the runner's sweep read **94.82 / 93.44** for the
+same commit. The gap is not flakiness — it is the difference between a suite that spawns this
+program for one scenario and a sweep that spawns it for thirteen, and it is why this file says a
+record is a number about the environment the gate runs in. The functions dimension did stay paid,
+because all three of its unreached functions were members of an interface this iteration deleted;
+the two statement dimensions went back on the books at the runner's numbers, with the three arms
+named.

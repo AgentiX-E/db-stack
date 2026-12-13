@@ -1,6 +1,6 @@
 /**
- * E2E — a manager node as a process an operator has to start, stop, write to and
- * read from.
+ * E2E — the cluster's two node programs as processes an operator has to start and
+ * stop, and that a test has to be able to write to and read from.
  *
  * Acceptance criteria covered:
  *   AC-C52  a node that cannot create its data directory says so before it binds
@@ -19,6 +19,14 @@
  *           stops at the entry rather than stepping over it
  *   AC-C58  on a SQL replica the read path answers from the table the apply loop
  *           built, not from a copy this harness kept
+ *   AC-C59  the adapter-level node refuses the same boot the manager does: a data
+ *           directory that is a file is a fatal error naming `EEXIST`, exit 1, no
+ *           `ready` — the two programs have different boot trees and one shape of
+ *           refusal
+ *   AC-C60  `raft-node` honours SIGTERM after `ready`: exit 0, and the TLS peer port
+ *           is free again
+ *   AC-C61  a message with no command is ignored by `raft-node` too, and the node
+ *           answers the next one
  *
  * Why these seven
  * ---------------
@@ -57,6 +65,7 @@ import {
   probePort,
   removeTempDir,
   spawnManagerNode,
+  spawnRaftNode,
   waitUntil,
 } from '../harness/support';
 
@@ -316,5 +325,88 @@ describe('a manager node as a process', () => {
       20_000,
     );
     expect(absent).toEqual({ key: 'never-written', value: null });
+  }, 90_000);
+});
+
+/**
+ * The same three questions for `raft-node.mjs`, which is a different program with the
+ * same obligations.
+ *
+ * It drives `RaftAdapter` directly rather than a `RaftGroupManager`: no control plane, no
+ * transport fan-out, one TLS listener and one log. That is why the manager's cases cannot
+ * stand in for it — the code path that creates the data directory, the signal handler and
+ * the message dispatcher are separate copies, and a copy is exactly where one of them gets
+ * fixed and the other does not.
+ */
+describe('an adapter-level node as a process', () => {
+  it('S94 / AC-C59: a data directory that is a file is refused by name, not by a deadline', async () => {
+    const base = dataDirFor('raft-node-occupied');
+    const occupied = join(base, 'not-a-directory');
+    writeFileSync(occupied, 'this path is a file\n');
+
+    const [port] = await getFreePorts(1);
+    const node = spawnRaftNode({
+      id: 1,
+      host: '127.0.0.1',
+      port: port!,
+      dataDir: occupied,
+      cert: certs.nodes[1]!,
+      peers: [],
+    });
+    nodes.push(node);
+
+    const failure = await node.waitFor((message) => message.type === 'error', 30_000, 'the refusal');
+    expect(failure.fatal).toBe(true);
+    // The two programs reach it from different calls — this one creates the parent
+    // directory first and then its own — and both name the same errno, which is what an
+    // operator greps for.
+    expect(String(failure.data)).toContain('EEXIST');
+
+    await node.waitForExit(30_000);
+    expect(node.exitStatus).toBe(1);
+    expect(node.messages.filter((message) => message.type === 'ready')).toEqual([]);
+    expect(await probePort(port!)).toBe('free');
+  }, 60_000);
+
+  it('S95 / AC-C60: SIGTERM stops the adapter node with status 0 and releases its listener', async () => {
+    const [port] = await getFreePorts(1);
+    const node = spawnRaftNode({
+      id: 1,
+      host: '127.0.0.1',
+      port: port!,
+      dataDir: dataDirFor('raft-node-sigterm'),
+      cert: certs.nodes[1]!,
+      peers: [],
+    });
+    nodes.push(node);
+    await node.waitForType('ready', 90_000);
+    expect(await probePort(port!)).toBe('busy');
+
+    node.process.kill('SIGTERM');
+    await node.waitForExit(30_000);
+
+    expect(node.exitStatus).toBe(0);
+    expect(await probePort(port!)).toBe('free');
+  }, 90_000);
+
+  it('S96 / AC-C61: a message with no command is ignored, and the next one is answered', async () => {
+    const [port] = await getFreePorts(1);
+    const node = spawnRaftNode({
+      id: 1,
+      host: '127.0.0.1',
+      port: port!,
+      dataDir: dataDirFor('raft-node-malformed'),
+      cert: certs.nodes[1]!,
+      peers: [],
+    });
+    nodes.push(node);
+    await node.waitForType('ready', 90_000);
+
+    node.send({});
+    node.send({ data: 'no command at all' });
+
+    const status = await node.request<{ membership: { voters: number[] } }>('status', {}, 'status', 20_000);
+    expect(status.membership.voters).toContain(1);
+    expect(node.messages.filter((message) => message.type === 'error')).toEqual([]);
   }, 90_000);
 });

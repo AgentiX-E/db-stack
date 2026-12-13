@@ -220,6 +220,23 @@ export const BELOW_FLOOR: ReadonlyArray<{
     measured: { lines: 88.37, statements: 87.5, functions: 87.5 },
     roadmap: 'IT-2026-12-12i',
   },
+  {
+    // Recorded from the runner's full sweep at IT-303, not from the one suite that
+    // reaches this program: the same commit read 98.27 / 96.72 in a local run of
+    // `cluster-edge-face.test.ts` and 94.82 / 93.44 over the sweep, which is the band
+    // this file documents for `branches` appearing on the dimensions a subset run
+    // over-reports. The record is a number about the environment the gate runs in.
+    //
+    // Functions left the record when the outbox's three dead members were deleted with
+    // `IOutboxWriter`'s (IT-303): they were three of the four statements this program
+    // was short of, and all three unreached functions. What remains is the boot refusal
+    // (`EDGE_NODE_CONFIG` missing), the `!msg.cmd` guard and the dispatcher's `catch` —
+    // three arms no case in the tree sends, all three of them a message or a
+    // configuration the harness never produces.
+    file: 'harness/edge-node.mjs',
+    measured: { lines: 94.82, statements: 93.44 },
+    roadmap: 'IT-2026-12-12i',
+  },
   { file: 'harness/edge-source.mjs', measured: { lines: 89.28, statements: 86.66 }, roadmap: 'IT-2026-12-12i' },
   {
     file: 'harness/extension-budget-member.mjs',
@@ -295,8 +312,12 @@ export const BELOW_FLOOR: ReadonlyArray<{
     roadmap: 'IT-2026-12-12i',
   },
   {
+    // Functions left the record at IT-303: the two unreached ones were this program's
+    // `SIGTERM` handler and its `main().catch`, and `S94`/`S95` reach both — a boot the
+    // directory refuses and a signal after `ready`. What remains below the floor is the
+    // adapter's own surface, which is what the next pass is for.
     file: 'harness/raft-node.mjs',
-    measured: { lines: 85.62, statements: 85.29, functions: 91.66 },
+    measured: { lines: 85.62, statements: 85.29 },
     roadmap: 'IT-2026-12-12i',
   },
   {
