@@ -6479,7 +6479,7 @@ real `RaftGroupManager`, one voter, with `clockSkewMs: 3000` applied to `Date.no
 a constant offset, so every duration it measures is unchanged and only what it says about *when* it
 is moves. Being the leader, it publishes its own `now` with `marginMs: 0`; the page is three seconds
 ahead of the reader, the round reports the fact as `clamped`, and the instant the ledger holds is on
-this side of the clock. The cluster harness gained one knobs' worth of code (`ManagerNodeSpec`,
+this side of the clock. The cluster harness gained one knob's worth of code (`ManagerNodeSpec`,
 ten lines in `manager-node.mjs`) for it, which is the smallest form this reproduction has.
 
 ### What this does not claim
