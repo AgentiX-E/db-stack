@@ -25,6 +25,7 @@ import {
   isEntryPoint,
   labelOf,
   orphanOutputs,
+  packedPaths,
   probeModule,
   resolveTarget,
   run,
@@ -389,6 +390,53 @@ test("a pack manifest that cannot be read is a finding", () => {
       assert.deepEqual(errors, ["✗ cluster: could not read the pack manifest"]);
     },
   );
+});
+
+/**
+ * The two shapes `npm pack --json` prints, and why both are read.
+ *
+ * npm 10 and 11 print an array; npm 12 prints an object keyed by package name. The
+ * reader used to index `[0]`, which on npm 12 is `undefined` — and `undefined.files`
+ * throws, which the caller reports as a pack manifest it could not read. The finding
+ * then lands against a package that ships its documentation perfectly well, so the
+ * symptom is a *false* finding in the gate whose job is to find true ones. Measured
+ * on this repository with npm 12.2.1: every package with a `docs/` tree was reported
+ * as missing it.
+ */
+test("the manifest npm 12 prints is read the same as the one npm 11 prints", () => {
+  const files = [{ path: "package.json" }, { path: "docs/guide.md" }];
+  const before = JSON.stringify([{ name: "cluster", files }]);
+  const after = JSON.stringify({ cluster: { name: "cluster", files } });
+
+  assert.deepEqual(packedPaths(before), ["package.json", "docs/guide.md"]);
+  assert.deepEqual(packedPaths(after), packedPaths(before));
+});
+
+test("a manifest that carries no file list is a finding, not a crash", () => {
+  assert.throws(() => packedPaths('{"cluster":{}}'), /no file list/);
+  assert.throws(() => packedPaths("[]"), /no file list/);
+});
+
+test("a package whose docs are in the tarball passes under either npm shape", () => {
+  for (const shape of ["array", "object"]) {
+    withFixture(
+      { ...packageFiles(), "cluster/docs/guide.md": "# Guide\n" },
+      (dir) => {
+        const errors = [];
+        const files = [{ path: "package.json" }, { path: "docs/guide.md" }];
+        const stdout =
+          shape === "array"
+            ? JSON.stringify([{ name: "cluster", files }])
+            : JSON.stringify({ cluster: { name: "cluster", files } });
+        const missing = checkPublishedDocs(dir, {
+          error: (line) => errors.push(line),
+          pack: () => ({ status: 0, stdout, stderr: "" }),
+        });
+        assert.equal(missing, 0, `${shape} shape`);
+        assert.deepEqual(errors, [], `${shape} shape`);
+      },
+    );
+  }
 });
 
 test("the documentation a package publishes is counted, not merely present", () => {

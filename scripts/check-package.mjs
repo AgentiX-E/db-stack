@@ -330,6 +330,32 @@ export function orphanOutputs(pkgDir, srcDir = "src") {
 }
 
 /**
+ * The file paths out of `npm pack --json`, in either shape npm prints it.
+ *
+ * npm 10 and 11 print a one-element array; npm 12 prints an object keyed by package
+ * name. Both are "the pack manifest", and a reader that assumes one shape does not
+ * disagree with the other — it throws, and the caller reports the throw as a pack
+ * manifest it could not read, which counts as a missing `docs/` tree. That is how
+ * this was found: a machine with npm 12 turned the rule into a finding against every
+ * package on a tree where every package ships its docs, and the gate that exists to
+ * catch a missing tarball entry was the thing failing.
+ *
+ * Neither shape is deprecated as far as the registry is concerned, so this accepts
+ * both rather than pinning to whichever npm the release happens to be cut with.
+ */
+export function packedPaths(stdout) {
+  const manifest = JSON.parse(stdout);
+  const entries = Array.isArray(manifest)
+    ? manifest
+    : Object.values(manifest ?? {});
+  const entry = entries[0];
+  if (!entry || !Array.isArray(entry.files)) {
+    throw new TypeError("the pack manifest carries no file list");
+  }
+  return entry.files.map((file) => file.path);
+}
+
+/**
  * The documentation has to be in the tarball as well as in the repository.
  *
  * Every package here ships `dist`, `README.md` and `CHANGELOG.md`, and every one
@@ -366,7 +392,7 @@ export function checkPublishedDocs(root, options = {}) {
 
     let paths;
     try {
-      paths = JSON.parse(packed.stdout)[0].files.map((file) => file.path);
+      paths = packedPaths(packed.stdout);
     } catch {
       error(`\u2717 ${pkg.dir}: could not read the pack manifest`);
       missing += 1;

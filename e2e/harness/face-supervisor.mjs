@@ -174,13 +174,32 @@ async function main() {
   const controlPort = await server.start();
 
   const addresses = { controlPort, facePort: first.port, facePid: first.pid };
-  send({ type: 'ready', data: addresses });
 
   const stop = async () => {
     await server.stop().catch(() => undefined);
     current.child.removeAllListeners('message');
     current.child.kill('SIGKILL');
   };
+
+  /**
+   * The signals, installed *before* the `ready` that follows.
+   *
+   * They used to be registered at the end of this function, after `ready` had already
+   * gone out — so a supervisor that announced itself and was then sent SIGTERM in the
+   * same millisecond died from the signal's default action instead of running `stop`,
+   * which is the one thing the announcement promised: the face goes with it. Measured
+   * as a flake in `AC-E28`, one run in a few hundred: the parent saw `exitCode` `null`
+   * rather than `0`, because a process killed by a signal has no exit code. The window
+   * is not hypothetical — it is every millisecond between two statements in this file,
+   * and a container runtime that starts and immediately stops a pod hits it.
+   */
+  for (const signal of ['SIGTERM', 'SIGINT']) {
+    process.on(signal, () => {
+      void stop().finally(() => process.exit(0));
+    });
+  }
+
+  send({ type: 'ready', data: addresses });
 
   process.on('message', async (msg) => {
     if (!msg || !msg.cmd) return;
@@ -197,12 +216,6 @@ async function main() {
       send({ type: 'error', data: String(error instanceof Error ? error.message : error) });
     }
   });
-
-  for (const signal of ['SIGTERM', 'SIGINT']) {
-    process.on(signal, () => {
-      void stop().finally(() => process.exit(0));
-    });
-  }
 }
 
 main().catch((error) => {
