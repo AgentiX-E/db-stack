@@ -277,8 +277,15 @@ export const BELOW_FLOOR: ReadonlyArray<{
     roadmap: 'IT-2026-12-12i',
   },
   {
+    // IT-2026-12-13i: AC-E26..E28 drove the three ways this supervisor meets an operator
+    // when the deployment will not start — no configuration, a face whose bind fails, and a
+    // SIGTERM that has to take the face with it — and the record is raised to what the
+    // runner then measured, because a debt that improves without the record moving protects
+    // nothing. What remains is the two arms of `ask()` that answer a face which hangs or
+    // answers `error`, and this supervisor hardcodes the only reload options a face can
+    // refuse, so neither can be produced through its endpoints.
     file: 'harness/face-supervisor.mjs',
-    measured: { lines: 80.95, statements: 78.35, functions: 74.07 },
+    measured: { lines: 88.09, statements: 86.59, functions: 88.88 },
     roadmap: 'IT-2026-12-12i',
   },
   {

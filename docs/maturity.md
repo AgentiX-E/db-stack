@@ -6296,6 +6296,16 @@ no configuration) and a verbatim string (start with one that is not JSON). The e
 not change: the gap was never a missing child, it was four arms no child had been asked to take —
 which is the answer the process count was there to give.
 
+**And the record moved with it.** Three more cases, `AC-E26..E28`, closed the supervisor's own
+boot refusals (no `SUPERVISOR_CONFIG`; a face whose bind fails, so the supervisor's first `await`
+rejects; and the `SIGTERM` path that stops the control plane and kills the face with it, asserted
+on the child's pid rather than on the supervisor's exit). `face-supervisor.mjs` went 80.95 / 78.35 /
+74.07 → **88.09 / 86.59 / 88.88** on the runner, and the record was raised to those numbers in the
+same iteration — a debt that improves without the record moving protects nothing. What remains
+there is the two arms of `ask()` that answer a face which hangs or answers `error`; this supervisor
+hardcodes the only reload options a face can refuse, so neither can be produced through its
+endpoints.
+
 Two things follow from the honest version of this story. The first is that the workstation's
 100.00 % was *wrong*, not merely different: those four arms had never run there either. The second
 is that a measurement which cannot say "these lines never ran" cannot be argued with, and the

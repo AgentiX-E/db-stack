@@ -29,6 +29,9 @@
  *   AC-E23 a stop command closes the face and ends the process with 0
  *   AC-E24 SIGTERM ends a face with 0, which is what a supervisor sends
  *   AC-E25 a face that cannot start says so — no configuration, or a port already taken
+ *   AC-E26 a supervisor started without a configuration refuses to run, naming it
+ *   AC-E27 a face that cannot bind stops the supervisor with a named fatal, exit 1
+ *   AC-E28 SIGTERM stops the supervisor and the face with it — no orphan on the port
  *
  * Everything is a real OS process over real TCP: the upstreams are one-voter Raft groups with
  * their own frame hosts, the client speaks frames, and nothing is stubbed.
@@ -48,8 +51,8 @@ import {
   makeTempDir,
   removeTempDir,
   spawnEdgeFace,
-  spawnFaceSupervisor,
   spawnEdgeNode,
+  spawnFaceSupervisor,
   waitUntil,
   type ChildNode,
   type EdgeNodeSpec,
