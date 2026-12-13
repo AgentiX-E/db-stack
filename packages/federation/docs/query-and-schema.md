@@ -93,19 +93,32 @@ ships the seam that holds the two apart: `ClosedTimestampLedger`. A host fills i
 const ledger = new ClosedTimestampLedger();
 router.setFollowerReadGate(ledger.gate);
 
+// The parse is the package's; the socket is the host's.
+const reader = controlTimestampReader(
+  {
+    status: async (member) => {
+      const response = await fetch(`https://${member}:9600/control/status`);
+      return response.json();
+    },
+  },
+  { groupId: '7' },
+);
+
 // One round, on a cadence the deployment already keeps for its health checks.
-await ledger.refresh(['east-1', 'west-1'], async (nodeId) => {
-  const page = await controlPlane.status(nodeId); // the host's own transport
-  if (page.closedTimestamp === undefined) return null;
-  return { nodeId, ...page.closedTimestamp, observedAt: Date.now() };
-});
+await ledger.refresh(['east', 'west'], reader);
 ```
 
-`ClosedTimestampReader` is the host's half: `(nodeId) => Promise<ClosedTimestampFact |
-null>`. `null` means *the node answered and can prove nothing* — a follower that has never
-heard from its leader — and is reported as `missing`, never as a failure. A rejection is
-the transport's own answer and is reported as `failed`, node by node, so one unreachable
-member cannot discard the facts the others delivered.
+`ClosedTimestampReader` is the port: `(nodeId) => Promise<ClosedTimestampFact | null>`.
+`null` means *the node answered and can prove nothing* — a follower that has never heard
+from its leader — and is reported as `missing`, never as a failure. A rejection is reported
+as `failed`, node by node, with the error's own `code` when it carried one, so one
+unreachable member cannot discard the facts the others delivered.
+
+`observe()` answers with an `ObserveResult`: `stored`, `not-newer` (carrying the instant
+the ledger holds), or `malformed` (carrying the field and the reason). A round reports the
+third as `rejected`, apart from `observed` and from `failed`: the node answered and the
+answer was not a fact, and counting it as an observation would report a healthy cadence
+over a ledger that cannot serve one read.
 
 `observe()` keeps the largest `closedTs` each node has ever reported and never expires it.
 That is sound rather than convenient: a closed timestamp is monotonic, because the claim
@@ -118,6 +131,43 @@ is refused quietly, because one broken reporter must not cost the good ones.
 
 What the ledger does not do: it does not poll, schedule or own a timer. Cadence and
 transport are the host's, and `refresh()` is one round of that decision.
+
+### The reader the middleware ships
+
+`controlTimestampReader(port, options?)` is a `ClosedTimestampReader` over any member that
+publishes the control contract — `groups[].closedTimestamp` on `GET /control/status`. The
+port is one question, `status(member): Promise<unknown>`, because addresses, TLS,
+authentication and retry are deployment facts; everything after the bytes is decided once,
+here, instead of once per host:
+
+```ts
+const reader = controlTimestampReader(
+  { status: (member) => fetch(`https://${member}:9600/control/status`).then((r) => r.json()) },
+  { groupId: '7' }, // the group that answers for this member
+);
+```
+
+| Answer | When |
+|---|---|
+| a `ClosedTimestampFact` | the page carries a row for the group, and the row carries a proof |
+| `null` | the member answered about itself and has no row for the group, or the row has no `closedTimestamp` |
+| a thrown `ControlTimestampRefusal` | the document is not a status page (`E_CONTROL_PAGE_UNRECOGNIZED`), or the page carries several groups and no `groupId` was configured (`E_GROUP_AMBIGUOUS`) |
+
+The third row is the decision worth stating. A page that is not a status document is a
+*refusal*, not `null`: read as "nothing to prove", a wrong URL or a proxy's error page
+becomes a member that looks merely behind, and the read is refused for staleness for ever
+with nothing in the report pointing at the actual fault. Ambiguity is refused for the same
+reason in the other direction — picking `groups[0]` would report one shard's freshness as
+another's, which is wrong only for the queries nobody watches.
+
+`observedAt` is stamped from this process's clock when the document arrives, never from the
+page's own `observedAt`: the age a router can act on is its own age for the evidence, and
+the member's instant is already inside `closedTs` minus `marginMs`. The numbers are passed
+through unchecked — `ClosedTimestampLedger` owns the shape of a fact and reports the field
+that is not one — so there is one definition of a fact rather than two. `MemberStatusPort`,
+`ControlTimestampReaderOptions`, `ControlTimestampRefusalCode` and the
+`ControlTimestampRefusal` class are the exported surface; `now` exists so a test can age a
+fact without waiting.
 
 ### The cadence, as a handle
 

@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`ClosedTimestampLedger.observe` answers `stored`, `not-newer` or `malformed`, and a round
+  reports the third as `rejected`.** It answered a boolean, and `refresh()` counted a fact it had
+  refused as `observed` — so a member whose page carried `closedTs: "soon"` produced a round
+  that read healthy while the ledger held nothing for that node, and the read that followed was
+  refused for a reason no report contained. The three answers exist because a caller has to tell
+  them apart: a node that restated the instant the ledger already had is healthy
+  (`not-newer`, carrying the instant held), and a node that stated a `NaN` is not (`malformed`,
+  carrying the field and the reason). `RefreshReport` gains `rejected` — the counts that could
+  not be taken, apart from `observed` and from `failed` — and `failed[]` gains the error's own
+  `code` when it has one (`E_CONTROL_PAGE_UNRECOGNIZED`, `ECONNREFUSED`), because a message is
+  prose and a code is what a dashboard counts. Measured by `IT-289` (8 cases) and `IT-299`.
 - **A refused consistency verdict names the reason most blocked nodes gave, not the first one
   registered.** `ConsistencyVerdict.reason` was the first blocked node's reason in registration
   order, so the same query over the same facts named `E_NO_CLOSED_TS` on one run and
@@ -20,6 +31,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`controlTimestampReader`: the parse every host was writing for itself.** `bounded_stale`
+  needs a member's closed timestamp, and the only source is that member's control plane —
+  `groups[].closedTimestamp` on `GET /control/status`. Between that field and a
+  `ClosedTimestampReader` sat a parse (which group row, which fields, whose clock ages the fact,
+  and what a document that is not a status page means), and three suites in this repository had
+  written it three slightly different ways. It is now one function over one port:
+
+  ```ts
+  const reader = controlTimestampReader(
+    { status: (member) => fetch(`https://${member}:9600/control/status`).then((r) => r.json()) },
+    { groupId: '7' },
+  );
+  ```
+
+  The port is one question, because addresses, TLS and retry are deployment facts and the shape
+  of the page is the contract. The page's shape is this function's decision and the numbers are
+  the ledger's, so there is one definition of a fact rather than two. A document that is not a
+  status page is refused (`E_CONTROL_PAGE_UNRECOGNIZED`) rather than read as "nothing to prove" —
+  the alternative turns a wrong URL into a member that looks merely behind, for ever. A page
+  that carries several groups and no configured `groupId` is refused (`E_GROUP_AMBIGUOUS`), since
+  returning the first row would report one shard's freshness as another's. `observedAt` is
+  stamped from this process's clock, never from the page's own. Measured by `IT-299` (10 cases)
+  and by `S77`/`S78` on two real clusters over six processes and mutual TLS.
 - **`ClosedTimestampPoller`: the cadence around the ledger, with a handle that ends it.** `IT-289`
   gave the package a ledger and one round of filling it, and wrote down what it deliberately did not
   do — "it does not poll, schedule, retry or own a timer" — because a router with a background task a

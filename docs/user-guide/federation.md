@@ -483,7 +483,12 @@ compared and no clocks are exchanged.
 states a closed timestamp; you hand it one function per node:
 
 ```ts
-import { ClosedTimestampLedger, ClosedTimestampPoller, FederatedQueryRouter } from "@agentix-e/db-federation";
+import {
+  ClosedTimestampLedger,
+  ClosedTimestampPoller,
+  controlTimestampReader,
+  FederatedQueryRouter,
+} from "@agentix-e/db-federation";
 
 const ledger = new ClosedTimestampLedger();
 
@@ -492,8 +497,39 @@ router.setFollowerReadGate(ledger.gate);   // the gate reads the ledger synchron
 router.registerNode(east);
 router.registerNode(west);
 
-// Your transport, your engine, your terms. `null` means "this node answered and cannot prove
-// anything" — a follower that has not heard from its leader — and a throw means "unreachable".
+// Your transport; the middleware's parse. Any member that publishes the control contract
+// (`groups[].closedTimestamp` on `GET /control/status`) needs no reader of its own.
+const reader = controlTimestampReader(
+  { status: (member) => fetch(`https://${member}:9600/control/status`).then((r) => r.json()) },
+  { groupId: "orders" },   // the group that answers for each member
+);
+
+// Fill it on a cadence. `stop()` ends it; the promise resolves once the round in flight is done.
+const poller = ClosedTimestampPoller.start({
+  ledger,
+  nodes: () => ["east", "west"],   // asked every round: membership moves
+  reader,
+  intervalMs: 2_000,
+  onRound: (report) => metrics.gauge("stale_witness", report.observed.length),
+});
+```
+
+**A member answers in one of three ways, and only two of them are about health.** A fact means
+*observed*. `null` means *this member answered and cannot prove anything* — a follower that has
+not heard from its leader — and is reported as `missing`. A throw means *could not be read*, is
+reported as `failed` with the error's own `code` when it has one, and never makes the round
+fail. A fourth list, `rejected`, is a member that stated something that is not a fact
+(`NaN`, a negative margin); the field is named, and counting it as observed would report a
+healthy cadence over a ledger that cannot serve one read.
+
+A document that is **not** a status page is refused (`E_CONTROL_PAGE_UNRECOGNIZED`) rather
+than read as `null`. That distinction is not cosmetic: a member pointed at the wrong endpoint —
+a real 200, a real JSON body, no `groups` in it — would otherwise look merely behind for ever,
+with the read refused for staleness and nothing in the report pointing at the URL. An engine
+whose control plane does not publish this contract passes its own callback instead, with the
+same three meanings:
+
+```ts
 async function readFact(nodeId: string) {
   const page = await fetch(`https://${nodeId}/status/groups/orders`).then((r) => r.json());
   const stated = page.closedTimestamp;
@@ -506,15 +542,6 @@ async function readFact(nodeId: string) {
     marginMs: stated.marginMs,        // the margin the node subtracted
   };
 }
-
-// Fill it on a cadence. `stop()` ends it; the promise resolves once the round in flight is done.
-const poller = ClosedTimestampPoller.start({
-  ledger,
-  nodes: () => ["east", "west"],   // asked every round: membership moves
-  reader: readFact,
-  intervalMs: 2_000,
-  onRound: (report) => metrics.gauge("stale_witness", report.observed.length),
-});
 ```
 
 What the poller does and does not do:

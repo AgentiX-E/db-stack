@@ -6024,3 +6024,61 @@ branches. The federation page now counts what the suite runs: 2 270 cases in 171
 first is the order a deployment asks its members in, and the second is the record rather than the
 label. Nothing here says the two runs would have been wrong; both were true of the state they
 described, and what a caller diffing them needed was the same sentence for the same facts.
+
+## IT-299 — The reader every host was writing for itself
+
+`IT-288` taught the router to decide a `bounded_stale` read from a member's closed timestamp,
+`IT-289` gave the package a ledger to hold the fact, and `IT-295` gave the ledger a cadence. The
+one thing still missing was the step before all three: getting the fact out of a control page.
+`GroupSummary.closedTimestamp` is on `GET /control/status` (C-02) and a `ClosedTimestampReader`
+takes four numbers, so between them sat a parse — which group row, which fields, whose clock
+becomes `observedAt`, and what a document that is not a status page means.
+
+Three suites in this repository had written it. `IT-287`'s wrote one version, `IT-289`'s another,
+and `S62`'s a third, each slightly differently, which is the evidence a fourth copy was coming.
+It is now `controlTimestampReader`, one function over one port.
+
+| Decision | Why |
+| --- | --- |
+| a port (`status(member)`), not a URL | addresses, TLS, authentication and retry are deployment facts; the shape of the page is the contract, and only the second belongs in a middleware |
+| a page that is not a status document **throws** | read as `null` ("nothing to prove") a wrong URL or a proxy's error page becomes a member that looks merely behind for ever, with the read refused and nothing in the report pointing at the fault — issue #8's lesson, one layer up |
+| several groups and no configured `groupId` **throws** | returning `groups[0]` would report one shard's freshness as another's, which is wrong only for the queries nobody watches |
+| no row for the group is `null` | the member answered about itself and has no proof for that group: a fact about the deployment, not a transport fault, and the router is the one that says `E_NO_CLOSED_TS` |
+| `observedAt` from this process's clock | the age a router can act on is its own age for the evidence; the member's instant is already inside `closedTs` minus `marginMs` |
+| the numbers are passed through unchecked | the ledger owns the shape of a fact and names the field that is not one; a second validator here would be a second definition, and the copy that drifts is whichever a test does not run |
+| a numbered `groupId` matches a named one | a control plane numbers its groups on the wire and a configuration names them; strict comparison would miss every real row |
+
+**One defect found on the way, and fixed here.** `refresh()` counted a fact it had refused as
+`observed`: `observe()` answered a boolean and the round ignored it. A member whose page carried
+`closedTs: "soon"` therefore produced a round that read healthy while the ledger held nothing for
+that node — and the read that followed was refused for a reason no report contained. `observe()`
+now answers `stored`, `not-newer` or `malformed`, and a round reports the third as `rejected`,
+with the field. `failed[]` also carries the error's own `code`, because a message is prose and a
+code is what a dashboard counts.
+
+**Measured.** `IT-299` is 10 cases: the fact and its clock, a numbered group matched against a
+named one, the only group taken when the member hosts one, ambiguity refused with the count in the
+message, the configured row read out of a page carrying several, `null` for a missing row, a row
+without a proof and a member hosting nothing, an unrecognised document refused by name and by
+code, five shapes of page refused (`groups` not an array, entries that are not rows, a `null`
+proof, a bare array, `null`), the numbers handed to the ledger which reports the field, and a
+transport failure reported as that node's (`ECONNREFUSED` carried, a plain `Error` not invented
+into one). `IT-289` grew to 8 cases with the outcome union and `rejected`.
+
+`S77`/`S78` are the deployment, on the arrangement `S62` already had — two real clusters, three
+processes each, two CAs, mutual TLS, a control plane on every node. `S77` points one member at
+`/control/health`: a real endpoint, a real 200, a real JSON body with no `groups` in it. The round
+reports that member as `failed` with `E_CONTROL_PAGE_UNRECOGNIZED`, the honest member as
+`observed`, and the read is still served — narrowed to the member that could prove itself, with
+the misconfigured one named. `S78` reads a real status page for a group the cluster does not host:
+`missing`, no failure, and the router refuses with `E_NO_CLOSED_TS` naming the member. The pair is
+the difference between a document that could not be read and one that says "no".
+
+**Coverage.** `controlTimestampReader.ts` and `ClosedTimestampLedger.ts` are 100 % on all four
+dimensions; the package is 99.54 / 99.54 / 100 / 98.69 and the federation page now counts 2 281
+cases in 172 files.
+
+**What this does not claim.** It does not choose which box answers for a member: leader, follower
+or read replica is a routing decision the deployment already made, and passing a follower's page is
+how a fact a follower can actually defend is obtained. It does not repair a malformed page, and it
+does not retry: a refusal costs one member one round, and the next round is one interval away.

@@ -62,7 +62,7 @@ function query(over: Partial<FederatedQuery> = {}): FederatedQuery {
 describe('IT-289 the ledger keeps the fact the router reads', () => {
   it('answers the gate for a node it has heard from, and says nothing about one it has not', () => {
     const ledger = new ClosedTimestampLedger();
-    expect(ledger.observe(fact('n1'))).toBe(true);
+    expect(ledger.observe(fact('n1'))).toEqual({ outcome: 'stored' });
 
     expect(ledger.gate('q-1', 'n1')).toEqual({ closedTs: NOW - SECOND });
     // Absence is absence: not a zero, and not a refusal. The router turns "no signal" into
@@ -77,36 +77,57 @@ describe('IT-289 the ledger keeps the fact the router reads', () => {
     ledger.observe(fact('n1', { closedTs: NOW - SECOND, observedAt: NOW }));
 
     // A node that reports an instant older than its own earlier report has fallen behind
-    // itself; keeping it would make the ledger prove less than it already could.
-    expect(ledger.observe(fact('n1', { closedTs: NOW - 2 * SECOND, observedAt: NOW + SECOND }))).toBe(false);
+    // itself; keeping it would make the ledger prove less than it already could. The answer
+    // carries what is held, because "not newer" is only useful next to what it was
+    // compared with.
+    expect(ledger.observe(fact('n1', { closedTs: NOW - 2 * SECOND, observedAt: NOW + SECOND }))).toEqual({
+      outcome: 'not-newer',
+      heldClosedTs: NOW - SECOND,
+    });
     expect(ledger.signal('n1')).toEqual({ closedTs: NOW - SECOND });
 
     // The same instant later is the leader still being there with that much applied.
-    expect(ledger.observe(fact('n1', { closedTs: NOW - SECOND, observedAt: NOW + SECOND }))).toBe(true);
+    expect(ledger.observe(fact('n1', { closedTs: NOW - SECOND, observedAt: NOW + SECOND }))).toEqual({
+      outcome: 'stored',
+    });
     expect(ledger.snapshot()[0]!.observedAt).toBe(NOW + SECOND);
 
     // The same instant earlier is a message that arrived out of order, and it is ignored.
-    expect(ledger.observe(fact('n1', { closedTs: NOW - SECOND, observedAt: NOW }))).toBe(false);
+    expect(ledger.observe(fact('n1', { closedTs: NOW - SECOND, observedAt: NOW }))).toEqual({
+      outcome: 'not-newer',
+      heldClosedTs: NOW - SECOND,
+    });
 
     // A newer instant moves the proof forward.
-    expect(ledger.observe(fact('n1', { closedTs: NOW, observedAt: NOW + 2 * SECOND }))).toBe(true);
+    expect(ledger.observe(fact('n1', { closedTs: NOW, observedAt: NOW + 2 * SECOND }))).toEqual({
+      outcome: 'stored',
+    });
     expect(ledger.signal('n1')).toEqual({ closedTs: NOW });
   });
 
-  it('refuses a fact it cannot compare, and keeps the ones it can', () => {
+  it('refuses a fact it cannot compare, names the field, and keeps the ones it can', () => {
     const ledger = new ClosedTimestampLedger();
     ledger.observe(fact('good'));
 
-    for (const broken of [
-      fact('n1', { closedTs: Number.NaN }),
-      fact('n1', { closedIndex: -1 }),
-      fact('n1', { closedIndex: 1.5 }),
-      fact('n1', { observedAt: Number.NaN }),
-      fact('n1', { marginMs: -1 }),
-      fact('n1', { nodeId: '' }),
-    ]) {
-      expect(ledger.observe(broken)).toBe(false);
+    // Each answer names the field that is not a fact, because "the ledger would not take it"
+    // is not a report an operator can act on and a field name is.
+    const broken: [string, ClosedTimestampFact][] = [
+      ['closedTs', fact('n1', { closedTs: Number.NaN })],
+      ['closedIndex', fact('n1', { closedIndex: -1 })],
+      ['closedIndex', fact('n1', { closedIndex: 1.5 })],
+      ['observedAt', fact('n1', { observedAt: Number.NaN })],
+      ['marginMs', fact('n1', { marginMs: -1 })],
+      ['nodeId', fact('n1', { nodeId: '' })],
+    ];
+    for (const [field, malformed] of broken) {
+      const result = ledger.observe(malformed);
+      expect(result.outcome).toBe('malformed');
+      expect(result.outcome === 'malformed' && result.field).toBe(field);
     }
+
+    // A `null` where a number belongs is the same refusal: it is what a page that meant
+    // "unknown" writes, and it is not an instant.
+    expect(ledger.observe(fact('n1', { closedTs: null as unknown as number })).outcome).toBe('malformed');
 
     // One node's malformed answer costs the others nothing: this is a map, not a ledger of
     // the last thing said.
@@ -129,6 +150,7 @@ describe('IT-289 the ledger keeps the fact the router reads', () => {
     expect(report.failed).toEqual([{ nodeId: 'n3', reason: 'no route to n3' }]);
     expect(report.observed).toEqual(['n1']);
     expect(report.missing).toEqual(['n2']);
+    expect(report.rejected).toEqual([]);
     expect(ledger.signal('n1')).toEqual({ closedTs: NOW - SECOND });
     expect(ledger.signal('n2')).toBeUndefined();
     expect(ledger.signal('n3')).toBeUndefined();
@@ -139,6 +161,22 @@ describe('IT-289 the ledger keeps the fact the router reads', () => {
       Promise.reject({ message: undefined, toString: () => 'link reset' }),
     );
     expect(bare.failed).toEqual([{ nodeId: 'n4', reason: 'link reset' }]);
+  });
+
+  it('reports a fact it refused for its shape as rejected, not as an observation', async () => {
+    const ledger = new ClosedTimestampLedger();
+    const report = await ledger.refresh(['n1', 'n2'], async (nodeId) =>
+      nodeId === 'n1' ? fact('n1') : fact('n2', { closedTs: Number.NaN }),
+    );
+
+    // The round is not a failure and the node is not missing: it answered, and the answer
+    // was not a fact. Counting it as `observed` would report a healthy cadence over a
+    // ledger that holds nothing for that node — and the read that follows would be refused
+    // for a reason nobody could see in the round.
+    expect(report.rejected).toEqual([{ nodeId: 'n2', field: 'closedTs', reason: 'closedTs is not a finite number' }]);
+    expect(report.observed).toEqual(['n1']);
+    expect(report.failed).toEqual([]);
+    expect(ledger.signal('n2')).toBeUndefined();
   });
 
   it('lists what it holds in node order, so a status page is stable', () => {

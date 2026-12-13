@@ -20,6 +20,14 @@
  *        the surviving datacenter is still served
  *   S63b the round that discovers the loss reports it as one node's failure rather than as a
  *        failed round — the surviving datacenter's fact is still accepted
+ *   S77  a member pointed at another endpoint — a real 200 that is not a status page — is
+ *        reported as a failed node with the refusal's code, and the honest member still serves
+ *   S78  a status page read with a group it does not host is "nothing to prove": the member is
+ *        named as blocked, and the round is neither failed nor rejected
+ *
+ * S77 and S78 are the same pair at the level of a deployment that issue #8 was at the level
+ * of a directory: a document that could not be read and a document that says "no" are
+ * different answers, and only one of them is a fault.
  *
  * Why the follower, not the leader
  * --------------------------------
@@ -38,8 +46,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   ClosedTimestampLedger,
   ClosedTimestampPoller,
+  ControlTimestampRefusal,
   FederatedQueryRouter,
+  controlTimestampReader,
   type FederatedNode,
+  type MemberStatusPort,
 } from '@agentix-e/db-federation';
 
 import { controlCall } from '../harness/control-http';
@@ -134,11 +145,17 @@ afterAll(async () => {
   }
 });
 
-/** The group page of one node, over the socket its control plane listens on. */
-async function groupPage(datacenter: Datacenter, index: number): Promise<GroupPage> {
+/** One node's whole status document, over the socket its control plane listens on. */
+async function statusPage(datacenter: Datacenter, index: number): Promise<unknown> {
   const answer = await controlCall(datacenter.addresses[index]!.controlPort, 'GET', '/control/status');
   expect(answer.status).toBe(200);
-  const page = (answer.body as { groups: GroupPage[] }).groups.find((group) => group.groupId === GROUP_ID);
+  return answer.body;
+}
+
+/** The group row of one node, for the assertions this suite makes about the page itself. */
+async function groupPage(datacenter: Datacenter, index: number): Promise<GroupPage> {
+  const body = (await statusPage(datacenter, index)) as { groups: GroupPage[] };
+  const page = body.groups.find((group) => group.groupId === GROUP_ID);
   if (!page) throw new Error(`${datacenter.name} node ${index + 1} does not report group ${GROUP_ID}`);
   return page;
 }
@@ -164,26 +181,28 @@ async function followerOf(datacenter: Datacenter): Promise<number> {
 }
 
 /**
- * The reader a deployment writes: one status page per member, parsed for the fact.
+ * The port a deployment writes: which box answers for a member, over which socket.
  *
- * `observedAt` is this process's clock at the moment the answer arrived, which is the age
- * the router can act on; the remote node's own instant is already inside `closedTs`.
+ * Everything after the bytes — the group row, the four numbers, the clock the fact is aged
+ * against, and what a document that is not a status page means — is the middleware's
+ * (`controlTimestampReader`), which is the half that must not differ between deployments.
+ *
+ * The follower, not the leader: a leader's closed timestamp is `now` by construction, so a
+ * follower is the only node whose answer this feature exists to carry.
  */
-function readerFor(members: ReadonlyMap<string, Datacenter>) {
-  return async (member: string) => {
-    const datacenter = members.get(member);
-    if (datacenter === undefined) throw new Error(`no datacenter named ${member}`);
-    const page = await groupPage(datacenter, await followerOf(datacenter));
-    const stated = page.closedTimestamp;
-    if (stated === undefined) return null;
-    return {
-      nodeId: member,
-      closedTs: stated.closedTs,
-      closedIndex: stated.closedIndex,
-      observedAt: Date.now(),
-      marginMs: stated.marginMs,
-    };
+function portFor(members: ReadonlyMap<string, Datacenter>): MemberStatusPort {
+  return {
+    status: async (member: string) => {
+      const datacenter = members.get(member);
+      if (datacenter === undefined) throw new Error(`no datacenter named ${member}`);
+      return statusPage(datacenter, await followerOf(datacenter));
+    },
   };
+}
+
+/** The shipped reader, configured with the group this federation routes for. */
+function readerFor(members: ReadonlyMap<string, Datacenter>) {
+  return controlTimestampReader(portFor(members), { groupId: GROUP_ID });
 }
 
 const MEMBERS = () =>
@@ -296,6 +315,60 @@ describe('a bounded-stale read across two datacenters, from each member’s own 
     // A stopped cadence leaves the fact where it is, and a fact is a promise about the past:
     // the same verdict is still available, and it is its age that will eventually refuse it.
     expect(routerOver(ledger).getConsistencyVerdict(query({ maxStaleMs: 5_000 })).satisfied).toBe(true);
+  });
+
+  it('S77: a member pointed at another endpoint is a failed node, and the honest member still serves', async () => {
+    const ledger = new ClosedTimestampLedger();
+    const honest = portFor(MEMBERS());
+    // The shape a copy-pasted URL has: `/control/health` is a real endpoint on this node, it
+    // answers 200, and its body is a real JSON document — with no groups in it.
+    const misconfigured: MemberStatusPort = {
+      status: async (member: string) => {
+        if (member !== 'east') return honest.status(member);
+        const answer = await controlCall(east.addresses[0]!.controlPort, 'GET', '/control/health');
+        expect(answer.status).toBe(200);
+        return answer.body;
+      },
+    };
+
+    const report = await ledger.refresh(['east', 'west'], controlTimestampReader(misconfigured, { groupId: GROUP_ID }));
+
+    // Read as "nothing to prove" this would have been a member that looks behind for ever,
+    // with the read refused and nothing in the report pointing at the URL.
+    expect(report.failed.map((entry) => entry.nodeId)).toEqual(['east']);
+    expect(report.failed[0]!.code).toBe('E_CONTROL_PAGE_UNRECOGNIZED');
+    expect(report.failed[0]!.reason).toContain('groups[]');
+    expect(report.observed).toEqual(['west']);
+    expect(report.missing).toEqual([]);
+
+    // One misconfigured member narrows the read; it does not refuse it while another member
+    // can prove itself, and the misconfigured one is named rather than dropped.
+    const verdict = routerOver(ledger).getConsistencyVerdict(query({ maxStaleMs: 5_000 }));
+    expect(verdict.satisfied).toBe(true);
+    expect(verdict.eligibleNodeIds).toEqual(['west']);
+    expect(verdict.blockedNodeIds).toEqual(['east']);
+  });
+
+  it('S78: a group the member does not host is “nothing to prove”, and the refusal names it', async () => {
+    const ledger = new ClosedTimestampLedger();
+    // A real status page, read for a group this cluster does not run. The member answered
+    // about itself and has no row for the group: that is a fact about the deployment, not a
+    // transport fault, and the router is the one that says so.
+    const report = await ledger.refresh(['east'], controlTimestampReader(portFor(MEMBERS()), { groupId: '8' }));
+
+    expect(report.missing).toEqual(['east']);
+    expect(report.failed).toEqual([]);
+    expect(report.rejected).toEqual([]);
+    expect(ledger.snapshot()).toEqual([]);
+
+    const onlyEast = new FederatedQueryRouter();
+    onlyEast.setFollowerReadGate(ledger.gate);
+    onlyEast.registerNode(federatedNode('east'));
+    const verdict = onlyEast.getConsistencyVerdict(query({ maxStaleMs: 5_000 }));
+
+    expect(verdict.satisfied).toBe(false);
+    expect(verdict.reason).toBe('E_NO_CLOSED_TS');
+    expect(verdict.blockedNodeIds).toEqual(['east']);
   });
 
   it('S63/S63b: a stopped datacenter’s fact ages out while the survivor keeps serving', async () => {
