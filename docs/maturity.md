@@ -408,7 +408,7 @@ rule that never fires.
 | **CDC delivery over a network** | Not covered | The pump hands events to an `ICDCSink` the deployment supplies; the sinks exercised in CI are in-process (a recording sink, `InMemoryCDCSink`, the resolver, the failure injector). A webhook or Kafka sink is application code, and no suite here drives one over a real socket. The ordering, retry and loss properties are measured against the sink contract; a sink that lies about accepting a batch is outside it, and the contract says so. |
 | **Coverage of the gates** | Covered | `pnpm test:scripts && pnpm check:script-coverage` runs the gate suite a second time under Node's own coverage and judges the result: every `scripts/*.mjs` must appear in the report, or be listed with a reason and a roadmap id; every measured gate must clear 95 % on lines, branches and functions; and a recorded debt that was paid — or that grew — fails the gate. It found why nobody could quote a number before: a coverage report lists the files that were **loaded**, so six of the fifteen gates were simply absent from it, and losing all coverage of a gate made the report _shorter_ rather than red — the same shape as the documentation gate that used to skip packages with no `docs/`. **Fifteen** scripts are measured, and **both** lists are now empty. `check-package` was the last entry in `UNMEASURED` (importing it _ran_ the check) and `package-targets.mjs` the last in `BELOW_FLOOR` (three `behaviour` closures that called the built artefact, in a job with no `dist/`). The first is a driver whose process, sinks and target table are parameters, judged by 21 cases that build throwaway packages with a real `dist/` — including the rule that a package ships its docs, which now has a case in which it fires. The second is gone: its closures became `e2e/harness/published-probes.mjs`, a child programme run in the E2E job where there is a build, so the table they lived in had no reason left to be a module of its own. Eight scripts are at 100 % on all three dimensions and every other one clears the floor. The floor is measured on a pinned engine (`22.13.1`) and the gate prints that engine in its header, because V8's branch accounting moved inside the 22.x line: the same commit read 95.45 % for `audit-policy` on one minor and 93.48 % on another. Writing the cases found three defects in gates that predate them, and one in the code they were written against: `check-public-types` reported a type declared inside an exported namespace as one a consumer cannot name, `check-gates` never read the root manifest, `check-docs-api` discovered packages from three hard-coded directory names, and `check-package`'s new summary printed four frames of `node:internal` as the whole diagnosis of a failed probe — the first fixture said so. |
 
-| **Harness `.mjs` child programs** | Gated, campaign open (IT-286, `IT-2026-12-12i`) | Each program is spawned by a suite and its V8 dump merged, so every one is either measured and above the floor or named in `UNMEASURED`/`BELOW_FLOOR` with a reason a gate re-checks (`pnpm coverage:harness`). Twenty-three programs were still below 95 % at IT-302; `branches` is printed and not judged, because it is the one dimension that moves between two runs of one commit. |
+| **Harness `.mjs` child programs** | Gated, campaign open (IT-286, `IT-2026-12-12i`) | Each program is spawned by a suite and its V8 dump merged, so every one is either measured and above the floor or named in `UNMEASURED`/`BELOW_FLOOR` with a reason a gate re-checks (`pnpm coverage:harness`). Twenty-three programs were still below 95 % on the judged dimensions at IT-302; `branches` is printed and not judged, because it is the one dimension that moves between two runs of one commit. |
 
 Each row is tracked in the roadmap in
 [`db-stack-docs`](https://github.com/AgentiX-E/db-stack-docs/blob/main/plan/ROADMAP.md) with
@@ -6554,16 +6554,18 @@ which is what a replica that guessed would get wrong silently.
 | `harness/sql-replica.mjs` | 86.66 / 82.00 / 75.00 → **100 / 100 / 100**; `BELOW_FLOOR` entry deleted |
 | `harness/sql-replica-port.mjs` | new program, **100 / 100 / 100** on the judged three |
 | `test:harness`, `test:harness-coverage` | 51 and 47 green |
-| gates | `check:gates` (every script wired), `check:english`, `typecheck`, `prettier`, `eslint` |
+| CI run of `586be71` | 55 of 55 jobs green; the harness report names **32 programs measured**, `sql-replica.mjs` and `sql-replica-port.mjs` at 100 / 100 / 100 on the judged three |
+| gates | `check:gates` (every script wired), `check:english`, `typecheck`, `prettier`, `eslint`, `pnpm preflight` 18 steps |
 
 `S82`–`S86` run in the `e2e-cluster` job, in the step after the catchup suite, because that
 is the job with a built tree; the chain `pnpm e2e` carries the same step locally.
 
 ### What this does not claim
 
-`branches` is 81.25 % on the probe and is not judged — the same reason the whole ledger
-excludes it: a branch count depends on which functions a child had compiled when it wrote
-its dump. The probe is also not a conformance kit for *arbitrary* replicas: `runEngineConformance`
+`branches` read 81.25 % locally and 87.50 % on the runner for the probe and is not judged —
+the same reason the whole ledger excludes it: a branch count depends on which functions a
+child had compiled when it wrote its dump, and the two runs of one commit disagree on that
+dimension alone. The probe is also not a conformance kit for *arbitrary* replicas: `runEngineConformance`
 already exists for engines, and its framing (CRC, shard binding) is a different contract from
 `IShardReplica`'s. What is measured here is the harness replica's own port, which the cluster
 suites depend on and which no cluster suite could fail.
