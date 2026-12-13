@@ -13,10 +13,12 @@
  *   - and the level could not be asked for at all without a `minLsn`, so a caller who
  *     stated a bound in time got `E_CAPABILITY_GAP` instead.
  *
- * The cluster package decides this level in time (`FollowerReadBarrier` takes `nowMs`
- * and `maxStaleMs`; IT-178). These cases put the router back on that footing, and the
- * last one holds the two implementations to the same answer for the same numbers —
- * which is the cross-check IT-179 claimed and could not make while the units differed.
+ * The cluster package decides this level in time (`FollowerReadBarrier` takes a clock and
+ * a `maxStaleMs`; IT-178, and IT-304 for which clock). These cases put the router back on
+ * that footing, and the last one holds the two implementations to the same answer for the
+ * same numbers — which is the cross-check IT-179 claimed and could not make while the
+ * units differed. "The same numbers" now includes the clock: both sides are told it, so a
+ * disagreement is about the comparison and never about which instant each one read.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -152,7 +154,14 @@ describe('IT-288 the router and the cluster barrier agree, for the same numbers'
 
     for (const { closedTs, maxStaleMs } of cases) {
       const local = evaluateBoundedStaleSignal('q', 'n1', { closedTs }, NOW - maxStaleMs);
-      const barrier = new FollowerReadBarrier({ closedTimestamp: () => closedTs } as IFollowerReadSignals);
+      // The barrier's clock is the node's, and this comparison is about the same numbers on
+      // both sides — so the node's clock is stated too. Until IT-304 the barrier derived its
+      // bound from `nowMs` on the request, and this case could compare the two
+      // implementations by passing the instant; now that a duration is measured on the
+      // judge's clock, the instant has to be given to the judge instead.
+      const barrier = new FollowerReadBarrier({ closedTimestamp: () => closedTs } as IFollowerReadSignals, {
+        now: () => NOW,
+      });
       const remote = await barrier.decide({
         queryId: 'q',
         groupId: 'G',
@@ -170,7 +179,9 @@ describe('IT-288 the router and the cluster barrier agree, for the same numbers'
 
   it('answers E_NO_CLOSED_TS on both sides when the node has never reported one', async () => {
     const local = evaluateBoundedStaleSignal('q', 'n1', undefined, NOW);
-    const barrier = new FollowerReadBarrier({ closedTimestamp: () => undefined } as IFollowerReadSignals);
+    const barrier = new FollowerReadBarrier({ closedTimestamp: () => undefined } as IFollowerReadSignals, {
+      now: () => NOW,
+    });
     const remote = await barrier.decide({
       queryId: 'q',
       groupId: 'G',
