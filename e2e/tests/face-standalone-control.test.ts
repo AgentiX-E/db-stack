@@ -48,13 +48,12 @@ import {
   makeTempDir,
   removeTempDir,
   spawnEdgeFace,
+  spawnFaceSupervisor,
   spawnEdgeNode,
   waitUntil,
   type ChildNode,
   type EdgeNodeSpec,
 } from '../harness/support';
-
-const PROGRAM = fileURLToPath(new URL('../harness/edge-face.mjs', import.meta.url));
 
 const dirs: string[] = [];
 const children: ChildNode[] = [];
@@ -320,9 +319,9 @@ describe('the stand-alone face — its own control plane, in its own process', (
   it('AC-E25: a face that cannot start says so — no configuration, or a port already taken', async () => {
     // No configuration: the message names the variable, because the alternative is a face
     // that reads `undefined` and fails somewhere else with a stack about a port.
-    const unconfigured = await runRaw(undefined).catch((error: Error) => error);
-    expect(unconfigured).toMatchObject({ code: 2 });
-    expect(String((unconfigured as { stderr: string }).stderr)).toContain('FACE_CONFIG missing');
+    const unconfigured = await runProgram('edge-face.mjs', 'FACE_CONFIG');
+    expect(unconfigured.code).toBe(2);
+    expect(unconfigured.stderr).toContain('FACE_CONFIG missing');
 
     // A taken port: the bind is the first thing the face does, and its failure is the
     // difference between an operator reading one line and a supervisor restarting a face
@@ -331,7 +330,11 @@ describe('the stand-alone face — its own control plane, in its own process', (
     const holder = net.createServer(() => {});
     await new Promise<void>((resolve) => holder.listen(taken!, '127.0.0.1', () => resolve()));
     try {
-      const clash = await runRaw(JSON.stringify({ listenPort: taken, upstreamPort: taken }));
+      const clash = await runProgram(
+        'edge-face.mjs',
+        'FACE_CONFIG',
+        JSON.stringify({ listenPort: taken, upstreamPort: taken }),
+      );
       expect(clash.code).toBe(1);
       expect(clash.stderr).toContain('[edge-face] fatal');
       expect(clash.stderr).toMatch(/EADDRINUSE|cannot listen/);
@@ -341,12 +344,81 @@ describe('the stand-alone face — its own control plane, in its own process', (
   });
 });
 
-/** Spawn the program directly, for the two cases that are about a face that never serves. */
-function runRaw(config: string | undefined): Promise<{ code: number | null; stderr: string }> {
+describe('the supervisor that owns the face — its boot refusals and its signals', () => {
+  it('AC-E26: no SUPERVISOR_CONFIG exits 2, naming it', async () => {
+    const outcome = await runProgram('face-supervisor.mjs', 'SUPERVISOR_CONFIG');
+    expect(outcome.code).toBe(2);
+    expect(outcome.stderr).toContain('SUPERVISOR_CONFIG missing');
+  });
+
+  it('AC-E27: a face that cannot bind stops the supervisor with a fatal error, exit 1', async () => {
+    const [taken, upstream] = await getFreePorts(2);
+    const holder = net.createServer(() => {});
+    await new Promise<void>((resolve) => holder.listen(taken!, '127.0.0.1', () => resolve()));
+    try {
+      const supervisor = spawnFaceSupervisor({ listenPort: taken!, upstreamPort: upstream!, reloadTo: upstream! });
+      children.push(supervisor);
+
+      // The face's bind fails, so the face exits before it is ready, so the supervisor's
+      // first `await` rejects. The alternative to this named fatal is a supervisor that sits
+      // there reporting a face it never started.
+      const failure = await supervisor.waitForType('error', 60_000).catch((error: Error) => error);
+      expect(failure).toMatchObject({ fatal: true });
+      await waitUntil(async () => supervisor.exited, 20_000, 'the supervisor to give up');
+      expect(supervisor.process.exitCode).toBe(1);
+      expect(supervisor.stderrTail.join('\n')).toContain('before becoming ready');
+    } finally {
+      await new Promise<void>((resolve) => holder.close(() => resolve()));
+    }
+  });
+
+  it('AC-E28: SIGTERM stops the supervisor and the face with it', async () => {
+    const [listenPort, upstream] = await getFreePorts(2);
+    const supervisor = spawnFaceSupervisor({ listenPort: listenPort!, upstreamPort: upstream!, reloadTo: upstream! });
+    children.push(supervisor);
+    const ready = await supervisor.waitForType('ready', 60_000);
+    const facePid = (ready.data as { facePid: number }).facePid;
+    // A supervisor reporting its own pid as the face's would pass a restart test and prove
+    // nothing about process boundaries.
+    expect(facePid).not.toBe(supervisor.process.pid);
+
+    supervisor.process.kill('SIGTERM');
+    await waitUntil(async () => supervisor.exited, 20_000, 'the supervisor to honour SIGTERM');
+    expect(supervisor.process.exitCode).toBe(0);
+    // The face is the child the supervisor promised to end: one that exits and leaves it
+    // bound turns the next start into an `EADDRINUSE`.
+    await waitUntil(async () => !running(facePid), 20_000, `face ${facePid} to be gone`);
+  });
+});
+
+/** Whether a pid exists, without signalling it. */
+function running(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Spawn a harness program with its configuration variable absent, or set to `config`.
+ *
+ * The cases that use it are about a process that never serves, so there is no port to wait
+ * on and no message to wait for: the exit code and stderr are the whole answer.
+ */
+function runProgram(
+  program: string,
+  variable: string,
+  config?: string,
+): Promise<{ code: number | null; stderr: string }> {
   const env = { ...process.env };
-  if (config === undefined) delete env['FACE_CONFIG'];
-  else env['FACE_CONFIG'] = config;
-  const child = spawn(process.execPath, [PROGRAM], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+  delete env[variable];
+  if (config !== undefined) env[variable] = config;
+  const child = spawn(process.execPath, [fileURLToPath(new URL(`../harness/${program}`, import.meta.url))], {
+    env,
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
   let stderr = '';
   child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString('utf8')));
   return new Promise((resolve, reject) => {
