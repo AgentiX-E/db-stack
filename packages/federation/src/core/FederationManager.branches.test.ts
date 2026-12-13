@@ -129,7 +129,6 @@ describe('FederationManager — replicate() conflict path', () => {
     const onConflict = vi.fn().mockResolvedValue(undefined);
     const consumer: IFederationConsumer = {
       proposeReplicated: vi.fn().mockResolvedValue(undefined),
-      getHLC: () => fm.getHLC(),
       onConflict,
     };
     fm.registerConsumer(consumer);
@@ -422,7 +421,6 @@ describe('FederationManager — HLC snapshot closures', () => {
     const onConflict = vi.fn().mockResolvedValue(undefined);
     fm.registerConsumer({
       proposeReplicated: vi.fn(),
-      getHLC: () => fm.getHLC(),
       onConflict,
     });
 

@@ -99,19 +99,6 @@ describe('SqlVecFederationConsumer — AC 46.1: Wraps IConsensusLayer', () => {
     expect(payload.hlc).toBeDefined();
     expect(payload.hlc.nodeId).toBe('test-node');
   });
-
-  it('should return the HLC instance', () => {
-    const hlc = new HLC('custom-node');
-    const consumer = new SqlVecFederationConsumer({
-      consensusLayer: mockConsensusLayer(),
-      outboxWriter: mockOutboxWriter(),
-      hlc,
-      dc: 'dc-west',
-      nodeId: 'node-a',
-    });
-
-    expect(consumer.getHLC()).toBe(hlc);
-  });
 });
 
 describe('SqlVecFederationConsumer — AC 46.2: HLC Causal Ordering', () => {

@@ -235,7 +235,6 @@ describe('FederationManager — Consumer Registration', () => {
 
     const consumer: IFederationConsumer = {
       proposeReplicated: vi.fn(),
-      getHLC: () => new HLC('consumer-node'),
       onConflict: vi.fn(),
     };
 
@@ -258,12 +257,10 @@ describe('FederationManager — Consumer Registration', () => {
 
     const consumer1: IFederationConsumer = {
       proposeReplicated: vi.fn(),
-      getHLC: () => new HLC('n1'),
       onConflict: vi.fn(),
     };
     const consumer2: IFederationConsumer = {
       proposeReplicated: vi.fn(),
-      getHLC: () => new HLC('n2'),
       onConflict: vi.fn(),
     };
 

@@ -140,7 +140,6 @@ function frame(overrides: Partial<InboundMessage> = {}): InboundMessage {
 function consumer(overrides: Partial<IFederationConsumer> = {}): IFederationConsumer {
   return {
     proposeReplicated: vi.fn().mockResolvedValue(undefined),
-    getHLC: () => localHlc,
     onConflict: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   } as never;

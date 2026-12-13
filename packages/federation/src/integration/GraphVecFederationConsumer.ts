@@ -71,10 +71,6 @@ export class GraphVecFederationConsumer implements IFederationConsumer {
     await this.config.consensusProvider.propose('federation', payload);
   }
 
-  getHLC(): HLC {
-    return this.config.hlc;
-  }
-
   async onConflict(conflict: ConflictEntry): Promise<void> {
     const payload = JSON.stringify({
       __federation: true,

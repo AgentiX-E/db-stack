@@ -285,11 +285,6 @@ export const BELOW_FLOOR: ReadonlyArray<{
     roadmap: 'IT-2026-12-12i',
   },
   {
-    file: 'harness/federation-gateway.mjs',
-    measured: { lines: 88.27, statements: 86.75, functions: 84.61 },
-    roadmap: 'IT-2026-12-12i',
-  },
-  {
     file: 'harness/fence-writer.mjs',
     measured: { lines: 89.28, statements: 87.09, functions: 83.33 },
     roadmap: 'IT-2026-12-12i',

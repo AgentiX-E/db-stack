@@ -6804,3 +6804,125 @@ opinions, which is still what a client needs to see. A `minTs` remains an instan
 clock, compared against this node's proof — the same class of comparison, kept because a caller that
 names an instant has named a policy rather than derived one, and because the alternative is to remove
 a field consumers use. `strong` mode and the local embed are untouched.
+
+## IT-305 — the gateway that could not say what it had refused
+
+`federation-gateway.mjs` was the worst-measured program of the ones that matter: **88.27 % lines,
+86.75 % statements, 84.61 % functions**, with a comment in the ledger that it was one of twenty-four
+deferred. It is 536 lines of composition root — the process that hosts a Raft member, a
+`FederationManager`, a `MultiLeaderReplication`, an LMDB outbox and the cross-datacenter transport —
+so every arm of it is a production path.
+
+Two of the arms turned out not to be a coverage problem at all.
+
+### `getHLC()` was a member nothing called
+
+`IFederationConsumer` declared three methods. The manager calls two:
+
+```ts
+export interface IFederationConsumer {
+  proposeReplicated(entry: ReplicatedEntry): Promise<void>;
+  getHLC(): HLC;                                    // ← no call site, anywhere
+  onConflict(conflict: ConflictEntry): Promise<void>;
+}
+```
+
+Measured across the monorepo — `db-cluster`, `db-node`, `SqlVecFederationConsumer`,
+`GraphVecFederationConsumer`, the E2E harness — there is no caller. It was written when the plan was
+for the manager to stamp a re-proposed entry with the consumer's clock; the manager grew its own HLC,
+and the accessor stayed behind. The interface therefore asked every external implementer to write a
+method the library would never invoke, and the type said the library needed it. Removed, with the
+`[Unreleased]` changelog entry saying so.
+
+### `onConflict()` could not reach the parent at all
+
+The second arm is the more interesting one, because the first attempt to exercise it crashed:
+
+```
+MSG error "Do not know how to serialize a BigInt"
+```
+
+`ConflictEntry.localHlc` is an `IHLCTimestamp` whose `wallTime` is a **BigInt**, and `process.send`
+serialises its argument as JSON. So the notification raised `TypeError: Do not know how to serialize
+a BigInt` **inside** `onConflict` — and `FederationManager.replicate` awaits the consumer before it
+stores the write:
+
+```ts
+await this._conflictResolver.resolve(key, local, remoteValue);
+for (const consumer of this.consumers) await consumer.onConflict({…});   // ← threw here
+// …and never reached:
+this.localStore.set(key, stored);
+```
+
+The throw did not merely lose a notification: it **aborted the write**, after the conflict had been
+resolved, so the resolver had chosen a winner and nothing was stored. That is worth naming separately
+from the coverage work, because it is the shape a "notification" takes when it is on the critical
+path: an exception in a diagnostics callback becomes a failed write. The harness now converts the two
+timestamps to plain numbers at the boundary where they have to be plain — the IPC channel — and the
+ordering is recorded here rather than changed, since a consumer that throws before the write is
+stored is a fail-fast a caller can observe.
+
+### Nine cases, and the reason six of them need no cluster
+
+Every federation suite in this repository boots two or three datacenters: six to nine Raft members,
+a TLS handshake between gateways, ~8 s before the first assertion. Reaching a malformed frame or a
+`SIGTERM` through that fixture costs a minute per case, which is why those arms had stayed unrun.
+
+A gateway with no live peers reaches `ready`: the raft adapter starts without a quorum and connects
+to its peers lazily, and the federation transport starts by listening. Measured before anything was
+written — the probe that established the premise is why the six process-level cases cost **2.7 s for
+the file** instead of six boots.
+
+| Case   | What it separates | Fixture |
+| ------ | ----------------- | ------- |
+| `AC-C66` / `S101` | two shapes of "no command" are ignored, and the next command is answered in order | one gateway |
+| `AC-C67` / `S102` | `replicate` without a key is refused with the field's name, and nothing is written | one gateway |
+| `AC-C68` / `S103` | replaying a beat the process never wrote is refused **with the count**, instead of sending `undefined` to a peer | one gateway |
+| `AC-C69` / `S104` | `retry-failed` answers `{}` — a manual revival does not revive what it cannot deliver | one gateway |
+| `AC-C70` / `S105` | `SIGTERM` exits 0 and frees the listen port, which `stop` never had to prove | one gateway |
+| `AC-C71` / `S106` | a data directory that is a file is `fatal: true` + exit 1 + no `ready`, not a 90 s timeout | one gateway |
+| `AC-C72` / `S107` | an inbound frame this DC cannot commit is reported, the state machine is untouched, and the entry **converges after a restart** — refused is not lost | two DCs |
+| `AC-C73` / `S108` | a write naming its `remote` is resolved on the hot path and the consumer is told which pair | two DCs |
+| `AC-C74` / `S109` | a checkpoint the disk refuses is named on stderr, and consensus continues through it | two DCs |
+
+`AC-C72`'s last third is the part that had to be measured rather than argued: "refused" and "lost"
+are the same observation from outside, so the case gives east its quorum back, cold-restarts it, and
+requires the value to arrive and west's queue to drain.
+
+### A measurement defect the first run exposed
+
+The process suite's first measurement read **90.34 %** — *below* the entry it was written to pay off —
+because its `afterAll` called `kill()`:
+
+```ts
+for (const node of started) if (!node.exited) node.kill();   // SIGKILL writes no V8 dump
+```
+
+`harness/coverage.ts` says this in its header: a process killed by a signal writes nothing, so a
+suite that SIGKILLs its children measures everything except what its cases just exercised. The fix is
+`terminate()`, which sends `stop` and waits for the exit event. The number went from 90.34 to 100.00
+on the same nine cases.
+
+### Measured
+
+| Command / suite | Result |
+| --------------- | ------ |
+| `harness/federation-gateway.mjs` | 88.27 / 86.75 / 84.61 → **100.00 / 100.00 / 100.00** over the seven suites that spawn it; entry deleted |
+| `test:gateway-process` | 6 green, 2.7 s — six processes, no cluster |
+| `test:gateway-inbound` | 3 green, 63.1 s — two DCs, one quorum removed, one cold restart |
+| `test:federation`, `-epoch`, `-recovery`, `-control-plane`, `-three-dc` | 19 green in 98 s, unchanged |
+| `packages/federation` | `typecheck` clean after the interface narrowed |
+
+### What this does not claim
+
+`branches` reads 80.24 % for this program and is still not judged, for the reason the ledger gives:
+the merged block count depends on which functions the measuring process had compiled when it wrote
+its dump, and two runs of one commit read different values. The 23 programs still in `BELOW_FLOOR`
+are unchanged by this iteration; the previous section says twenty-three and the ledger carried
+twenty-four at its HEAD, because that section's entry for `edge-node.mjs` was restored after CI read
+its runner numbers — this is the correction.
+
+Nine cases do not make the gateway's control plane covered. `sweep`, `beat`, `pause-beats`,
+`resume-beats`, a successful `replay-heartbeat` and `bootstrap` are all reached by the other
+federation suites rather than by these two, which is why the number above is quoted over seven suites
+and not over the file's own.

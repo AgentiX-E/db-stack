@@ -613,7 +613,6 @@ describe('FederationManager — housekeeping and diagnostics', () => {
       proposeReplicated: async (entry) => {
         seen.push(entry);
       },
-      getHLC: () => new HLC('node-a'),
       onConflict: async () => undefined,
     });
 
@@ -628,7 +627,6 @@ describe('FederationManager — housekeeping and diagnostics', () => {
       proposeReplicated: async () => {
         throw new Error('no leader');
       },
-      getHLC: () => new HLC('node-a'),
       onConflict: async () => undefined,
     });
 
@@ -690,7 +688,6 @@ describe('FederationManager — what anti-entropy applies reaches the cluster', 
       proposeReplicated: async (entry) => {
         proposed.push({ key: entry.key, data: entry.data, type: entry.type, sourceNodeId: entry.sourceNodeId });
       },
-      getHLC: () => manager.getHLC(),
       onConflict: async () => undefined,
     });
 
@@ -719,7 +716,6 @@ describe('FederationManager — what anti-entropy applies reaches the cluster', 
       proposeReplicated: async (entry) => {
         types.push(entry.type);
       },
-      getHLC: () => manager.getHLC(),
       onConflict: async () => undefined,
     });
 
@@ -751,7 +747,6 @@ describe('FederationManager — what anti-entropy applies reaches the cluster', 
       proposeReplicated: async () => {
         throw new Error('not leader');
       },
-      getHLC: () => manager.getHLC(),
       onConflict: async () => undefined,
     });
 

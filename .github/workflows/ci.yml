@@ -639,6 +639,15 @@ jobs:
       # sockets and CPU if the recovery timings are to mean anything.
       - name: Retry window, dead letters and cold restart (AC-F6..F7)
         run: pnpm --filter @agentix-e/db-e2e run test:recovery
+      # The gateway as a process, with no cluster behind it: the frames it refuses,
+      # the signal it handles, the boot it cannot complete. Six cases in three
+      # seconds, because none of them needs a quorum.
+      - name: The gateway process on its own (AC-C66..C71)
+        run: pnpm --filter @agentix-e/db-e2e run test:gateway-process
+      # Its own invocation: this suite takes east's quorum away on purpose, so it
+      # must not share the machine with the suites above.
+      - name: The gateway's inbound seam (AC-C72..C74)
+        run: pnpm --filter @agentix-e/db-e2e run test:gateway-inbound
       # A log written by one process, tailed by another, shipped over TLS, and
       # delivered to a real HTTP receiver — the CDC path end to end, with the
       # conservation identity read from the process that ran.

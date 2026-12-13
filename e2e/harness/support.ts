@@ -80,6 +80,10 @@ export interface NodeMessage {
     | 'beat'
     | 'heartbeat-sent'
     | 'bootstrap'
+    // What a manual dead-letter revival moved back onto a queue, per target. The
+    // gateway's answer to an operator's `retry-failed`, which is the same call its
+    // housekeeping timer makes on its own schedule.
+    | 'retry-failed'
     // The edge CDC source's acknowledgement of a `push`: how many frames it
     // put on the real TLS socket, and whether each send was accepted.
     | 'pushed'

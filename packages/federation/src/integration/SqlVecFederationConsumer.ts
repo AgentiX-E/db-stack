@@ -95,13 +95,6 @@ export class SqlVecFederationConsumer implements IFederationConsumer {
   }
 
   /**
-   * Get the local HLC instance.
-   */
-  getHLC(): HLC {
-    return this.config.hlc;
-  }
-
-  /**
    * AC 46.5:
    * Handle conflict notification from the federation layer.
    * LWW resolution is deterministic by HLC timestamp + nodeId.

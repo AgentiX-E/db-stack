@@ -35,6 +35,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking: `IFederationConsumer` no longer declares `getHLC()`.** The interface asked every
+  consumer to expose its local HLC "for timestamp attachment", and nothing ever attached it: the
+  manager grew its own clock and does its own stamping, and the accessor stayed behind. Measured
+  across the monorepo — `db-cluster`, `db-node`, the two integration consumers and the E2E harness —
+  there is no call site. An external implementer therefore had to write a method the library would
+  never invoke, and the type said the library needed it. `proposeReplicated` and `onConflict` are
+  the two methods the manager actually calls, and they are the two it now asks for.
+
+  Found by measuring the harness rather than the library: `e2e/harness/federation-gateway.mjs`
+  implemented the method and its body was the one line in the file no case could execute. The
+  coverage gate named it, and the honest reading was not "write a case that calls it" but "why does
+  nothing call it".
+
 - **`RefreshReport` carries `clamped`, and `ObserveResult`'s `stored` answer carries the correction.**
   A fact whose instant had to be capped is still `observed` — the node is usable — and the cap is
   named beside it, because "is this member usable" and "was its clock right" are different questions.
@@ -59,7 +72,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   registered first. A tie between reasons is broken by the reason's own name, which is arbitrary
   but stated and stable; `detail` still carries every node's comparison. Measured by `IT-298`,
   including the same four members registered in the opposite order.
-
 
 ### Added
 
@@ -86,6 +98,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   returning the first row would report one shard's freshness as another's. `observedAt` is
   stamped from this process's clock, never from the page's own. Measured by `IT-299` (10 cases)
   and by `S77`/`S78` on two real clusters over six processes and mutual TLS.
+
 - **`ClosedTimestampPoller`: the cadence around the ledger, with a handle that ends it.** `IT-289`
   gave the package a ledger and one round of filling it, and wrote down what it deliberately did not
   do — "it does not poll, schedule, retry or own a timer" — because a router with a background task a
@@ -95,13 +108,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ```ts
   const poller = ClosedTimestampPoller.start({
     ledger,
-    nodes: () => membership.replicas(),   // asked every round: members move
-    reader: readClosedTimestamp,          // the host's transport, in the host's terms
+    nodes: () => membership.replicas(), // asked every round: members move
+    reader: readClosedTimestamp, // the host's transport, in the host's terms
     intervalMs: 2_000,
     onRound: (report) => metrics.count('stale_witness.observed', report.observed.length),
   });
 
-  await poller.stop();  // clears the timer, then waits for the round in flight
+  await poller.stop(); // clears the timer, then waits for the round in flight
   ```
 
   The first round runs at `start()` rather than one interval later — otherwise `bounded_stale` is

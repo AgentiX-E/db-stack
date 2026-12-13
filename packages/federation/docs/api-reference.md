@@ -1842,13 +1842,19 @@ the field simply has no epoch.
 
 The callback interface a database engine implements to receive replicated data.
 `proposeReplicated()` hands the entry to the engine (typically through its Raft
-group), `getHLC()` lets the manager attach a timestamp, and `onConflict()` is
-called when an inbound value conflicts with a local one.
+group), and `onConflict()` is called when an inbound value conflicts with a local
+one. Both are awaited before the write is stored, so a consumer that throws fails
+the write rather than losing a notification.
+
+Two methods, not three: `getHLC()` was declared here from the first draft, when the
+manager was going to stamp a re-proposed entry with the consumer's clock. The
+manager grew its own HLC, nothing ever called the accessor, and an implementer had
+to write a method the library would not invoke. Removed in `2.0.1` — see the
+changelog.
 
 ```typescript
 interface IFederationConsumer {
   proposeReplicated(entry: ReplicatedEntry): Promise<void>;
-  getHLC(): HLC;
   onConflict(conflict: ConflictEntry): Promise<void>;
 }
 ```
@@ -1877,7 +1883,6 @@ conflict hook.
 class SqlVecFederationConsumer implements IFederationConsumer {
   constructor(config: SqlVecFederationConsumerConfig);
   proposeReplicated(entry: ReplicatedEntry): Promise<void>;
-  getHLC(): HLC;
   onConflict(conflict: ConflictEntry): Promise<void>;
 }
 ```
@@ -1892,7 +1897,6 @@ instead of a row.
 class GraphVecFederationConsumer implements IFederationConsumer {
   constructor(config: GraphVecFederationConsumerConfig);
   proposeReplicated(entry: ReplicatedEntry): Promise<void>;
-  getHLC(): HLC;
   onConflict(conflict: ConflictEntry): Promise<void>;
 }
 ```

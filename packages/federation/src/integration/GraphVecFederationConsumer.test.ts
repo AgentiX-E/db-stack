@@ -123,16 +123,4 @@ describe('GraphVecFederationConsumer — AC 46.6', () => {
     expect(payload.__conflict).toBe(true);
     expect(payload.key).toBe('edge:123');
   });
-
-  it('should provide HLC access', () => {
-    const hlc = new HLC('graph-node');
-    const consumer = new GraphVecFederationConsumer({
-      consensusProvider: mockProvider(),
-      hlc,
-      dc: 'dc-west',
-      nodeId: 'graph-node',
-    });
-
-    expect(consumer.getHLC()).toBe(hlc);
-  });
 });

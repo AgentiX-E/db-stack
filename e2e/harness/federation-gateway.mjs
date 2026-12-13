@@ -11,7 +11,7 @@
  *
  * IPC contract
  * ------------
- *   parent → gateway : { cmd: 'replicate', key, value, type }
+ *   parent → gateway : { cmd: 'replicate', key, value, type, remote? }
  *                    | { cmd: 'adopt', key, value }
  *                    | { cmd: 'status' }
  *                    | { cmd: 'retry-failed' }
@@ -23,7 +23,13 @@
  *                    | { cmd: 'bootstrap', peerId }
  *                    | { cmd: 'stop' }
  *   gateway → parent : { type: 'ready' | 'applied' | 'status' | 'error' | 'replicated'
- *                             | 'adopted' | 'swept' | 'beat' | 'heartbeat-sent' | 'bootstrap' }
+ *                             | 'adopted' | 'swept' | 'beat' | 'heartbeat-sent' | 'bootstrap'
+ *                             | 'conflict' | 'retry-failed' | 'stopped' }
+ *
+ * `remote` is a `ConflictValue` — the value an overwrite is replacing — and naming
+ * one is what puts the write through `ConflictResolver` and notifies the consumer.
+ * A request the gateway cannot honour is answered with `type: 'error'` and the
+ * reason; a boot it cannot complete ends the process with `fatal: true`.
  */
 
 import { mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
@@ -134,17 +140,42 @@ async function proposeWhenLeader(key, value, timeoutMs = 20_000) {
   }
 }
 
+/**
+ * An HLC timestamp as something IPC can carry.
+ *
+ * `wallTime` is a BigInt, and `process.send` serialises its argument as JSON — so the
+ * notification below could not leave this process at all: `send` threw "Do not know
+ * how to serialize a BigInt" *inside* `onConflict`, and because
+ * `FederationManager.replicate` awaits the consumer before it stores the write, that
+ * throw aborted the write. A notification path nothing had ever exercised, and the
+ * reason it had never been exercised is that exercising it crashed.
+ *
+ * Total over its input on purpose: `ConflictEntry` declares both timestamps as
+ * required, so a null check here would be a branch no caller can produce.
+ */
+function plainHlc(hlc) {
+  return { wallTime: Number(hlc.wallTime), logical: Number(hlc.logical), nodeId: String(hlc.nodeId) };
+}
+
 /** Local Raft consumer: propose an inbound remote entry into our own cluster. */
 const consumer = {
   async proposeReplicated(entry) {
     const key = entry.key ?? entry.data?.key;
     await proposeWhenLeader(key, entry.data);
   },
-  getHLC() {
-    return federation?.hlc ?? null;
-  },
   async onConflict(conflict) {
-    send({ type: 'conflict', nodeId: cfg.nodeId, data: conflict });
+    send({
+      type: 'conflict',
+      nodeId: cfg.nodeId,
+      data: {
+        key: conflict.key,
+        localValue: conflict.localValue,
+        remoteValue: conflict.remoteValue,
+        sourceDc: conflict.sourceDc,
+        localHlc: plainHlc(conflict.localHlc),
+        remoteHlc: plainHlc(conflict.remoteHlc),
+      },
+    });
   },
 };
 
@@ -372,7 +403,12 @@ async function main() {
     try {
       if (msg.cmd === 'replicate') {
         const key = requireKey(msg.key);
-        const result = await federation.replicate(key, String(msg.value), msg.type ?? 'insert');
+        // The fourth argument is the product's own: a write that names the value it
+        // is overwriting is resolved on the hot path by `ConflictResolver`, and every
+        // registered consumer is told which pair it chose between. Forwarded verbatim
+        // when the parent states one, so the notification path is reachable from a
+        // suite instead of being described in a comment.
+        const result = await federation.replicate(key, String(msg.value), msg.type ?? 'insert', msg.remote);
         send({
           type: 'replicated',
           nodeId: cfg.nodeId,

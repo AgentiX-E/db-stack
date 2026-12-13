@@ -150,7 +150,6 @@ function consumer(overrides: Partial<IFederationConsumer> = {}): IFederationCons
 } {
   return {
     proposeReplicated: vi.fn().mockResolvedValue(undefined),
-    getHLC: () => new HLC('dc-west-1'),
     onConflict: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   } as never;

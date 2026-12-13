@@ -101,11 +101,23 @@ export interface ConflictEntry {
   sourceDc: string;
 }
 
+/**
+ * What the federation layer asks of the component that owns the local engine.
+ *
+ * Two methods, and the list used to have three. `getHLC()` was here from the first
+ * draft, when the plan was for the manager to stamp a re-proposed entry with the
+ * consumer's clock; the manager grew its own HLC and does its own stamping, and the
+ * accessor stayed behind. Nothing in this package, in `db-node`, in `db-cluster` or
+ * in the harness ever called it — the two integration consumers implemented it to
+ * satisfy the type, and one harness process implemented it and could not run it.
+ *
+ * A member no code path reads is not a capability: an external implementer had to
+ * write a method the library would never invoke, and the type said the library
+ * needed it. Removed at IT-305 with that measurement, not because it looked small.
+ */
 export interface IFederationConsumer {
   /** Propose a replicated entry back into the local Raft cluster */
   proposeReplicated(entry: ReplicatedEntry): Promise<void>;
-  /** Get the local HLC instance for timestamp attachment */
-  getHLC(): HLC;
   /** Notify of a conflict that needs resolution */
   onConflict(conflict: ConflictEntry): Promise<void>;
 }
