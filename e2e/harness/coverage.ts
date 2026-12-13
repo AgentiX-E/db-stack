@@ -334,11 +334,6 @@ export const BELOW_FLOOR: ReadonlyArray<{
     measured: { lines: 88.33, statements: 89.23, functions: 92.85 },
     roadmap: 'IT-2026-12-12i',
   },
-  {
-    file: 'harness/sql-replica.mjs',
-    measured: { lines: 86.66, statements: 82.0, functions: 75.0 },
-    roadmap: 'IT-2026-12-12i',
-  },
 ];
 
 /* -------------------------------------------------------------------------- */

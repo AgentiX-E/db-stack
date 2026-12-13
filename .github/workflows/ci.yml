@@ -462,6 +462,16 @@ jobs:
       - name: The replica caught up by an envelope (S63..S66)
         run: pnpm --filter @agentix-e/db-e2e run test:sql-snapshot-catchup
 
+      # S82..S86: the replica port, driven from a child programme. The suite above proves
+      # the middleware hands a replica its state; it cannot reach the port's own refusals,
+      # because `RaftGroup` injects an authoritative index and never re-sends below the
+      # watermark. What is left — a malformed position, a replayed index, a payload that is
+      # not a command, a put with no key, an operation this replica does not model, and the
+      # three `IShardReplica` members no cluster path calls — is measured here, in a process
+      # of its own, with the expectations held by the suite rather than by the probe.
+      - name: The replica port, one arm at a time (S82..S86)
+        run: pnpm --filter @agentix-e/db-e2e run test:replica-port
+
       # S52/S53: the reply that never came. `reply-void.mjs` delivers a question over mutual
       # TLS, waits for the owner's answer, and then destroys the caller's socket — so the
       # decision exists and the caller's knowledge of it does not. Its own invocation because

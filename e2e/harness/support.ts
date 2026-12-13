@@ -88,6 +88,9 @@ export interface NodeMessage {
     | 'reply'
     | 'state'
     | 'result'
+    // The replica-port probe's verdicts: one row per arm of `IShardReplica`, each with
+    // whether it held and, when it did not, what it saw instead of the contract.
+    | 'report'
     // The decision log's answers: an ordered decision, the refusal of a member that does
     // not order, and what a replica's own register holds without asking the log.
     | 'decision'
@@ -913,6 +916,34 @@ export function spawnManagerNode(spec: ManagerNodeSpec): ChildNode {
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   });
   return new ChildNode(`manager-${spec.id}@${spec.port}`, child);
+}
+
+/** The two SQLite files a replica-port probe opens. */
+export interface ReplicaPortSpec {
+  /** The replica that receives the applies and produces the envelope. */
+  readonly first: string;
+  /** The replica an envelope is restored into. */
+  readonly second: string;
+}
+
+/**
+ * One process driving the SQL replica's port directly.
+ *
+ * The cluster suites cannot reach this port's refusals: `RaftGroup` injects the
+ * authoritative index before applying, so a malformed position, a replayed index and a
+ * command the replica does not decode are states the product refuses to produce. They
+ * are still states the port must answer, and the three `IShardReplica` members no
+ * cluster path calls (`shardId`, `getAppliedIndex`, `dataSize`) are the same shape —
+ * code every deployment depends on and no deployment reaches. A child process rather
+ * than a direct call for the reason the rest of this directory exists: the measurement
+ * is of a program a suite spawns, not of a method the test's own event loop invoked.
+ */
+export function spawnReplicaPortProbe(spec: ReplicaPortSpec): ChildNode {
+  const child = spawn(process.execPath, [join(HARNESS_DIR, 'sql-replica-port.mjs')], {
+    env: { ...process.env, SQL_REPLICA_PROBE_CONFIG: JSON.stringify(spec) },
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+  });
+  return new ChildNode('replica-port', child);
 }
 
 /** Spawn the process that writes the change log. */

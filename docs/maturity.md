@@ -408,7 +408,7 @@ rule that never fires.
 | **CDC delivery over a network** | Not covered | The pump hands events to an `ICDCSink` the deployment supplies; the sinks exercised in CI are in-process (a recording sink, `InMemoryCDCSink`, the resolver, the failure injector). A webhook or Kafka sink is application code, and no suite here drives one over a real socket. The ordering, retry and loss properties are measured against the sink contract; a sink that lies about accepting a batch is outside it, and the contract says so. |
 | **Coverage of the gates** | Covered | `pnpm test:scripts && pnpm check:script-coverage` runs the gate suite a second time under Node's own coverage and judges the result: every `scripts/*.mjs` must appear in the report, or be listed with a reason and a roadmap id; every measured gate must clear 95 % on lines, branches and functions; and a recorded debt that was paid — or that grew — fails the gate. It found why nobody could quote a number before: a coverage report lists the files that were **loaded**, so six of the fifteen gates were simply absent from it, and losing all coverage of a gate made the report _shorter_ rather than red — the same shape as the documentation gate that used to skip packages with no `docs/`. **Fifteen** scripts are measured, and **both** lists are now empty. `check-package` was the last entry in `UNMEASURED` (importing it _ran_ the check) and `package-targets.mjs` the last in `BELOW_FLOOR` (three `behaviour` closures that called the built artefact, in a job with no `dist/`). The first is a driver whose process, sinks and target table are parameters, judged by 21 cases that build throwaway packages with a real `dist/` — including the rule that a package ships its docs, which now has a case in which it fires. The second is gone: its closures became `e2e/harness/published-probes.mjs`, a child programme run in the E2E job where there is a build, so the table they lived in had no reason left to be a module of its own. Eight scripts are at 100 % on all three dimensions and every other one clears the floor. The floor is measured on a pinned engine (`22.13.1`) and the gate prints that engine in its header, because V8's branch accounting moved inside the 22.x line: the same commit read 95.45 % for `audit-policy` on one minor and 93.48 % on another. Writing the cases found three defects in gates that predate them, and one in the code they were written against: `check-public-types` reported a type declared inside an exported namespace as one a consumer cannot name, `check-gates` never read the root manifest, `check-docs-api` discovered packages from three hard-coded directory names, and `check-package`'s new summary printed four frames of `node:internal` as the whole diagnosis of a failed probe — the first fixture said so. |
 
-| **Harness `.mjs` child programs** | Executed, not instrumented | `raft-node.mjs` and `federation-gateway.mjs` run out-of-process, so the v8 collector cannot see them. Their contract is covered by the harness suite in-process; their internals are not measured. |
+| **Harness `.mjs` child programs** | Gated, campaign open (IT-286, `IT-2026-12-12i`) | Each program is spawned by a suite and its V8 dump merged, so every one is either measured and above the floor or named in `UNMEASURED`/`BELOW_FLOOR` with a reason a gate re-checks (`pnpm coverage:harness`). Twenty-three programs were still below 95 % at IT-302; `branches` is printed and not judged, because it is the one dimension that moves between two runs of one commit. |
 
 Each row is tracked in the roadmap in
 [`db-stack-docs`](https://github.com/AgentiX-E/db-stack-docs/blob/main/plan/ROADMAP.md) with
@@ -6492,3 +6492,83 @@ ahead — and not that barrier.
 A deployment whose *reader's* clock is wrong is also outside this: both numbers move together, and the
 bound is arithmetic on the same clock, so the verdict is consistent with the clock it was computed on
 — which is the most any single process can say.
+
+## IT-302 — the port called the way raft cannot, and the members nobody reaches
+
+`S63`–`S66` are the record's proof that the middleware hands a replica the state a peer
+produced: three processes, mutual TLS, a leader that compacts past a dead node, a restored
+envelope, and rows the revived node answers from its own SQLite file. What that suite cannot
+reach is the *port's own* contract, and the reason is structural rather than a missing
+assertion. `RaftGroup` injects the authoritative index before every apply — the comment in
+`RaftGroup.init` says why, and a test that removed it would be measuring a deployment nobody
+ships — so:
+
+| arm of `IShardReplica` | why no cluster case reaches it |
+| --- | --- |
+| an index that is not a position | the product stamps `raftIndex ?? 0`, always a safe non-negative integer |
+| a replayed index | raft re-sends only entries above the watermark it has not seen applied |
+| a command that is not JSON, or a put with no key | every writer in this tree frames `{op:'put'}` or `{op:'del'}` |
+| `shardId`, `getAppliedIndex`, `dataSize` | the cluster path calls four of the interface's seven members |
+
+So the port is called directly — by a child programme, because a suite that called it inside
+its own event loop would be measuring a method call rather than a process. That much is the
+same reasoning as every other program in `e2e/harness/`.
+
+### The first version measured its own failure messages
+
+The probe was written with its assertions inside it: each arm threw a sentence on a
+violation and the suite asserted a list of `ok: true` verdicts. Measured, it read **95.09 %
+lines, 80.15 % statements** — and the shortfall was not sloppiness, it was the shape. Every
+failure message the probe would have thrown is a statement, and a passing run reaches none of
+them, so the program's reachable half was its minority. A gate cannot ask a file to be 95 %
+covered when 20 % of it is deliberately unreachable, and a suite that reported "nine arms
+held" without ever seeing one fail was asserting a constant.
+
+The fix was the split `harness/coverage.ts` already makes between `report` and `main`: the
+probe now **observes** — rows, watermarks, refusals, the envelope's own fields — and the
+suite **judges**. Every expectation is a `toEqual` in the test, where a miss is a diff, and
+every statement in the probe is on a path a run takes.
+
+### What the eleven cases hold
+
+| Case | What it separates |
+| --- | --- |
+| `S82` ×10 | the happy path; `shardId`/`getAppliedIndex`/`dataSize` against the rows the SQL port serves; a replayed index leaving the committed value; a refused position that leaves the serialized tail usable; a payload that is not a command; a put with no string key; an operation the replica does not model (the watermark moves, the state does not); a delete; a boundary that is raft's rather than the replica's; a restore that replaces instead of merging |
+| `S83` | a message that is not `stop` leaves the process running — the ordered `stop` that follows is the proof |
+| `S84` | a hand-run with no IPC channel writes the same report to stdout and exits 0 |
+| `S85` | no configuration: `SQL_REPLICA_PROBE_CONFIG` is named and the exit is 2 |
+| `S86` | a file that cannot be opened is reported as `{ boot }` with exit 1, rather than dying without a verdict |
+
+Two of these are worth their own sentence. The **replay guard** is the claim `sql-replica.mjs`
+opens with — "applies are idempotent by index, because raft re-sends" — and until this suite
+nothing in the tree could make it false: `S82` re-applies index 1 with a different value and
+asserts the first one stands. The **unmodelled operation** is the difference between "I
+applied it" and "I understood it": `{op:'increment'}` moves the watermark and writes no row,
+which is what a replica that guessed would get wrong silently.
+
+### Measured
+
+| Command / suite | Result |
+| --------------- | ------ |
+| `test:replica-port` | 15 green (`S82` ×11 including the arm list, `S83`–`S86`) |
+| `harness/sql-replica.mjs` | 86.66 / 82.00 / 75.00 → **100 / 100 / 100**; `BELOW_FLOOR` entry deleted |
+| `harness/sql-replica-port.mjs` | new program, **100 / 100 / 100** on the judged three |
+| `test:harness`, `test:harness-coverage` | 51 and 47 green |
+| gates | `check:gates` (every script wired), `check:english`, `typecheck`, `prettier`, `eslint` |
+
+`S82`–`S86` run in the `e2e-cluster` job, in the step after the catchup suite, because that
+is the job with a built tree; the chain `pnpm e2e` carries the same step locally.
+
+### What this does not claim
+
+`branches` is 81.25 % on the probe and is not judged — the same reason the whole ledger
+excludes it: a branch count depends on which functions a child had compiled when it wrote
+its dump. The probe is also not a conformance kit for *arbitrary* replicas: `runEngineConformance`
+already exists for engines, and its framing (CRC, shard binding) is a different contract from
+`IShardReplica`'s. What is measured here is the harness replica's own port, which the cluster
+suites depend on and which no cluster suite could fail.
+
+`manager-node.mjs` remains the largest entry in the ledger at 92.45 / 88.50 / 75.00 on the
+runner's full sweep; the arms a suite cannot reach are named in its entry, and the next pass
+at them starts from the runner's list rather than from a local subset, because a subset run
+measures the programs it happens to load and not the ones the sweep does.
