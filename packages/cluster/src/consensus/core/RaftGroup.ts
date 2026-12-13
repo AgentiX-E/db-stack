@@ -1323,8 +1323,13 @@ export class RaftGroup {
     const closed = await this.closedTimestamp(nowMs);
 
     // Constructed per call because the signal is per call: the barrier is a policy over
-    // numbers, and the numbers are this node's answer at this moment.
-    const verdict = await new FollowerReadBarrier({ closedTimestamp: () => closed?.ts }).decide({
+    // numbers, and the numbers are this node's answer at this moment. The clock is this
+    // process's too — `options.nowMs` is the *host's* instant for a host that embeds the
+    // group, which is the same process, so it stays the node's clock here. What must not
+    // happen is the edge's version of this call, where `nowMs` arrives from a remote
+    // caller; `FollowerReadBarrierOptions.now` is what keeps the bound on one clock
+    // (IT-304).
+    const verdict = await new FollowerReadBarrier({ closedTimestamp: () => closed?.ts }, { now: () => nowMs }).decide({
       queryId: options.queryId ?? `shard-${this.shardId}@${nowMs}`,
       groupId: String(this.shardId),
       nodeId: String(this.nodeId),
@@ -1349,7 +1354,13 @@ export class RaftGroup {
         requiredTs: proved.requiredTs,
         closedTs: proved.closedTs,
         closedIndex: proof.index,
-        stalenessMs: nowMs - proof.ts,
+        // A duration, so it cannot be negative: the proof is stamped by this node's
+        // clock and `nowMs` is that clock. A host that supplies an instant older than
+        // the proof it already holds has described a moment before its own state, and
+        // zero is the only age that can be stated without contradiction — `closedTs`
+        // and `nowMs` are both in this witness, so the inconsistency stays visible
+        // instead of being rounded away (IT-304).
+        stalenessMs: Math.max(0, nowMs - proof.ts),
         marginMs: proof.marginMs,
       },
     };

@@ -6686,3 +6686,121 @@ record is a number about the environment the gate runs in. The functions dimensi
 because all three of its unreached functions were members of an interface this iteration deleted;
 the two statement dimensions went back on the books at the runner's numbers, with the three arms
 named.
+
+## IT-304 — the bound the caller was allowed to write
+
+Issue #12 is the other half of the seam IT-301 closed. `#11` was the instant a _member_ states on a
+control-plane page; `#12` is the instant a _caller_ states on a frame. Both were allowed to move a
+freshness bound, and neither was on the clock of the process that had to meet it.
+
+`FollowerReadBarrier` is documented as a policy over numbers that "never serves optimistically", and
+the federation guide states the same one layer up: _the failure mode is a refusal, never a stale
+answer presented as a fresh one_. Over the access face both were conditional on the caller's clock:
+
+```ts
+const requiredTs =
+  request.minTs ??
+  (request.nowMs !== undefined && request.maxStaleMs !== undefined
+    ? request.nowMs - request.maxStaleMs   // ← a foreign clock, minus a duration
+    : undefined);
+…
+const closedTs = await this.signals.closedTimestamp?.(request.groupId);  // this node's tracker
+if (closedTs < requiredTs) return { allowed: false, reason: 'E_STALE_BOUND_EXCEEDED' };
+```
+
+Nothing established a relation between `nowMs` and `closedTs`. They came from two machines, and the
+comparison was the only thing that ever looked at both.
+
+### What it cost
+
+Measured on `0971a777` with three OS processes, each a real `RaftGroup` over mTLS behind a real
+`FrameHost`: leader and one follower killed, so the survivor holds a proof it can never refresh —
+the state a partition leaves a replica in. The survivor's proof is **3000 ms** old, its margin
+**240**.
+
+| asked by              | `nowMs` sent | `maxStaleMs` | verdict before              | verdict now      |
+| --------------------- | ------------ | ------------ | --------------------------- | ---------------- |
+| duration only         | —            | 500          | `E_CAPABILITY_GAP`          | judged           |
+| on the node's clock   | nodeNow      | 500          | `E_STALE_BOUND_EXCEEDED`    | same             |
+| on the node's clock   | nodeNow      | 5000         | **allowed**                 | same             |
+| 5 s behind            | nodeNow−5000 | 500          | **allowed** — 3000 ms > 500 | refused          |
+| 5 s ahead             | nodeNow+5000 | 5000         | **refused** — for a 3 s proof | allowed        |
+
+The middle two rows are the control: the same proof refused at 500 ms and served at 5 s, so the
+refusals are not a node that says no. The last two are the same state being simultaneously too
+stale and fresh enough, depending on which process asks.
+
+### The fix, and the two it is not
+
+The issue lists three closures. The one taken is the first — **judge a duration on the node's
+clock** — plus the witness field it asks for.
+
+| Area                   | Change                                                                                                             |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `FollowerReadBarrier`  | `{ now }` injected; `requiredTs = now() - maxStaleMs`; `minTs` stays an explicit instant for a caller that means one |
+| `FollowerReadWitness`  | carries `nowMs` (the clock the bound was judged on) and `clockSkewMs` (the caller's stated clock minus it)           |
+| `raftGroupPort.verdict`| `nowMs` still accepted off the frame, and now only ever reported                                                    |
+| `StalenessWitness`     | `stalenessMs` is a duration and cannot be negative                                                                  |
+| `strong` mode          | untouched — it compares indexes and never consults a clock                                                          |
+
+The two rejected closures are worth naming, because each looks smaller. **Clamping**
+(`min(callerNow, nodeNow)`) fixes the direction that fails open and leaves the other one failing
+closed: a caller ahead of the node is still refused freshness it has. **Refusing a skewed clock**
+(`E_CLOCK_SKEW`) is the most honest of the three and the most operationally expensive: it turns a
+client with a bad clock into a read outage, when the node already holds everything needed to answer
+the question the client meant to ask. Reporting the skew gets the client the same information
+without the outage — and it is the same information the federation half publishes as
+`report.clamped`.
+
+A frame that states a duration and no instant used to be refused before any proof was read. That was
+the tell: a request that stated a complete policy was rejected for not also stating a clock it must
+not use. It is now judged, and `E_CAPABILITY_GAP` covers what it should have covered all along —
+neither a duration nor an instant.
+
+### The harness had been hiding the capability
+
+`edge-node.mjs` reported `closedTimestamp: () => undefined`, with a comment saying this build had
+none. That was true when it was written and false since IT-287 wired `ClosedTimestampTracker` — a
+follower derives the newest instant it can prove from the last message the leader sent it, and a
+leader's own state is current. So the one host in the repository that fronts a real group with a
+real barrier refused every `bounded_stale` read for a reason that no longer existed, and `AC-E10`
+and `AC-E15` were asserting that refusal as if it were the product. Both now assert the proof, and
+`AC-E10` gained the other half — a `minTs` an hour ahead is still `E_STALE_BOUND_EXCEEDED`, because
+"provable" is the rule and not "always yes".
+
+### The four cases, and what each separates
+
+Three processes, one write through the leader, then the leader and one follower killed. The
+survivor's proof is aged on **its own** clock, because a suite that measured it on its own would be
+asserting the defect back into existence.
+
+| Case             | What it separates                                                                                                     |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `AC-C62` / `S97` | a caller 5 s behind is refused at 500 ms, and `requiredTs` is its own `nowMs` minus 500 — the node's instant, not its |
+| `AC-C63` / `S98` | a caller 5 s ahead is **served** a 30 s bound for the same proof, and `closedTs` is the proof the node holds          |
+| `AC-C64` / `S99` | three callers, three claimed clocks, one proof: refused alike, same `closedTs`, and each `clockSkewMs` is its own minus the instant judged on |
+| `AC-C65` / `S100`| a frame with `maxStaleMs` and no `nowMs` is judged, and carries no skew because none was stated                      |
+
+The clocks here are frame fields, not skewed `Date.now` in client processes as the issue's own
+reproduction used. That is not a weaker test, and the reason is the whole point of the entry: a
+field is the only way a clock reaches the node, and a client whose `Date.now` is five seconds wrong
+sends a value five seconds wrong. The node cannot tell the two apart — which is exactly why it may
+not act on either.
+
+### Measured
+
+| Command | Result |
+| ------- | ------ |
+| `test:clock-skew` | 4 green, 4.8 s — three processes, real partition, real proof |
+| `test:edge-face` | 20 green after `AC-E10`/`AC-E15` moved from a capability gap to a proof |
+| `IT304-…test.ts` | 10 green, driven by an injected node clock rather than a five-second wait |
+| `IT178`, `IT287`, `raftGroupPort` | 91 green; the `bounded_stale` cases now inject the clock they used to pass as `nowMs` |
+
+### What this does not claim
+
+It does not synchronise clocks, and it does not measure skew. `clockSkewMs` is the caller's claim
+minus the node's reading of the same moment; with no shared time source it is a difference of two
+opinions, which is still what a client needs to see. A `minTs` remains an instant on the caller's
+clock, compared against this node's proof — the same class of comparison, kept because a caller that
+names an instant has named a policy rather than derived one, and because the alternative is to remove
+a field consumers use. `strong` mode and the local embed are untouched.

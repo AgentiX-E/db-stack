@@ -79,8 +79,17 @@ const codec = {
  * A leader that still hears a majority can name a read index and call it
  * confirmed. A follower cannot: raft-core exposes no way to obtain a leader's read
  * index, so the honest answer is "no signal", which the barrier turns into a named
- * capability gap rather than a silent green light. There is no closed timestamp in
- * this build at all, so every `bounded_stale` read is refused by name too.
+ * capability gap rather than a silent green light.
+ *
+ * The closed timestamp used to be `() => undefined`, with a comment here saying this
+ * build had none — true when it was written, false since IT-287 wired
+ * `ClosedTimestampTracker`: a follower derives the newest instant it can prove from
+ * the last message the leader sent it, minus one round of communicate-and-notice, and
+ * a leader's own state is current by definition. Leaving the stub in place meant the
+ * one host in the repository that fronts a real group with a real barrier refused
+ * every `bounded_stale` read for a reason that no longer existed, so the edge verdict
+ * path had never once been exercised against a real proof. It is now the group's own
+ * answer, which is also the clock the barrier judges on (IT-304).
  */
 const signals = {
   readIndex: async () => {
@@ -89,7 +98,7 @@ const signals = {
     return { index: progress.commit ?? 0, quorumConfirmed: quorum ? quorum.hasQuorum : true };
   },
   appliedIndex: () => replica.lastAppliedIndex(),
-  closedTimestamp: () => undefined,
+  closedTimestamp: async () => (await group.closedTimestamp())?.ts,
 };
 
 async function main() {
@@ -162,6 +171,11 @@ async function main() {
           group.getProgress(),
         ]);
         const keys = await codec.read({ op: 'keys' });
+        // The proof and the clock it is stamped by, reported together: a suite that
+        // wants "a proof this node can no longer refresh" has to measure its age on the
+        // node's clock, and a suite that measures it on its own would be asserting the
+        // very thing IT-304 removed.
+        const closed = await group.closedTimestamp();
         send({
           type: 'status',
           nodeId: cfg.id,
@@ -178,6 +192,8 @@ async function main() {
             edgePort: host.port,
             face: host.stats(),
             outboxRecords: outbox.records,
+            nowMs: Date.now(),
+            closedTimestamp: closed === null ? null : { ts: closed.ts, index: closed.index, marginMs: closed.marginMs },
           },
         });
       } else if (msg.cmd === 'stop') {

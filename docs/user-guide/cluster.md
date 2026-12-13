@@ -184,6 +184,14 @@ Three properties are worth stating plainly, because each is a decision rather th
    was committed.
 3. **A leader answers with zero staleness.** Its own commit index is current, so the same call
    works on either role and the witness says which one you got.
+4. **The bound travels as a duration, never as an instant.** Over the access face a caller may
+   state `nowMs` too, and it is reported back as `clockSkewMs` — the caller's clock minus this
+   node's — and used for nothing else. `requiredTs` is always `nodeNow - maxStaleMs` when
+   `minTs` is absent, because the proof it is compared against was stamped by this node. A
+   caller that converted its own clock into the bound used to shift the policy by its own drift:
+   a client five seconds behind asked for 500 ms and was served a three-second-old answer. If a
+   client's clock is wrong, `clockSkewMs` in the witness says so, and the answer is still the
+   one the deployment asked for.
 
 ### 1.5 Proposing many entries
 

@@ -9,6 +9,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (behaviour): a `bounded_stale` bound is judged on the node's clock.** `maxStaleMs` is
+  a duration the deployment chose; it used to be converted into a required timestamp with
+  `nowMs` off the caller's frame, and compared against a proof stamped by this node's own
+  tracker. Nothing related the two clocks, so the same policy became a different bound per
+  client, silently. Measured across three OS processes: a caller **5 s behind** the node was
+  served a **3000 ms-old proof under a 500 ms bound**, and a caller **5 s ahead** was refused a
+  **5000 ms** bound for that same proof.
+
+  `FollowerReadBarrier` now takes `{ now }` and derives `requiredTs = now() - maxStaleMs`;
+  `minTs` stays an explicit instant for a caller that genuinely means one. `nowMs` on the frame
+  no longer derives anything and is instead reported:
+
+  | Witness field | Meaning |
+  | --- | --- |
+  | `nowMs` | this node's instant, the clock the bound was judged on |
+  | `clockSkewMs` | the caller's stated clock minus that instant, when the frame carried one |
+
+  A frame that states a duration and no instant — `{maxStaleMs}` alone — is now judged instead
+  of refused with `E_CAPABILITY_GAP`. `StalenessWitness.stalenessMs` is a duration and can no
+  longer be negative. `strong` mode is untouched: it compares indexes and never consults a
+  clock. A caller that relied on its own `nowMs` to *weaken* the bound loses that; the same
+  caller can read `clockSkewMs` to see the drift it was paying for.
+
 - **Breaking:** `IOutboxWriter` declares `append`, and only `append`.** This changelog announced
   the removal of `write` and `getLastWrittenIndex` and the declaration did not follow it:
   `src/interfaces/IOutboxWriter.ts` still asked every implementer for two methods that no

@@ -313,18 +313,34 @@ describe('a one-voter cluster behind its frame host', () => {
     expect(strong.allowed).toBe(true);
     expect(typeof strong.witness?.['readIndex']).toBe('number');
 
-    const bounded = await client
-      .request<{ allowed: boolean; reason?: string }>('verdict', {
-        queryId: 'vt-2',
-        groupId: 'shard-0',
-        nodeId: '1',
-        mode: 'bounded_stale',
-        minTs: 1,
-      })
-      .catch((error: { code?: string }) => ({ allowed: false, reason: error.code }));
-    expect(bounded.allowed).toBe(false);
-    // No closed timestamp exists in this build, so the bound cannot be proven.
-    expect(bounded.reason).toBe('E_NO_CLOSED_TS');
+    // The other half of the same answer, and it used to be a refusal: this harness
+    // reported `closedTimestamp: () => undefined`, so every bounded-stale read here was
+    // `E_NO_CLOSED_TS` — a capability gap the product no longer has. A leader's proof is
+    // now and a follower's is the last instant the leader confirmed, so a bound of the
+    // epoch is provable, and the witness states what proved it.
+    const bounded = await client.request<{ allowed: boolean; witness?: Record<string, unknown> }>('verdict', {
+      queryId: 'vt-2',
+      groupId: 'shard-0',
+      nodeId: '1',
+      mode: 'bounded_stale',
+      minTs: 1,
+    });
+    expect(bounded.allowed).toBe(true);
+    expect(typeof bounded.witness?.['closedTs']).toBe('number');
+    expect(typeof bounded.witness?.['requiredTs']).toBe('number');
+    expect(typeof bounded.witness?.['nowMs']).toBe('number');
+
+    // A bound this node cannot prove is still a named refusal: "provable" is the rule,
+    // not "always yes".
+    const future = await client.request<{ allowed: boolean; reason?: string }>('verdict', {
+      queryId: 'vt-3',
+      groupId: 'shard-0',
+      nodeId: '1',
+      mode: 'bounded_stale',
+      minTs: Date.now() + 3_600_000,
+    });
+    expect(future.allowed).toBe(false);
+    expect(future.reason).toBe('E_STALE_BOUND_EXCEEDED');
   });
 
   it('AC-E12: a stand-alone face holds no state', async () => {
@@ -409,19 +425,17 @@ describe('a one-voter cluster behind its frame host', () => {
     expect(strong.allowed).toBe(true);
     expect(typeof strong.witness?.readIndex).toBe('number');
 
-    const bounded = await recovered
-      .request<{ allowed: boolean; reason?: string }>('verdict', {
-        queryId: 'post-crash-bounded',
-        groupId: 'shard-0',
-        nodeId: String(status.id),
-        mode: 'bounded_stale',
-        minTs: 1,
-      })
-      .catch((error: { code?: string }) => ({ allowed: false, reason: error.code }));
-    // Still no closed timestamp in this build, so the bound is still refused by name —
-    // the refusal is part of the surface, not an accident of a fresh process.
-    expect(bounded.allowed).toBe(false);
-    expect(bounded.reason).toBe('E_NO_CLOSED_TS');
+    const bounded = await recovered.request<{ allowed: boolean; witness?: Record<string, unknown> }>('verdict', {
+      queryId: 'post-crash-bounded',
+      groupId: 'shard-0',
+      nodeId: String(status.id),
+      mode: 'bounded_stale',
+      minTs: 1,
+    });
+    // The proof capability came back with the process: this node can state an instant
+    // again, which is the part of "the node recovered" that a read cannot show.
+    expect(bounded.allowed).toBe(true);
+    expect(typeof bounded.witness?.['closedTs']).toBe('number');
     recovered.close();
   });
 

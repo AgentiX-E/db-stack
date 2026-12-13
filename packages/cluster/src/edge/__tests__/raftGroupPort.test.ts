@@ -374,6 +374,43 @@ describe('the command port over a real Raft group', () => {
     expect(tooStale.reason).toBe('E_STALE_BOUND_EXCEEDED');
   });
 
+  it('judges a bounded-stale frame on the node’s clock, and reports the caller’s skew', async () => {
+    // IT-304, at the seam where it was found: `nowMs` off the frame used to derive the
+    // bound. A caller 5 s behind the node therefore asked for `nodeNow − 5500` while
+    // believing it asked for 500 ms, and a 3 s-old proof satisfied it.
+    const judged = new RaftGroupCommandPort({
+      group: groupLike(group),
+      replica: replica as FrameReplicaSurface,
+      codec: makeKvCodec(engine),
+      barrier: new FollowerReadBarrier({ closedTimestamp: () => 7_000 }, { now: () => 10_000 }),
+    });
+    const ask = (nowMs: number | undefined) =>
+      judged.verdict({
+        cmd: 'verdict',
+        queryId: `q-${String(nowMs)}`,
+        groupId: 'g1',
+        nodeId: '1',
+        mode: 'bounded_stale',
+        ...(nowMs === undefined ? {} : { nowMs }),
+        maxStaleMs: 500,
+      }) as Promise<{ allowed: boolean; witness?: Record<string, unknown> }>;
+
+    const behind = await ask(5_000);
+    const on = await ask(10_000);
+    const ahead = await ask(15_000);
+
+    // Three clocks, one proof, one answer: refused, because 3 s is not 500 ms.
+    for (const verdict of [behind, on, ahead]) {
+      expect(verdict.allowed).toBe(false);
+      expect(verdict.witness?.['requiredTs']).toBe(9_500);
+      expect(verdict.witness?.['nowMs']).toBe(10_000);
+    }
+    // What differs is named, so a client can see its own drift instead of paying for it.
+    expect(behind.witness?.['clockSkewMs']).toBe(-5_000);
+    expect(on.witness?.['clockSkewMs']).toBe(0);
+    expect(ahead.witness?.['clockSkewMs']).toBe(5_000);
+  });
+
   it('carries the leader’s endpoint in the refusal so a caller can retry elsewhere', async () => {
     const followerOnly = new RaftGroupCommandPort({
       group: { ...groupLike(group), isLeader: async () => false, getLeader: async () => 2 },

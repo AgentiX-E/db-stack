@@ -592,6 +592,13 @@ jobs:
       # stub, and the assertion is the elapsed time.
       - name: Connect timeout against a dropping peer (AC-T1..T4)
         run: pnpm --filter @agentix-e/db-e2e run test:edge-timeout
+      # Issue #12, as a suite: three processes, a leader and a follower killed so the
+      # survivor holds a proof it can never refresh, then three callers whose stated
+      # clocks differ by five seconds in each direction. Own invocation for the same
+      # reason as the suite above -- it kills two of three nodes, and a proof only ages
+      # usefully when nothing else is competing for the machine.
+      - name: The stale bound, judged on the node's clock (AC-C62..C65)
+        run: pnpm --filter @agentix-e/db-e2e run test:clock-skew
       - name: Upload E2E logs
         if: failure()
         uses: actions/upload-artifact@v4

@@ -379,6 +379,7 @@ export type {
 // ── Multi-group read safety and log coordinates ───────────
 export { FollowerReadBarrier } from './multiraft/FollowerReadBarrier';
 export type {
+  FollowerReadBarrierOptions,
   FollowerReadRejectReason,
   FollowerReadRequest,
   FollowerReadVerdict,

@@ -342,6 +342,12 @@ export class RaftGroupCommandPort implements FrameCommandPort {
    * and the two must not be conflated on the wire: a host that forgot to install
    * the judge would otherwise look exactly like a host that judged the read and
    * refused it. `E_CAPABILITY_GAP` says which one happened.
+   *
+   * `nowMs` off the frame is the caller's *stated* clock and travels no further than
+   * the witness. It used to derive the bound, which made the same policy a different
+   * bound per client: the barrier now measures a duration on this node's clock and
+   * reports the difference, so a caller behind this node cannot buy freshness it did
+   * not have and a caller ahead of it is not refused freshness it does have (IT-304).
    */
   async verdict(request: FrameCommandRequest): Promise<FollowerReadVerdict> {
     if (!this.barrier) {

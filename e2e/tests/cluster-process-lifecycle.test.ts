@@ -282,7 +282,21 @@ describe('a manager node as a process', () => {
     const { node } = await spawnLoneNode('manager-poison');
     await awaitLeadership(node);
 
-    const before = await node.request<{ commit: number; applied: number }>('applied', {}, 'applied', 20_000);
+    // Drained first, and that is the fix for a real flake rather than for this suite's
+    // convenience: a leader appends an empty entry when it takes office, and on a loaded
+    // runner that no-op can still be unapplied when the case reads its baseline — so the
+    // measurement "commit moved, applied did not" counted the no-op instead of the
+    // poison. Measured on CI, one run in six: `applied` 0 → 1 on a node that had refused
+    // nothing yet. Waiting for `applied === commit` states the precondition the assertion
+    // needs — an empty backlog — instead of assuming the machine was idle.
+    const before = await waitUntil(
+      async () => {
+        const progress = await node.request<{ commit: number; applied: number }>('applied', {}, 'applied', 20_000);
+        return progress.applied === progress.commit ? progress : undefined;
+      },
+      20_000,
+      'the log to drain before the poison is proposed',
+    );
     // Not JSON, so the engine behind the replica refuses it. `RaftGroup` awaits every
     // apply for exactly this reason: an entry skipped here is a state machine that
     // diverged from its log while every replica reported the same commit index.

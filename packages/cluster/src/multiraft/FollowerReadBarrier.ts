@@ -56,19 +56,58 @@ export interface FollowerReadRequest {
   mode: ReadMode;
   /** Explicit minimum timestamp for `bounded_stale`; overrides the stale window. */
   minTs?: number;
-  /** Wall clock now, used with `maxStaleMs` to derive a required timestamp. */
+  /**
+   * The caller's clock, as the caller states it. It is **not** used to derive a
+   * bound: a duration is judged on this node's clock (see
+   * {@link FollowerReadBarrierOptions.now}). What it is used for is the skew, which
+   * the witness reports so a caller can see its own drift instead of paying for it.
+   */
   nowMs?: number;
-  /** Maximum tolerated staleness; used when `minTs` is absent. */
+  /** Maximum tolerated staleness, measured from this node's clock. */
   maxStaleMs?: number;
 }
 
-/** The numbers that decided a verdict, present only when the read is allowed. */
+/** Construction options for {@link FollowerReadBarrier}. */
+export interface FollowerReadBarrierOptions {
+  /**
+   * This node's clock in epoch milliseconds.
+   *
+   * The node judges with the clock it holds, because that is the only clock the
+   * proof is stamped by: `closedTimestamp` comes from this process's own tracker, so
+   * a bound derived from a remote process's `Date.now` compares two machines that
+   * nothing has related. Injected so a suite can state an instant rather than wait
+   * for one; a live host leaves it at `Date.now`.
+   */
+  readonly now?: () => number;
+}
+
+/**
+ * The numbers that decided a verdict, present whenever the decision compared any.
+ *
+ * A refusal carries them too: "closedTs below requiredTs" is a claim, and a caller
+ * that cannot see the two numbers cannot tell a node that judged it stale from one
+ * that judged it on a different clock. The cases that carry no witness are the ones
+ * with nothing to compare — no signal, no bound.
+ */
 export interface FollowerReadWitness {
   readIndex?: number;
   quorumConfirmed?: boolean;
   appliedIndex?: number;
   closedTs?: number;
   requiredTs?: number;
+  /**
+   * This node's instant when the bound was judged — the clock `requiredTs` was
+   * derived from. Absent in `strong` mode, which never consults a clock.
+   */
+  nowMs?: number;
+  /**
+   * The caller's stated clock minus this node's, when the frame carried one.
+   *
+   * Reported rather than acted on: the verdict is already independent of it, and a
+   * consumer that can see its own drift can correct it at the source instead of
+   * discovering it as a freshness it did not ask for.
+   */
+  clockSkewMs?: number;
 }
 
 /** The decision made for one follower read. */
@@ -86,7 +125,15 @@ export interface FollowerReadVerdict {
  * state: it reads signals and returns a verdict, never mutating a group.
  */
 export class FollowerReadBarrier {
-  constructor(private readonly signals: IFollowerReadSignals) {}
+  /** This node's clock, and the only one a duration is measured on. */
+  private readonly now: () => number;
+
+  constructor(
+    private readonly signals: IFollowerReadSignals,
+    options: FollowerReadBarrierOptions = {},
+  ) {
+    this.now = options.now ?? Date.now;
+  }
 
   async decide(request: FollowerReadRequest): Promise<FollowerReadVerdict> {
     return request.mode === 'strong' ? this.decideStrong(request) : this.decideBoundedStale(request);
@@ -139,18 +186,20 @@ export class FollowerReadBarrier {
       allowed: false,
     };
 
-    // A required timestamp is either stated explicitly or derived from a wall
-    // clock and a stale window. Without either there is no bound to prove.
-    const requiredTs =
-      request.minTs ??
-      (request.nowMs !== undefined && request.maxStaleMs !== undefined
-        ? request.nowMs - request.maxStaleMs
-        : undefined);
+    // A required timestamp is either stated explicitly or derived from *this* node's
+    // clock and a stale window. The caller's `nowMs` is deliberately not an input to
+    // the derivation: the proof this is compared against is stamped by this node's
+    // tracker, and a bound converted with a foreign clock is a different bound per
+    // client — silently, with nothing in the answer that says so. Measured on
+    // `0971a777`: a caller 5 s behind the node was served a 3 s-old proof under a
+    // 500 ms bound, and a caller 5 s ahead was refused a 5 s bound for the same proof.
+    const nodeNow = this.now();
+    const requiredTs = request.minTs ?? (request.maxStaleMs !== undefined ? nodeNow - request.maxStaleMs : undefined);
     if (requiredTs === undefined) {
       return {
         ...base,
         reason: 'E_CAPABILITY_GAP',
-        detail: 'bounded_stale requires minTs or nowMs together with maxStaleMs',
+        detail: 'bounded_stale requires minTs or maxStaleMs',
       };
     }
 
@@ -162,19 +211,27 @@ export class FollowerReadBarrier {
         detail: `no closed timestamp signal for group ${request.groupId}`,
       };
     }
+    // The clock the bound was judged on, plus the caller's drift if it stated one.
+    // Both are reported on the refusal as well as on the verdict, because a caller
+    // refused because of its own clock needs the same number to understand why.
+    const clocks: Pick<FollowerReadWitness, 'nowMs' | 'clockSkewMs'> = {
+      nowMs: nodeNow,
+      ...(request.nowMs === undefined ? {} : { clockSkewMs: request.nowMs - nodeNow }),
+    };
     if (closedTs < requiredTs) {
       return {
         ...base,
         reason: 'E_STALE_BOUND_EXCEEDED',
         detail:
           `closedTs=${closedTs} below requiredTs=${requiredTs}` +
-          (request.maxStaleMs !== undefined ? ` (maxStaleMs=${request.maxStaleMs})` : ''),
+          (request.maxStaleMs !== undefined ? ` (maxStaleMs=${request.maxStaleMs} from nodeNow=${nodeNow})` : ''),
+        witness: { closedTs, requiredTs, ...clocks },
       };
     }
     return {
       ...base,
       allowed: true,
-      witness: { closedTs, requiredTs },
+      witness: { closedTs, requiredTs, ...clocks },
     };
   }
 }

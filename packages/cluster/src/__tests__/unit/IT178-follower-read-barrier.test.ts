@@ -131,67 +131,83 @@ describe('IT-178-A FollowerReadBarrier', () => {
   });
 
   describe('bounded_stale mode', () => {
+    /**
+     * The node's own clock, stated rather than waited for.
+     *
+     * Until IT-304 these cases passed `nowMs` on the request and expected the bound to
+     * be derived from it — which was the defect the barrier had: a duration converted
+     * with a caller's clock is a different bound per caller. The instant below is the
+     * node's, injected, so the arithmetic these cases assert is unchanged and the clock
+     * the arithmetic uses is the one the proof is stamped by.
+     */
+    const NODE_NOW = 1200;
+
     function staleSignals(closedTs: number): GroupSignals {
       const signals = new GroupSignals();
       signals.setClosed('G0000', closedTs);
       return signals;
     }
 
+    function barrierAt(closedTs: number): FollowerReadBarrier {
+      return new FollowerReadBarrier(staleSignals(closedTs), { now: () => NODE_NOW });
+    }
+
     it('allows a read whose minTs is covered by the closed timestamp', async () => {
-      const verdict = await new FollowerReadBarrier(staleSignals(1000)).decide(
-        request('bounded_stale', { minTs: 950, nowMs: 1100 }),
-      );
+      const verdict = await barrierAt(1000).decide(request('bounded_stale', { minTs: 950 }));
       expect(verdict.allowed).toBe(true);
       expect(verdict.mode).toBe('bounded_stale');
       expect(verdict.witness?.closedTs).toBe(1000);
       expect(verdict.witness?.requiredTs).toBe(950);
     });
 
-    it('derives requiredTs from nowMs - maxStaleMs when minTs is absent', async () => {
-      const verdict = await new FollowerReadBarrier(staleSignals(1000)).decide(
-        request('bounded_stale', { nowMs: 1200, maxStaleMs: 250 }),
-      );
+    it('derives requiredTs from the node clock when minTs is absent', async () => {
+      const verdict = await barrierAt(1000).decide(request('bounded_stale', { maxStaleMs: 250 }));
       expect(verdict.allowed).toBe(true);
       expect(verdict.witness?.requiredTs).toBe(950);
+      expect(verdict.witness?.nowMs).toBe(NODE_NOW);
+    });
+
+    it('does not derive requiredTs from a clock the caller states', async () => {
+      // The seam IT-304 closed: a caller's `nowMs` is reported as skew and never used
+      // as the bound. `requiredTs` is the node's answer, whichever clock asked.
+      const verdict = await barrierAt(1000).decide(request('bounded_stale', { nowMs: 1200, maxStaleMs: 250 }));
+      expect(verdict.witness?.requiredTs).toBe(950);
+      expect(verdict.witness?.clockSkewMs).toBe(0);
+
+      const behind = await barrierAt(1000).decide(request('bounded_stale', { nowMs: 200, maxStaleMs: 250 }));
+      expect(behind.witness?.requiredTs).toBe(950);
+      expect(behind.witness?.clockSkewMs).toBe(-1000);
     });
 
     it('refuses with E_STALE_BOUND_EXCEEDED when closedTs predates minTs', async () => {
-      const verdict = await new FollowerReadBarrier(staleSignals(900)).decide(
-        request('bounded_stale', { minTs: 950, nowMs: 1100 }),
-      );
+      const verdict = await barrierAt(900).decide(request('bounded_stale', { minTs: 950 }));
       expect(verdict.allowed).toBe(false);
       expect(verdict.reason).toBe('E_STALE_BOUND_EXCEEDED');
       expect(verdict.detail).toMatch(/closedTs=900/);
     });
 
     it('refuses with E_STALE_BOUND_EXCEEDED when closedTs is older than maxStaleMs', async () => {
-      const verdict = await new FollowerReadBarrier(staleSignals(800)).decide(
-        request('bounded_stale', { nowMs: 1200, maxStaleMs: 250 }),
-      );
+      const verdict = await barrierAt(800).decide(request('bounded_stale', { maxStaleMs: 250 }));
       expect(verdict.allowed).toBe(false);
       expect(verdict.reason).toBe('E_STALE_BOUND_EXCEEDED');
       expect(verdict.detail).toMatch(/maxStaleMs/);
     });
 
     it('allows a closedTs exactly at the stale boundary (inclusive)', async () => {
-      const verdict = await new FollowerReadBarrier(staleSignals(950)).decide(
-        request('bounded_stale', { nowMs: 1200, maxStaleMs: 250 }),
-      );
+      const verdict = await barrierAt(950).decide(request('bounded_stale', { maxStaleMs: 250 }));
       expect(verdict.allowed).toBe(true);
     });
 
     it('refuses with E_NO_CLOSED_TS when the group has no closed timestamp', async () => {
       const verdict = await new FollowerReadBarrier(new GroupSignals()).decide(
-        request('bounded_stale', { minTs: 950, nowMs: 1100 }),
+        request('bounded_stale', { minTs: 950 }),
       );
       expect(verdict.allowed).toBe(false);
       expect(verdict.reason).toBe('E_NO_CLOSED_TS');
     });
 
     it('refuses with E_CAPABILITY_GAP when neither minTs nor a stale window is supplied', async () => {
-      const verdict = await new FollowerReadBarrier(staleSignals(1000)).decide(
-        request('bounded_stale', { nowMs: 1100 }),
-      );
+      const verdict = await barrierAt(1000).decide(request('bounded_stale'));
       expect(verdict.allowed).toBe(false);
       expect(verdict.reason).toBe('E_CAPABILITY_GAP');
     });
@@ -199,8 +215,8 @@ describe('IT-178-A FollowerReadBarrier', () => {
     it('does not consult ReadIndex or appliedIndex in bounded_stale mode', async () => {
       const signals = strongSignals();
       signals.setClosed('G0000', 1000);
-      const verdict = await new FollowerReadBarrier(signals).decide(
-        request('bounded_stale', { minTs: 950, nowMs: 1100 }),
+      const verdict = await new FollowerReadBarrier(signals, { now: () => NODE_NOW }).decide(
+        request('bounded_stale', { minTs: 950 }),
       );
       expect(verdict.allowed).toBe(true);
       expect(verdict.witness?.readIndex).toBeUndefined();
