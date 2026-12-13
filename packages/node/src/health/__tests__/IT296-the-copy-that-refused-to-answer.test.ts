@@ -220,6 +220,70 @@ describe('the evidence and the diagnosis', () => {
     expect(diagnosis.message).toContain('EACCES: permission denied');
   });
 
+  it('counts one broken directory once, however many subjects resolved it', () => {
+    // Issue #9: a broken copy at the app root is resolved by the working directory *and* by
+    // every extension installed under it, so the evidence holds one row per subject for one
+    // directory — correctly, because a split is a claim about subjects. `unknown` is a count
+    // of copies, and two subjects that resolved the same directory are one copy.
+    const diagnosis = diagnoseCopies([
+      {
+        packageName: '@acme/kit',
+        version: '',
+        path: '/app/node_modules/@acme/kit',
+        declaredBy: 'app',
+        declaredRange: '^1.0.0',
+        manifestError: 'ERR_INVALID_PACKAGE_CONFIG: Invalid package config',
+      },
+      {
+        packageName: '@acme/kit',
+        version: '',
+        path: '/app/node_modules/@acme/kit',
+        declaredBy: '@acme/ext-plain',
+        declaredRange: '^1.0.0',
+        manifestError: 'ERR_INVALID_PACKAGE_CONFIG: Invalid package config',
+      },
+    ]);
+
+    expect(diagnosis.ok).toBe(false);
+    expect(diagnosis.unknown).toEqual([
+      {
+        packageName: '@acme/kit',
+        path: '/app/node_modules/@acme/kit',
+        reason: 'ERR_INVALID_PACKAGE_CONFIG: Invalid package config',
+      },
+    ]);
+    expect(diagnosis.message).toContain('1 could not be read, so how many are installed is unknown');
+    // One paragraph, not two: an operator diffing two boots must not see a phantom copy.
+    expect(diagnosis.message.split('did not answer for its manifest')).toHaveLength(2);
+  });
+
+  it('counts a walk that found nothing once per package, not once per subject', () => {
+    // `path: ''` means no directory was located. Two subjects failing to find a copy is one
+    // unknown count, because there is no second directory for a reader to go and look at.
+    const diagnosis = diagnoseCopies([
+      {
+        packageName: '@acme/kit',
+        version: '',
+        path: '',
+        declaredBy: 'app',
+        declaredRange: '^1.0.0',
+        manifestError: 'MODULE_NOT_FOUND',
+      },
+      {
+        packageName: '@acme/kit',
+        version: '',
+        path: '',
+        declaredBy: '@acme/ext-plain',
+        declaredRange: '^1.0.0',
+        manifestError: 'MODULE_NOT_FOUND',
+      },
+    ]);
+
+    expect(diagnosis.unknown).toHaveLength(1);
+    expect(diagnosis.message).toContain('1 could not be read');
+    expect(diagnosis.message.split('the directory could not be found')).toHaveLength(2);
+  });
+
   it('reports both findings for a split that also has a copy nobody can read', () => {
     const diagnosis = diagnoseCopies(
       [

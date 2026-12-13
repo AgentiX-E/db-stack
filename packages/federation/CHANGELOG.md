@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **An observer that rejects no longer ends the host.** `onRound` was typed `(report) => void`, which
+  an `async` function satisfies, and the call was not awaited — so a rejected promise from it was an
+  unhandled rejection, and Node's default for that is to end the process. The documented promise is
+  the opposite: a monitoring outage must not become a correctness outage. A dashboard is a network
+  call and `async` is how it is written, so the callback's return type is `unknown` — the value was
+  always ignored — and a returned promise is watched for its rejection and dropped, like a throw. It is not awaited: a slow
+  observer must not hold the cadence any more than a broken one may end it. Measured by `IT-295`
+  with an `unhandledRejection` listener installed — the case records three rejections and fails when
+  the guard is removed.
+
 ### Changed
 
 - **`ClosedTimestampLedger.observe` answers `stored`, `not-newer` or `malformed`, and a round

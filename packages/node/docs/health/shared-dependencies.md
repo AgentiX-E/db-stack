@@ -109,7 +109,11 @@ from the subject, because the error's `path` property is empty and a diagnosis t
 on the next wording change.
 
 The evidence row carries `manifestError`, and the diagnosis reports it under `unknown` — a count that could
-not be taken, as opposed to `duplicates`, a count that is too high:
+not be taken, as opposed to `duplicates`, a count that is too high. It is a count of **copies**: one broken
+directory resolved by two subjects (the working directory and an extension under it) is one entry and one
+paragraph, because the evidence is per subject and this number is per copy. The same rule covers a walk that
+found no directory at all — `path: ''` means nothing to look at, so two subjects that could not find a copy
+are one unknown count, not two.
 
 ```
 E_SHARED_DEP_MULTIPLE_COPIES: 1 could not be read, so how many are installed is unknown

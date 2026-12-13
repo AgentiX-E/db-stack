@@ -181,7 +181,17 @@ export function diagnoseCopies(
   const unknown: UnknownCopy[] = [];
   for (const [packageName, rows] of [...grouped].sort(([a], [b]) => a.localeCompare(b))) {
     const unreadable = rows.filter((row) => row.manifestError !== undefined);
+    // One entry per directory, not one per row: a broken copy at the app root is resolved by
+    // the working directory *and* by every extension installed under it, and both resolve the
+    // same directory. The evidence keeps one row per subject by design — that is how a split
+    // is detected — but `unknown` is a count of copies, so the same rule applies to it.
+    // `path === ''` means the walk found nothing, and two subjects that could not locate a
+    // copy are not two copies: one entry per package is the whole fact.
+    const unreadableByPath = new Map<string, CopyEvidence>();
     for (const row of unreadable) {
+      if (!unreadableByPath.has(row.path)) unreadableByPath.set(row.path, row);
+    }
+    for (const row of [...unreadableByPath.values()].sort((a, b) => a.path.localeCompare(b.path))) {
       unknown.push({ packageName, path: row.path, reason: row.manifestError ?? '' });
     }
     // Copies are counted by resolved path, not by row: two dependencies that resolve

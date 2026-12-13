@@ -50,9 +50,16 @@ export interface ClosedTimestampPollOptions {
    *
    * A throw here is the observer's problem and does not stop the cadence: a poller that
    * died because a dashboard callback threw would be a monitoring outage causing a
-   * correctness outage.
+   * correctness outage. The same rule holds for a rejection: the callback is invited to do
+   * I/O (a status page, a metric), `async` is the only way to write that, and a returned
+   * promise used to be an unhandled rejection — which Node answers by ending the process.
+   *
+   * The return type is `unknown` rather than `void | Promise<void>` on purpose: the value is
+   * ignored whatever it is, and `void` return position accepts any callback while a union of
+   * `void` and `Promise<void>` would refuse an observer that returns what `push` returns.
+   * Narrowing an option's type is not a fix for a call that never reads it.
    */
-  readonly onRound?: (report: RefreshReport) => void;
+  readonly onRound?: (report: RefreshReport) => unknown;
 }
 
 /**
@@ -170,7 +177,17 @@ export class ClosedTimestampPoller {
     const report = await this.options.ledger.refresh(nodes, this.options.reader);
     this.completed += 1;
     try {
-      this.options.onRound?.(report);
+      const outcome: unknown = this.options.onRound?.(report);
+      // A returned promise is not a throw, and `try/catch` cannot see its rejection: Node's
+      // default for an unhandled rejection is to end the process, which is the monitoring
+      // outage this guard exists to prevent, arriving one round later. Only the rejection is
+      // claimed — the promise is not awaited, because a slow dashboard must not hold the
+      // cadence any more than a broken one may end it.
+      if (typeof (outcome as PromiseLike<unknown> | undefined)?.then === 'function') {
+        void (outcome as PromiseLike<unknown>).then(undefined, () => {
+          // Documented above: the observer's failure is the observer's.
+        });
+      }
     } catch {
       // Documented above: a broken observer must not take the cadence with it.
     }

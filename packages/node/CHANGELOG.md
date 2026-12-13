@@ -32,6 +32,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the ones whose count is too high. An unknown count refuses the boot exactly as a split does, because a count
   that could not be taken is not a count of one.
 
+- **An unknown copy count counts directories, not subjects.** Issue #9 measured the number the refusal prints
+  when the same broken directory is resolved by two subjects — the working directory and an extension
+  installed under it, which is the ordinary deployment, not an exotic one. The evidence holds one row per
+  subject by design (that is how a split is detected), and `unknown` was built from those rows, so one broken
+  copy was reported as two and its paragraph printed twice. The entries are now grouped by resolved path, with
+  `path: ''` — the walk found no directory — counted once per package, because two subjects that could not
+  find a copy are not two copies. The number a reader counts from the sentence is now the number of
+  directories to look at. Measured by `IT296` with two subjects on one broken copy and two subjects that
+  found nothing.
+
 ### Changed
 
 - **The ESM half of the reach guard is a hook, not a version floor.** The documentation said a computed

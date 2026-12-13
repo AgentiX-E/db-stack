@@ -204,4 +204,38 @@ describe('a copy that will not answer for its manifest', () => {
       stop(host);
     }
   }, 120_000);
+
+  it('S79 — one broken directory resolved by every subject is one unknown copy', async () => {
+    // Issue #9, on the boot path. The pinned layout gives the app one copy at its root and
+    // two extensions that resolve it, so the same broken directory is seen by three
+    // subjects — the ordinary deployment, not an exotic one. The evidence holds one row per
+    // subject by design; the number in the refusal is a count of directories, because an
+    // operator who reads "2 could not be read" goes looking for a second one.
+    const [copy] = copiesOf(apps.pinned);
+    const manifest = readFileSync(join(copy!.path, 'package.json'), 'utf8');
+    writeFileSync(join(copy!.path, 'package.json'), '{ "name": "@acme/kit", "version": "1.0.0",');
+
+    const host = await startHost(apps.pinned);
+
+    try {
+      const { diagnosis, copiesRefusal } = host.ready;
+
+      expect(diagnosis.ok).toBe(false);
+      expect(copiesRefusal.refused).toBe(true);
+      expect(copiesRefusal.code).toBe('E_SHARED_DEP_MULTIPLE_COPIES');
+      expect(diagnosis.unknown).toEqual([
+        {
+          packageName: '@acme/kit',
+          path: copy!.path,
+          reason: expect.stringContaining('ERR_INVALID_PACKAGE_CONFIG'),
+        },
+      ]);
+      expect(diagnosis.message).toContain('1 could not be read, so how many are installed is unknown');
+      // One paragraph, not three: the same file and the same resolver answer, once.
+      expect(diagnosis.message.split('did not answer for its manifest')).toHaveLength(2);
+    } finally {
+      stop(host);
+      writeFileSync(join(copy!.path, 'package.json'), manifest);
+    }
+  }, 120_000);
 });

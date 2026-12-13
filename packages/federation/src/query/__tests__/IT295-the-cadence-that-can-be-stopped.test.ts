@@ -201,6 +201,44 @@ describe('IT-295 the poller that a host can stop', () => {
     expect(poller.rounds).toBeGreaterThanOrEqual(2);
   });
 
+  it('survives an observer that rejects, because a returned promise is not a throw', async () => {
+    // Issue #10: `async` satisfies `(report) => void`, so the shape a status page naturally
+    // has was the shape that ended the host — an unhandled rejection, one round after boot.
+    // The listener is installed rather than relied on: an unhandled rejection is a process
+    // event, and a case that only asserted "still running" would pass on Node's warning mode.
+    const unhandled: unknown[] = [];
+    const record = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', record);
+    let told = 0;
+    try {
+      const poller = ClosedTimestampPoller.start({
+        ledger: new ClosedTimestampLedger(),
+        nodes: () => ['a'],
+        reader: async (nodeId) => fact(nodeId),
+        intervalMs: 5,
+        onRound: async () => {
+          told += 1;
+          await new Promise((resolve) => setTimeout(resolve, 1));
+          throw new Error('the dashboard is down');
+        },
+      });
+
+      await until(() => poller.rounds >= 3, 'a round after the observer rejected');
+      await poller.stop();
+      // Still told, round after round, and the round counter kept up with it.
+      expect(told).toBeGreaterThanOrEqual(3);
+      expect(poller.rounds).toBeGreaterThanOrEqual(3);
+
+      // A dropped promise needs one more turn to be reported; the wait is that turn.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', record);
+    }
+  });
+
   it('stops for good: a second stop is the same promise, and no round starts afterwards', async () => {
     const { poller, rounds } = watch({ intervalMs: 5 });
     await until(() => poller.rounds >= 1, 'the first round');

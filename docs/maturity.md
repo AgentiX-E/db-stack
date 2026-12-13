@@ -6183,3 +6183,44 @@ and called by no component (the interface says so), and the `!msg.cmd` guard and
 with `reason: 'E_NO_CLOSED_TS'`, not thrown, and `AC-E10`'s `.catch(...)` shape meant it would have
 passed for a thrown error too. The assertion was about the code, not the mechanism. `AC-E15` asserts
 `allowed === false` and the reason together, so the mechanism is now part of the acceptance.
+
+## IT-2026-12-13h — the observer that ended the host, and the copy counted twice
+
+Two open issues, both measured before they were fixed and both red first.
+
+### #10 — an `async` observer ended the process
+
+`ClosedTimestampPoller` states its boundary in one sentence: "a poller that died because a dashboard
+callback threw would be a monitoring outage causing a correctness outage". The synchronous half held;
+the asynchronous half did not. `onRound` was typed `(report) => void`, which an `async` function
+satisfies, and the call was not awaited — so a rejected promise was an unhandled rejection, and
+Node's default for that is to end the process. `start()` runs one round immediately, so a host that
+started polling and then served was dead before its first query. The option is *invited* to do I/O
+("a status page or a metric"), and `async` is the only way to write one.
+
+The fix is two lines and a type: `void | Promise<void>`, and a returned promise is watched for its
+rejection and dropped, exactly like a throw. It is deliberately **not** awaited — a slow dashboard
+must not hold the cadence any more than a broken one may end it. `IT-295` gains a case with an
+`unhandledRejection` listener installed, because "still running" alone would pass on a Node that only
+warns: with the guard removed the case records **three** rejections and fails; with it, zero.
+
+### #9 — one broken directory, counted per subject
+
+`CopyDiagnosis.unknown` is documented as "a count that could not be taken", and the evidence is one
+row per *subject* — the working directory and every extension installed under it — because that is
+how a split is detected. `unknown` was built from those rows before the per-path grouping that
+`duplicates` already used, so one broken copy at the app root was reported as two (or three, with two
+extensions) and its paragraph printed once per subject. `duplicates` and `unknown` were two answers
+about one run that disagreed.
+
+The entries are now grouped by resolved path, and `path: ''` — the walk found no directory — is
+counted once per package, because two subjects that could not find a copy are not two copies.
+`IT296` gains two cases (two subjects on one broken directory; two subjects that found nothing), and
+`S79` measures the boot path on the pinned layout: three subjects, one entry, one paragraph. Both
+were red before the change — `S79` needed a rebuilt `dist` to say so, which is how the whole `S7x`
+family is measured.
+
+**What this does not change.** The refusal itself, its code (`E_SHARED_DEP_MULTIPLE_COPIES`), and
+the rule that an unknown count refuses the boot exactly as a split does. The number was wrong in the
+direction that reads worse — an operator counting directories from the sentence found one where it
+said two — and it is the same class of error as #8's, one copy smaller.

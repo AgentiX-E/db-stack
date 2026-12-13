@@ -192,11 +192,12 @@ tick that finds a round still in flight is counted as `skipped` instead of stack
 so a cadence faster than the deployment can answer shows up as a number rather than as a
 queue: `rounds`, `skipped` and `roundFailures` are the three counters an operator needs. A
 reader that rejects costs one node in that round's report; a `nodes()` that throws costs one
-round; an `onRound` that throws does not stop the timer, because a monitoring outage must
-not become a correctness outage. The interval is `unref`'d — a library that holds an
-interval must not keep a host alive — and `stop()` is idempotent and resolves only after
-the round in flight, because closing sockets on a synchronous stop would turn a shutdown
-into a reported transport failure.
+round; an `onRound` that throws — or returns a promise that rejects — does not stop the
+timer, because a monitoring outage must not become a correctness outage, and the callback is
+invited to do I/O, so `async` is the shape it is written in. The interval is `unref`'d — a
+library that holds an interval must not keep a host alive — and `stop()` is idempotent and
+resolves only after the round in flight, because closing sockets on a synchronous stop would
+turn a shutdown into a reported transport failure.
 
 A stopped cadence does not retract what it learned: the facts stay, and a fact is a
 promise about the past, so the reads it still proves keep being served and the ones it no
