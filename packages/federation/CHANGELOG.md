@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A closed timestamp from the future no longer proves any bound.** `closedTs` is stated on the
+  reporting member's clock and `observedAt` is the reader's clock at arrival, and the gate compares
+  the instant against `now - maxStaleMs` on the reader's clock — so an instant ahead of `now` was
+  ahead of every bound for the whole skew and for `maxStaleMs` after it. Issue #11 measured the
+  result: a `bounded_stale` read served from a member that had been dead for 1.6 s, from a clock
+  three seconds ahead, with nothing in any report. `observe` now caps `closedTs` at `observedAt`
+  (capped, not rejected: the member still states something true, and the newest instant it can be
+  defended at on our clock is the arrival), and the round names the correction in `clamped` with
+  both instants so a wrong clock is visible instead of looking like a member that is merely behind.
+  Capping also ends the residue — a capped instant is never ahead of the clock it was held at, so it
+  ages out and the node's next honest report moves past it, where a held future instant answered
+  `not-newer` to every honest fact that followed. Measured by `IT-300` with a fixed clock and by
+  `S80` over a real socket to a real HTTP emitter.
+
 - **An observer that rejects no longer ends the host.** `onRound` was typed `(report) => void`, which
   an `async` function satisfies, and the call was not awaited — so a rejected promise from it was an
   unhandled rejection, and Node's default for that is to end the process. The documented promise is
@@ -20,6 +34,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the guard is removed.
 
 ### Changed
+
+- **`RefreshReport` carries `clamped`, and `ObserveResult`'s `stored` answer carries the correction.**
+  A fact whose instant had to be capped is still `observed` — the node is usable — and the cap is
+  named beside it, because "is this member usable" and "was its clock right" are different questions.
+  A consumer that reads the report sees a fifth list; one that switches on `ObserveResult` sees an
+  optional field on the variant it already handled.
 
 - **`ClosedTimestampLedger.observe` answers `stored`, `not-newer` or `malformed`, and a round
   reports the third as `rejected`.** It answered a boolean, and `refresh()` counted a fact it had

@@ -522,6 +522,16 @@ fail. A fourth list, `rejected`, is a member that stated something that is not a
 (`NaN`, a negative margin); the field is named, and counting it as observed would report a
 healthy cadence over a ledger that cannot serve one read.
 
+**A fact proves at most the instant it arrived.** The instant a member states is on the
+member's clock, and the bound is computed on yours, so a clock that runs ahead would otherwise
+prove any bound for as long as the skew lasts — a failover, a VM resumed from a suspend, an NTP
+step. The ledger therefore caps the instant at the moment the fact arrived, which is the newest
+claim your clock can defend, and names the correction in a fifth list, `clamped` (the instant
+stated, the instant used, and the arrival). The member is still `observed`: a wrong clock is not
+a broken member, and refusing it would need a tolerance nobody can pick. What the cap costs you
+is the skew — a member two seconds fast proves two seconds less — and what it buys is that a
+stale read cannot be dressed as a fresh one by a clock you do not control.
+
 A document that is **not** a status page is refused (`E_CONTROL_PAGE_UNRECOGNIZED`) rather
 than read as `null`. That distinction is not cosmetic: a member pointed at the wrong endpoint —
 a real 200, a real JSON body, no `groups` in it — would otherwise look merely behind for ever,

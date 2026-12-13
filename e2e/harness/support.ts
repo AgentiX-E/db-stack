@@ -863,6 +863,16 @@ export interface ManagerNodeSpec {
   readonly peers: Array<{ id: number; host: string; port: number }>;
   readonly tickMs?: number;
   /**
+   * A constant offset, in milliseconds, added to this process's `Date.now` at startup.
+   *
+   * A constant offset and not a drifting clock: every duration the process measures is
+   * unchanged, so the group's timings are untouched and the only thing that moves is what the
+   * node reports about *when* it is. That is the state a VM resumed from a suspend and an NTP
+   * step produce, and the one `S81` asks about: a leader publishes its own `now` with a margin
+   * of 0, so every millisecond of offset is forwarded as freshness nobody can defend.
+   */
+  readonly clockSkewMs?: number;
+  /**
    * Which state machine this process registers.
    *
    * `engine` (default) installs an `EngineBackedReplica`, whose SQL path refuses by

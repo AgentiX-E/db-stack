@@ -112,7 +112,10 @@ await ledger.refresh(['east', 'west'], reader);
 `null` means *the node answered and can prove nothing* — a follower that has never heard
 from its leader — and is reported as `missing`, never as a failure. A rejection is reported
 as `failed`, node by node, with the error's own `code` when it carried one, so one
-unreachable member cannot discard the facts the others delivered.
+unreachable member cannot discard the facts the others delivered. A fact whose instant was
+ahead of the clock it arrived on is reported as `clamped`, with the instant stated and the
+instant used: the node is `observed` as well, because the two entries answer different
+questions — whether the member is usable, and whether its clock was right.
 
 `observe()` answers with an `ObserveResult`: `stored`, `not-newer` (carrying the instant
 the ledger holds), or `malformed` (carrying the field and the reason). A round reports the
@@ -128,6 +131,20 @@ required instant is computed from the query's clock, so as wall time advances th
 proves less and the read refuses. The failure mode is a refusal, never a stale answer
 presented as a fresh one. A malformed fact (`NaN`, a negative margin, a non-integer index)
 is refused quietly, because one broken reporter must not cost the good ones.
+
+That sentence rests on one comparison, and it was false without it: `closedTs` is stated on
+the *member's* clock and `observedAt` is this process's clock at arrival, so an instant from
+the future — a VM resumed from a suspend, an NTP step forward, a leader's own `now` with a
+margin of 0 on a clock that runs fast — is ahead of `now - maxStaleMs` for the whole skew and
+for `maxStaleMs` after it. `observe()` therefore caps `closedTs` at `observedAt`: the newest
+instant a fact can defend on our clock is the moment it got here. The cap is not a rejection —
+a member whose clock runs ahead still states something true, and refusing it would need a
+tolerance no reader can choose — and the round reports it as `clamped`, with both instants,
+so a wrong clock is visible instead of being mistaken for a member that is merely behind. It
+also ends the residue: a capped instant is never ahead of the clock it was held at, so it
+ages out like any other proof and the node's next honest report moves past it. Issue #11
+measured the failure this closes: a `bounded_stale` read served from a member that had been
+dead for 1.6 s, because its clock was three seconds ahead.
 
 What the ledger does not do: it does not poll, schedule or own a timer. Cadence and
 transport are the host's, and `refresh()` is one round of that decision.

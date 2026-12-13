@@ -21,6 +21,27 @@
  * *query's* clock, so as wall time advances the same fact proves less, and the read
  * refuses. The failure mode is a refusal — never a stale answer dressed as a fresh one.
  *
+ * **And why a fact proves at most the instant it arrived.** That sentence was false for an
+ * instant from the future, and issue #11 measured what it cost: a member whose clock ran three
+ * seconds ahead, a `bounded_stale` read served from it 1.6 seconds after it had stopped, and no
+ * entry in any report saying so. `closedTs` is stated on the member's clock; `observedAt` is
+ * this process's clock at arrival; the bound is arithmetic on this process's clock. An instant
+ * ahead of `now` is therefore ahead of `now - maxStaleMs` for the whole skew, and for
+ * `maxStaleMs` after it — the bound proving itself, from a member that may not exist.
+ *
+ * So `observe` caps `closedTs` at `observedAt`: the most a fact can prove on our clock is "as
+ * of the moment it got here". Capped rather than rejected, because a member whose clock is
+ * ahead is still saying something true, and the honest conversion of its claim is the arrival;
+ * a rejection would refuse a healthy node over a few milliseconds of drift, and would need a
+ * tolerance the ledger has no way to choose. The correction is named in the report rather than
+ * swallowed, so a wrong clock is visible as a wrong clock instead of as a fact that is merely
+ * less useful than it looked.
+ *
+ * Capping also ends the residue: the held value is never ahead of the clock it was held at, so
+ * it ages out like any other proof and the node's next honest report moves past it. Keeping the
+ * maximum of two instants, one of which was from the future, kept the skew alive after its
+ * cause was corrected — `not-newer` for every honest fact that followed.
+ *
  * What the ledger does not do: it does not poll, schedule, retry or own a timer. A router
  * that polls on a clock is a router with a background task and no way for a host to stop
  * it, and the cadence is a deployment decision the host already makes for its own
@@ -90,11 +111,35 @@ export interface RefreshReport {
    * the message because the message is prose and the code is what a dashboard can count.
    */
   readonly failed: readonly { readonly nodeId: string; readonly reason: string; readonly code?: string }[];
+  /**
+   * Nodes whose instant was ahead of the clock it arrived on, and the instant that was used.
+   *
+   * Apart from `rejected`, which is a number the ledger could not compare at all: these facts
+   * are held and can serve reads, at the newest instant this process can defend. Reported so a
+   * clock that is wrong is visible — a member that answers every round but is never the freshest
+   * one is otherwise indistinguishable from a member that is simply behind.
+   */
+  readonly clamped: readonly ClampedFact[];
+}
+
+/** One fact whose stated instant had not arrived yet when it did. */
+export interface ClampedFact {
+  /** The node the fact belongs to. */
+  readonly nodeId: string;
+  /** The instant the member stated, on its own clock. */
+  readonly statedClosedTs: number;
+  /** The instant the ledger proves: the arrival, on this process's clock. */
+  readonly usedClosedTs: number;
+  /** This process's clock at arrival, which is now also the fact's `closedTs`. */
+  readonly observedAt: number;
 }
 
 /** What `observe` did with the fact it was handed. */
 export type ObserveResult =
-  | { readonly outcome: 'stored' }
+  | {
+      readonly outcome: 'stored';
+      readonly clamped?: { readonly statedClosedTs: number; readonly usedClosedTs: number };
+    }
   | { readonly outcome: 'not-newer'; readonly heldClosedTs: number }
   | { readonly outcome: 'malformed'; readonly field: string; readonly reason: string };
 
@@ -151,22 +196,35 @@ export class ClosedTimestampLedger {
     const problem = malformedField(fact);
     if (problem !== null) return { outcome: 'malformed', ...problem };
 
-    const current = this.facts.get(fact.nodeId);
+    // A fact proves at most the instant it arrived. `closedTs` is stated on the member's clock
+    // and `observedAt` on this one, and the bound the gate applies is `now - maxStaleMs` on this
+    // one — so their relation is the only thing that says whether the member's instant is an
+    // instant this process has reached (issue #11).
+    //
+    // Capped, not rejected: a member whose clock runs ahead still states something true, and the
+    // newest instant its claim can be defended at on our clock is the arrival. A rejection would
+    // refuse a healthy node for a few milliseconds of drift and would need a tolerance the ledger
+    // cannot pick; the correction is reported instead.
+    const clamped =
+      fact.closedTs > fact.observedAt ? { statedClosedTs: fact.closedTs, usedClosedTs: fact.observedAt } : undefined;
+    const defensible = clamped === undefined ? fact : { ...fact, closedTs: clamped.usedClosedTs };
+
+    const current = this.facts.get(defensible.nodeId);
     if (current !== undefined) {
       // Monotonic in the instant: a lower one is a message from a node that has fallen
       // behind its own earlier report, and rewinding would make the ledger prove less
       // than it already could.
-      if (fact.closedTs < current.closedTs) {
+      if (defensible.closedTs < current.closedTs) {
         return { outcome: 'not-newer', heldClosedTs: current.closedTs };
       }
       // An equal instant is fresh evidence — the node is still there, and it still has
       // that much applied — so `observedAt` moves forward and the fact is rewritten.
-      if (fact.closedTs === current.closedTs && fact.observedAt <= current.observedAt) {
+      if (defensible.closedTs === current.closedTs && defensible.observedAt <= current.observedAt) {
         return { outcome: 'not-newer', heldClosedTs: current.closedTs };
       }
     }
-    this.facts.set(fact.nodeId, fact);
-    return { outcome: 'stored' };
+    this.facts.set(defensible.nodeId, defensible);
+    return clamped === undefined ? { outcome: 'stored' } : { outcome: 'stored', clamped };
   }
 
   /** The signal for one node, or `undefined` when nothing is known about it. */
@@ -198,6 +256,7 @@ export class ClosedTimestampLedger {
     const missing: string[] = [];
     const rejected: { nodeId: string; field: string; reason: string }[] = [];
     const failed: { nodeId: string; reason: string; code?: string }[] = [];
+    const clamped: ClampedFact[] = [];
 
     for (const nodeId of nodes) {
       let fact: ClosedTimestampFact | null;
@@ -223,10 +282,17 @@ export class ClosedTimestampLedger {
         rejected.push({ nodeId, field: result.field, reason: result.reason });
         continue;
       }
+      // The node answered, and its fact is in the ledger: it belongs in `observed` whether or
+      // not the instant had to be capped. The cap is named beside it rather than instead of it,
+      // because the two answer different questions — "is this member usable" and "was its clock
+      // right".
+      if (result.outcome === 'stored' && result.clamped !== undefined) {
+        clamped.push({ nodeId, ...result.clamped, observedAt: fact.observedAt });
+      }
       observed.push(nodeId);
     }
 
-    return { observed, missing, rejected, failed };
+    return { observed, missing, rejected, failed, clamped };
   }
 
   /** Every fact currently held, ordered by node, for a status page or a test. */

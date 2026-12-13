@@ -54,6 +54,18 @@ if (!RAW) {
 }
 const cfg = JSON.parse(RAW);
 
+// A clock that runs ahead, on purpose, before any timer or group exists. A constant offset and
+// not a drifting clock: every duration this process measures is unchanged, so the group's own
+// timings are untouched and the only thing that moves is what the node says about *when* it is.
+// That is the state a VM resumed from a suspend and an NTP step produce, and it is why a
+// leader — whose closed timestamp is its own `now` with a margin of 0 — can publish an instant
+// nobody has reached (issue #11).
+if (typeof cfg.clockSkewMs === 'number' && cfg.clockSkewMs !== 0) {
+  const wall = Date.now.bind(Date);
+  const skew = cfg.clockSkewMs;
+  Date.now = () => wall() + skew;
+}
+
 const SHARD_ID = cfg.shardId ?? 1;
 
 function send(message) {

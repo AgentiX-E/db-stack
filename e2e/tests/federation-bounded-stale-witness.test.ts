@@ -24,6 +24,12 @@
  *        reported as a failed node with the refusal's code, and the honest member still serves
  *   S78  a status page read with a group it does not host is "nothing to prove": the member is
  *        named as blocked, and the round is neither failed nor rejected
+ *   S80  a page that states an instant this process has not reached is capped at its arrival,
+ *        reported as clamped, and refused once the bound passes it — the page issue #11 measured
+ *        serving reads from a member that had been dead for 1.6 s
+ *   S81  a leader whose clock runs three seconds ahead — a real `RaftGroupManager`, offset applied
+ *        to `Date.now` once at startup — publishes an instant in the future, and what the
+ *        federation proves is the arrival
  *
  * S77 and S78 are the same pair at the level of a deployment that issue #8 was at the level
  * of a directory: a document that could not be read and a document that says "no" are
@@ -42,6 +48,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import http from 'node:http';
 
 import {
   ClosedTimestampLedger,
@@ -369,6 +376,135 @@ describe('a bounded-stale read across two datacenters, from each member’s own 
     expect(verdict.satisfied).toBe(false);
     expect(verdict.reason).toBe('E_NO_CLOSED_TS');
     expect(verdict.blockedNodeIds).toEqual(['east']);
+  });
+
+  it('S80: a member whose clock is ahead is capped at its arrival, and refused like any other', async () => {
+    // The document a control plane publishes, from something that is not a control plane: a real
+    // HTTP server on a real socket, stating an instant this process has not reached. A VM resumed
+    // from a suspend and an NTP step both produce this page without anyone writing one, and the
+    // guide's own example is a `fetch` over whatever the deployment put in front of the control
+    // plane. Issue #11 measured this page serving `bounded_stale` reads from a member that had
+    // been dead for 1.6 s, because nothing compared the stated instant with the instant it arrived.
+    const [port] = await getFreePorts(1);
+    const statedAhead = Date.now() + 60_000;
+    const server = http.createServer((_request, response) => {
+      const body = JSON.stringify({
+        groups: [
+          {
+            groupId: GROUP_ID,
+            commitIndex: 42,
+            closedTimestamp: { closedTs: statedAhead, closedIndex: 42, marginMs: 0 },
+          },
+        ],
+      });
+      response.writeHead(200, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) });
+      response.end(body);
+    });
+    await new Promise<void>((resolve) => server.listen(port!, '127.0.0.1', () => resolve()));
+
+    const ledger = new ClosedTimestampLedger();
+    const router = new FederatedQueryRouter();
+    router.setFollowerReadGate(ledger.gate);
+    router.registerNode(federatedNode('skewed'));
+    try {
+      const reader = controlTimestampReader(
+        { status: async () => (await controlCall(port!, 'GET', '/control/status')).body },
+        { groupId: GROUP_ID },
+      );
+      const report = await ledger.refresh(['skewed'], reader);
+
+      // The node answered, and its fact is held: a wrong clock is not a broken member.
+      expect(report.observed).toEqual(['skewed']);
+      expect(report.rejected).toEqual([]);
+      expect(report.failed).toEqual([]);
+      const cap = report.clamped[0]!;
+      expect(cap).toMatchObject({ nodeId: 'skewed', statedClosedTs: statedAhead });
+      // What the ledger proves is the arrival — the newest instant this process can defend.
+      expect(cap.usedClosedTs).toBe(cap.observedAt);
+      expect(cap.usedClosedTs).toBeLessThan(statedAhead);
+
+      // At arrival the fact covers a five-second bound: the cap is not a refusal.
+      const atArrival = router.getConsistencyVerdict(query({ maxStaleMs: 5_000 }));
+      expect(atArrival.satisfied).toBe(true);
+      expect(atArrival.eligibleNodeIds).toEqual(['skewed']);
+
+      // The member goes away, and what is left is the fact and its age. The 500 ms bound is now
+      // shorter than that age, and this verdict is the one the record could not get: before the
+      // cap, the stated instant was still 58.5 s in the future and proved any bound.
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+
+      const later = router.getConsistencyVerdict(query({ maxStaleMs: 500 }));
+      expect(later.satisfied).toBe(false);
+      expect(later.reason).toBe('E_STALE_BOUND_EXCEEDED');
+      expect(later.blockedNodeIds).toEqual(['skewed']);
+      // Within the freshness it really has it is still a usable member, which is the difference
+      // between capping the claim and refusing the node.
+      expect(router.getConsistencyVerdict(query({ maxStaleMs: 60_000 })).satisfied).toBe(true);
+    } finally {
+      if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('S81: a leader whose clock runs ahead publishes an instant nobody has reached', async () => {
+    // The record's worst case, from the cluster side: not a page someone wrote, but the number a
+    // real `RaftGroupManager` produces. A leader's closed timestamp is its own `now` with a margin
+    // of 0, so every millisecond of offset is forwarded as freshness — and the offset here is
+    // three seconds, applied to `Date.now` once at startup so no duration this process measures
+    // changes and the group's timings are untouched.
+    const certs = makeCertificates(1);
+    const [port] = await getFreePorts(1);
+    const dataDir = makeTempDir('skewed-leader');
+    const skewMs = 3_000;
+    const spec: ManagerNodeSpec = {
+      id: 1,
+      shardId: SHARD_ID,
+      host: '127.0.0.1',
+      port: port!,
+      dataDir,
+      cert: certs.nodes[0]!,
+      peers: [],
+      tickMs: 50,
+      clockSkewMs: skewMs,
+    };
+    const node = spawnManagerNode(spec);
+    try {
+      const ready = await node.waitForType('ready', 120_000);
+      const controlPort = (ready.data as Addresses).controlPort;
+
+      // The row exists once the group has committed something; a one-voter group elects itself.
+      let row: { closedTimestamp?: { closedTs: number; closedIndex: number; marginMs: number } } | undefined;
+      const deadline = Date.now() + 60_000;
+      while (Date.now() < deadline && row?.closedTimestamp === undefined) {
+        const body = (await controlCall(controlPort, 'GET', '/control/status')).body as { groups?: GroupPage[] };
+        row = body.groups?.find((group) => group.groupId === GROUP_ID);
+        if (row?.closedTimestamp === undefined) await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      const stated = row?.closedTimestamp;
+      if (stated === undefined) throw new Error('the skewed leader published no closed timestamp');
+
+      // The page states an instant in the future, and it says so about *this* process's clock.
+      expect(stated.marginMs).toBe(0);
+      expect(stated.closedTs - Date.now()).toBeGreaterThan(skewMs - 1_500);
+
+      // What the federation proves is the arrival, not the claim: capped, and named.
+      const ledger = new ClosedTimestampLedger();
+      const page = { groups: [row] };
+      const report = await ledger.refresh(
+        ['skewed-leader'],
+        controlTimestampReader({ status: async () => page }, { groupId: GROUP_ID }),
+      );
+      expect(report.observed).toEqual(['skewed-leader']);
+      expect(report.clamped).toHaveLength(1);
+      expect(report.clamped[0]!.statedClosedTs).toBe(stated.closedTs);
+      expect(report.clamped[0]!.usedClosedTs).toBe(report.clamped[0]!.observedAt);
+      // The held instant is on this side of the clock: no bound it is compared against can be
+      // satisfied by an instant this process has not reached.
+      expect(ledger.signal('skewed-leader')!.closedTs).toBeLessThanOrEqual(Date.now());
+    } finally {
+      await node.terminate().catch(() => undefined);
+      removeTempDir(dataDir);
+    }
   });
 
   it('S63/S63b: a stopped datacenter’s fact ages out while the survivor keeps serving', async () => {

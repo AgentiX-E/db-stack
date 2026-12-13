@@ -9,6 +9,7 @@ export type {
 } from './controlTimestampReader.js';
 export type { ClosedTimestampPollOptions } from './ClosedTimestampPoller.js';
 export type {
+  ClampedFact,
   ClosedTimestampFact,
   ClosedTimestampReader,
   ObserveResult,

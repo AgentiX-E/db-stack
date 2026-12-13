@@ -6397,3 +6397,98 @@ wrote its dump, so the merged branch count is a property of the scheduler. What 
 there is the arm where a thrown value is not an `Error` (the log throws `Error`s) and the optional
 `startAt` in the audit writer's configuration. Those are printed and not argued about; branch
 discipline is held where it is reproducible, by the packages' own v8 coverage and by Stryker.
+
+## IT-301 — the instant that had not arrived, and the bound that proved itself
+
+Two docstrings stated the property the whole `bounded_stale` design rests on:
+
+> the same fact proves less as wall time advances and the read refuses. **The failure mode is a
+> refusal, never a stale answer presented as a fresh one.**
+
+Issue #11 measured the sentence being false. `closedTs` is stated on the *member's* clock; the
+reader stamps `observedAt` from *its own* clock at arrival; the ledger validated both numbers and
+never the relation between them; and the gate compares the instant against `now - maxStaleMs` —
+arithmetic on the reader's clock. So an instant ahead of `now` is ahead of every bound for the whole
+skew, and for `maxStaleMs` after it. With three real `RaftGroupManager` processes over mTLS, one of
+them started with `Date.now` shifted by three seconds, the record's own run gave:
+
+| member | page `closedTs` − reader's clock | verdict 1.6 s after the whole cluster stopped |
+| --- | --- | --- |
+| node-1 | −234 ms | `E_STALE_BOUND_EXCEEDED` |
+| **node-2** (clock +3 s) | **+2767 ms** | **`satisfied: true`, eligible 1** |
+| node-3 (leader) | −1 ms | `E_STALE_BOUND_EXCEEDED` |
+
+The honest proofs aged out exactly as documented. The skewed one proved any bound. Nothing in the
+round said so: it was a healthy observation, because it was a finite number.
+
+### One comparison, in the only place both clocks meet
+
+`observe` now caps the instant at the arrival:
+
+```ts
+const clamped =
+  fact.closedTs > fact.observedAt ? { statedClosedTs: fact.closedTs, usedClosedTs: fact.observedAt } : undefined;
+const defensible = clamped === undefined ? fact : { ...fact, closedTs: clamped.usedClosedTs };
+```
+
+**Capped, not rejected**, and that is the design decision worth stating. A member whose clock runs
+ahead is still saying something true — everything committed before its instant is applied — and the
+newest instant that claim can be defended at on our clock is the moment it got here. Rejecting it
+would refuse a healthy node over a few milliseconds of drift, and would need a tolerance the reader
+has no way to choose: the ledger refuses only numbers it cannot compare at all (`NaN`, a negative
+margin, a non-integer index), and this one compares fine.
+
+**In the ledger, not in the reader**, which is the other decision. The reader's job is the page: it
+copies the instant as stated and says so in its own docstring. Clamping there would have been one
+line and would have protected only the hosts that happen to use `controlTimestampReader` — a host
+that fills the ledger from its own transport builds facts itself — and it would have made the skew
+invisible, because a reader has no report. The ledger holds the fact *and* the arrival instant for
+every fact it holds, and its `gate` is what the router reads, so the rule is checkable once, for
+every host.
+
+**And the residue goes with it.** `observe` keeps the largest instant it has ever held, which is
+right for a node that fell behind and wrong for a clock that was wrong: a future instant used to
+outlive its own cause, answering `not-newer` to every honest report that followed, until wall time
+passed it. A capped instant is never ahead of the clock it was held at, so it ages out like any other
+proof and the next report moves past it.
+
+### Named, not swallowed
+
+`ObserveResult`'s `stored` variant carries the correction, and `RefreshReport` gains `clamped` with
+both instants and the arrival. The node is still `observed` — the two entries answer different
+questions, whether the member is usable and whether its clock was right — and it is not `rejected`,
+which stays the answer for a number that is not a number. A member that answers every round and is
+never the freshest one was previously indistinguishable from a member that is simply behind.
+
+### Measured
+
+`IT-300` holds the rule with a fixed clock: an instant 60 s ahead is stored at its arrival and says
+so; the router refuses it once the bound passes it and serves it within the freshness it really has;
+a later honest report is stored rather than answered `not-newer`; a fact that states its own arrival
+is neither capped nor reported; and the reader still returns the page's instant as stated, so the
+guard is one place rather than two.
+
+`S80` asks it over a socket: a real HTTP server publishing the C-02 document with `closedTs = now +
+60_000`, read through the shipped reader into the ledger, then the server closed. At arrival the
+read is served; 1.5 s later, with a 500 ms bound, it is refused `E_STALE_BOUND_EXCEEDED`; with a
+60 s bound it is still served. Before the cap the middle verdict was `satisfied` — the record's
+finding, now a failing assertion.
+
+`S81` asks the record's worst case from the cluster side rather than from a page someone wrote: a
+real `RaftGroupManager`, one voter, with `clockSkewMs: 3000` applied to `Date.now` once at startup —
+a constant offset, so every duration it measures is unchanged and only what it says about *when* it
+is moves. Being the leader, it publishes its own `now` with `marginMs: 0`; the page is three seconds
+ahead of the reader, the round reports the fact as `clamped`, and the instant the ledger holds is on
+this side of the clock. The cluster harness gained one knobs' worth of code (`ManagerNodeSpec`,
+ten lines in `manager-node.mjs`) for it, which is the smallest form this reproduction has.
+
+### What this does not claim
+
+The cluster-side `FollowerReadBarrier` is a different clock and a different file, and is untouched: a
+caller that builds a `FollowerReadSignal` itself and calls `evaluateBoundedStaleSignal` directly is
+still unguarded, and now visibly so, because the ledger is the object documented as owning the fact.
+What `S81` covers is the *publication* half — a leader really does state an instant three seconds
+ahead — and not that barrier.
+A deployment whose *reader's* clock is wrong is also outside this: both numbers move together, and the
+bound is arithmetic on the same clock, so the verdict is consistent with the clock it was computed on
+— which is the most any single process can say.
