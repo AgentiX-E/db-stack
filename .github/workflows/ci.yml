@@ -997,7 +997,7 @@ jobs:
   # only place where the split layout is produced by the installer rather than
   # described by a test.
   e2e-extension:
-    name: E2E — shared dependencies (S1–S12, S29–S30)
+    name: E2E — shared dependencies (S1–S12, S29–S30, S73–S75)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -1023,6 +1023,12 @@ jobs:
       # say which boot installed it.
       - name: The diagnosis across boots (S67–S70)
         run: pnpm --filter @agentix-e/db-e2e run test:extension-boot-twice
+      # Issue #8: the copy that is installed and will not answer for its manifest. A
+      # truncated package.json is what an interrupted install leaves behind, and the claim is
+      # that the boot refuses it — so the fixture truncates the nested copy on disk and the
+      # host runs the call `startExtensionHost` runs.
+      - name: The copy that refused to answer (S73–S75)
+        run: pnpm --filter @agentix-e/db-e2e run test:extension-copies
 
   # ── E2E — the store across a datacenter boundary (issue #2, S13) ────
   #

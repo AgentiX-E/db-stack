@@ -88,10 +88,11 @@ describe("Node's resolver as a probe", () => {
     const fromHost = await nodeCopyProbe.resolve('@acme/kit', HOST_DIR);
     const fromExt = await nodeCopyProbe.resolve('@acme/kit', EXT_DIR);
 
-    expect(fromHost?.version).toBe('1.0.0');
-    expect(fromExt?.version).toBe('2.0.0');
-    expect(fromHost?.path).toBe(join(HOST_DIR, 'node_modules', '@acme', 'kit'));
-    expect(fromExt?.path).toBe(join(EXT_DIR, 'node_modules', '@acme', 'kit'));
+    // Matched as objects rather than read field by field: a refusal carries no version, so
+    // the assertion has to be about the whole answer — which is also what keeps `null` from
+    // passing quietly.
+    expect(fromHost).toMatchObject({ version: '1.0.0', path: join(HOST_DIR, 'node_modules', '@acme', 'kit') });
+    expect(fromExt).toMatchObject({ version: '2.0.0', path: join(EXT_DIR, 'node_modules', '@acme', 'kit') });
   });
 
   it('resolves from a relative directory, like every caller that uses a cwd', async () => {
@@ -109,8 +110,7 @@ describe("Node's resolver as a probe", () => {
 
     const copy = await nodeCopyProbe.resolve('@acme/shy', hidden);
 
-    expect(copy?.version).toBe('3.1.4');
-    expect(copy?.path).toBe(join(hidden, 'node_modules', '@acme', 'shy'));
+    expect(copy).toMatchObject({ version: '3.1.4', path: join(hidden, 'node_modules', '@acme', 'shy') });
   });
 
   it('walks past a manifest whose name is not the package it is looking for', async () => {
@@ -124,8 +124,7 @@ describe("Node's resolver as a probe", () => {
 
     const copy = await nodeCopyProbe.resolve('@acme/renamed', renamed);
 
-    expect(copy?.path).toBe(dirname(join(copyDir, 'index.js')));
-    expect(copy?.version).toBe('');
+    expect(copy).toMatchObject({ path: dirname(join(copyDir, 'index.js')), version: '' });
   });
 
   it('reports an empty version for a copy whose manifest declares none', async () => {
@@ -135,7 +134,7 @@ describe("Node's resolver as a probe", () => {
     writeJson(join(copyDir, 'package.json'), { name: '@acme/floating', main: 'index.js' });
     writeFileSync(join(copyDir, 'index.js'), 'export const marker = true;\n');
 
-    expect((await nodeCopyProbe.resolve('@acme/floating', unversioned))?.version).toBe('');
+    expect(await nodeCopyProbe.resolve('@acme/floating', unversioned)).toMatchObject({ version: '' });
   });
 
   it('stops after a bounded walk up a tree that has no manifest at all', async () => {

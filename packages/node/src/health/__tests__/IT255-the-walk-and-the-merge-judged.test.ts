@@ -79,8 +79,7 @@ describe('a copy is reported by where its manifest is, not by where its entry is
 
     const found = await nodeCopyProbe.resolve('@acme/layered', base);
 
-    expect(found?.path).toBe(copy);
-    expect(found?.version).toBe('1.0.0');
+    expect(found).toMatchObject({ path: copy, version: '1.0.0' });
   });
 
   it('reports the version the copy declares even when its manifest names another package', async () => {
@@ -96,8 +95,7 @@ describe('a copy is reported by where its manifest is, not by where its entry is
 
     const found = await nodeCopyProbe.resolve('@acme/renamed', base);
 
-    expect(found?.path).toBe(copy);
-    expect(found?.version).toBe('9.9.9');
+    expect(found).toMatchObject({ path: copy, version: '9.9.9' });
   });
 });
 

@@ -17,6 +17,7 @@
  * @module @agentix-e/db-node/health/copy-evidence
  */
 
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -31,6 +32,45 @@ export interface ResolvedCopy {
   readonly path: string;
   /** The version its manifest declares. */
   readonly version: string;
+}
+
+/**
+ * A copy that is on disk and would not answer for its manifest.
+ *
+ * This is the third answer, and issue #8 is why it had to exist. The probe used to
+ * answer `null` for it, because Node cannot resolve *any* subpath of a package whose
+ * manifest will not parse — it reads that file to interpret the request, so both the
+ * manifest subpath and the entry point fail. `null` is documented as "the package is
+ * absent", so a copy left behind by an interrupted install was reported as a package
+ * nobody had installed, `collectCopyEvidence` dropped the subject, and the layout was
+ * pronounced clean while two copies were on disk. Measured on `fb98e778ae`: 1 row,
+ * `ok: true`, `no shared dependency is installed twice (1 package(s) observed)`.
+ *
+ * Absence and failure are different facts with different remedies, so they are
+ * different answers. The distinction costs nothing here: the error Node raises already
+ * carries it, and the code only had to stop treating every failure as one.
+ */
+export interface UnreadableCopy {
+  /** Always `true`; a resolved copy carries no such field, so this is the discriminant. */
+  readonly unreadable: true;
+  /** The copy's directory when the walk found one, `''` when even that failed. */
+  readonly path: string;
+  /** What the resolver said, verbatim — the operator's evidence for the refusal. */
+  readonly reason: string;
+}
+
+/**
+ * What a probe can answer: a copy, no copy, or a copy it could not read.
+ *
+ * `null` keeps its meaning — the package is not installed here — because a caller that
+ * only cares about absence should not have to spell out three arms. A caller that
+ * reports on layouts has to handle the third one; `isUnreadableCopy` is the narrowing.
+ */
+export type CopyAnswer = ResolvedCopy | UnreadableCopy | null;
+
+/** Whether an answer is the refusal rather than a copy or an absence. */
+export function isUnreadableCopy(answer: CopyAnswer): answer is UnreadableCopy {
+  return answer !== null && 'unreadable' in answer;
 }
 
 /** Where a package is resolved from, and who is doing the asking. */
@@ -51,8 +91,11 @@ export interface CopySubject {
  * like, and it is not the same as failing.
  */
 export interface ICopyProbe {
-  /** The copy `packageName` resolves to from `dir`, or `null` when it is absent. */
-  resolve(packageName: string, dir: string): Promise<ResolvedCopy | null>;
+  /**
+   * The copy `packageName` resolves to from `dir`: the copy, `null` when it is absent, or
+   * `UnreadableCopy` when something is installed there and will not answer for its manifest.
+   */
+  resolve(packageName: string, dir: string): Promise<CopyAnswer>;
   /** The range the nearest manifest above `dir` declares for `packageName`, or `''`. */
   declaredRange(packageName: string, dir: string): Promise<string>;
 }
@@ -122,6 +165,61 @@ const versionOf = (manifest: Manifest | null): string =>
   typeof manifest?.version === 'string' ? manifest.version : '';
 
 /**
+ * The two resolver codes that mean "there is no package here".
+ *
+ * `MODULE_NOT_FOUND` is absence. `ERR_PACKAGE_PATH_NOT_EXPORTED` is a package that exists
+ * and refuses one subpath, which is why the manifest-subpath attempt is allowed to fall
+ * back to the entry point. Every other code — `ERR_INVALID_PACKAGE_CONFIG`, `EACCES`,
+ * `EISDIR` — describes a file the resolver reached and could not use, and that is the
+ * state a layout report has to refuse rather than call absent.
+ */
+const ABSENCE_CODES = new Set(['MODULE_NOT_FOUND', 'ERR_PACKAGE_PATH_NOT_EXPORTED']);
+
+/** The resolver's code, or `Error` for the errors that carry none. */
+const codeOf = (error: unknown): string =>
+  typeof (error as { code?: unknown } | null)?.code === 'string' ? (error as { code: string }).code : 'Error';
+
+const isAbsence = (error: unknown): boolean => ABSENCE_CODES.has(codeOf(error));
+
+/**
+ * The directory Node was looking at when it refused, found without asking Node again.
+ *
+ * The resolver's message names the offending manifest, but its `path` property is empty
+ * (measured on Node 22 and 24), and a diagnosis that parses a message is a diagnosis that
+ * breaks on the next wording change. Walking `node_modules` upward from the subject is what
+ * the resolver does before it parses anything, so the directory it stopped in is the first
+ * one on this walk that holds the package's `package.json`.
+ */
+function locateCopy(packageName: string, from: string): string {
+  const segments = packageName.split('/');
+  let current = from;
+  for (let depth = 0; depth < MAX_MANIFEST_DEPTH; depth += 1) {
+    const candidate = join(current, 'node_modules', ...segments);
+    if (existsSync(join(candidate, 'package.json'))) return candidate;
+    const parent = dirname(current);
+    if (parent === current) return '';
+    current = parent;
+  }
+  return '';
+}
+
+/**
+ * The refusal, with everything the operator needs to find the file.
+ *
+ * `path` is `''` when the walk found no manifest at all — the resolver refused for a reason
+ * this module cannot locate. The reason still names the code and the message, so the
+ * refusal is actionable even then, and the diagnosis never answers "absent" for it.
+ */
+function unreadableCopy(packageName: string, from: string, error: unknown): UnreadableCopy {
+  const message = error instanceof Error ? error.message : String(error);
+  return {
+    unreadable: true,
+    path: locateCopy(packageName, from),
+    reason: `${codeOf(error)}: ${message}`,
+  };
+}
+
+/**
  * Node's resolver, as a probe, asked the way a host is entitled to ask.
  *
  * `<name>/package.json` is tried first because it works for every package that
@@ -139,21 +237,31 @@ const versionOf = (manifest: Manifest | null): string =>
  * guard refuses a *caller*, and this caller is not an extension.
  */
 export const nodeCopyProbe: ICopyProbe = {
-  async resolve(packageName, dir): Promise<ResolvedCopy | null> {
+  async resolve(packageName, dir): Promise<CopyAnswer> {
     const from = isAbsolute(dir) ? dir : resolvePath(dir);
 
     try {
       const manifestPath = probeRequire.resolve(`${packageName}/package.json`, { paths: [from] });
+      // Node parses the manifest while resolving it, so a path that resolved is a file that
+      // parsed. A version-less copy here is a manifest that declares no version, not one
+      // nobody could read — the refusal arm earlier in this call is the other case.
       const manifest = await readManifest(manifestPath);
       return { path: dirname(manifestPath), version: versionOf(manifest) };
-    } catch {
-      // Fall through: the package may exist while refusing to answer for its manifest.
+    } catch (error) {
+      // Fall through only when the package may still be there: an absence, or a package
+      // whose `exports` hides its manifest. Any other failure is a file Node reached and
+      // could not read, and answering `null` for it is the defect this arm exists for.
+      if (!isAbsence(error)) return unreadableCopy(packageName, from, error);
     }
 
     let entry: string;
     try {
       entry = probeRequire.resolve(packageName, { paths: [from] });
-    } catch {
+    } catch (error) {
+      // Node reads the manifest to interpret the request, so a package whose manifest is
+      // invalid fails here too — which is why both attempts have to classify, not just the
+      // first. `null` stays reserved for the two codes that mean absence.
+      if (!isAbsence(error)) return unreadableCopy(packageName, from, error);
       return null;
     }
     const found = await nearestManifest(dirname(entry), packageName);
@@ -198,17 +306,23 @@ export async function collectCopyEvidence(options: CollectCopyEvidenceOptions): 
 
   for (const subject of options.subjects) {
     for (const packageName of options.packages) {
-      const copy = await probe.resolve(packageName, subject.dir);
-      if (copy === null) continue;
-      const key = `${subject.declaredBy}\u0000${packageName}\u0000${copy.path}`;
+      const answer = await probe.resolve(packageName, subject.dir);
+      if (answer === null) continue;
+      const unreadable = isUnreadableCopy(answer);
+      // The key names the kind as well as the path: an unreadable answer may carry no path,
+      // and two subjects that failed over the same directory are two pieces of evidence.
+      const key = `${subject.declaredBy}\u0000${packageName}\u0000${unreadable ? 'unreadable' : 'present'}\u0000${answer.path}`;
       if (seen.has(key)) continue;
       seen.add(key);
       evidence.push({
         packageName,
-        version: copy.version,
-        path: copy.path,
+        // A copy nobody can read declares no version either. The empty string is not a
+        // claim about the copy — `manifestError` is what says the copy is unknown.
+        version: unreadable ? '' : answer.version,
+        path: answer.path,
         declaredBy: subject.declaredBy,
         declaredRange: await probe.declaredRange(packageName, subject.dir),
+        ...(unreadable ? { manifestError: answer.reason } : {}),
       });
     }
   }
@@ -251,6 +365,14 @@ export async function readCopyDeclarations(evidence: readonly CopyEvidence[]): P
   const read = new Map<string, SharedDeclaration | null>();
 
   for (const copy of evidence) {
+    // A copy the resolver could not read is unknown by definition. Reading
+    // `join(copy.path, 'package.json')` for it would either fail again or, worse, with an
+    // empty path, read the *working directory's* manifest and attribute its declaration to
+    // a copy that was never examined.
+    if (copy.manifestError !== undefined) {
+      unknown.add(copy.packageName);
+      continue;
+    }
     if (!read.has(copy.path)) {
       const manifest = await readManifest(join(copy.path, 'package.json'));
       if (manifest === null) unknown.add(copy.packageName);

@@ -154,6 +154,10 @@ export default defineConfig({
       // iteration made are three lines of a health module, and a mutant that put the probe back
       // inside the subject's directory would be reported as covered by nothing at all.
       'src/health/__tests__/IT292-the-diagnosis-asks-as-the-host.test.ts',
+      // IT-296: the three answers the probe can give, and the arm that separated "absent" from
+      // "present and unreadable". A mutant that turned the refusal back into `null` would be
+      // killed by this file alone — and reported as asked-by-nothing without it.
+      'src/health/__tests__/IT296-the-copy-that-refused-to-answer.test.ts',
       // IT-2026-12-10c: the cases written against the survivors the six files produced.
       // Each is named for the answer it pins rather than for the mutant it kills — the
       // mutant is the reason the sentence exists, not the sentence.

@@ -32,7 +32,7 @@ import {
   loadExtension,
   sharedStore,
 } from '@agentix-e/db-node/extension';
-import { diagnoseCopies, diagnoseInstalledCopies } from '@agentix-e/db-node/health';
+import { assertInstalledCopies, diagnoseCopies, diagnoseInstalledCopies } from '@agentix-e/db-node/health';
 
 const RAW = process.env.EXTENSION_HOST_CONFIG;
 if (!RAW) {
@@ -169,20 +169,46 @@ try {
 // `declarationSource: 'manifest'` is the natural boot call: nothing is supplied, so the
 // only thing that can refuse the split is the `novadb` block the copies publish. The
 // probe is the shipped one, resolving through Node from each directory.
+const subjects = [
+  { declaredBy: 'acme-host', dir: cfg.app },
+  ...(cfg.extensions ?? []).map((name) => ({
+    declaredBy: `@acme/${name}`,
+    dir: join(cfg.app, 'node_modules', '@acme', name),
+  })),
+];
 const diagnosis =
   cfg.declarationSource === 'manifest'
     ? await diagnoseInstalledCopies({
-        subjects: [
-          { declaredBy: 'acme-host', dir: cfg.app },
-          ...(cfg.extensions ?? []).map((name) => ({
-            declaredBy: `@acme/${name}`,
-            dir: join(cfg.app, 'node_modules', '@acme', name),
-          })),
-        ],
+        subjects,
         packages: ['@acme/kit'],
         ...(cfg.declarations ? { declarations: cfg.declarations } : {}),
       })
     : diagnoseCopies(cfg.evidence ?? [], cfg.declarations ?? {});
+
+/**
+ * S73/S74 — the boot call, as a boot makes it.
+ *
+ * `diagnoseInstalledCopies` reports and `assertInstalledCopies` refuses; `startExtensionHost`
+ * calls the second, so a suite that only measured the first would be measuring the half that
+ * cannot stop a process. The refusal is recorded rather than thrown so this host can answer
+ * for both facts in one message.
+ */
+let copiesRefusal = null;
+if (cfg.assertCopies === true) {
+  try {
+    await assertInstalledCopies({
+      subjects,
+      packages: ['@acme/kit'],
+      ...(cfg.declarations ? { declarations: cfg.declarations } : {}),
+    });
+    copiesRefusal = { refused: false };
+  } catch (error) {
+    // The thrower is `assertSingleCopies`, which throws its own class: read the fields the
+    // way the duplicate block above reads them, so the refusal is reported by the shape it
+    // has rather than by a guard that no run reaches.
+    copiesRefusal = { refused: true, code: error.code, message: error.message };
+  }
+}
 
 const answer = (res, status, body) => {
   res.writeHead(status, { 'content-type': 'application/json' });
@@ -328,6 +354,7 @@ server.listen(cfg.port ?? 0, cfg.host ?? '127.0.0.1', () => {
       selfReach,
       duplicate,
       diagnosis,
+      copiesRefusal,
       storeEntries: context.store.size,
     },
   });

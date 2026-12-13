@@ -5912,3 +5912,86 @@ deployment whose `skipped` rises needs a slower interval rather than a smarter p
 retry policy — one round reads each node once and the next round is the retry. The poller does not
 decide whether a fact is stale; the gate does, against the query's clock. And `stop()` cannot cancel
 a read that has already started: it waits for it, which is the only thing it can honestly do.
+
+## IT-296 — The copy that would not answer
+
+Issue #8 measured the one shape the split-install refusal did not reach, and it is the shape a
+half-finished install leaves: a `package.json` truncated mid-object. Node reads that file to
+interpret *any* request for the package, so `@acme/kit/package.json` and `@acme/kit` fail alike.
+`nodeCopyProbe` caught both failures and answered `null`, whose documented meaning is "the package is
+absent", `collectCopyEvidence` dropped the subject, and `diagnoseCopies` pronounced the layout clean:
+`no shared dependency is installed twice (1 package(s) observed)` — for two copies on disk, one of
+them the copy an extension was already failing to load.
+
+The fix is one distinction, made where the information exists and thrown away nowhere after that.
+
+| Decision | Why |
+| --- | --- |
+| a third answer, not a flag on the second | `null` and "present but unreadable" have different remedies, and a caller that must check a boolean to tell them apart will forget |
+| classified by the resolver's code | `MODULE_NOT_FOUND` and `ERR_PACKAGE_PATH_NOT_EXPORTED` are absence — the second is a package that hides its manifest and falls back to its entry point; everything else reached a file |
+| both attempts classified | the entry-point fallback fails with `ERR_INVALID_PACKAGE_CONFIG` too, and a probe that only classified the first attempt still answers `null` |
+| the directory is walked, not parsed | the error's `path` is empty on Node 22 and 24 and its message is prose; `node_modules` upward is what the resolver walks before it parses anything |
+| the row carries `manifestError` | the evidence says "a copy is here" and "what it declares is unknown" in one object, so the declaration reader cannot read the working directory's manifest by accident |
+| `unknown` is reported apart from `duplicates` | a split is a count that is too high; an unreadable copy is a count that cannot be taken. Both refuse, and only the first can be rendered copy by copy |
+| one unreadable copy refuses on its own | a count that could not be taken is not a count of one — the promise the extension docs already made at line 608 |
+
+**Measured.** `IT-296` is 13 cases on a real `node_modules` tree: the refusal with its directory and
+code, the readable copy from the directory that has one, `null` for a package that is not installed,
+the entry-point attempt classified on a manifest whose `exports` target is invalid, the exports
+fallback still resolving a healthy package that hides its manifest, the walk bounded out of the
+answer at 33 directories, the evidence row and its surviving range, a refusal with one counted copy
+and one uncounted, a refusal when the only copy is the uncounted one, both findings together, the
+healthy control, the boot assertion throwing with the diagnosis attached, and the same layout one
+file's bytes apart from a named split.
+
+`S73`–`S75` are the deployment: `npm pack` and `npm install` produce the app, the nested copy's
+manifest is truncated on disk, and a real host process reports both the diagnosis and the call
+`startExtensionHost` makes — refused with `E_SHARED_DEP_MULTIPLE_COPIES`, naming the file — then
+`S75` restores those bytes and the same boot is refused as a split. Nothing in the suite writes a
+diagnosis it did not read from the process.
+
+**Coverage.** `copy-evidence.ts` 99.42 % lines, 97.22 % branches, 100 % functions; `diagnose-copies.ts`
+100 % lines, 98.43 % branches. The one uncovered line is `codeOf`'s `'Error'` arm: Node attaches a
+code to every error its resolver raises, so the arm is there for a caller's own probe rather than for
+the shipped one.
+
+**Also corrected.** The extension guide said the subjects were "the host's working directory and each
+extension's own directory". Since `d38ff921` they are the host's install root **and** its working
+directory plus each extension — and the install root is what makes the diagnosis work from a systemd
+unit, where the working directory is somewhere else entirely.
+
+**What this does not claim.** No repair: a manifest it cannot read is named, located and refused, and
+rewriting it would be guessing at what the install meant. No detection of a copy whose *directory* is
+unreadable as a directory — that failure is reported with the resolver's message and no path, because
+inventing one is worse than saying the walk found none. And the walk is bounded like the manifest
+walk: a subject more than 32 directories from the copy is reported without a path rather than followed
+to the filesystem root.
+
+## IT-297 — The report that agreed with the page
+
+The first CI run of this iteration failed `check:test-counts` with nine findings, and every one of them
+was true: the page said 4 500 cases in 268 files, the runner said 4 506 in 269. The page and the
+report beside it **agreed with each other** — both came from a coverage run made before
+`IT292-…test.ts` existed — and that is the failure mode no comparison between the two can see.
+
+A report's mtime is when its run finished; a test file's mtime is when it last changed. A file that
+changed after the run was not in the run, whatever the report says, so the gate now reads the package's
+`src/` tree and refuses a report that is older than any test file in it — before `--write`, because
+rewriting the page from such a report would make the page agree with a run that never happened.
+
+| Decision | Why |
+| --- | --- |
+| mtimes, not a file list | a list of the suite's files is a second definition of the suite, and the first one to drift is the copy nobody runs |
+| whole seconds | one command writes the report and touches nothing else; comparing milliseconds would report the clock |
+| before `--write` | the repair path must not launder a stale report into a page |
+| every target, not the first | three pages, three reports, one check |
+
+**Measured.** Three cases in `check-test-counts.test.mjs` (36 in the file): a file written 400 ms later
+in the same second is not a finding while one written two minutes later is; the walk finds
+`*.test.ts` and `*.spec.ts` and skips a packaged copy under `node_modules` and `dist`; and a stale
+report fails both the audit and `--write` — with the page's bytes unchanged and a control that passes
+once the file is older than the run.
+
+**What this does not claim.** It does not know *which* files a suite collects: a test file the
+configuration excludes and nobody edits is not a finding, and one that is edited but excluded is —
+the remedy is the same run either way.

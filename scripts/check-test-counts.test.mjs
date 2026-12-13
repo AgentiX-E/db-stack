@@ -18,10 +18,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -34,8 +36,10 @@ import {
   measure,
   parseCount,
   run,
+  staleInputs,
   statements,
   TARGETS,
+  testInputs,
 } from "./check-test-counts.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -728,5 +732,128 @@ test("the repository's own table is every page that states a total", () => {
           `reads nothing there`,
       );
     }
+  }
+});
+
+test("a test file written after the report is a file the report cannot describe", () => {
+  const reportMs = Date.parse("2026-12-12T08:41:42.245Z");
+  const files = [
+    // Same second, written a moment later: one command wrote the report and this file,
+    // and the filesystem rounds the difference away. Not a finding — the clock is not
+    // the subject of this gate.
+    { path: "/p/src/blue.test.ts", mtimeMs: reportMs + 400 },
+    { path: "/p/src/older.test.ts", mtimeMs: reportMs - 60_000 },
+    // A file that changed after the run finished, which is the shape measured in N+35.
+    { path: "/p/src/newer.test.ts", mtimeMs: reportMs + 120_000 },
+  ];
+
+  assert.deepEqual(
+    staleInputs(reportMs, files).map((file) => file.path),
+    ["/p/src/newer.test.ts"],
+  );
+});
+
+test("the walk finds test files, and not the copies a package ships", () => {
+  const dir = mkdtempSync(join(tmpdir(), "test-counts-inputs-"));
+  try {
+    mkdirSync(join(dir, "src", "core", "__tests__"), { recursive: true });
+    mkdirSync(join(dir, "src", "fixtures", "node_modules", "x"), {
+      recursive: true,
+    });
+    mkdirSync(join(dir, "src", "fixtures", "dist"), { recursive: true });
+    writeFileSync(join(dir, "src", "core", "__tests__", "one.test.ts"), "");
+    writeFileSync(join(dir, "src", "core", "__tests__", "two.spec.ts"), "");
+    // Not tests: a packaged copy of a suite is not collected, and neither is a source.
+    writeFileSync(
+      join(dir, "src", "fixtures", "node_modules", "x", "copy.test.ts"),
+      "",
+    );
+    writeFileSync(join(dir, "src", "fixtures", "dist", "built.test.ts"), "");
+    writeFileSync(join(dir, "src", "core", "registry.ts"), "");
+
+    assert.deepEqual(
+      testInputs(dir)
+        .map((file) => file.path.slice(dir.length + 1))
+        .sort(),
+      [
+        join("src", "core", "__tests__", "one.test.ts"),
+        join("src", "core", "__tests__", "two.spec.ts"),
+      ],
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a stale report refuses the page and refuses --write, which would agree with a run that never happened", () => {
+  // The failure this catches, measured on this repository: the page said 4 500 in 268,
+  // the report said 4 500 in 268, the runner said 4 506 in 269. Every comparison between
+  // the page and the report passed. The file that made the difference was six cases in one
+  // file, written after the last coverage run.
+  const dir = mkdtempSync(join(tmpdir(), "test-counts-stale-"));
+  try {
+    const pkg = join(dir, "pkg");
+    mkdirSync(join(pkg, "coverage"), { recursive: true });
+    mkdirSync(join(pkg, "src"), { recursive: true });
+    const report = join(pkg, "coverage", "test-report.json");
+    writeFileSync(report, JSON.stringify(THREE_IN_TWO));
+    const page = join(pkg, "README.md");
+    writeFileSync(page, summaryPage("3", "2"));
+    const test = join(pkg, "src", "late.test.ts");
+    writeFileSync(test, "");
+    // One hour after the run, which is the whole of the claim.
+    utimesSync(
+      test,
+      new Date(Date.parse("2026-12-12T09:41:42Z")),
+      new Date(Date.parse("2026-12-12T09:41:42Z")),
+    );
+    utimesSync(
+      report,
+      new Date(Date.parse("2026-12-12T08:41:42Z")),
+      new Date(Date.parse("2026-12-12T08:41:42Z")),
+    );
+
+    const errors = [];
+    const code = run([], {
+      targets: [{ page, report, shapes: "summary" }],
+      error: (line) => errors.push(line),
+    });
+
+    assert.equal(code, 1);
+    assert.match(errors[0], /1 test file\(s\) are newer than the report/);
+    assert.match(
+      errors[1],
+      /late\.test\.ts was written 2026-12-12T09:41:42\.000Z/,
+    );
+    assert.match(errors[2], /A report is a claim about a run/);
+
+    // The page is right and the report is right; only `--write` could make that worse.
+    const before = readFileSync(page, "utf8");
+    const writeErrors = [];
+    const written = run(["--write"], {
+      targets: [{ page, report, shapes: "summary" }],
+      error: (line) => writeErrors.push(line),
+    });
+
+    assert.equal(written, 1);
+    assert.equal(readFileSync(page, "utf8"), before);
+    assert.match(writeErrors[0], /newer than the report/);
+
+    // Control: the same tree with the file older than the run passes, so the finding is
+    // about the order of the two writes and not about the fixture.
+    utimesSync(
+      test,
+      new Date(Date.parse("2026-12-12T07:41:42Z")),
+      new Date(Date.parse("2026-12-12T07:41:42Z")),
+    );
+    assert.equal(
+      run([], {
+        targets: [{ page, report, shapes: "summary" }],
+        log: () => {},
+      }),
+      0,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

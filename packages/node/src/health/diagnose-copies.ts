@@ -31,6 +31,15 @@ export interface CopyEvidence {
   readonly declaredBy: string;
   /** The range that dependency declares, e.g. `^2.0.0`. */
   readonly declaredRange: string;
+  /**
+   * The resolver's refusal, when the copy is on disk and would not answer for its manifest.
+   *
+   * A row carrying this is evidence that *something* is installed and no evidence of what
+   * it is: the version is empty because it was never read, not because the copy declares
+   * none. Issue #8 is the measurement of what happens when such a copy is dropped instead
+   * — the layout is pronounced clean while two copies exist.
+   */
+  readonly manifestError?: string;
 }
 
 /** What a shared package says about itself, mirrored from its manifest. */
@@ -70,6 +79,24 @@ export interface CopyDiagnosis {
   readonly message: string;
   /** Every package installed more than once, whether or not it is at risk. */
   readonly duplicates: readonly DuplicatePackage[];
+  /**
+   * Packages with a copy whose manifest could not be read, so how many exist is unknown.
+   *
+   * Separate from `duplicates` because the two are different findings: a split is a count
+   * that is too high, and an unreadable copy is a count that cannot be given at all. Both
+   * refuse — unknown is not a reassurance — but only the first can be rendered copy by
+   * copy, and a report that merged them would claim a copy count it does not have.
+   */
+  readonly unknown: readonly UnknownCopy[];
+}
+
+/** One package whose copy would not answer for its manifest. */
+export interface UnknownCopy {
+  readonly packageName: string;
+  /** The copy's directory when the probe located one, `''` when it could not. */
+  readonly path: string;
+  /** What the resolver said, verbatim. */
+  readonly reason: string;
 }
 
 export interface DiagnoseCopiesOptions {
@@ -97,8 +124,11 @@ function riskOf(declaration: SharedDeclaration | undefined, unreadable: boolean)
   return risk;
 }
 
-function render(duplicates: readonly DuplicatePackage[]): string {
-  const lines: string[] = [`${MULTIPLE_COPIES}: ${duplicates.length} shared package(s) are installed more than once`];
+function render(duplicates: readonly DuplicatePackage[], unknown: readonly UnknownCopy[]): string {
+  const counts: string[] = [];
+  if (duplicates.length > 0) counts.push(`${duplicates.length} shared package(s) are installed more than once`);
+  if (unknown.length > 0) counts.push(`${unknown.length} could not be read, so how many are installed is unknown`);
+  const lines: string[] = [`${MULTIPLE_COPIES}: ${counts.join('; ')}`];
   for (const duplicate of duplicates) {
     lines.push(`  ${duplicate.packageName} — ${duplicate.copies.length} copies`);
     for (const copy of duplicate.copies) {
@@ -116,6 +146,14 @@ function render(duplicates: readonly DuplicatePackage[]): string {
         ? `    at risk: ${duplicate.atRisk.join(', ')}`
         : '    at risk: nothing — this package declares no module-scope state',
     );
+  }
+  for (const entry of unknown) {
+    lines.push(
+      entry.path === ''
+        ? `  ${entry.packageName} — a copy did not answer for its manifest, and the directory could not be found`
+        : `  ${entry.packageName} — the copy at ${entry.path} did not answer for its manifest`,
+    );
+    lines.push(`    ${entry.reason}`);
   }
   return lines.join('\n');
 }
@@ -138,19 +176,29 @@ export function diagnoseCopies(
     else list.push(copy);
   }
 
-  const unknown = new Set(options.unknown ?? []);
+  const unknownDeclared = new Set(options.unknown ?? []);
   const duplicates: DuplicatePackage[] = [];
+  const unknown: UnknownCopy[] = [];
   for (const [packageName, rows] of [...grouped].sort(([a], [b]) => a.localeCompare(b))) {
+    const unreadable = rows.filter((row) => row.manifestError !== undefined);
+    for (const row of unreadable) {
+      unknown.push({ packageName, path: row.path, reason: row.manifestError ?? '' });
+    }
     // Copies are counted by resolved path, not by row: two dependencies that resolve
     // to the same copy are one copy with two declarants, which is what the pinned
     // layout looks like and the case this must not report as a split.
     const byPath = new Map<string, CopyEvidence[]>();
     for (const row of rows) {
+      // An unreadable row is not a copy the report can count: it has no version, and its
+      // path may be unknown. Counting it would invent a number; `unknown` carries the fact
+      // instead, and the refusal below follows from it.
+      if (row.manifestError !== undefined) continue;
       const list = byPath.get(row.path);
       if (list === undefined) byPath.set(row.path, [row]);
       else list.push(row);
     }
     if (byPath.size < 2) continue;
+    const readFailed = unreadable.length > 0 || unknownDeclared.has(packageName);
     duplicates.push({
       packageName,
       copies: [...byPath.values()]
@@ -162,17 +210,17 @@ export function diagnoseCopies(
             .sort((a, b) => a.declaredBy.localeCompare(b.declaredBy)),
         }))
         .sort(byVersionThenPath),
-      atRisk: riskOf(declarations[packageName], unknown.has(packageName)),
-      unreadable: unknown.has(packageName),
+      atRisk: riskOf(declarations[packageName], readFailed),
+      unreadable: readFailed,
     });
   }
 
   const atRisk = duplicates.filter((duplicate) => duplicate.atRisk.length > 0);
   const failing = options.failOnAnySplit === true ? duplicates : atRisk;
 
-  if (failing.length === 0) {
+  if (failing.length === 0 && unknown.length === 0) {
     // "declare none" is counted rather than assumed: a package whose manifest could not
-    // be read is in `failing` by then, because unknown is not a reassurance.
+    // be read is in `unknown` by then, because unknown is not a reassurance.
     const declaredNothing = duplicates.filter((duplicate) => duplicate.atRisk.length === 0).length;
     return {
       ok: true,
@@ -182,14 +230,16 @@ export function diagnoseCopies(
           : `no shared dependency that declares state is installed twice ` +
             `(${declaredNothing} split package(s) declare none)`,
       duplicates,
+      unknown: [],
     };
   }
 
   return {
     ok: false,
     code: MULTIPLE_COPIES,
-    message: render(failing),
+    message: render(failing, unknown),
     duplicates,
+    unknown,
   };
 }
 

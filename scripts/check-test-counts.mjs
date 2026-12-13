@@ -30,8 +30,14 @@
  * changes the suite.
  */
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import {
+  existsSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const root = resolve(import.meta.dirname, "..");
@@ -395,6 +401,68 @@ export function loadReport(path) {
   return JSON.parse(readFileSync(path, "utf8"));
 }
 
+/** A test file, by the names the packages' suites use. */
+const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]s$/;
+
+/**
+ * The test files a report cannot describe, because they were written after it was.
+ *
+ * This is the gate's blind spot, measured in iteration N+35: `packages/node/README.md`
+ * said 4 500 cases in 268 files, the report beside it counted 4 500 in 268, and the
+ * runner counted 4 506 in 269 — because `IT292-…test.ts` (six cases) had been added
+ * after the last coverage run. The page and the report agreed with each other and both
+ * were wrong, which no comparison between them can see.
+ *
+ * A report's mtime is when the run finished; a test file's mtime is when it last
+ * changed. A file that changed after the run was not in the run, whatever the report
+ * says. Compared at whole-second resolution, because two files written by one command
+ * share a timestamp on every filesystem the repository runs on, and a finding there
+ * would be about the clock rather than the suite.
+ */
+export function staleInputs(reportMs, files) {
+  const second = (ms) => Math.floor(ms / 1000);
+  return files
+    .filter((file) => second(file.mtimeMs) > second(reportMs))
+    .sort((a, b) => a.path.localeCompare(b.path));
+}
+
+/**
+ * Every test file under a package's `src/`, with its mtime.
+ *
+ * `node_modules` and `dist` are skipped because a packaged copy of a test is not a test
+ * the suite collects; everything else is included, so a suite that moves a directory is
+ * still watched. An unreadable directory is not a finding — the report's own numbers are
+ * checked against a run either way, and a gate that failed on a permission bit would be
+ * reporting on the walker rather than on the page.
+ */
+export function testInputs(packageDir) {
+  const files = [];
+  const visit = (dir) => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name === "node_modules" || entry.name === "dist") continue;
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        visit(path);
+        continue;
+      }
+      if (!TEST_FILE.test(entry.name)) continue;
+      try {
+        files.push({ path, mtimeMs: statSync(path).mtimeMs });
+      } catch {
+        // A file that vanished between the listing and the stat was not in any run.
+      }
+    }
+  };
+  visit(join(packageDir, "src"));
+  return files;
+}
+
 /**
  * The command line, with its inputs and its two output streams injectable.
  *
@@ -442,6 +510,7 @@ export function run(argv = process.argv.slice(2), options = {}) {
 
   const audited = [];
   const missing = [];
+  const stale = [];
   for (const target of targets) {
     const pagePath = options.page ? options.page : resolve(base, target.page);
     const reportPath = isAbsolute(target.report)
@@ -452,6 +521,17 @@ export function run(argv = process.argv.slice(2), options = {}) {
     if (!report) {
       missing.push({ target, reportPath });
       continue;
+    }
+
+    // A report cannot describe a test file that changed after it was written, and no
+    // comparison between the page and the report can see that — they agree with each other
+    // and both describe a suite the tree no longer has.
+    const reportMs = statSync(reportPath).mtimeMs;
+    for (const file of staleInputs(
+      reportMs,
+      testInputs(dirname(dirname(reportPath))),
+    )) {
+      stale.push({ reportPath, file, reportMs });
     }
 
     const measured = measure(report);
@@ -480,6 +560,27 @@ export function run(argv = process.argv.slice(2), options = {}) {
       `✗ test-counts: no report at ${named}.\n` +
         `The gate counts what a run measured, so it needs a run: ` +
         `\`${coverageCommand(base, first)}\` writes one.`,
+    );
+    return 1;
+  }
+
+  if (stale.length > 0) {
+    // Before `--write`, deliberately. Rewriting the page from a report that predates its
+    // suite would make the page agree with a run that never happened, which is the failure
+    // this check exists to catch rather than a repair of it.
+    error(
+      `✗ test-counts: ${stale.length} test file(s) are newer than the report that would count them\n`,
+    );
+    for (const entry of stale) {
+      error(
+        `  ${relative(base, entry.reportPath)} was written ${new Date(entry.reportMs).toISOString()}, ` +
+          `and ${relative(base, entry.file.path)} was written ${new Date(entry.file.mtimeMs).toISOString()}`,
+      );
+    }
+    error(
+      "\nA report is a claim about a run. This one finished before that\n" +
+        "file was last changed, so it counts a suite the tree no longer has — and so does\n" +
+        "every number the page took from it. Re-run the coverage command above first.",
     );
     return 1;
   }

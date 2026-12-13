@@ -36,6 +36,7 @@ describe('a layout with nothing to report', () => {
       ok: true,
       message: 'no shared dependency is installed twice (0 package(s) observed)',
       duplicates: [],
+      unknown: [],
     });
   });
 

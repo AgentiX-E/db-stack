@@ -596,17 +596,27 @@ host.storeScope; // 'process' — what the rows the extensions see are shared ac
 host.warnings; // ['W_SHARED_STORE_PROCESS_LOCAL: ...']
 ```
 
-The subjects it resolves from are the host's working directory and each extension's own directory: the host
-sees the hoisted copy, the extension sees the one the installer nested for it, and the split is the
-difference. Pass `subjects` to resolve somewhere else, and `failOnAnySplit` to treat a split of a package
-that declares nothing as fatal too.
+The subjects it resolves from are the host's **install root**, the host's **working directory**, and each
+extension's own directory. Two directories name the host because they answer different questions: the
+install root is where the host's own copy of a shared package lives — the directory the reach guard already
+uses to decide who may name the package — and the working directory is where an operator would run `npm ls`,
+which is the same directory under `npm start` in the app directory and a different one under a systemd unit,
+a container entrypoint, or `node /opt/host/main.js`. Without the install root, a host started from anywhere
+else reported `ok: true` for a layout with two real copies. The extension sees the copy the installer
+nested for it, and the split is the difference. Pass `subjects` to resolve somewhere else, and
+`failOnAnySplit` to treat a split of a package that declares nothing as fatal too.
 
 Declarations are read from the **installed copies**, not supplied by the caller: `readCopyDeclarations`
 merges each package's `novadb` block across its copies, because the risk of a split is the union of what its
 copies declare. `declarations` therefore **overrides** rather than replaces — an entry for one package
 leaves every other package's reading intact, and it is how a host states something the manifest cannot (a
 tarball whose `novadb` block was stripped). A copy whose manifest cannot be read is refused rather than
-counted as declaring nothing: unknown is not a reassurance.
+counted as declaring nothing: unknown is not a reassurance. That copy is now **evidence in its own right**
+rather than an absence: the probe separates "no package here" from "a package here that will not answer for
+its manifest", so a truncated `package.json` left by an interrupted install refuses the boot with
+`E_SHARED_DEP_MULTIPLE_COPIES` and names the file, instead of reporting one observed copy. The diagnosis
+reports those copies under `unknown` — a count that could not be taken, as opposed to `duplicates`, a count
+that is too high.
 
 `contract` is the offer, and it is one object rather than two options because the two consumers have to
 agree: the loader judges each manifest against it, and the registry is **bound to it before the first

@@ -18,16 +18,20 @@ visible, at the moment the process starts, with the paths and the ranges in the 
 | `CopyEvidence`                | type     | One declaration→resolved-copy row, as the host observed it              |
 | `InstalledCopy`               | type     | One copy, with every dependency that resolved to it                     |
 | `DuplicatePackage`            | type     | A package installed more than once, with the risk its declaration names |
-| `CopyDiagnosis`               | type     | `ok`, the code, the operator-facing message, and the duplicates         |
+| `CopyDiagnosis`               | type     | `ok`, the code, the message, the duplicates and the unknown              |
 | `SharedDeclaration`           | type     | The `novadb` block a package publishes in its manifest                  |
 | `DiagnoseCopiesOptions`       | type     | `failOnAnySplit` and whatever the next caller needs                     |
 | `diagnoseCopies`              | function | Report, never perform                                                   |
 | `assertSingleCopies`          | function | The same check, failing the boot                                        |
 | `SharedDependencyCopiesError` | class    | Carries `code` and the whole `diagnosis`                                |
 | `MULTIPLE_COPIES`             | constant | `E_SHARED_DEP_MULTIPLE_COPIES`, for alert rules                         |
+| `UnknownCopy`                 | type     | A package whose copy would not answer for its manifest                   |
 | `ICopyProbe`                  | type     | The two questions a diagnosis needs answered, as ports                  |
 | `CopySubject`                 | type     | Who is depending, and from which directory                              |
 | `ResolvedCopy`                | type     | One copy as Node resolves it: path and version                          |
+| `UnreadableCopy`              | type     | A copy that is on disk and refused to answer for its manifest           |
+| `CopyAnswer`                  | type     | A copy, no copy, or a refusal — the probe's three answers               |
+| `isUnreadableCopy`            | function | Narrows an answer to the refusal                                        |
 | `nodeCopyProbe`               | constant | Node's own resolver, asked from a directory                             |
 | `collectCopyEvidence`         | function | Turns subjects and package names into evidence                          |
 | `diagnoseInstalledCopies`     | function | Collect, then report — one call on the boot path                        |
@@ -80,6 +84,42 @@ hides its manifest and still be correct. The range is read from the nearest mani
 an extension loaded from `dist/` reports the range its own `package.json` declared.
 
 Every decision is behind `ICopyProbe`: a test substitutes a probe, a host substitutes nothing.
+
+---
+
+## The copy that will not answer
+
+A probe answers three things, not two. `null` means the package is not installed; a `ResolvedCopy` means it
+is; and `UnreadableCopy` means **it is installed and its `package.json` cannot be read** — the state an
+interrupted `npm`/`pnpm`, a full disk, or a killed container leaves behind.
+
+The distinction is not cosmetic. Node reads a package's manifest to interpret *any* request for it, so a
+truncated manifest makes `@acme/kit/package.json` and `@acme/kit` fail alike. Reported as absence, that copy
+disappears from the evidence, and a layout with two copies on disk is pronounced clean:
+
+```
+no shared dependency is installed twice (1 package(s) observed)      ← before
+```
+
+`nodeCopyProbe` separates the two by the resolver's own codes: `MODULE_NOT_FOUND` and
+`ERR_PACKAGE_PATH_NOT_EXPORTED` are absence (the second is a package that hides its manifest, which falls
+back to its entry point), and everything else — `ERR_INVALID_PACKAGE_CONFIG`, `ERR_INVALID_PACKAGE_TARGET`,
+`EACCES`, `EISDIR` — is a copy that exists. The copy's directory is found by walking `node_modules` upward
+from the subject, because the error's `path` property is empty and a diagnosis that parses a message breaks
+on the next wording change.
+
+The evidence row carries `manifestError`, and the diagnosis reports it under `unknown` — a count that could
+not be taken, as opposed to `duplicates`, a count that is too high:
+
+```
+E_SHARED_DEP_MULTIPLE_COPIES: 1 could not be read, so how many are installed is unknown
+  @acme/kit — the copy at /app/node_modules/@acme/ext-writer/node_modules/@acme/kit did not answer for its manifest
+    ERR_INVALID_PACKAGE_CONFIG: Invalid package config /app/node_modules/@acme/ext-writer/node_modules/@acme/kit/package.json
+```
+
+`isUnreadableCopy(answer)` is the narrowing, so a caller that only reports on layouts does not have to
+inspect fields. An unknown count refuses the boot just as a split does: a count that could not be taken is
+not a count of one.
 
 ---
 
@@ -164,3 +204,5 @@ duplicate list without parsing the report.
 - **Pick a provider.** `get()` still returns the highest priority; the registry is a lookup table.
 - **Detect the layout from inside a package.** The evidence comes from the host, which is the only place
   that knows what it installed.
+- **Repair a copy.** A manifest it cannot read is named, located and refused — the file is the installer's
+  to restore, and a process that rewrote it would be guessing at what the install meant.

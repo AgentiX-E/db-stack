@@ -246,8 +246,12 @@ export const BELOW_FLOOR: ReadonlyArray<{
     roadmap: 'IT-2026-12-12i',
   },
   {
+    // IT-296 paid two of the three dimensions off. The three answers the copy probe can give
+    // are a boot-path branch, and S73–S76 are the first suites to make the host report the
+    // call `startExtensionHost` makes — the arm that answers "clean" included, which is
+    // `refused: false` on a pinned layout. What remains is one unreached function.
     file: 'harness/extension-host.mjs',
-    measured: { lines: 92.72, statements: 92.68, functions: 94.11 },
+    measured: { functions: 94.11 },
     roadmap: 'IT-2026-12-12i',
   },
   {

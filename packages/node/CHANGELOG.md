@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A copy that is installed and will not answer for its manifest is no longer reported as absent.** Issue #8
+  measured the one shape the split-install refusal did not reach: a `package.json` truncated by an interrupted
+  `npm`/`pnpm`, a full disk, or a killed container. Node reads that file to interpret *any* request for the
+  package, so `@acme/kit/package.json` and `@acme/kit` fail alike; the probe caught both failures and answered
+  `null`, whose documented meaning is "not installed". The subject was then dropped from the evidence, and a
+  layout with two copies on disk booted green — `no shared dependency is installed twice (1 package(s)
+  observed)` — while the extension that declared the second copy could not even load.
+
+  `ICopyProbe.resolve` now answers three ways, and `isUnreadableCopy` narrows the new one:
+
+  | Answer           | Meaning                                                              |
+  | ---------------- | -------------------------------------------------------------------- |
+  | `ResolvedCopy`   | a copy, with its path and version                                    |
+  | `null`           | no package here — `MODULE_NOT_FOUND` or `ERR_PACKAGE_PATH_NOT_EXPORTED` |
+  | `UnreadableCopy` | a package here that would not answer for its manifest                |
+
+  The refusal is classified from the resolver's own codes rather than from its message (the error's `path`
+  property is empty on Node 22 and 24), and the copy's directory is found by walking `node_modules` upward from
+  the subject — what the resolver does before it parses anything. The evidence row carries `manifestError`, and
+  `CopyDiagnosis` gains `unknown`: the packages whose copy count could not be taken, as opposed to `duplicates`,
+  the ones whose count is too high. An unknown count refuses the boot exactly as a split does, because a count
+  that could not be taken is not a count of one.
+
 ### Changed
 
 - **The ESM half of the reach guard is a hook, not a version floor.** The documentation said a computed

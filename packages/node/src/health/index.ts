@@ -21,13 +21,22 @@ export type {
   DuplicatePackage,
   InstalledCopy,
   SharedDeclaration,
+  UnknownCopy,
 } from './diagnose-copies.js';
 
-export { assertInstalledCopies, collectCopyEvidence, diagnoseInstalledCopies, nodeCopyProbe } from './copy-evidence.js';
+export {
+  assertInstalledCopies,
+  collectCopyEvidence,
+  diagnoseInstalledCopies,
+  isUnreadableCopy,
+  nodeCopyProbe,
+} from './copy-evidence.js';
 export type {
   CollectCopyEvidenceOptions,
+  CopyAnswer,
   CopySubject,
   ICopyProbe,
   InstalledCopiesOptions,
   ResolvedCopy,
+  UnreadableCopy,
 } from './copy-evidence.js';

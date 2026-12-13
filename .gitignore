@@ -45,3 +45,6 @@ cluster/data/
 # at the start of every `--coverage` run, which would delete the dumps the report is
 # about to read.
 .v8/
+
+# `coverage:harness run` writes raw V8 dumps here before judging them.
+e2e/.v8/
