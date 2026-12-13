@@ -205,6 +205,9 @@ describe('engine conformance — the published kit, run from outside the package
       'restore refuses: index is not a safe integer',
       'restore refuses: an entry is not a [string, string] pair',
       'a refused command and a refused snapshot leave the journal intact',
+      'the checker reports a body that does not refuse',
+      'the checker reports a refusal given for another reason',
+      'the checker reports a condition that is false',
     ]);
     expect(results.filter((result) => !result.ok)).toEqual([]);
   });

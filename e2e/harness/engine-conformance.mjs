@@ -232,6 +232,28 @@ async function refusals() {
     await reopened.close();
   });
 
+  // The verdict machinery is part of the program an operator runs, so its own refusals are
+  // cases too. "The engine did not refuse" and "the engine refused for a different reason"
+  // are the two ways a refusal checker is wrong, and a checker nobody has made say them is a
+  // checker that reports green for an engine which ignores its input. They are recorded here,
+  // in a phase that exits 0, rather than left to the broken-engine case: the proof that the
+  // checker can say no should not depend on a child whose exit code is 1.
+  record('the checker reports a body that does not refuse', async () => {
+    await refuses(() => refuses(async () => undefined, /the stated reason/), /expected a refusal/);
+  });
+  record('the checker reports a refusal given for another reason', async () => {
+    await refuses(
+      () =>
+        refuses(async () => {
+          throw new Error('some other answer');
+        }, /the stated reason/),
+      /some other answer/,
+    );
+  });
+  record('the checker reports a condition that is false', async () => {
+    await refuses(() => assert(false, 'the state moved'), /the state moved/);
+  });
+
   await engine.close();
 }
 

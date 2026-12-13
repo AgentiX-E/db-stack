@@ -245,8 +245,15 @@ export const BELOW_FLOOR: ReadonlyArray<{
     // calls the latter (the interface says so) and this build never takes the batch path
     // into it; the `!msg.cmd` guard answers only a message the harness never sends, and the
     // `catch` around the message handler has nothing in the handler that can throw.
+    //
+    // **Recorded from the runner's full sweep**, not from the two suites that reach this
+    // program: at the same commit the runner read 91.66 / 90.47 over 54 suites and 380 dumps
+    // and a two-suite local run read 95.00 / 93.65. The difference is the same one this file
+    // documents for `branches` — a scenario that waits for a convergence takes the paths it
+    // reaches in the time it has — and the record is a number about the environment the gate
+    // runs in.
     file: 'harness/edge-node.mjs',
-    measured: { statements: 93.65, functions: 84.21 },
+    measured: { lines: 91.66, statements: 90.47, functions: 84.21 },
     roadmap: 'IT-2026-12-12i',
   },
   { file: 'harness/edge-source.mjs', measured: { lines: 89.28, statements: 86.66 }, roadmap: 'IT-2026-12-12i' },
