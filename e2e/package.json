@@ -23,6 +23,7 @@
     "bench": "tsx bench/real-ycsb.ts",
     "bench:all": "tsx bench/real-ycsb.ts --workload A,B,C,D,E,F --records 300 --ops 900 --threads 4",
     "test:engine": "vitest run tests/cluster-engine-durability.test.ts",
+    "test:engine-conformance": "vitest run tests/cluster-engine-conformance.test.ts",
     "test:partition": "vitest run tests/cluster-partition.test.ts",
     "test:face-control": "vitest run tests/face-control.test.ts",
     "test:wal-projection": "vitest run tests/cluster-wal-projection.test.ts",

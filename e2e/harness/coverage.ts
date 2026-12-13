@@ -236,8 +236,17 @@ export const BELOW_FLOOR: ReadonlyArray<{
     roadmap: 'IT-2026-12-12i',
   },
   {
+    // IT-2026-12-13g drove the frames this program answers but no case had ever sent:
+    // `applyBatch` (AC-E13), the batch refusal (AC-E14), the whole surface once more after
+    // a crash-and-restart (AC-E15), a supervisor's SIGTERM (AC-E16) and a boot that cannot
+    // create its data directory (AC-E17). What remains is four statements and three
+    // functions, each structurally out of reach from a test: `appendBatch` and
+    // `getLastWrittenIndex` on the outbox are required by `IOutboxWriter` but no component
+    // calls the latter (the interface says so) and this build never takes the batch path
+    // into it; the `!msg.cmd` guard answers only a message the harness never sends, and the
+    // `catch` around the message handler has nothing in the handler that can throw.
     file: 'harness/edge-node.mjs',
-    measured: { lines: 70.0, statements: 69.84, functions: 52.63 },
+    measured: { statements: 93.65, functions: 84.21 },
     roadmap: 'IT-2026-12-12i',
   },
   { file: 'harness/edge-source.mjs', measured: { lines: 89.28, statements: 86.66 }, roadmap: 'IT-2026-12-12i' },
@@ -293,11 +302,6 @@ export const BELOW_FLOOR: ReadonlyArray<{
   {
     file: 'harness/fenced-store.mjs',
     measured: { lines: 84.93, statements: 83.11, functions: 84.61 },
-    roadmap: 'IT-2026-12-12i',
-  },
-  {
-    file: 'harness/file-kv-engine.mjs',
-    measured: { lines: 46.15, statements: 45.34, functions: 50.0 },
     roadmap: 'IT-2026-12-12i',
   },
   {

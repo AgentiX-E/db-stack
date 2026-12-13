@@ -247,3 +247,13 @@ bytes, it does not run them.
 The suite injects its own failure by sending a sentinel payload that the
 instrumented engine refuses, so your engine needs no cooperation and no test
 hooks of its own.
+
+**Two limits, and where they are handled.** The suite cannot produce a *malformed* command for an
+arbitrary engine — it does not know your encoding, which is why it injects a sentinel instead — and
+it cannot restart a process, so it cannot observe whether your storage recovered the right index.
+Both are checked, in this repository, by `e2e/harness/engine-conformance.mjs`, which runs this suite
+against a file-backed engine in a separate OS process under a bare `describe`/`it` shim, and adds a
+refusal table (built from that engine's own encoder) and a restart phase (journal, snapshot over it,
+a stale line below the watermark, and a snapshot whose checksum no longer matches its bytes). If you
+are wiring your own engine, the same shape is worth copying: 24 kit cases + your refusals + your
+restart, and nothing in it belongs to this package.

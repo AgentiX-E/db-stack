@@ -29,10 +29,14 @@
  *   AC-E10 a read-safety verdict is answered only where it can be proven
  *   AC-E11 two independent clusters do not see each other's writes
  *   AC-E12 a stand-alone face holds no state: kill it and the data is still there
+ *   AC-E13 a batch commits as one entry, and the face answers keys and bytes
+ *   AC-E14 an empty batch is refused and consumes no log index
+ *   AC-E15 the restarted node serves the whole surface: batch, keys, size, both verdicts
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import net from 'node:net';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { encodeFrame, FrameDecoder, FramedClient } from '@agentix-e/db-cluster/edge';
@@ -268,6 +272,36 @@ describe('a one-voter cluster behind its frame host', () => {
     expect(read.value).toBe('one');
   });
 
+  it('AC-E13: commits a batch as one entry, and answers the keys and bytes it now holds', async () => {
+    const batch = await client.request<{ index: number; count: number }>('applyBatch', {
+      entries: [
+        { key: 'batch-a', value: '1' },
+        { key: 'batch-b', value: '2' },
+      ],
+    });
+    expect(batch.count).toBe(2);
+    expect(batch.index).toBeGreaterThan(0);
+
+    // Both writes are readable on the same connection, which is what "the batch applied"
+    // means; one entry, two keys.
+    const keys = await client.request<{ keys: string[] }>('query', { op: 'keys' });
+    expect(keys.keys).toEqual(expect.arrayContaining(['alpha', 'batch-a', 'batch-b']));
+    const size = await client.request<{ size: number }>('query', { op: 'size' });
+    expect(size.size).toBeGreaterThan(0);
+  });
+
+  it('AC-E14: an empty batch is refused and consumes no log index', async () => {
+    const before = await client.request<{ commitIndex: number }>('role');
+    const refusal = await client
+      .request<{ code?: string }>('applyBatch', { entries: [] })
+      .catch((error: { code?: string }) => error);
+    // A committed empty batch would advance the log and replicate nothing, so the caller
+    // hears about its bug instead of a success answer.
+    expect(refusal.code).toBe('E_PROTOCOL');
+    const after = await client.request<{ commitIndex: number }>('role');
+    expect(after.commitIndex).toBe(before.commitIndex);
+  });
+
   it('AC-E10: answers a read verdict only where it can be proven', async () => {
     const strong = await client.request<{ allowed: boolean; witness?: Record<string, unknown> }>('verdict', {
       queryId: 'vt-1',
@@ -343,6 +377,90 @@ describe('a one-voter cluster behind its frame host', () => {
     // resumed from its own storage.
     expect(read.value).toBe('survives');
     fresh.close();
+  });
+
+  it('AC-E15: the restarted node serves the whole surface, not just reads', async () => {
+    // AC-E4 proves the data survived. This proves the *node* did: a recovery that brings
+    // back the state but leaves the frame surface half-wired would pass a read and fail an
+    // operator's first batch write, and each frame below is a different path through the
+    // port — batch commit, key listing, byte count, and both read-safety verdicts.
+    const recovered = new FramedClient({ port: cluster.edgePorts[0]!, requestTimeoutMs: 30_000 });
+
+    const batch = await recovered.request<{ index: number; count: number }>('applyBatch', {
+      entries: [
+        { key: 'after-crash-a', value: '1' },
+        { key: 'after-crash-b', value: '2' },
+      ],
+    });
+    expect(batch.count).toBe(2);
+    expect(batch.index).toBeGreaterThan(0);
+
+    const keys = await recovered.request<{ keys: string[] }>('query', { op: 'keys' });
+    expect(keys.keys).toEqual(expect.arrayContaining(['durable', 'after-crash-a', 'after-crash-b']));
+    expect((await recovered.request<{ size: number }>('query', { op: 'size' })).size).toBeGreaterThan(0);
+
+    const status = await statusOf(cluster.nodes[0]!);
+    const strong = await recovered.request<{ allowed: boolean; witness?: { readIndex?: number } }>('verdict', {
+      queryId: 'post-crash-strong',
+      groupId: 'shard-0',
+      nodeId: String(status.id),
+      mode: 'strong',
+    });
+    expect(strong.allowed).toBe(true);
+    expect(typeof strong.witness?.readIndex).toBe('number');
+
+    const bounded = await recovered
+      .request<{ allowed: boolean; reason?: string }>('verdict', {
+        queryId: 'post-crash-bounded',
+        groupId: 'shard-0',
+        nodeId: String(status.id),
+        mode: 'bounded_stale',
+        minTs: 1,
+      })
+      .catch((error: { code?: string }) => ({ allowed: false, reason: error.code }));
+    // Still no closed timestamp in this build, so the bound is still refused by name —
+    // the refusal is part of the surface, not an accident of a fresh process.
+    expect(bounded.allowed).toBe(false);
+    expect(bounded.reason).toBe('E_NO_CLOSED_TS');
+    recovered.close();
+  });
+
+  it('AC-E16: a supervisor stops the node with SIGTERM, and it exits cleanly', async () => {
+    // What a container runtime does at the end of every pod's life. A node that needs
+    // SIGKILL to stop loses its verdict, its logs and — on a real filesystem — whatever the
+    // engine had buffered, so the exit code is part of the operational contract.
+    const node = cluster.nodes[0]!;
+    node.process.kill('SIGTERM');
+    await waitUntil(async () => node.exited, 20_000, 'the node to honour SIGTERM');
+    expect(node.process.exitCode).toBe(0);
+  });
+
+  it('AC-E17: a node that cannot create its data directory says so and exits 1', async () => {
+    // The data directory is a file, so `mkdirSync` fails. The alternative to a named fatal
+    // error is a node that boots, listens, and answers "not ready" forever.
+    const base = makeTempDir('edge-unusable');
+    dirs.push(base);
+    const occupied = join(base, 'not-a-directory');
+    writeFileSync(occupied, 'this is a file');
+
+    const [port, edgePort] = await getFreePorts(2);
+    const certs = makeCertificates(1);
+    const node = spawnEdgeNode({
+      id: 1,
+      host: '127.0.0.1',
+      port: port!,
+      dataDir: occupied,
+      cert: certs.nodes[0]!,
+      peers: [],
+      edgePort: edgePort!,
+      edgePeers: {},
+    });
+    children.push(node);
+
+    const failure = await node.waitForType('error', 60_000).catch((error: Error) => error);
+    expect(failure).toMatchObject({ fatal: true });
+    await waitUntil(async () => node.exited, 20_000, 'the node to give up');
+    expect(node.process.exitCode).toBe(1);
   });
 });
 

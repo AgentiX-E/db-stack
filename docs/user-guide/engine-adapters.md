@@ -133,11 +133,22 @@ runEngineConformance({
 });
 ```
 
-The suite is 23 checks across four groups — apply/query semantics, snapshot and restore,
+The suite is 24 checks across four groups — apply/query semantics, snapshot and restore,
 replica positioning (replay, gaps, failures, concurrency), and lifecycle. It runs against
 the two engines this repository ships (`MemoryStorageEngine` and a SQLite-backed engine) with
 no special-casing, which is how the contract stays engine-agnostic instead of drifting into
 "whatever the reference implementation happens to do".
+
+It also runs against a third engine that lives outside the package — a file-backed key/value
+store that journals to disk — and it runs it **without a test runner at all**: a bare
+`describe`/`it` pair and a module path are the whole harness, which is the framework
+neutrality the suite claims, demonstrated rather than asserted. That proof runs in a separate
+OS process, and it covers two things the suite cannot express on its own: the *refusals* (only
+your encoder can produce a malformed command for your engine, so "a rejecting `apply` writes
+nothing" is checked with bytes your engine itself would reject) and a *restart* (a second
+process must recover the applied index from your storage, ignore a journal line the snapshot
+already covers, and refuse to open at all when the snapshot's bytes no longer match its
+checksum).
 
 ### Where the applied index comes from
 

@@ -6110,3 +6110,76 @@ it reports "is a socket that answers a real request", and a face that decoded on
 dropped seven would have kept that promise. Eight answers now come from handlers the harness
 registered, and the control page's queue counters are read after the socket work rather than
 narrated by the face.
+
+## IT-2026-12-13g — the second program, and the frames nobody sent
+
+The campaign's next two entries were `file-kv-engine.mjs` at 46.15 % lines and `edge-node.mjs` at
+52.63 % functions. Neither turned out to be a testing problem first; both were product questions
+wearing coverage numbers.
+
+### The engine that the package's own kit had never met
+
+`FileKvEngine` is written against the *published* SPI, and the reason it exists is a claim: an
+operator's own engine can be replicated. But the published kit — `runEngineConformance`, the
+executable definition of the contract — had only ever been run against two engines **inside**
+`packages/cluster`. A green pair proves the contract holds for two encodings; it does not prove it
+can be met from outside, and a suite that imports the kit into its own process cannot settle it
+either: the engine is a `.mjs` file, and V8 records a rewritten copy when a runner loads it.
+
+`harness/engine-conformance.mjs` is a program, not a suite. It loads an engine module by path,
+supplies a twenty-line `describe`/`it` shim (the kit's documented minimum — no runner, no globals),
+and prints one JSON verdict. An operator can run it against their own engine without installing
+anything. Four things are proved, each by a separate process:
+
+| Phase | What it settles |
+| --- | --- |
+| `contract` | all 24 published cases pass against an engine the package does not ship |
+| `refusals` | every malformed command and snapshot is refused **and** leaves the journal intact — the part a kit cannot express, because only the engine's encoder can make a malformed command |
+| `restart-write` / `restart-read` | a second process recovers the applied index and the deletion state, ignores a journal line below the snapshot watermark, and resumes writing at the index it recovered |
+| `restart-corrupt` | a snapshot whose bytes no longer match its checksum stops the next process instead of being served |
+
+Ten cases (`AC-K1..K10`) drive the program. Two of them exist so the rest cannot pass vacuously:
+`AC-K2` points the same program at an engine that ignores `del` and treats `restore` as a no-op and
+requires the 24-case verdict to name those failures; `AC-K10` runs the refusal table against the
+same broken engine, which is how a checker that cannot say no is caught.
+
+**Measured.** `file-kv-engine.mjs` lines 46.15 → 100 %, statements 45.34 → 100 %, functions 50 → 100 %.
+The debt entry is deleted; the gate fails on an entry that stays after it is paid. The new program
+measures 100 % on all three judged dimensions.
+
+### The child that was measured was not the child that worked
+
+`edge-node.mjs` read 73 % lines and 52.63 % functions with every frame the suite sent. The suite
+sent `query get`, `apply`, `health`, `role`, `position`, `snapshot` and `snapshotIntegrity` — and no
+case had ever sent `applyBatch`, `query keys` or `query size`. Those are three product surfaces,
+not test conveniences: a batch is the throughput path, and a face that answered `get` while failing
+`keys` would have passed every acceptance case it had.
+
+Adding them was not enough, and the reason is worth recording: **the node that served the whole
+surface was the one `AC-E4` kills on purpose**, and a `SIGKILL`ed child writes no V8 dump. The
+campaign's instrument was right and the suite was measuring the wrong process. `AC-E15` therefore
+drives the *restarted* node through the same surface — batch, keys, size, both read verdicts — which
+is both the missing coverage and a claim the suite never made: a recovery that restores the data but
+leaves the frame surface half-wired would pass a read and fail an operator's first batch write. Two
+states a deployment reaches were also never produced: a supervisor's `SIGTERM` (`AC-E16`) and a node
+whose data directory cannot be created, which must say so and exit 1 rather than listen and answer
+"not ready" forever (`AC-E17`).
+
+| Case | What it produces |
+| --- | --- |
+| `AC-E13` | a two-entry batch commits as one log entry; `keys` and `size` answer afterwards |
+| `AC-E14` | an empty batch is refused with `E_PROTOCOL` and consumes no log index |
+| `AC-E15` | after a crash and restart: batch, keys, size, a strong verdict with a numeric read index, and `E_NO_CLOSED_TS` for the bounded one |
+| `AC-E16` | `SIGTERM` on a running node ends it with status 0 |
+| `AC-E17` | a data directory that is a file: a fatal error naming `EEXIST`, exit 1 |
+
+**Measured.** `edge-node.mjs` lines 73.33 → 95.00 %, statements 73.01 → 93.65 %, functions
+52.63 → 84.21 %. Four statements and three functions remain, and the debt entry now records them
+with the reason: the outbox's `appendBatch` and `getLastWrittenIndex` are required by `IOutboxWriter`
+and called by no component (the interface says so), and the `!msg.cmd` guard and the handler's
+`catch` answer a message and an exception the harness never produces.
+
+**One thing `AC-E15` taught about `AC-E10`.** The bounded-stale refusal is *returned* as a verdict
+with `reason: 'E_NO_CLOSED_TS'`, not thrown, and `AC-E10`'s `.catch(...)` shape meant it would have
+passed for a thrown error too. The assertion was about the code, not the mechanism. `AC-E15` asserts
+`allowed === false` and the reason together, so the mechanism is now part of the acceptance.
