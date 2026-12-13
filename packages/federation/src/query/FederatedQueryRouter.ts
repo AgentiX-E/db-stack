@@ -41,6 +41,33 @@ import { evaluateStrongSignal, evaluateBoundedStaleSignal, type FollowerReadDeci
 
 // ── Router Implementation ────────────────────────────────────
 
+/**
+ * The reason most blocked nodes gave, ties broken by the reason's own name.
+ *
+ * `reason` used to be the *first* blocked node's, taken in registration order. The same query
+ * over the same facts therefore named `E_NO_CLOSED_TS` on one run and `E_STALE_BOUND_EXCEEDED`
+ * on the next — whichever member the election made leader had been registered first — and a
+ * caller diffing two boots of one deployment saw two sentences for one state.
+ *
+ * A vote rather than a severity order: a severity table is a policy somebody has to keep in
+ * step with the reason union, while a majority is a statement about the facts that holds
+ * whatever order they arrived in. A tie goes to the first reason by name — arbitrary, but
+ * stated, and stable. The label is one of several either way, which is why `detail` still
+ * carries every node's comparison.
+ */
+function dominantReason(counts: ReadonlyMap<ConsistencyRejectReason, number>): ConsistencyRejectReason | undefined {
+  let best: ConsistencyRejectReason | undefined;
+  let bestCount = 0;
+  for (const reason of [...counts.keys()].sort()) {
+    const count = counts.get(reason) ?? 0;
+    if (count > bestCount) {
+      best = reason;
+      bestCount = count;
+    }
+  }
+  return best;
+}
+
 export class FederatedQueryRouter implements IFederatedQueryRouter {
   private nodes = new Map<string, FederatedNode>();
   private policy: RoutingPolicy = DEFAULT_POLICY;
@@ -336,7 +363,7 @@ export class FederatedQueryRouter implements IFederatedQueryRouter {
     const eligibleNodeIds: string[] = [];
     const blockedNodeIds: string[] = [];
     const blockers: string[] = [];
-    let firstReason: ConsistencyRejectReason | undefined;
+    const reasons = new Map<ConsistencyRejectReason, number>();
 
     for (const node of this.nodes.values()) {
       const signal = this._followerReadGate!(query.id, node.id);
@@ -346,7 +373,9 @@ export class FederatedQueryRouter implements IFederatedQueryRouter {
       } else {
         blockedNodeIds.push(node.id);
         blockers.push(`${node.id}: ${decision.detail}`);
-        firstReason ??= decision.reason;
+        if (decision.reason !== undefined) {
+          reasons.set(decision.reason, (reasons.get(decision.reason) ?? 0) + 1);
+        }
       }
     }
 
@@ -371,7 +400,7 @@ export class FederatedQueryRouter implements IFederatedQueryRouter {
       gateActive: true,
       eligibleNodeIds,
       blockedNodeIds,
-      reason: firstReason ?? 'no-eligible-node',
+      reason: dominantReason(reasons) ?? 'no-eligible-node',
       detail: detail ?? 'no nodes registered',
     };
   }

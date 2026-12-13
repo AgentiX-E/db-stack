@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **A refused consistency verdict names the reason most blocked nodes gave, not the first one
+  registered.** `ConsistencyVerdict.reason` was the first blocked node's reason in registration
+  order, so the same query over the same facts named `E_NO_CLOSED_TS` on one run and
+  `E_STALE_BOUND_EXCEEDED` on the next — whichever member the election made leader had been
+  registered first. A tie between reasons is broken by the reason's own name, which is arbitrary
+  but stated and stable; `detail` still carries every node's comparison. Measured by `IT-298`,
+  including the same four members registered in the opposite order.
+
+
 ### Added
 
 - **`ClosedTimestampPoller`: the cadence around the ledger, with a handle that ends it.** `IT-289`

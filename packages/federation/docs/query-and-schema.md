@@ -74,6 +74,14 @@ a log position cannot be compared with a clock (IT-288). A query that asks for t
 without a duration is refused by name rather than served from whatever replica happens
 to be closest.
 
+A refusal states one `reason` and a `detail` naming every blocked node. When the nodes
+disagree — one behind its bound, one that has never reported — the reason is the one **most**
+blocked nodes gave, ties broken by the reason's own name. It used to be the first blocked
+node's, in registration order, so the same query over the same facts read
+`E_NO_CLOSED_TS` on one run and `E_STALE_BOUND_EXCEEDED` on the next, depending on which
+member the election had made leader. A vote needs no severity table to keep in step with the
+reason union, and `detail` still carries every node's comparison (IT-298).
+
 ### Where the closed timestamp comes from
 
 The gate is a synchronous callback and the fact arrives from a socket, so the package

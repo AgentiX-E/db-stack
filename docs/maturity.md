@@ -5995,3 +5995,32 @@ once the file is older than the run.
 **What this does not claim.** It does not know *which* files a suite collects: a test file the
 configuration excludes and nobody edits is not a finding, and one that is edited but excluded is —
 the remedy is the same run either way.
+
+## IT-298 — The reason that does not move when the members do
+
+Issue #8's last observation, measured while checking `IT-290`: `ConsistencyVerdict.reason` was the
+**first** blocked node's reason in registration order. The same query over the same facts named
+`E_NO_CLOSED_TS` on one run and `E_STALE_BOUND_EXCEEDED` on the next, because the election decided
+which member the deployment registered first. `detail` carried every node's comparison, so nothing
+was lost — but a caller that logs `reason` logged two different sentences for one state, and a
+diff between two boots of one deployment showed a difference that was not there.
+
+| Decision | Why |
+| --- | --- |
+| a vote, not a severity order | a severity table is a policy someone has to keep in step with the reason union; a majority is a statement about the facts that holds in any order |
+| ties broken by the reason's own name | an even split still has to answer, and the rule has to be stated rather than emergent |
+| `detail` unchanged | it already names every node; the label is one of several either way, and sorting the detail would pretend the reasons were ordered |
+
+**Measured.** `IT-298` is five cases: the majority wins over the first registered node, the same four
+members registered in the opposite order give the same reason (the property that made the change
+necessary), a two-two tie resolves by name on both registrations, a single node keeps the answer it
+alone gave, and a satisfied verdict still states no reason at all. Every case asserts the set as well
+as the label, so a rule that answered consistently by answering wrongly would fail.
+
+**Coverage.** `FederatedQueryRouter.ts` 97.9 % lines and statements, 100 % functions, 96.01 %
+branches. The federation page now counts what the suite runs: 2 270 cases in 171 files.
+
+**What this does not claim.** `blockedNodeIds` and `detail` still follow registration order — the
+first is the order a deployment asks its members in, and the second is the record rather than the
+label. Nothing here says the two runs would have been wrong; both were true of the state they
+described, and what a caller diffing them needed was the same sentence for the same facts.
