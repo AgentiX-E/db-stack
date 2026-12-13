@@ -6082,3 +6082,31 @@ cases in 172 files.
 or read replica is a routing decision the deployment already made, and passing a follower's page is
 how a fact a follower can actually defend is obtained. It does not repair a malformed page, and it
 does not retry: a refusal costs one member one round, and the next round is one interval away.
+
+## IT-2026-12-12i — the first program: `control-node.mjs`
+
+The campaign's ledger named 28 programs and 32 debts, and `control-node.mjs` was the worst of
+them on functions: 36.84 %. The reasons were not test-only code. This program is the fixture the
+control-plane suite spawns, and the suite drove exactly one frame through the socket C-02
+reports — `apply` — while the process registered handlers for eight. Two states a deployment
+reaches were also never produced: a node started without its configuration, and a supervisor's
+stop signal.
+
+Three cases, and the numbers they moved:
+
+| Case | What it produces | Function |
+| --- | --- | --- |
+| `AC-C36` | every command a deployment sends — `health`, `role`, `apply`, `applyBatch`, `query`, `verdict`, `position`, `snapshot` — through the socket, a queue and a frame, plus `snapshotIntegrity` refused with `E_UNKNOWN_COMMAND` | the seven handlers the suite had never reached |
+| `AC-C37` | a node whose environment line is missing: names `CONTROL_NODE_CONFIG` on stderr and exits 2 | the configuration guard |
+| `AC-C37` | `SIGTERM` and `SIGINT` on a running node, each ending it with status 0, and an unknown IPC command that is ignored rather than read as a stop | both signal handlers and the command guard |
+
+**Measured.** `control-node.mjs` lines 72.72 → 93.18 %, statements 67.3 → 88.46 %, functions
+36.84 → 78.94 %. The debt entry records the new numbers; what remains is `main()`'s fatal
+handler, reachable only by a process that fails while booting its face, and this instrument has
+no honest way to fail there.
+
+`AC-C36` is also the case the acceptance criteria were missing: C-02's promise is that the port
+it reports "is a socket that answers a real request", and a face that decoded one command and
+dropped seven would have kept that promise. Eight answers now come from handlers the harness
+registered, and the control page's queue counters are read after the socket work rather than
+narrated by the face.

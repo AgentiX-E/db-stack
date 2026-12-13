@@ -210,8 +210,14 @@ export const BELOW_FLOOR: ReadonlyArray<{
     roadmap: 'IT-2026-12-12i',
   },
   {
+    // IT-2026-12-12i's first program. AC-C36 drives the whole frame set through the socket
+    // C-02 reports (health, role, apply, applyBatch, query, verdict, position, snapshot) and
+    // AC-C37 the two states no request can reach — a node started without its configuration
+    // and a supervisor's SIGTERM/SIGINT — which took functions from 36.84 % to 78.94 %.
+    // What is left is `main()`'s fatal handler, reached only by a process that fails while
+    // booting its face, and the harness has no way to make that happen honestly.
     file: 'harness/control-node.mjs',
-    measured: { lines: 72.72, statements: 67.3, functions: 36.84 },
+    measured: { lines: 93.18, statements: 88.46, functions: 78.94 },
     roadmap: 'IT-2026-12-12i',
   },
   {

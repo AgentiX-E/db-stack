@@ -13,6 +13,11 @@
  *           because the document declares no such key
  *   AC-C35  C-02 and C-06 describe the same face with the same numbers, and the port
  *           C-02 reports is a socket that answers a real request
+ *   AC-C36  the socket C-02 reports answers the whole command set a deployment uses —
+ *           health, role, apply, applyBatch, query, verdict, position, snapshot — and
+ *           refuses one this host does not implement with a code rather than a hang
+ *   AC-C37  a node started without its configuration names the variable and exits 2, and
+ *           a supervisor's SIGTERM or SIGINT ends a running node with status 0
  *
  * Why a process
  * -------------
@@ -26,10 +31,15 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { spawn } from 'node:child_process';
 import { request } from 'node:http';
+import { fileURLToPath } from 'node:url';
 
 import { FramedClient } from '@agentix-e/db-cluster/edge';
-import { type ChildNode, spawnControlNode } from '../harness/support';
+import { ChildNode, spawnControlNode } from '../harness/support';
+
+/** The program itself, so a case can start it the way a unit file would. */
+const HARNESS_FILE = fileURLToPath(new URL('../harness/control-node.mjs', import.meta.url));
 
 const FACE_ID = 'edge-a';
 /** The four modules `control-node.mjs` declares; C-01 counts them. */
@@ -260,4 +270,76 @@ describe('C-01 … C-05 against a running node', () => {
     const after = (await call('GET', '/control/status')).body as { queue: { rejected: number } };
     expect(after.queue.rejected).toBe(0);
   }, 60_000);
+
+  it('AC-C36: the reported socket answers every command a deployment sends', async () => {
+    // AC-C35 drives one frame. A face is a decoder in front of a state owner, and a
+    // decoder that routed one command and dropped the other seven would pass that case
+    // and fail every deployment on its second request. Each answer here is the handler
+    // `control-node.mjs` registered, reached through a socket, a queue and a frame —
+    // and the assertion is the whole object, because a field the face invented is as
+    // wrong as one it dropped.
+    const client = new FramedClient({ port: addresses.facePort, requestTimeoutMs: 5_000 });
+    try {
+      expect(await client.request('health')).toEqual({ alive: true, pid: addresses.pid });
+      expect(await client.request('role')).toEqual({ role: 'follower' });
+      expect(await client.request('apply', { key: 'a' })).toEqual({ accepted: true, key: 'a' });
+      expect(await client.request('applyBatch', { entries: [{ key: 'b' }] })).toEqual({ accepted: [] });
+      expect(await client.request('query', { op: 'get', key: 'b' })).toEqual({ value: null });
+      expect(await client.request('verdict', { index: 4 })).toEqual({ committed: true });
+      expect(await client.request('position')).toEqual({ index: 0, term: 0 });
+      expect(await client.request('snapshot', { from: 0 })).toEqual({ data: null });
+
+      // A command this host does not implement is a named refusal, not a dropped frame:
+      // a caller that waited for a response would otherwise time out and report the
+      // deployment as unreachable.
+      const refused = await client.request('snapshotIntegrity').catch((error: unknown) => error);
+      expect((refused as { code?: string }).code).toBe('E_UNKNOWN_COMMAND');
+    } finally {
+      client.close();
+    }
+
+    // Eight commands and one refusal went through one face, and none of them was
+    // rejected for queue pressure: the counters are the face's, read from the control
+    // plane after the socket work, so a status page that narrated its own tally would
+    // disagree here.
+    const status = (await call('GET', '/control/status')).body as {
+      queue: { depth: number; inFlight: number; rejected: number };
+    };
+    expect(status.queue.depth).toBe(0);
+    expect(status.queue.inFlight).toBe(0);
+    expect(status.queue.rejected).toBe(0);
+  }, 60_000);
+
+  it('AC-C37: no configuration names the variable, and a supervisor’s signal ends the node', async () => {
+    // Two states a deployment reaches and no request can produce. The first is a unit
+    // file with its environment line missing: the process has to name the variable and
+    // die, not boot into a node that answers about an empty configuration — an operator
+    // reading `GET /control/config` would see three defaults and no hint that nothing
+    // was ever configured.
+    const environment = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => key !== 'CONTROL_NODE_CONFIG'),
+    );
+    const bare = new ChildNode(
+      'control-node-bare',
+      spawn(process.execPath, [HARNESS_FILE], { env: environment, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] }),
+    );
+    await bare.waitForExit(15_000);
+    expect(bare.exitStatus).toBe(2);
+    // The name, not a stack trace: the operator's next edit is the unit file.
+    expect(bare.stderrTail.join('\n')).toContain('CONTROL_NODE_CONFIG');
+
+    // The second is a service manager stopping a node. These are the two signals it
+    // sends, they are handlers in the program rather than requests, and an exit status
+    // of 0 is what tells the supervisor not to restart.
+    for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+      const child = spawnControlNode({ role: 'follower' }, `control-node-${signal}`);
+      await child.waitForType('ready', 30_000);
+      // A command the node does not know is ignored rather than read as a stop: the IPC
+      // channel carries both, and the guard is the only thing keeping them apart.
+      child.send({ cmd: 'not-a-stop' });
+      child.kill(signal);
+      await child.waitForExit(15_000);
+      expect(child.exitStatus).toBe(0);
+    }
+  }, 90_000);
 });
