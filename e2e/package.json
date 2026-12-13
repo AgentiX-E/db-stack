@@ -17,6 +17,7 @@
     "test:control-plane": "vitest run tests/federation-control-plane.test.ts",
     "test:cdc": "vitest run tests/cdc-stream.test.ts tests/cdc-refusal.test.ts tests/cdc-ack.test.ts",
     "test:operations": "vitest run tests/operations-real-process.test.ts",
+    "test:writers": "vitest run tests/writer-programs.test.ts",
     "coverage": "vitest run --coverage",
     "coverage:harness": "tsx harness/coverage.ts run",
     "coverage:harness:report": "tsx harness/coverage.ts report",

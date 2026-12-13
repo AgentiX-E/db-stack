@@ -6318,3 +6318,82 @@ The local sweep cannot reproduce the runner's numbers, and it cannot even run to
 22.15, which `IT-285` already documents as a version matrix rather than a claim. That is a known
 boundary of the ESM half, not a regression — and it is why the numbers above were recorded from the
 runner and why the gate now prints the lines rather than only the percentage.
+
+## IT-2026-12-13j — the two writers, and the failure that said nothing
+
+`change-writer.mjs` is 73 lines and read 76.66 / 74.28 / 66.66. `audit-writer.mjs` is 79 and read
+75.00 / 75.00 / 80.00. The missing quarter is not decoration, and the reason it was missing is the
+one this campaign keeps meeting in a new costume: **both programs are consumed, never exercised.**
+Four suites need a log to tail and a trail to read, so they boot a writer and ask it for records —
+which is exactly the half of the program the suite needs. The half an operator meets has no caller:
+
+- the boot refusal (`CHANGE_WRITER_CONFIG`, `AUDIT_WRITER_CONFIG` absent),
+- a record the medium refuses,
+- a directory that cannot be created,
+- `SIGTERM`, which is what a container runtime sends,
+- a message that is not a command at all.
+
+Every one of those is a line an on-call engineer reads. None of them is on a path a suite that wants
+ten records takes.
+
+### A case per process, ending where it looks
+
+`writer-programs.test.ts` spawns its own process per case and ends it through the path the case
+asserts — `stop`, a signal, or a refusal — because a child that teardown `SIGKILL`s writes no V8
+dump, and the number would then be a property of the teardown. The refusals are produced, not
+simulated: a path through a regular file (`ENOTDIR` at `mkdir`), a trail directory removed under the
+process that still holds it (`ENOENT` at the next append), and a writer configured with an empty
+table name so the *log* is the thing that refuses.
+
+| Case | What it produces |
+| --- | --- |
+| `AC-W1` | no `CHANGE_WRITER_CONFIG` exits 2 naming it, opens nothing, sends nothing |
+| `AC-W2` | `status` before and after writes; `written` carries the LSN and sequence the log assigned; `stop` answers then exits 0 |
+| `AC-W3` | `{}`, `{cmd:''}` and `{nope:true}` produce no reply at all — the next message is the `status` answer |
+| `AC-W4` | a write the log refuses answers `error` with its own sentence, the position stays where it was, and the writer is still the one answering |
+| `AC-W5` | `SIGTERM` exits 0 |
+| `AC-W6` | a log that cannot be created reports `[writer] fatal` on stderr and `fatal: true` to the parent, exit 1 |
+| `AC-W7` | no `AUDIT_WRITER_CONFIG` exits 2 naming it |
+| `AC-W8` | `status` and `stop` answer with the directory; three entries acknowledge `n` 0, 1, 2 with distinct ids; one segment is on disk afterwards |
+| `AC-W9` | a message without a command is ignored, and the next reply is the `status` one |
+| `AC-W10` | a trail the disk refuses after `ENOENT` is a fatal, exit 1 — an acknowledgement is not invented |
+| `AC-W11` | a store that cannot be created reports `start failed:` and exits 1 |
+| `AC-W12` | both programs, started by hand with no IPC channel, still write their fatal to stderr |
+
+**Measured.** Both programs: lines 100, statements 100, functions 100 — from this suite alone, in
+2.3 seconds, twelve cases and thirteen processes. `change-writer.mjs` 76.66 / 74.28 / 66.66 →
+**100 / 100 / 100**, `audit-writer.mjs` 75.00 / 75.00 / 80.00 → **100 / 100 / 100**, and both ledger
+entries are deleted in the same commit. The gate had been printing the sentence for a while — *"a
+paid debt that stays on the books hides the next one"* — and this is the iteration that obeyed it.
+
+### Two facts the cases pin, and one defect they found
+
+**A refused record takes no position.** `FileChangeLogWriter.append` validates before it computes an
+LSN, so `AC-W4` can assert that the counter is still 0 after a refusal. Written the other way round
+the record would consume a position, and every consumer resuming from a checkpoint would skip the
+number it never saw — a silent gap in a log whose whole purpose is that there are none. The case is
+worth its line for the ordering it holds: the validation and the `sequence += 1` are eight lines
+apart, and nothing else in the tree would notice them swapping.
+
+**A command with no count writes one record.** `Number(msg.records ?? 1)` is the fallback, and
+`Number(undefined)` is `NaN`: a loop bounded by `NaN` runs zero times and still answers `done`. So the
+`?? 1` is load-bearing rather than defensive, and `AC-W2` sends a bare `{cmd:'write'}` and asserts
+the third position.
+
+**And a failure that said nothing.** Writing `AC-W12` — the program started by a person, no parent
+channel — required the audit writer to report a boot failure somewhere other than IPC. It did not:
+both of its fatal paths called `send(...)` and exited 1, and `send` is guarded by `process.send`, so
+with no channel the process exited 1 in silence. `change-writer.mjs`, `edge-face.mjs` and
+`manager-node.mjs` all wrote `[name] fatal:` to stderr first. The fix is two lines, and the case is
+the one that would have failed before it: a container's crash log and a hand-run both had nothing in
+them. What the case asserts is therefore not that the message is pretty but that the only evidence
+which exists when there is nobody to send to is still written.
+
+### What this does not claim
+
+`branches` reads 68.18 on `change-writer.mjs` and 83.33 on `audit-writer.mjs`, and neither is judged
+— `JUDGED` says why: V8 reports block coverage only for functions a process had compiled when it
+wrote its dump, so the merged branch count is a property of the scheduler. What remains uncovered
+there is the arm where a thrown value is not an `Error` (the log throws `Error`s) and the optional
+`startAt` in the audit writer's configuration. Those are printed and not argued about; branch
+discipline is held where it is reproducible, by the packages' own v8 coverage and by Stryker.

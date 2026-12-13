@@ -720,6 +720,14 @@ jobs:
         run: pnpm build
       - name: Audit trail across a kill, a rotation and a half-written archive (AC-O1..O3)
         run: pnpm --filter @agentix-e/db-e2e run test:operations
+      # The two writer programs are used by other suites and were measured only through
+      # them: the campaign read `change-writer.mjs` at 74.28 % statements and
+      # `audit-writer.mjs` at 75.00 %, because the boot refusal, the medium's refusal,
+      # the SIGTERM and the ignore-an-unaddressable-message arm are not on any happy
+      # path. Each case here runs its own process and ends it through the path it
+      # asserts, so the acceptance and the measurement are the same run (AC-W1..W12).
+      - name: Writer programs, every answer they give (AC-W1..W12)
+        run: pnpm --filter @agentix-e/db-e2e run test:writers
       - name: Upload E2E logs
         if: failure()
         uses: actions/upload-artifact@v4

@@ -14,6 +14,11 @@
  *                   | { type: 'status', data: { dataDir } }
  *                   | { type: 'stopped', data: { dataDir } }
  *                   | { type: 'error', data: string }
+ *
+ * A failure reaches both channels: the parent gets `fatal: true`, and stderr gets the
+ * same sentence. A program run by hand has no IPC channel, so the message is the only
+ * evidence a person has — and for the whole life of this file until `AC-W12` asked, a
+ * hand-run boot failure exited 1 and printed nothing.
  */
 
 import { FileAuditStore } from '@agentix-e/db-node/audit';
@@ -63,17 +68,24 @@ async function main() {
         setTimeout(() => process.exit(0), 20);
       }
     } catch (error) {
-      send({
-        type: 'error',
-        data: `write failed: ${error instanceof Error ? error.message : String(error)}`,
-        fatal: true,
-      });
+      // Both channels, and the stderr one is not redundant: the parent gets a message
+      // it can act on, and a person running this program by hand — no IPC channel, no
+      // supervisor — gets the only evidence there is. Until this line existed the
+      // process exited 1 and said nothing, which is the one shape of failure an
+      // operator cannot diagnose, and every other program in this directory already
+      // wrote both. One `message`, two readers: the same string, so the log and the
+      // parent cannot disagree about what failed.
+      const message = error instanceof Error ? error.message : String(error);
+      process.stderr.write(`[audit-writer] fatal: write failed: ${message}\n`);
+      send({ type: 'error', data: `write failed: ${message}`, fatal: true });
       process.exit(1);
     }
   });
 }
 
 main().catch((error) => {
-  send({ type: 'error', data: `start failed: ${error instanceof Error ? error.message : String(error)}`, fatal: true });
+  const message = error instanceof Error ? error.message : String(error);
+  process.stderr.write(`[audit-writer] fatal: start failed: ${message}\n`);
+  send({ type: 'error', data: `start failed: ${message}`, fatal: true });
   process.exit(1);
 });

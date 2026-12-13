@@ -185,11 +185,6 @@ export const BELOW_FLOOR: ReadonlyArray<{
     roadmap: 'IT-2026-12-12i',
   },
   {
-    file: 'harness/audit-writer.mjs',
-    measured: { lines: 75.0, statements: 75.0, functions: 80.0 },
-    roadmap: 'IT-2026-12-12i',
-  },
-  {
     file: 'harness/cdc-relay.mjs',
     measured: { lines: 85.86, statements: 85.14, functions: 86.66 },
     roadmap: 'IT-2026-12-12i',
@@ -197,11 +192,6 @@ export const BELOW_FLOOR: ReadonlyArray<{
   {
     file: 'harness/cdc-sink-server.mjs',
     measured: { lines: 89.79, statements: 87.27, functions: 88.88 },
-    roadmap: 'IT-2026-12-12i',
-  },
-  {
-    file: 'harness/change-writer.mjs',
-    measured: { lines: 76.66, statements: 74.28, functions: 66.66 },
     roadmap: 'IT-2026-12-12i',
   },
   {
