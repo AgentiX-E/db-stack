@@ -103,9 +103,6 @@ function createMockReplica(): IShardReplica {
 function createMockOutbox(): IOutboxWriter {
   return {
     append: vi.fn().mockResolvedValue(undefined),
-    appendBatch: vi.fn().mockResolvedValue(undefined),
-    write: vi.fn().mockResolvedValue(undefined),
-    getLastWrittenIndex: vi.fn().mockResolvedValue(0),
   };
 }
 

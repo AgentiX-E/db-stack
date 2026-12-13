@@ -408,7 +408,7 @@ rule that never fires.
 | **CDC delivery over a network** | Not covered | The pump hands events to an `ICDCSink` the deployment supplies; the sinks exercised in CI are in-process (a recording sink, `InMemoryCDCSink`, the resolver, the failure injector). A webhook or Kafka sink is application code, and no suite here drives one over a real socket. The ordering, retry and loss properties are measured against the sink contract; a sink that lies about accepting a batch is outside it, and the contract says so. |
 | **Coverage of the gates** | Covered | `pnpm test:scripts && pnpm check:script-coverage` runs the gate suite a second time under Node's own coverage and judges the result: every `scripts/*.mjs` must appear in the report, or be listed with a reason and a roadmap id; every measured gate must clear 95 % on lines, branches and functions; and a recorded debt that was paid — or that grew — fails the gate. It found why nobody could quote a number before: a coverage report lists the files that were **loaded**, so six of the fifteen gates were simply absent from it, and losing all coverage of a gate made the report _shorter_ rather than red — the same shape as the documentation gate that used to skip packages with no `docs/`. **Fifteen** scripts are measured, and **both** lists are now empty. `check-package` was the last entry in `UNMEASURED` (importing it _ran_ the check) and `package-targets.mjs` the last in `BELOW_FLOOR` (three `behaviour` closures that called the built artefact, in a job with no `dist/`). The first is a driver whose process, sinks and target table are parameters, judged by 21 cases that build throwaway packages with a real `dist/` — including the rule that a package ships its docs, which now has a case in which it fires. The second is gone: its closures became `e2e/harness/published-probes.mjs`, a child programme run in the E2E job where there is a build, so the table they lived in had no reason left to be a module of its own. Eight scripts are at 100 % on all three dimensions and every other one clears the floor. The floor is measured on a pinned engine (`22.13.1`) and the gate prints that engine in its header, because V8's branch accounting moved inside the 22.x line: the same commit read 95.45 % for `audit-policy` on one minor and 93.48 % on another. Writing the cases found three defects in gates that predate them, and one in the code they were written against: `check-public-types` reported a type declared inside an exported namespace as one a consumer cannot name, `check-gates` never read the root manifest, `check-docs-api` discovered packages from three hard-coded directory names, and `check-package`'s new summary printed four frames of `node:internal` as the whole diagnosis of a failed probe — the first fixture said so. |
 
-| **Harness `.mjs` child programs** | Gated, campaign open (IT-286, `IT-2026-12-12i`) | Each program is spawned by a suite and its V8 dump merged, so every one is either measured and above the floor or named in `UNMEASURED`/`BELOW_FLOOR` with a reason a gate re-checks (`pnpm coverage:harness`). Twenty-three programs were still below 95 % on the judged dimensions at IT-302; `branches` is printed and not judged, because it is the one dimension that moves between two runs of one commit. |
+| **Harness `.mjs` child programs** | Gated, campaign open (IT-286, `IT-2026-12-12i`) | Each program is spawned by a suite and its V8 dump merged, so every one is either measured and above the floor or named in `UNMEASURED`/`BELOW_FLOOR` with a reason a gate re-checks (`pnpm coverage:harness`). Twenty-one programs were still below 95 % on the judged dimensions at IT-303; `branches` is printed and not judged, because it is the one dimension that moves between two runs of one commit. |
 
 Each row is tracked in the roadmap in
 [`db-stack-docs`](https://github.com/AgentiX-E/db-stack-docs/blob/main/plan/ROADMAP.md) with
@@ -6174,10 +6174,11 @@ whose data directory cannot be created, which must say so and exit 1 rather than
 | `AC-E17` | a data directory that is a file: a fatal error naming `EEXIST`, exit 1 |
 
 **Measured.** `edge-node.mjs` lines 73.33 → 95.00 %, statements 73.01 → 93.65 %, functions
-52.63 → 84.21 %. Four statements and three functions remain, and the debt entry now records them
-with the reason: the outbox's `appendBatch` and `getLastWrittenIndex` are required by `IOutboxWriter`
-and called by no component (the interface says so), and the `!msg.cmd` guard and the handler's
-`catch` answer a message and an exception the harness never produces.
+52.63 → 84.21 %. What remained was four statements and three functions, and three of the four were
+*the interface's* fault rather than the suite's: the outbox's `appendBatch`, `write` and
+`getLastWrittenIndex` were declared by `IOutboxWriter` and called by no component. IT-303 removed
+them from the declaration (see below), and with them the program reads **98.27 / 96.72 / 100.00**
+on the three judged dimensions — the debt entry is gone.
 
 **One thing `AC-E15` taught about `AC-E10`.** The bounded-stale refusal is *returned* as a verdict
 with `reason: 'E_NO_CLOSED_TS'`, not thrown, and `AC-E10`'s `.catch(...)` shape meant it would have
@@ -6570,7 +6571,97 @@ already exists for engines, and its framing (CRC, shard binding) is a different 
 `IShardReplica`'s. What is measured here is the harness replica's own port, which the cluster
 suites depend on and which no cluster suite could fail.
 
-`manager-node.mjs` remains the largest entry in the ledger at 92.45 / 88.50 / 75.00 on the
-runner's full sweep; the arms a suite cannot reach are named in its entry, and the next pass
-at them starts from the runner's list rather than from a local subset, because a subset run
-measures the programs it happens to load and not the ones the sweep does.
+`manager-node.mjs` was the largest entry in the ledger at 92.45 / 88.50 / 75.00 when this
+section was written. IT-303 paid it — 98.80 / 97.23 / 100.00 — and most of the arms that took it
+there were not arms a cluster suite could reach from outside the process at all; they were its own
+lifecycle. The section below says which.
+
+## IT-303 — the node as a process, and the outbox that asked for more than consensus calls
+
+The largest entry in the ledger was `manager-node.mjs` at 92.45 / 88.50 / **75.00**, and its
+eight unreached functions said something the campaign had not noticed: they were not arms a
+cluster suite had forgotten to drive. They were the process's own lifecycle. `SIGTERM`, a boot
+that fails before `ready`, and what teardown does when a resource refuses to stop are outside an
+HTTP surface by construction — the first two happen before or after any page exists, and the
+third happens while the pages are being taken down.
+
+Two of the eight were something else entirely.
+
+### An interface the changelog had already removed, and a batch nobody calls
+
+`IOutboxWriter` declared four members. `packages/cluster/CHANGELOG.md` records, under
+**Breaking**, that `write` and `getLastWrittenIndex` _"no longer declare"_ — no component in the
+package called them, so every implementer paid for two methods nothing invoked. The changelog was
+right about the intent and the declaration had not followed it: `src/interfaces/IOutboxWriter.ts`
+still asked for both, and the two e2e harnesses that need an outbox had grown no-op copies.
+
+`appendBatch` had a different history. It was kept on the belief that `RaftGroup` calls it — the
+changelog says "`append`/`appendBatch` are the contract the consensus layer actually uses" — and
+it does not. Every path that commits appends exactly one record:
+
+| Path             | What it appends                                                           |
+| ---------------- | ------------------------------------------------------------------------- |
+| `proposeAt`      | one record for the entry                                                  |
+| `proposeBatchAt` | one record for the _batch entry_, whose payload is the framed sub-entries |
+| `proposeAndWait` | one record for the entry                                                  |
+| `proposeAsync`   | one record for the entry, after the stamp resolves                        |
+
+So a writer that implements `append` is complete, and the interface now says so. `appendBatch`,
+`write` and `getLastWrittenIndex` are gone; `OutboxRecord` is unchanged. The published surface
+shrinks to what consensus honours — which is the property that makes a middleware
+"engine-agnostic": an adapter's author implements the seam that exists, not a declaration that
+describes a seam somebody meant to build.
+
+The three members were also, exactly, three unreachable functions in each of the two harness
+programs that hold an outbox. Removing them took `edge-node.mjs` from 84.21 % on functions to
+**100** without a new case, and `manager-node.mjs` from 29 functions with four unreached to 29
+with none.
+
+### The four arms a socket cannot produce
+
+| Case             | What it separates                                                                                                                                |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `S87` / `AC-C52` | a data directory that is a regular file: one `{ type: 'error', fatal: true }` naming `EEXIST`, exit 1, **no `ready`**, and the port never held   |
+| `S88` / `AC-C53` | `SIGTERM` after `ready`: exit status 0, and `probePort` says the peer port is free — asked of the OS, not of the node                            |
+| `S89` / `AC-C54` | four committed proposals, and the outbox reports `records === distinct === 4` with `lastIndex` equal to the position raft returned to the writer |
+| `S90` / `AC-C55` | two messages with no `cmd` are ignored: no `error` is manufactured, and the next command is still answered                                       |
+| `S91` / `AC-C56` | a write drill on a node that has won no election: `failed: 1`, `distinctIndices: 0`, and the group's `commitIndex` unmoved                       |
+| `S92` / `AC-C57` | a payload the engine cannot decode: the caller is told the entry never applied, `commitIndex` moved, `appliedIndex` did not                      |
+| `S93` / `AC-C58` | on a SQL replica, `read` answers from SQLite over the state the apply loop built — and a key nobody wrote answers `null`                         |
+
+`S87` and `S88` are the same two shapes `AC-E16`/`AC-E17` assert for `edge-node.mjs`, and that is
+deliberate rather than duplicated: the two programs have different boot trees — one builds a
+`RaftGroup` over a file engine, the other a `RaftGroupManager`, a TLS transport and a control
+plane — and the failure `S87` looks for happens in the manager's first `mkdirSync`, before the
+transport exists. `S92` is the one worth its own sentence: raft-core's answer to a failed apply
+is to **stop**, and the harness's `stop` path then meets `RaftError: Node not started` — which is
+the only honest way the campaign has ever found to reach `stopQuietly`'s catch, so the arm that
+swallows a teardown failure is now measured by a deployment that failed to apply rather than by a
+comment saying it could not be reached.
+
+### What the outbox case is for
+
+`S89` exists because the harness used to pass `NO_OUTBOX` — four no-ops and a comment saying
+"no cross-datacenter delivery here". A group that stopped appending its records would have looked
+exactly like one that did not, and the CDC fan-out that every federation deployment depends on is
+fed by that append. The writer now records what it is given, and the case compares three numbers
+that can disagree without anybody noticing: the count of appends, the count of distinct message
+ids, and the position raft returned to the caller.
+
+### Measured
+
+| Command / suite                         | Result                                                                              |
+| --------------------------------------- | ----------------------------------------------------------------------------------- |
+| `test:process-lifecycle`                | 7 green, 26.6 s (one case waits out the 20 s apply deadline)                        |
+| `harness/manager-node.mjs`              | 92.45 / 88.50 / 75.00 → **98.80 / 97.23 / 100.00**; `BELOW_FLOOR` entry deleted     |
+| `harness/edge-node.mjs`                 | 98.27 / 96.72 / 100.00; entry deleted                                               |
+| `test:harness`, `test:harness-coverage` | 51 and 47 green                                                                     |
+| `packages/cluster`                      | `typecheck`, `typecheck:tests` clean after three fixtures dropped the three members |
+
+### What this does not claim
+
+Twenty-one programs are still below the floor, and two of the four dimensions that used to be
+unreachable in `manager-node.mjs` remain so: `servedGroup`'s refusal needs a shard the process
+registered no replica for, and the non-numeric `groupId` arm inside `partitions` is guarded by
+`liveGroupOf` before it is ever called. Neither is worth a case that lies about how the process
+is configured. `branches` is measured and still not judged, for the reason the ledger gives.

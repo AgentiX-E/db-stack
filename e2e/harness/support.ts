@@ -63,6 +63,10 @@ export interface NodeMessage {
     // it advertises: the condition that makes an envelope the only way back for a
     // peer that fell behind.
     | 'walFloor'
+    // What the CDC seam was handed: the count of committed entries the manager
+    // appended, the position of the last one, and how many distinct message ids they
+    // carried — a count above the distinct total is a duplicate delivery.
+    | 'outbox'
     | 'membership'
     | 'written'
     | 'done'

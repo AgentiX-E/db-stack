@@ -46,6 +46,7 @@
     "test:federation-stale-witness": "vitest run tests/federation-bounded-stale-witness.test.ts",
     "test:sql-snapshot-catchup": "vitest run tests/cluster-sql-snapshot-catchup.test.ts",
     "test:replica-port": "vitest run tests/sql-replica-port.test.ts",
+    "test:process-lifecycle": "vitest run tests/cluster-process-lifecycle.test.ts",
     "test:federation-migration": "vitest run tests/federation-decision-migration.test.ts",
     "test:extension-cluster": "vitest run tests/extension-cluster.test.ts",
     "test:extension-federation": "vitest run tests/extension-federation.test.ts",

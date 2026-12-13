@@ -99,17 +99,14 @@ async function main() {
   // zero, so a restart does not replay writes the journal already holds.
   replica = new EngineBackedReplica({ shardId: cfg.shardId ?? 0, engine, initialIndex: engine.lastIndex() });
 
+  // One member, because `IOutboxWriter` declares one: the seam counts what it is
+  // handed, and the three members this object used to carry were members no component
+  // called — `appendBatch` on a build that never batches, `write` and
+  // `getLastWrittenIndex` on an interface that no longer asks for them.
   const outbox = {
     records: 0,
     append() {
       this.records += 1;
-    },
-    appendBatch() {
-      this.records += 1;
-    },
-    async write() {},
-    async getLastWrittenIndex() {
-      return this.records;
     },
   };
 

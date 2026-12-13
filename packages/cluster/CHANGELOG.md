@@ -7,13 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `IOutboxWriter` declares `append`, and only `append`.** This changelog announced
+  the removal of `write` and `getLastWrittenIndex` and the declaration did not follow it:
+  `src/interfaces/IOutboxWriter.ts` still asked every implementer for two methods that no
+  component in the package calls. `appendBatch` went with them. It was kept on the belief that
+  `RaftGroup` used it, and `RaftGroup` does not — every committing path appends exactly one
+  record, and a batch is one record whose payload is the framed sub-entries
+  (`proposeBatchAt`). An implementer now writes the one method consensus honours, which is what
+  an engine-agnostic seam owes a third party: the contract that exists, not a contract somebody
+  meant to build. `OutboxRecord` is unchanged, and a writer that treats a batch payload
+  specially still can — it just does not have to declare a method to say so.
+
+  Both e2e harness nodes that hold an outbox carried no-op copies of the three members; they are
+  gone, and with them three unreachable functions in each program.
+
 ### Fixed
 
 - **A leader started a snapshot transfer per replication decision, and never advanced
   `nextIndex` after one landed.** Two holes in the same place, both measured by the new
   `S64` drill on three processes over mTLS:
 
-  * While a peer is unreachable, every replication decision asks "is `nextIndex` at or below
+  - While a peer is unreachable, every replication decision asks "is `nextIndex` at or below
     the snapshot boundary?" and the answer stays yes, so a leader that keeps proposing started
     one full transfer per decision. Measured: a follower that was down for thirty writes was
     handed **thirty transfers of the same four envelopes** — every one delivered in a 21 ms
@@ -21,7 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `sendSnapshot()` now allows one transfer per peer in flight; the newest snapshot
     supersedes the older ones, and a failed send is retried by the next decision anyway.
 
-  * A completed transfer advanced `matchIndex` but left `nextIndex` where the peer had been,
+  - A completed transfer advanced `matchIndex` but left `nextIndex` where the peer had been,
     so the very next decision found it "behind" again. It now advances to
     `lastIncludedIndex + 1`, which is what the snapshot establishes.
 
@@ -33,7 +49,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-
 - **`RaftGroup.closedTimestamp()`: the proof a read decides on, for a host that reports it.**
   `readBoundedStale()` computed it inline, so nothing else could state it, and the group a control
   plane described had no way to say what it could prove. The call answers in both roles — a leader
@@ -43,7 +58,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   disagree.
 
 - **C-02 and C-12 report it.** A `GroupSummary` and a `GroupDetail` carry an optional
-  `closedTimestamp` (`closedTs`, `closedIndex`, `observedAt`, `marginMs`). The field is *absent*
+  `closedTimestamp` (`closedTs`, `closedIndex`, `observedAt`, `marginMs`). The field is _absent_
   when the node cannot answer, never zeroed — the distinction a federation needs in order to
   refuse a read by name instead of serving it from a node that heard from no leader.
 
@@ -216,7 +231,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   });
   witness.stalenessMs; // measured, not assumed
   witness.closedIndex; // the log position the promise rests on
-  witness.marginMs;    // two heartbeat intervals
+  witness.marginMs; // two heartbeat intervals
   ```
 
   The fact it rests on costs nothing: a follower receives the leader's `AppendEntries` and
@@ -225,7 +240,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   synchronisation, no log entry, no round trip. A bound the node cannot meet is refused with
   `BoundedStaleReadError` (`E_STALE_READ_REFUSED`) and one of `E_STALE_BOUND_EXCEEDED`,
   `E_NO_CLOSED_TS` or `E_CAPABILITY_GAP`; the detail carries both timestamps. A leader answers the
-  same call with `stalenessMs: 0`, because its own commit index *is* current.
+  same call with `stalenessMs: 0`, because its own commit index _is_ current.
 
   `FollowerReadBarrier` — the policy that had no signal behind it since IT-178 — is now fed by
   `ClosedTimestampTracker` through the transport's inbound seam, which watches every frame without

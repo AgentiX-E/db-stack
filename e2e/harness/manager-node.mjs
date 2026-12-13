@@ -22,12 +22,12 @@
  *   parent → node : { cmd: 'propose', data } | { cmd: 'proposeRead', sql, params }
  *                   { cmd: 'read:bounded', sql, params, maxStaleMs }
  *                   { cmd: 'readPath' } | { cmd: 'restore' } | { cmd: 'walFloor' }
- *                   { cmd: 'stop' }
+ *                   { cmd: 'outbox' } | { cmd: 'stop' }
  *   node → parent : { type: 'ready', data: { controlPort, peerPort, pid } }
  *                   { type: 'proposed', data: { index, term } }
  *                   { type: 'read', data: { rows, proof, barrierCalls, progress } }
- *                   { type: 'readPath', data }
- *                   { type: 'error', data } | { type: 'stopped' }
+ *                   { type: 'readPath', data } | { type: 'outbox', data }
+ *                   { type: 'error', data } | { type: 'stopped', data: { failures } }
  *
  * The replica is selectable. `engine` (the default) installs a `MemoryStorageEngine`
  * behind `EngineBackedReplica`, which is the arrangement the durability and control
@@ -108,12 +108,24 @@ function failureOf(error) {
   };
 }
 
-/** The outbox this harness does not use: no cross-datacenter delivery here. */
-const NO_OUTBOX = {
-  append: async () => undefined,
-  appendBatch: async () => undefined,
-  write: async () => undefined,
-  getLastWrittenIndex: async () => 0,
+/**
+ * The CDC seam, recorded rather than discarded.
+ *
+ * `RaftGroup` hands every committed entry it proposes to one outbox writer, and a
+ * cluster-only deployment consumes none of them — so before this object kept
+ * anything, a group that had stopped appending looked exactly like one that had
+ * not. What a fan-out consumer would checkpoint is the position of the last record
+ * it was given, and what it would deduplicate on is the message id, so both are
+ * kept: `records` against `distinct` is the count of appends that were not a
+ * replay of one already delivered.
+ */
+const outbox = { records: 0, lastIndex: 0, msgIds: new Set() };
+const OUTBOX = {
+  append(record) {
+    outbox.records += 1;
+    outbox.lastIndex = record.raftIndex;
+    outbox.msgIds.add(record.msgId);
+  },
 };
 
 let manager;
@@ -196,6 +208,25 @@ async function until(predicate, timeoutMs, what) {
   }
 }
 
+/**
+ * Stop one resource, keeping the reason it refused.
+ *
+ * The three stops were three copies of `.catch(() => undefined)`, and swallowing a
+ * failure on the way out is the one place it costs the most: a listener that would
+ * not close is why the port is still held when the next process binds it, and the
+ * suite watching from outside sees only a socket in use. The reason travels back in
+ * the `stopped` message instead, and teardown still finishes — a resource that
+ * cannot stop must not keep the other two running.
+ */
+async function stopQuietly(resource) {
+  try {
+    await resource?.stop();
+    return null;
+  } catch (error) {
+    return String(error?.message ?? error);
+  }
+}
+
 async function main() {
   mkdirSync(cfg.dataDir, { recursive: true });
 
@@ -210,7 +241,7 @@ async function main() {
   await transport.start();
   for (const peer of cfg.peers) transport.registerPeer(peer);
 
-  manager = new RaftGroupManager(NO_OUTBOX, cfg.tickMs ?? 50);
+  manager = new RaftGroupManager(OUTBOX, cfg.tickMs ?? 50);
   manager.setSharedTransport(transport);
   replica =
     cfg.replica === 'sql'
@@ -556,14 +587,23 @@ process.on('message', async (message) => {
         type: 'walFloor',
         data: { snapshotIndex, floor: snapshotIndex === null ? 1 : snapshotIndex + 1 },
       });
+    } else if (message.cmd === 'outbox') {
+      // What the CDC seam was given, from the writer's own bookkeeping: a count
+      // that equals the number of proposals means every commit was appended once,
+      // and `distinct` below it would mean one entry was appended twice under two
+      // identities — which a downstream consumer would deliver twice.
+      send({
+        type: 'outbox',
+        data: { records: outbox.records, lastIndex: outbox.lastIndex, distinct: outbox.msgIds.size },
+      });
     } else if (message.cmd === 'stop') {
-      await server?.stop().catch(() => undefined);
-      await manager?.stop().catch(() => undefined);
-      await transport?.stop().catch(() => undefined);
+      const failures = (await Promise.all([server, manager, transport].map(stopQuietly))).filter(
+        (reason) => reason !== null,
+      );
       // Only the SQL replica owns a file handle; closing it flushes WAL and lets the
       // suite delete the data directory without racing a live connection.
       replica?.close?.();
-      send({ type: 'stopped' });
+      send({ type: 'stopped', data: { failures } });
       setTimeout(() => process.exit(0), 50);
     }
   } catch (error) {

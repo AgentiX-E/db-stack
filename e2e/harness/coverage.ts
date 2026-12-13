@@ -220,27 +220,6 @@ export const BELOW_FLOOR: ReadonlyArray<{
     measured: { lines: 88.37, statements: 87.5, functions: 87.5 },
     roadmap: 'IT-2026-12-12i',
   },
-  {
-    // IT-2026-12-13g drove the frames this program answers but no case had ever sent:
-    // `applyBatch` (AC-E13), the batch refusal (AC-E14), the whole surface once more after
-    // a crash-and-restart (AC-E15), a supervisor's SIGTERM (AC-E16) and a boot that cannot
-    // create its data directory (AC-E17). What remains is four statements and three
-    // functions, each structurally out of reach from a test: `appendBatch` and
-    // `getLastWrittenIndex` on the outbox are required by `IOutboxWriter` but no component
-    // calls the latter (the interface says so) and this build never takes the batch path
-    // into it; the `!msg.cmd` guard answers only a message the harness never sends, and the
-    // `catch` around the message handler has nothing in the handler that can throw.
-    //
-    // **Recorded from the runner's full sweep**, not from the two suites that reach this
-    // program: at the same commit the runner read 91.66 / 90.47 over 54 suites and 380 dumps
-    // and a two-suite local run read 95.00 / 93.65. The difference is the same one this file
-    // documents for `branches` — a scenario that waits for a convergence takes the paths it
-    // reaches in the time it has — and the record is a number about the environment the gate
-    // runs in.
-    file: 'harness/edge-node.mjs',
-    measured: { lines: 91.66, statements: 90.47, functions: 84.21 },
-    roadmap: 'IT-2026-12-12i',
-  },
   { file: 'harness/edge-source.mjs', measured: { lines: 89.28, statements: 86.66 }, roadmap: 'IT-2026-12-12i' },
   {
     file: 'harness/extension-budget-member.mjs',
@@ -306,15 +285,6 @@ export const BELOW_FLOOR: ReadonlyArray<{
   {
     file: 'harness/jwks-provider.mjs',
     measured: { lines: 89.47, statements: 87.8, functions: 87.5 },
-    roadmap: 'IT-2026-12-12i',
-  },
-  {
-    file: 'harness/manager-node.mjs',
-    // Tightened when IT-287 landed: the program's six copies of one guard and two copies
-    // of one refusal shape became one of each, so the arms a suite cannot reach were
-    // deleted rather than diluted. The number rose because the code has fewer decisions,
-    // not because the record moved to meet the code.
-    measured: { lines: 92.45, statements: 88.5, functions: 75.0 },
     roadmap: 'IT-2026-12-12i',
   },
   // Re-recorded at IT-294: one of its two records is a transform (see `addressesFile`),
