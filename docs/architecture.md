@@ -143,6 +143,13 @@ reimplement majority arithmetic in every caller.
 Every package is independently publishable, has no dependency on a database engine, and
 exposes its engine-facing seams as interfaces behind the `core` provider registry.
 
+Identity decisions stay with the host: the decision primitives (`AccessContext`, `QuotaTree`,
+`Catalog`, `auditChain`) take optional tenancy seams whose absence is the previous behaviour, and
+their delegation lattice is checkable, not closed — a host names its non-delegable operations
+(`forRole` + `nonDelegable`) and reserved roles (`reservedRole` + `platform`), refused as
+`E_TENANT_ADMIN_ONLY`. See the
+[tenancy seam design](https://github.com/AgentiX-E/db-stack-docs/blob/main/design/TENANCY-SEAM-DESIGN.md).
+
 ---
 
 ## 3. Data paths
