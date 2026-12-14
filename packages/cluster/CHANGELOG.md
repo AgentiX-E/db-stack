@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A peer that has not opened its listener yet is no longer a dead peer.** `PeerCircuitBreaker`
+  was built with `volumeThreshold: 1`, which is not a sample-size floor: the first failure in a
+  window is 100 % failures over a sample of one, so a single `ECONNREFUSED` — the answer a process
+  gives before it calls `listen()` — opened the breaker for its whole `resetTimeout`. While it was
+  open, `ConnectionPool.getConnection` fast-failed, and that call is how the transport's 500 ms
+  health check repairs a dropped link: the one path that could have restored the connection was the
+  one the breaker closed. Measured against a real TLS listener that opens 800 ms late: one refused
+  dial opened the circuit and every `getConnection` for the next 750 ms fast-failed while the retry
+  loop repaired the link underneath.
+
+  `volumeThreshold` now defaults to **5** and is configurable through
+  `PeerCircuitBreakerOptions.volumeThreshold`; a refused connection is not counted at all. A peer
+  whose port stays closed is still met by the retry budget (`maxRetries` →
+  `_openCircuitBreakerForPeer`), so a dead peer is still isolated — on a budget, not on one sample.
+
 ### Changed
 
 - **Breaking (behaviour): a `bounded_stale` bound is judged on the node's clock.** `maxStaleMs` is

@@ -44,6 +44,15 @@ export interface PeerCircuitBreakerOptions {
   timeout?: number;
   /** Error threshold percentage to open circuit (default: 50). */
   errorThresholdPercentage?: number;
+  /**
+   * Smallest sample the breaker will judge (default: 5).
+   *
+   * This was 1, which is not a floor: the first failure in a window is 100 %
+   * failures over a sample of one, so a single dial that lost a boot race opened
+   * the breaker for its whole `resetTimeout`. See `ConnectionPool._connect` for
+   * the rest of that chain.
+   */
+  volumeThreshold?: number;
   /** Reset timeout in ms before switching to half-open (default: 30000). */
   resetTimeout?: number;
   /** Maximum number of consecutive failures before giving up entirely (0 = unlimited). */
@@ -59,6 +68,8 @@ const DEFAULT_TIMEOUT = 5000;
 const DEFAULT_ERROR_THRESHOLD = 50;
 const DEFAULT_RESET_TIMEOUT = 30000;
 const DEFAULT_MAX_FAILURES = 0; // unlimited
+/** opossum's own default: a breaker needs several samples before it may judge. */
+const DEFAULT_VOLUME_THRESHOLD = 5;
 
 /**
  * Create a new circuit breaker for a specific peer.
@@ -68,6 +79,7 @@ export function createPeerCircuitBreaker(peerId: number, options?: PeerCircuitBr
   const timeout = options?.timeout ?? DEFAULT_TIMEOUT;
   const errorThresholdPercentage = options?.errorThresholdPercentage ?? DEFAULT_ERROR_THRESHOLD;
   const resetTimeout = options?.resetTimeout ?? DEFAULT_RESET_TIMEOUT;
+  const volumeThreshold = options?.volumeThreshold ?? DEFAULT_VOLUME_THRESHOLD;
 
   const breaker = new CircuitBreakerConstructor(
     async (_action: () => Promise<any>) => {
@@ -81,7 +93,7 @@ export function createPeerCircuitBreaker(peerId: number, options?: PeerCircuitBr
       rollingCountTimeout: 30000,
       rollingCountBuckets: 10,
       // Allow single test probe in half-open state
-      volumeThreshold: 1,
+      volumeThreshold,
     },
   );
 

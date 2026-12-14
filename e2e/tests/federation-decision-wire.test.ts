@@ -594,3 +594,82 @@ describe('AC-C82 — the log server refuses the same way', () => {
     expect(holder.port).toBe(port);
   });
 });
+
+describe('AC-C83 — a site that cannot start, and a journal it must honour', () => {
+  it('refuses to boot without its configuration, naming the variable', async () => {
+    const outcome = await new Promise<{ code: number | null; stderr: string }>((resolve) => {
+      const child = spawn(process.execPath, [SITE], {
+        env: { ...process.env, DECISION_SITE_CONFIG: '' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let stderr = '';
+      child.stderr?.on('data', (chunk: Buffer) => {
+        stderr += chunk.toString();
+      });
+      child.on('exit', (code) => resolve({ code, stderr }));
+    });
+
+    // Two, not one: the site has no work to do and no way to do it, and a caller
+    // that retried it would retry a configuration that is not there.
+    expect(outcome.code).toBe(2);
+    expect(outcome.stderr).toContain('DECISION_SITE_CONFIG missing');
+  });
+
+  it('replays quiesce, resume and adopt-from-absent before it answers', async () => {
+    const journal = join(dir, 'c83.journal');
+    // The file is the site's own history, written before it starts: the case is what
+    // the site makes of it on the way up, not what the site would write itself.
+    writeFileSync(
+      journal,
+      `${[
+        JSON.stringify({ op: 'quiesce', key: 'orders:gone' }),
+        JSON.stringify({ op: 'adopt', key: 'orders:gone', present: false }),
+        JSON.stringify({ op: 'quiesce', key: 'orders:back' }),
+        JSON.stringify({ op: 'resume', key: 'orders:back' }),
+        JSON.stringify({ op: 'quiesce', key: 'orders:kept' }),
+        JSON.stringify({ op: 'adopt', key: 'orders:kept', present: true, next: 8 }),
+      ].join('\n')}\n`,
+    );
+
+    const site = await startSite('dc-a', { journal });
+    const state = await ask(site.port, 'GET', '/state');
+
+    // 'orders:gone' was adopted as absent: no row, and the pause the quiesce
+    // before it added is gone too.
+    // 'orders:back' was paused and resumed: a resume must outlive the pause.
+    // 'orders:kept' was adopted with a value: the value is the site's, and the
+    // pause that came before the adopt must not survive it either.
+    expect(state.reply.rows).toEqual({ 'orders:kept': 8 });
+    expect(state.reply.paused).toEqual([]);
+  });
+  it('moves a key through quiesce, refusal and adopt, and refuses a stale comparison', async () => {
+    const site = await startSite('dc-a', { journal: join(dir, 'c84.journal') });
+
+    await ask(site.port, 'POST', '/transfer', JSON.stringify({ op: 'quiesce', key: 'orders:kept' }));
+
+    // A site that owns a key it has been told to give up answers with the reason
+    // rather than 404: a retry against this site cannot discover that it moved.
+    const refused = await ask(site.port, 'POST', '/decision', JSON.stringify({ op: 'read', key: 'orders:kept' }));
+    expect(refused.status).toBe(409);
+    expect(refused.reply.code).toBe('E_NOT_ORDERED');
+
+    await ask(
+      site.port,
+      'POST',
+      '/transfer',
+      JSON.stringify({ op: 'adopt', key: 'orders:kept', present: true, value: 8 }),
+    );
+    const read = await ask(site.port, 'POST', '/decision', JSON.stringify({ op: 'read', key: 'orders:kept' }));
+    expect(read.reply).toEqual({ found: true, value: 8 });
+
+    // A comparison that disagrees with what the site holds is refused, and the
+    // refusal carries the value it does hold — the caller needs it to decide again.
+    const stale = await ask(
+      site.port,
+      'POST',
+      '/decision',
+      JSON.stringify({ op: 'cas', key: 'orders:kept', expectPresent: true, expect: 4, next: 5 }),
+    );
+    expect(stale.reply).toMatchObject({ applied: false, valuePresent: true, value: 8 });
+  });
+});

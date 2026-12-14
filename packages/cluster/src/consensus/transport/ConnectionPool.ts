@@ -965,13 +965,26 @@ export class ConnectionPool {
 
       // D3: Report failure to circuit breaker (will open after threshold)
       if (cb) {
-        // Fire a failing action through the circuit breaker to count errors
-        try {
-          await cb.fire(async () => {
-            throw err;
-          });
-        } catch {
-          // Expected — the action always fails
+        // A refused connection is not a sick peer. It is the answer a process
+        // that has not called `listen()` yet gives, and every cluster produces it
+        // at boot: the first node is up and dialling while the second is still
+        // loading. Counting it made the breaker trip on the one condition that
+        // resolves itself, and `getConnection` — the call the 500 ms health check
+        // repairs a dropped link through — fast-fails while the circuit is open,
+        // so the repair was the thing the breaker stopped. A peer whose port stays
+        // closed is still met by `maxRetries` -> `_openCircuitBreakerForPeer`,
+        // which trips the breaker on the retry budget rather than on one bad
+        // sample.
+        const refused = (err as NodeJS.ErrnoException | undefined)?.code === 'ECONNREFUSED';
+        if (!refused) {
+          // Fire a failing action through the circuit breaker to count errors
+          try {
+            await cb.fire(async () => {
+              throw err;
+            });
+          } catch {
+            // Expected — the action always fails
+          }
         }
       }
 

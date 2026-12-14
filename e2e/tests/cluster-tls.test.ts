@@ -196,13 +196,16 @@ describe('Raft cluster over mTLS (real processes)', () => {
     const entries = Array.from({ length: 20 }, (_, i) => `e2e-entry-${i}`);
 
     for (const entry of entries) {
-      leader.send({ cmd: 'propose', data: entry });
-      await leader.waitFor(
-        (m) => m.type === 'proposed',
-        // 20 sequential proposals on a real cluster
-        20_000,
-        `proposal ${entry}`,
-      );
+      // `propose`, not `send` + `waitFor(type === 'proposed')`. That pair returns the
+      // first proposal ever seen, so all twenty went out within the same millisecond
+      // and this loop awaited nothing: sixteen of them then hit raft's five-second
+      // commit budget together, were reported as appended, and the twenty-first
+      // assertion below spent sixty seconds waiting for entries that had never been
+      // committed. Two other suites in this directory had already worked around the
+      // same trap by hand (see `cluster-engine-durability.ts` and
+      // `cluster-idempotency.ts`); this one had not.
+      const answer = await leader.propose(entry);
+      expect(answer.ok, `proposal ${entry}: ${answer.ok ? 'accepted' : answer.error}`).toBe(true);
     }
 
     await waitUntil(
@@ -238,8 +241,10 @@ describe('Raft cluster over mTLS (real processes)', () => {
     const newLeader = await findLeader(survivors, 45_000);
     expect(newLeader).not.toBe(leader);
 
-    newLeader.send({ cmd: 'propose', data: 'after-failover' });
-    await newLeader.waitFor((m) => m.type === 'proposed', 30_000, 'post-failover proposal');
+    // `propose`, not `send` + `waitFor`: the buffer already holds every proposal
+    // AC-C4 sent, and the bare wait would answer with one of those instead.
+    const answer = await newLeader.propose('after-failover');
+    expect(answer.ok, `post-failover proposal: ${answer.ok ? 'accepted' : answer.error}`).toBe(true);
 
     const after = await waitUntil(
       async () => {
@@ -274,19 +279,16 @@ describe('Raft cluster over mTLS (real processes)', () => {
     await victim.waitForExit();
     expect(activeNodes()).toHaveLength(1);
 
-    lastLeader.send({ cmd: 'propose', data: 'must-not-commit' });
-
-    const outcome = await Promise.race([
-      lastLeader.waitFor((m) => m.type === 'proposed' || m.type === 'error', 8_000, 'proposal outcome'),
-      new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 8_000)),
-    ]);
+    // The answer must be to *this* proposal. The bare wait this replaces matched the
+    // first proposal still sitting in the buffer, so it returned in microseconds and
+    // the only real assertion left was the one on `applied` below.
+    const answer = await lastLeader.propose('must-not-commit', 20_000).catch((err: unknown) => ({
+      ok: false as const,
+      error: err instanceof Error ? err.message : String(err),
+    }));
+    expect(answer.ok, 'a minority must not commit').toBe(false);
 
     const status = await statusOf(lastLeader);
-    // Either the proposal was refused outright or it never reached commit —
-    // both are correct: a minority must not commit.
-    if (typeof outcome !== 'string') {
-      expect(outcome.type === 'error' || outcome.type === 'proposed').toBe(true);
-    }
     expect(status.applied).not.toContain('must-not-commit');
   }, 120_000);
 });

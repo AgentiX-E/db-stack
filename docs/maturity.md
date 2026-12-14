@@ -7032,3 +7032,153 @@ disagrees, the gate will name the file again, which is the behaviour the ledger 
 `branches` is still printed and not judged. `AC-C79` costs five seconds of a CI job for one assertion
 about a wedged socket; that is the price of the arm, and it is quoted here so the next reader does not
 look for the timeout in the harness.
+
+## IT-307 — the loop that awaited nothing
+
+`AC-C4` failed 3 runs out of 3 under `NODE_V8_COVERAGE` and passed 4 runs out of 4 without it. That
+split is a clue, not an excuse: the coverage runtime slows the child enough to change how a race
+finishes, and a case whose verdict depends on which side of a race wins is not measuring Raft.
+
+### What the failure looked like
+
+```
+× AC-C4: replicates every committed entry to every node  60393ms
+Error: timed out after 60000ms waiting for all nodes to apply every entry
+```
+
+The case sends twenty proposals and waits for each one's `proposed` before sending the next. The
+children's own log said otherwise:
+
+| Evidence | Reading |
+| -------- | ------- |
+| 16 × `Command at index N failed to commit within timeout`, **all in the same millisecond** | the twenty proposals were in flight together, so their five-second commit budgets expired together |
+| 2 × `Command at index N committed successfully` | two of twenty committed |
+| `matchIndex: 7` returned 389 times over sixty seconds | replication sat at 7 while the leader held entries to 18 |
+| term 1 → 2 → 3, `last log index: 6` on the new leader | the entries past 6 were never committed, so the new leader was right not to have them |
+
+Sixteen failures in one millisecond is not a cluster losing a race sixteen times. It is sixteen
+callers who started at once.
+
+### The first answer was wrong, and the correction is the useful part
+
+The first suspicion was the peer circuit breaker: it was built with `volumeThreshold: 1`, which is
+not a floor — the first failure in a window is 100 % failures over a sample of one. A probe with a
+real TLS listener that opens 800 ms late measured it:
+
+```
+  15ms ask 0: DIAL FAILED: connect ECONNREFUSED 127.0.0.1:21399 (breaker open (isOpen))
+ 166ms ask 0: FAST-FAIL breaker-open (breaker open (isOpen))
+ 772ms ask 0: FAST-FAIL breaker-open (breaker open (isOpen))
+ 809ms server is listening
+ 923ms ask 0: CONNECTED (breaker closed)
+```
+
+One refused dial opened the breaker, and every `getConnection` for the next 750 ms fast-failed while
+the retry loop — which does not consult the breaker — repaired the link underneath. The breaker is
+still a real defect and its own case file now holds it (`volumeThreshold` defaults to 5, and a
+refused connection no longer counts at all), but it is **not** what broke this case: with the breaker
+disabled outright, `AC-C4` still failed 3 runs out of 3.
+
+That negative result is the reason the real cause was found. Had the breaker change been shipped as
+"the fix", the flake would have survived it and the next reader would have had one more thing to
+rule out.
+
+### The cause
+
+```ts
+/** Resolve with the first message (past or future) matching `predicate`. */
+waitFor(predicate: (m: NodeMessage) => boolean, timeoutMs = 30_000, what = 'message'): Promise<NodeMessage> {
+  const existing = this.messages.find(predicate);
+  if (existing) return Promise.resolve(existing);
+  …
+}
+```
+
+`waitFor` answers from the buffer. That is deliberate and correct for a message that may have
+arrived before anyone asked — `ready`, for one. It is wrong for a **reply**:
+
+```ts
+for (const entry of entries) {
+  leader.send({ cmd: 'propose', data: entry });
+  await leader.waitFor((m) => m.type === 'proposed', 20_000, `proposal ${entry}`);
+}
+```
+
+The first iteration waited and received a `proposed`. Every later iteration found that same message
+in the buffer and returned in microseconds. All twenty proposals went out together, and the loop
+awaited nothing.
+
+Two other suites in this directory had already met the trap and worked around it by hand, with
+comments saying so — `cluster-engine-durability.ts` counted `proposed` messages before and after,
+`cluster-idempotency.ts` compared `messages.indexOf(m) >= start`. `support.ts` also ships `propose()`,
+which does the same and returns the refusal instead of throwing. The TLS suite used none of it.
+
+### The fix
+
+`AC-C4`, `AC-C5` and `AC-C6` now call `propose()`:
+
+```ts
+const answer = await leader.propose(entry);
+expect(answer.ok, `proposal ${entry}: ${answer.ok ? 'accepted' : answer.error}`).toBe(true);
+```
+
+`AC-C6` is the one that gained an assertion rather than losing one. It used to race a bare `waitFor`
+against an 8 s timer and accept either outcome; the bare wait matched a proposal still in the buffer,
+so it returned immediately and the case proved nothing about the proposal it had just sent. It now
+requires the refusal by name.
+
+### Measured
+
+| Condition | Before | After |
+| --------- | ------ | ----- |
+| `NODE_V8_COVERAGE`, `cluster-tls.test.ts`, 3 runs | 3 failed at 60 s | **3 passed** |
+| `AC-C4` duration | 60 393 ms (timeout) | **3 756 ms** |
+| `AC-C5`, `AC-C6` | 1 128 / 84 ms — `AC-C6` on a matched stale reply | 1 385 / 5 073 ms — `AC-C6` now waits out the refusal |
+| `cluster-tls` + `-engine-durability` + `-idempotency` | — | **15 green** |
+| `ConnectionPool` + `CircuitBreakerWrapper` | — | **135 green**, `volumeThreshold` raised to 5 |
+
+### What this does not claim
+
+The breaker change has no measured effect on this case and is kept on its own evidence — a single
+refused dial must not open a circuit for thirty seconds — not because it repaired anything here. Its
+case file states the same. `branches` is still printed and not judged.
+
+### The runner disagreed about IT-306, and it was right
+
+IT-306 measured `federation-decision-site.mjs` at 100.00 / 100.00 / 100.00 on a workstation and
+deleted its `BELOW_FLOOR` entry. The runner read the same file after the commit landed:
+
+```
+harness coverage: harness/federation-decision-site.mjs: lines 93.91 %, statements 93.60 % < 95 % — lines not executed: 51-52, 80-81, 84-86, 89; 26 process(es) recorded it
+```
+
+Eight lines. They are not a rounding difference:
+
+| Lines | What they are |
+| ----- | ------------- |
+| 51-52 | a site with no `DECISION_SITE_CONFIG` writing why and exiting 2 |
+| 80-81 | journal replay: `resume` clearing the pause a `quiesce` added |
+| 84-86 | journal replay: `adopt` with `present: false` deleting the row and the pause |
+| 89 | journal replay: `adopt` with a value clearing the pause |
+
+None of these had a case. What the local number had measured was **twenty-six processes' dumps
+merged** — and the seven suites that spawn the site never wrote those records to a journal and never
+started it without a configuration. The tool reported 100 % because every line it knew how to map had
+been executed *somewhere* in those twenty-six processes, and the runner's set of processes did not
+include the ones that happened to. That is the whole failure mode of a merged measurement: it answers
+"was this line executed by anything" and the ledger asks "would a suite catch a defect here".
+
+Two cases now answer the second question (`AC-C83`, `AC-C84`):
+
+| Case | Fixture | Asserts |
+| ---- | ------- | ------- |
+| `AC-C83` | a child with `DECISION_SITE_CONFIG=''`; a journal holding `quiesce` → `adopt present:false`, `quiesce` → `resume`, and `quiesce` → `adopt present:true next:8`, written before the site starts | exit 2 naming the variable; after replay `rows` is exactly `{ 'orders:kept': 8 }` and `paused` is empty |
+| `AC-C84` | one site | a paused key answers `409 E_NOT_ORDERED`; after `adopt present:true` the read returns the value; a stale `cas` returns `applied: false` with the value it does hold |
+
+`federation-decision-site.mjs` reads **100.00 / 100.00 / 100.00 over eleven cases** now, and the path
+to that number runs through an assertion on each of the eight lines rather than through a merge.
+
+The rule this leaves behind: **an entry may be deleted only when a suite asserts the behaviour on the
+lines, not when a merged dump says a process somewhere executed them.** IT-305's entry was deleted on
+the same kind of reading, and it has not been contradicted — but that is luck, and it is recorded here
+as such rather than as a method.
