@@ -7366,3 +7366,63 @@ No tenant concept lives inside `QuotaTree` or `Catalog`: the guard and `grantorO
 optional inputs, and the two-level boundary vocabulary stays one layer up. `traceId` is optional, so
 pairing is best-effort and `untagged` says how much of a chain made no claim. Writer-id validation
 remains the host's, with `/` documented as legal; a future validator must keep it legal.
+
+## IT-311 — the resource's refusal surface, and what a killed child does not measure
+
+The fencing cases ask whether a stale primary can still write. This iteration asked the question
+one layer down: what the resource does with a request that is not a request, and what the member
+does with a caller it cannot serve. Both are places where "refused" and "accepted by accident"
+look identical in the reply, so every case reads the file or the next request rather than the
+answer alone.
+
+### The eleven cases, and the claim each one makes
+
+| Case | Claim |
+| ---- | ----- |
+| AC-F22-9 | a frame that is not JSON is answered `protocol-error`, nothing is appended, and the same connection serves the request after it |
+| AC-F22-10 | a token that is not a position is refused as `malformed-token`, not `stale-token`, and the guard's memory is untouched |
+| AC-F22-11 | a certificate the CA never signed never reaches the application; the resource reports the client it refused and keeps serving the ones it should |
+| AC-F22-12 | recovery skips a torn tail and an unreadable token, and the highest position survives both |
+| AC-F22-7 | a gated proposal on a follower is refused `not leader`, and no node's commit index moves |
+| AC-F22-8 | a position the seam cannot read is refused before the entry reaches the log |
+| S29 | `/state` reports the member's scope, capability and rows, and a path it does not serve is a 404 rather than the grant handler's default answer |
+| S30 | the three answers a caller gets instead of a grant: no `grant` exported (500), a store that cannot order (409 `E_NOT_ORDERED`), a log that answers HTML (409) — and the member is still serving after each |
+| S31 | a port already taken is reported over IPC instead of being ignored |
+
+`e2e/tests/fenced-store-protocol.test.ts` is new and holds AC-F22-9..12 against one store process
+and real mutual-TLS clients; `cluster-tls.test.ts` gained AC-F22-7..8 on its intact three-node
+cluster, before the cases that take the quorum away; `extension-budget-concurrency.test.ts` gained
+S29–S31. CI runs the resource cases as their own step (`test:resource-refusals`) in the
+cross-cluster job, because they need no quorum and finish in a second, and the budget job is now
+S25–S31.
+
+### What the measurement found
+
+S31 was green on its first run and the arm it exists for still read as an unreached function. The
+child that reaches it is the one whose `listen` fails, and the test stopped it with `SIGKILL` — and
+`SIGKILL` runs no exit hook, so that child wrote no V8 dump. The measurement was not about the
+code; it was about the teardown. `stopChild` now sends `stop` over IPC and escalates only after a
+deadline, which is the rule `coverage.ts` states for every suite and the reason `extension-budget-member`
+reads 100 % rather than 92.85 % on `functions`.
+
+| Program | Before (recorded) | After (this sweep) | Ledger |
+| ------- | ----------------- | ------------------ | ------ |
+| `harness/fenced-store.mjs` | 84.93 / 83.11 / 84.61 | 98.63 / 98.70 / 92.30 | entry narrowed to `functions` |
+| `harness/extension-budget-member.mjs` | 81.81 / 81.66 / 92.85 | 100.00 / 100.00 / 100.00 | entry deleted |
+
+Whole-sweep total on this workstation: **96.39 / 95.71 / 94.51** lines/statements/functions over 32
+programs; **18** programs remain on the ledger, one fewer than before and with one of them down to a
+single dimension.
+
+### Residue
+
+`fenced-store.mjs`'s `'error'` listener stays unreached and stays in the code: without it an EPIPE
+while writing to a client that left would throw out of the resource process, and a client cannot
+fail an established TLS 1.3 connection from outside — a reset sent after the write is answered into
+the socket's own send buffer, and `resetAndDestroy` on a `TLSSocket` refuses with
+`ERR_INVALID_HANDLE_TYPE`. It is recorded as the program's only remaining short dimension rather
+than removed to make a number.
+
+`raft-node.mjs` is now the largest debt on the ledger (91.87 / 91.76 / 95.83): the arms still
+unreached are a snapshot installed unframed, a transport with no peer filter, and the dispatcher's
+generic `catch`. Those are the next iteration's subject, not this one's.

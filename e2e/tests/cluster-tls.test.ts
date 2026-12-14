@@ -226,6 +226,43 @@ describe('Raft cluster over mTLS (real processes)', () => {
     expect(new Set(statuses.map((s) => s.commitIndex)).size).toBe(1);
   });
 
+  it('AC-F22-7: a gated proposal on a follower is refused, and nothing is appended', async () => {
+    const leader = await findLeader(activeNodes());
+    const follower = activeNodes().find((node) => node !== leader)!;
+    const before = await Promise.all(activeNodes().map(statusOf));
+
+    // An engine that forwards a write to whichever node it happens to hold a connection
+    // to is the shape this refuses: a follower cannot mint a position, so the write has
+    // to be refused here rather than replicated with a token that names no term.
+    const refused = await follower.proposeGated('gated/on-a-follower', 'must-not-commit');
+    expect(refused.ok).toBe(false);
+    if (refused.ok) return;
+    expect(refused.error).toBe('not leader');
+
+    const after = await Promise.all(activeNodes().map(statusOf));
+    expect(after.map((status) => status.commitIndex)).toEqual(before.map((status) => status.commitIndex));
+    for (const status of after) {
+      expect(status.applied.some((entry) => entry.includes('gated/on-a-follower'))).toBe(false);
+    }
+  }, 120_000);
+
+  it('AC-F22-8: a position the seam cannot read is refused before it reaches the log', async () => {
+    const leader = await findLeader(activeNodes());
+    const before = await leader.status<NodeStatus>();
+
+    // `1/x` is not a position. The seam refuses it rather than forwarding a token the
+    // log would carry to every node and every engine after that — a malformed token that
+    // is committed is a malformed token every replica has to interpret.
+    const refused = await leader.proposeGated('gated/malformed', 'must-not-commit', '1/x');
+    expect(refused.ok).toBe(false);
+    if (refused.ok) return;
+    expect(refused.error).toMatch(/malformed fencing token/i);
+
+    const after = await leader.status<NodeStatus>();
+    expect(after.commitIndex).toBe(before.commitIndex);
+    expect(after.applied.some((entry) => entry.includes('gated/malformed'))).toBe(false);
+  }, 120_000);
+
   it('AC-C5: re-elects after a leader crash without losing committed entries', async () => {
     const before = await Promise.all(activeNodes().map(statusOf));
     const committedBefore = Math.max(...before.map((s) => s.commitIndex));

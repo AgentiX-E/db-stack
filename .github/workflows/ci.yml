@@ -642,6 +642,13 @@ jobs:
       # election timings to mean anything (AC-F22).
       - name: Stale fencing token refused by the resource (AC-F22)
         run: pnpm --filter @agentix-e/db-e2e run test:fencing
+      # The resource's own seam, one layer below the fencing cases: a frame that is not
+      # JSON, a token that is not a position, a certificate the CA never signed, and a
+      # file whose last line a kill tore off. No quorum is involved — one store process
+      # and real mutual-TLS clients — so this runs in seconds and stays separate from the
+      # suite that deliberately partitions a cluster (AC-F22-9..12).
+      - name: Frames, tokens and clients the resource refuses (AC-F22-9..12)
+        run: pnpm --filter @agentix-e/db-e2e run test:resource-refusals
       # Its own invocation: this suite kills a datacenter and cold-restarts it,
       # and the restart has to be the only thing competing for the machine's
       # sockets and CPU if the recovery timings are to mean anything.
@@ -1160,9 +1167,12 @@ jobs:
   # reaches it over mutual TLS: the members share a log and nothing else — each owns its
   # own directory — which is what makes "60 once" the only explanation for the answer.
   # S27 boots a member whose policy requires ordered decisions and refuses the store it
-  # was handed; S28 asks two sites the same question over the same link.
+  # was handed; S28 asks two sites the same question over the same link. S29–S31 are the
+  # answers a caller gets instead of a grant: the member's own `/state` and 404, a missing
+  # `grant` (500), a store that cannot order (409), a log that is not JSON (409), and a
+  # port already taken, which has to be reported rather than quietly missed.
   e2e-extension-budget:
-    name: E2E — one budget across members and sites (S25–S28)
+    name: E2E — one budget across members and sites (S25–S31)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -1175,7 +1185,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Build workspace packages (the host loads the published dist)
         run: pnpm build
-      - name: Three members and two sites, one budget (S25–S28)
+      - name: Three members, two sites and the refusal table (S25–S31)
         run: pnpm --filter @agentix-e/db-e2e run test:extension-budget
 
   # ── E2E — one budget, two datacenters, and the site that owns it (issue #4) ────

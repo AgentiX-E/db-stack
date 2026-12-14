@@ -234,11 +234,6 @@ export const BELOW_FLOOR: ReadonlyArray<{
   },
   { file: 'harness/edge-source.mjs', measured: { lines: 89.28, statements: 86.66 }, roadmap: 'IT-2026-12-12i' },
   {
-    file: 'harness/extension-budget-member.mjs',
-    measured: { lines: 81.81, statements: 81.66, functions: 92.85 },
-    roadmap: 'IT-2026-12-12i',
-  },
-  {
     file: 'harness/extension-datacenter.mjs',
     measured: { lines: 91.3, statements: 90.81, functions: 88.0 },
     roadmap: 'IT-2026-12-12i',
@@ -275,8 +270,18 @@ export const BELOW_FLOOR: ReadonlyArray<{
     roadmap: 'IT-2026-12-12i',
   },
   {
+    // IT-311 paid two dimensions and left one. `fenced-store-protocol` (AC-F22-9..12) is
+    // the resource's own refusal surface — a frame that is not JSON, a token that is not a
+    // position, a client the CA never signed, a file whose last line a kill tore off — and
+    // between them they execute every statement this program has. The function still short
+    // is the `'error'` listener on a client connection. It is kept because without it an
+    // EPIPE while writing to a client that left would throw out of the resource process,
+    // and a resource that dies is worse than one that logs; it is unreached because a
+    // client cannot fail an established TLS 1.3 connection from outside — a reset sent
+    // after the write is answered into the socket's own send buffer, and
+    // `resetAndDestroy` on a `TLSSocket` refuses (`ERR_INVALID_HANDLE_TYPE`).
     file: 'harness/fenced-store.mjs',
-    measured: { lines: 84.93, statements: 83.11, functions: 84.61 },
+    measured: { functions: 92.3 },
     roadmap: 'IT-2026-12-12i',
   },
   {
