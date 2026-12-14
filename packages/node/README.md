@@ -1,6 +1,6 @@
 # @agentix-e/db-node
 
-**Everything a single database node needs — 25 modules, 4 572 test cases in 274 files, every
+**Everything a single database node needs — 25 modules, 4 601 test cases in 275 files, every
 coverage dimension at or above 95 %.**
 
 Twenty modules that operate on **one node**, in one package. A probe probes its own
@@ -26,7 +26,7 @@ node.health.HealthOrchestrator;
 | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
 | [`core`](./src/core/)                     | The shared base: 40+ types, the provider registry and a monotonic clock.                                                                                                                                                                        | 661   |
 | [`audit`](./src/audit/)                   | Append-only audit log: crash-safe segments, a hash chain per writer, rotation, export, query, verification.                                                                                                                                     | 323   |
-| [`auth`](./src/auth/)                     | Auth interfaces plus opt-in identity decision primitives (bootstrap, catalog, decision engine, gate). The tenancy seam makes delegation checkable, not closed: host-supplied `nonDelegable` / `reservedRole` refuse with `E_TENANT_ADMIN_ONLY`. | 128   |
+| [`auth`](./src/auth/)                     | Auth interfaces plus opt-in identity decision primitives (bootstrap, catalog, decision engine, gate). The tenancy seam makes delegation checkable, not closed: host-supplied `nonDelegable` / `reservedRole` refuse with `E_TENANT_ADMIN_ONLY`. | 157   |
 | [`autoscaler`](./src/autoscaler/)         | Scaling decisions from multi-dimensional metrics.                                                                                                                                                                                               | 180   |
 | [`autotuner`](./src/autotuner/)           | Tuning recommendations for engine parameters.                                                                                                                                                                                                   | 36    |
 | [`backup`](./src/backup/)                 | Real capture, digests, bucket confirmation, a durable inventory, chains, PITR, serialized restores.                                                                                                                                             | 355   |
@@ -50,8 +50,8 @@ node.health.HealthOrchestrator;
 | [`security`](./src/security/)             | TLS, RBAC and encryption at rest — the implementation of `auth`.                                                                                                                                                                                | 656   |
 | [`slacollector`](./src/slacollector/)     | SLA event collection.                                                                                                                                                                                                                           | 13    |
 
-**Total: `pnpm coverage` reports 274 files and 4 572 tests, 0 failures** (`test:unit`: 255 files /
-4 240; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
+**Total: `pnpm coverage` reports 275 files and 4 601 tests, 0 failures** (`test:unit`: 256 files /
+4 269; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
 column adds up to the total. `pnpm check:test-counts` reads the runner's JSON report and fails when
 any of these numbers disagrees with it — a number in prose has no compiler, so this gate is that
 compiler.
@@ -103,7 +103,7 @@ the one to read first: it states what the module decides and what it deliberatel
 does not.
 
 ```bash
-npm test              # 274 files, 4 572 tests
+npm test              # 275 files, 4 601 tests
 npm run coverage      # writes coverage/test-report.json, the file check:test-counts reads
 ```
 

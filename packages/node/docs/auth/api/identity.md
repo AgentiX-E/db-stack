@@ -187,3 +187,103 @@ import { SuperAdminGate } from '@agentix-e/db-node/auth';
 const gate = new SuperAdminGate(root);
 gate.requireSuperAdmin('https://idp|root', 'DEFINE_ROLE'); // allowed
 ```
+
+## Standard resource-type table, conditions and binding masks (C-85)
+
+`STANDARD_RESOURCE_TYPES` is the one definition of the standard resource-type
+table every tenant shares. Besides the base rows (`novadb.table`,
+`novadb.extension.ontology`, `novadb.extension.llm`,
+`novadb.extension.embedding`), it carries the five rows introduced by the third
+projection and the unified AI extension:
+
+| type                         | operations                                 | type attributes                          |
+| ---------------------------- | ------------------------------------------ | ---------------------------------------- |
+| `novadb.ontology.document`   | `read` / `propose` / `approve` / `publish` | `domain` (string)                        |
+| `novadb.ontology.projection` | `read` / `query` / `entail` / `validate`   | `face` ∈ `{query, grounding, reasoning}` |
+| `novadb.ontology.grounding`  | `read` / `ground` / `resolve`              | `vocabulary` (string)                    |
+| `novadb.ontology.binding`    | `read` / `propose` / `approve` / `publish` | `table` (string)                         |
+| `novadb.ai.provider`         | `invoke` / `read`                          | `capability` ∈ `{llm, embedding}`        |
+
+Every row shares `SHARED_ATTRIBUTES` (`classification` and `region`).
+`STANDARD_OPERATIONS` is derived from the table as namespaced operation ids
+(`novadb.ontology.projection:query`) with no duplicates; role definitions are
+validated against it with `validateRoleOperations`, which refuses an unknown
+verb at definition time as `E_OPERATION_UNKNOWN`. `validateResourceAttributes`
+checks a record against its type schema, refusing an unknown type as
+`E_RESOURCE_TYPE_UNKNOWN`, an unknown attribute as `E_ATTRIBUTE_UNKNOWN` and an
+out-of-domain enum as `E_ATTRIBUTE_ENUM`; `ROLE_ATTRIBUTES` declares the role
+attribute domains (`clearance`, `region`, `duty`).
+
+Selectors and binding masks use the same closed condition language:
+`CONDITION_OPERATORS` lists the thirteen operators (`eq`, `ne`, `in`, `nin`,
+`exists`, `prefix`, `lt`, `lte`, `gt`, `gte`, `all`, `any`, `not`), references
+must be namespaced `role.*`, `resource.*` or `context.*`, and a condition is
+bounded to 64 nodes and nesting depth 8. `validateCondition` refuses an unknown
+operator, shape or reference as `E_CONDITION_INVALID` and an unknown resource or
+role attribute as `E_ATTRIBUTE_UNKNOWN`; `evaluateCondition` is closed and total
+— a missing attribute or wrong operand type evaluates false. All refusals are
+`TenancyVocabularyError` instances carrying `code` and `detail`.
+
+A binding is `{selector, effect}` with an optional `mask: [{property, unless}]`.
+`validateBinding` validates the selector type and all conditions at definition
+time. `checkTenancyAccess` reads tenant state at check time (a suspended tenant
+is `E_TENANT_SUSPENDED`), lets a matching deny win over an allow
+(`E_EXPLICIT_DENY`), names an unmet selector condition as `E_CONDITION_UNMET`,
+and reports masked properties under `checks.masked` — evaluated with the same
+closed condition language, fail-closed when a reference is missing, never
+silently dropped.
+
+```typescript
+import {
+  CONDITION_OPERATORS,
+  ROLE_ATTRIBUTES,
+  SHARED_ATTRIBUTES,
+  STANDARD_OPERATIONS,
+  STANDARD_RESOURCE_TYPES,
+  TenancyVocabularyError,
+  checkTenancyAccess,
+  evaluateCondition,
+  validateBinding,
+  validateCondition,
+  validateResourceAttributes,
+  validateRoleOperations,
+  type TenancyBinding,
+} from '@agentix-e/db-node/auth';
+
+STANDARD_RESOURCE_TYPES['novadb.ontology.projection'].attributes;
+SHARED_ATTRIBUTES.classification;
+ROLE_ATTRIBUTES.duty;
+STANDARD_OPERATIONS.includes('novadb.ontology.projection:query'); // true
+CONDITION_OPERATORS.includes('eq'); // true
+
+validateResourceAttributes('novadb.ontology.document', { classification: 'internal', domain: 'retail' });
+validateRoleOperations(['novadb.ontology.document:read']);
+validateCondition({ eq: ['context.purpose', 'audit'] }, 'novadb.ontology.document');
+evaluateCondition({ eq: ['context.purpose', 'audit'] }, { context: { purpose: 'audit' } }); // true
+
+const binding: TenancyBinding = {
+  selector: {
+    type: 'novadb.ontology.document',
+    resource: { in: ['resource.classification', ['public', 'internal']] },
+  },
+  effect: 'allow',
+  mask: [{ property: 'urn:novadb:onto:retail#customerSsn', unless: { eq: ['context.purpose', 'audit'] } }],
+};
+validateBinding(binding);
+
+const result = checkTenancyAccess({
+  tenant: { status: 'active' },
+  operation: 'novadb.ontology.document:read',
+  role: { operations: ['novadb.ontology.document:read'], attributes: { duty: 'analyst' } },
+  resource: { type: 'novadb.ontology.document', id: 'doc-1', attributes: { classification: 'internal' } },
+  bindings: [binding],
+  context: { purpose: 'analytics' },
+});
+result.checks.masked; // ['urn:novadb:onto:retail#customerSsn'] — redacted: true host side
+
+try {
+  validateRoleOperations(['novadb.ontology.projection:explode']);
+} catch (error) {
+  if (error instanceof TenancyVocabularyError) error.code; // 'E_OPERATION_UNKNOWN'
+}
+```

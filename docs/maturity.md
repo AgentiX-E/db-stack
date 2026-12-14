@@ -167,7 +167,7 @@ under `packages/node/docs/`.
 | `monitor`        | Alert rules, thresholds, de-duplication                                          | U · I         |
 | `backup`         | Capture, digests, bucket confirmation, durable inventory, PITR                   | U · I · M · P |
 | `maintenance`    | Maintenance windows, occurrence projection                                       | U · I · M     |
-| `auth`           | Authentication providers and credentials (interfaces only)                       | U · I         |
+| `auth`           | Authentication interfaces and opt-in identity decision primitives, including the standard resource-type table | U · I         |
 | `security`       | Key rotation, envelope encryption, tamper-evident audit chain                    | U · I · M     |
 | `audit`          | Append-only storage, per-writer hash chain, verify, read/write ports             | U · I · M · P |
 | `observability`  | W3C trace context, OpenTelemetry export                                          | U · I         |
@@ -7940,3 +7940,40 @@ existed in the host-infrastructure job — no step there measured it.
 The two remaining `UNMEASURED` entries are by construction: `blackhole.mjs` freezes its event
 loop before any exit hook, and `extension-fixtures.mjs` is imported rather than spawned, so V8
 records Vitest's rewritten text.
+
+## IT-322 — the standard table's third-projection rows and the binding mask
+
+Issue #17 measured that the standard resource-type table had no rows for the third projection
+(ontology) or the unified AI extension, and that a binding could not carry a property mask.
+`db-stack` held the tenancy seam primitives but not the table itself, so IT-322 adds the opt-in,
+engine-agnostic `StandardTenancy` module: the full nine-row standard table (four base rows plus
+the five new rows), the derived namespaced operation table, the closed condition language
+validation and evaluation, binding validation with optional `mask[]`, and the check-time result
+that reports `checks.masked` instead of dropping masked properties.
+
+### Cases
+
+| Case     | Claim                                                                                                                                                                                                                                                                                                                                          |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| IT-322.1 | the five new rows carry their verbs and attribute domains, the base rows and shared attributes are untouched, `STANDARD_OPERATIONS` is derived namespaced with no duplicates, and table/operations are frozen                                                                                                                                  |
+| IT-322.2 | every type's attributes and the shared `classification`/`region` validate against their schemas; unknown type is `E_RESOURCE_TYPE_UNKNOWN`, unknown attribute `E_ATTRIBUTE_UNKNOWN`, out-of-domain enum `E_ATTRIBUTE_ENUM`                                                                                                                     |
+| IT-322.3 | role definitions accept the derived table or an empty selection and refuse an unknown verb at definition time as `E_OPERATION_UNKNOWN`, with the named error class carrying `code` and `detail`                                                                                                                                                |
+| IT-322.4 | condition validation accepts all thirteen operators over `role`/`resource`/`context` references, refuses unknown type/attribute/operator and malformed shapes or refs, accepts exactly 64 nodes and depth 8, refuses 65 and depth 9                                                                                                            |
+| IT-322.5 | condition evaluation is closed and total: every operator's true/false path, missing attributes, wrong operand types and an unknown or empty condition evaluate false                                                                                                                                                                           |
+| IT-322.6 | binding validation refuses unknown type/operator/attribute and a nameless mask property; H7 reports `checks.masked` on both sides of `unless` and fails closed when the reference is missing; H10 deny overrides only when its own conditions hold; H11 reads tenant state at check time; E_NOT_GRANTED and selector role conditions are named |
+
+### Acceptance
+
+| Criterion                                                      | Result                                                            |
+| -------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `IT322-standard-tenancy.test.ts`                               | 29 passed                                                         |
+| `StandardTenancy.ts` judged coverage                           | 100 / 100 / 100 / 100 (lines / statements / functions / branches) |
+| `check:docs-api` / `check:doc-examples` / `check:public-types` | green                                                             |
+| issue #17 suggested changes 1–4                                | covered by IT-322.1, IT-322.2, IT-322.3, IT-322.6                 |
+
+### Residue
+
+The module is an opt-in vocabulary and check primitive; it does not replace the opaque `Catalog`
+registration or the `DecisionEngine` policy tree, and it introduces no refusal code beyond the
+existing tenancy vocabulary (`E_TENANT_SUSPENDED`, `E_NOT_GRANTED`, `E_CONDITION_UNMET`,
+`E_EXPLICIT_DENY` and the four vocabulary codes).
