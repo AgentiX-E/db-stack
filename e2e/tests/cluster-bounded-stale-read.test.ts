@@ -223,6 +223,27 @@ describe('S61 · the bound is enforced, not decorative', () => {
     // Both numbers, so an operator can see what to change rather than only that
     // something is old.
     expect(refusal.message).toMatch(/closedTs=\d+ below requiredTs=\d+/);
+    // The refusal carries the same numbers as data: a caller across a process
+    // boundary can branch on them without parsing the sentence (IT-313).
+    expect(refusal.witness).not.toBeNull();
+    const numbers = refusal.witness!;
+    expect(numbers.closedTs).toBeTypeOf('number');
+    expect(numbers.requiredTs).toBeTypeOf('number');
+    expect(numbers.nowMs).toBeTypeOf('number');
+    expect(numbers.requiredTs).toBe(numbers.nowMs! - 1_000);
+    expect(numbers.closedTs!).toBeLessThan(numbers.requiredTs!);
+    expect(numbers.nowMs! - numbers.closedTs!).toBeGreaterThan(1_000);
+    expect('clockSkewMs' in numbers).toBe(false);
+
+    // A caller that states its clock gets its skew back in the refusal too, signed
+    // against the node's instant that judged the proof.
+    const callerNow = Date.now() - 5_000;
+    const skewed = await follower.readBounded('SELECT value FROM kv WHERE key = ?', 1_000, [key], 20_000, callerNow);
+    expect(skewed.ok).toBe(false);
+    if (skewed.ok) return;
+    expect(skewed.reason).toBe('E_STALE_BOUND_EXCEEDED');
+    expect(skewed.witness?.clockSkewMs).toBe(callerNow - skewed.witness!.nowMs!);
+    expect(skewed.witness?.clockSkewMs).toBeLessThan(-4_000);
 
     // And the same node, the same rows, a bound it can meet: it answers. The refusal was
     // about the promise, not about the ability to read.

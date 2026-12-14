@@ -30,7 +30,7 @@
  * follower, and is told so instead of being given a number that looks small.
  */
 
-import type { FollowerReadRejectReason } from '../../multiraft/FollowerReadBarrier';
+import type { FollowerReadRejectReason, FollowerReadWitness } from '../../multiraft/FollowerReadBarrier';
 
 /** The newest index this node can prove was committed, and when it proved it. */
 export interface ClosedTimestamp {
@@ -184,6 +184,16 @@ export class BoundedStaleReadError extends Error {
     readonly shardId: number,
     readonly reason: FollowerReadRejectReason,
     readonly detail?: string,
+    /**
+     * The numbers the refusal was decided on, as data rather than prose.
+     *
+     * Present whenever the barrier compared two numbers (`closedTs`, `requiredTs`,
+     * the clock they were judged on, and the caller's skew when stated) and absent
+     * when there was nothing to compare (`E_CAPABILITY_GAP`, `E_NO_CLOSED_TS`). The
+     * fields are the same ones a served read reports in its witness, so a caller
+     * that branches on a refusal can act on the numbers without parsing the message.
+     */
+    readonly witness?: FollowerReadWitness,
   ) {
     // Assembled from parts rather than concatenated with an empty string: the sentence is
     // the same, and there is no `''` for a mutator to replace with an equivalent one.

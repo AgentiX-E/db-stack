@@ -16,6 +16,10 @@
  *   S48  the refusal a **store** hands back carries `leaderId` in a field, not only in a
  *        sentence: issue #5 measured the field on `cause`, one level down, where a retry loop
  *        cannot read it;
+ *   S49  the same store arm on a leader grants the decision and returns the ordered outcome,
+ *        and the grant is still not a row in the engine;
+ *   S36  the bare decision log on a follower refuses the same command it serves on the
+ *        leader, with the product's own code rather than an unhandled rejection;
  *   S34  a restarted member rebuilds the register from the log — the decision is in the
  *        log, not in the process that computed it;
  *   S35  the decision never reached the engine: a budget is not a row.
@@ -254,4 +258,46 @@ describe('decisions on a real cluster of processes', () => {
     const leader = await findLeader(nodes.filter((node) => !node.exited));
     expect((await statusOf(leader)).keys).not.toContain(KEY);
   }, 30_000);
+
+  it('S36: a follower asked to order a decision refuses with the code, not a copied value', async () => {
+    const leader = await findLeader(nodes.filter((node) => !node.exited));
+    const follower = nodes.find((node) => !node.exited && node !== leader)!;
+    const request = nextId('follower-decide');
+
+    // The same command that succeeds on a leader must reach the refusal arm on a
+    // member that cannot order: answering from its own register without the entry
+    // is the 180 the ordered read exists to remove.
+    const refusal = await ask<{ code: string | null; message: string }>(
+      follower,
+      { cmd: 'decide', key: KEY, mode: 'increment', amount: 1 },
+      'decision',
+      request,
+    );
+
+    expect(refusal.code).toBe('E_NOT_ORDERED');
+    const leaderId = (await statusOf(leader)).id;
+    expect(refusal.message).toContain(`the leader is ${leaderId}`);
+  }, 30_000);
+
+  it('S49: a leader grants through a mirrored store and returns the ordered outcome', async () => {
+    const leader = await findLeader(nodes.filter((node) => !node.exited));
+    const key = 'quota:e2e-store-grant';
+    const request = nextId('store-grant-ok');
+
+    leader.send({ cmd: 'decision:grant', key, amount: 30, request });
+    const answer = await leader.waitFor(
+      (m) =>
+        (m.type === 'decision:grant' || m.type === 'decision:grant:refused') &&
+        (m.data as { request?: string })?.request === request,
+      30_000,
+      `the leader's store answer to ${request}`,
+    );
+
+    expect(answer.type).toBe('decision:grant');
+    const outcome = answer.data as { applied: boolean; value: { held: number }; attempts: number };
+    expect(outcome.applied).toBe(true);
+    expect(outcome.value).toEqual({ held: 30 });
+    expect(outcome.attempts).toBe(1);
+    expect((await statusOf(leader)).keys).not.toContain(key);
+  }, 60_000);
 });

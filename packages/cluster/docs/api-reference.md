@@ -513,6 +513,7 @@ class BoundedStaleReadError extends Error {
   readonly shardId: number;
   readonly reason: 'E_STALE_BOUND_EXCEEDED' | 'E_NO_CLOSED_TS' | 'E_CAPABILITY_GAP';
   readonly detail?: string; // both timestamps, when there are two to compare
+  readonly witness?: FollowerReadWitness; // the same numbers as data, on E_STALE_BOUND_EXCEEDED
 }
 ```
 

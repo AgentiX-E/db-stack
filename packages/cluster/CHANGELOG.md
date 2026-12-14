@@ -106,6 +106,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A refused bounded-stale read carries the same numbers as data.** `BoundedStaleReadError` gains an
+  optional `witness?: FollowerReadWitness` holding `closedTs`, `requiredTs`, `nowMs` and the caller's
+  `clockSkewMs` when one was stated — the verdict that decided the refusal, not a re-derived copy.
+  The field is present on `E_STALE_BOUND_EXCEEDED` and absent when there was nothing to compare
+  (`E_NO_CLOSED_TS`, `E_CAPABILITY_GAP`). `detail` and the message are unchanged, and the frame
+  carries the witness beside them (`manager-node` IPC), so a caller across a process boundary no
+  longer has to parse prose to learn which clock judged the proof too old.
+
 - **`RaftGroup.closedTimestamp()`: the proof a read decides on, for a host that reports it.**
   `readBoundedStale()` computed it inline, so nothing else could state it, and the group a control
   plane described had no way to say what it could prove. The call answers in both roles — a leader

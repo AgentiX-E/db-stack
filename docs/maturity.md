@@ -408,7 +408,7 @@ rule that never fires.
 | **CDC delivery over a network** | Not covered | The pump hands events to an `ICDCSink` the deployment supplies; the sinks exercised in CI are in-process (a recording sink, `InMemoryCDCSink`, the resolver, the failure injector). A webhook or Kafka sink is application code, and no suite here drives one over a real socket. The ordering, retry and loss properties are measured against the sink contract; a sink that lies about accepting a batch is outside it, and the contract says so. |
 | **Coverage of the gates** | Covered | `pnpm test:scripts && pnpm check:script-coverage` runs the gate suite a second time under Node's own coverage and judges the result: every `scripts/*.mjs` must appear in the report, or be listed with a reason and a roadmap id; every measured gate must clear 95 % on lines, branches and functions; and a recorded debt that was paid — or that grew — fails the gate. It found why nobody could quote a number before: a coverage report lists the files that were **loaded**, so six of the fifteen gates were simply absent from it, and losing all coverage of a gate made the report _shorter_ rather than red — the same shape as the documentation gate that used to skip packages with no `docs/`. **Fifteen** scripts are measured, and **both** lists are now empty. `check-package` was the last entry in `UNMEASURED` (importing it _ran_ the check) and `package-targets.mjs` the last in `BELOW_FLOOR` (three `behaviour` closures that called the built artefact, in a job with no `dist/`). The first is a driver whose process, sinks and target table are parameters, judged by 21 cases that build throwaway packages with a real `dist/` — including the rule that a package ships its docs, which now has a case in which it fires. The second is gone: its closures became `e2e/harness/published-probes.mjs`, a child programme run in the E2E job where there is a build, so the table they lived in had no reason left to be a module of its own. Eight scripts are at 100 % on all three dimensions and every other one clears the floor. The floor is measured on a pinned engine (`22.13.1`) and the gate prints that engine in its header, because V8's branch accounting moved inside the 22.x line: the same commit read 95.45 % for `audit-policy` on one minor and 93.48 % on another. Writing the cases found three defects in gates that predate them, and one in the code they were written against: `check-public-types` reported a type declared inside an exported namespace as one a consumer cannot name, `check-gates` never read the root manifest, `check-docs-api` discovered packages from three hard-coded directory names, and `check-package`'s new summary printed four frames of `node:internal` as the whole diagnosis of a failed probe — the first fixture said so. |
 
-| **Harness `.mjs` child programs** | Gated, campaign open (IT-286, `IT-2026-12-12i`) | Each program is spawned by a suite and its V8 dump merged, so every one is either measured and above the floor or named in `UNMEASURED`/`BELOW_FLOOR` with a reason a gate re-checks (`pnpm coverage:harness`). Twenty-three programs were still below 95 % on the judged dimensions at IT-303, and nineteen at IT-306; `branches` is printed and not judged, because it is the one dimension that moves between two runs of one commit. |
+| **Harness `.mjs` child programs** | Gated, campaign open (IT-286, `IT-2026-12-12i`) | Each program is spawned by a suite and its V8 dump merged, so every one is either measured and above the floor or named in `UNMEASURED`/`BELOW_FLOOR` with a reason a gate re-checks (`pnpm coverage:harness`). Twenty-three programs were still below 95 % on the judged dimensions at IT-303, nineteen at IT-306, and seventeen after IT-312; `branches` is printed and not judged, because it is the one dimension that moves between two runs of one commit. |
 
 Each row is tracked in the roadmap in
 [`db-stack-docs`](https://github.com/AgentiX-E/db-stack-docs/blob/main/plan/ROADMAP.md) with
@@ -7426,3 +7426,108 @@ than removed to make a number.
 `raft-node.mjs` is now the largest debt on the ledger (91.87 / 91.76 / 95.83): the arms still
 unreached are a snapshot installed unframed, a transport with no peer filter, and the dispatcher's
 generic `catch`. Those are the next iteration's subject, not this one's.
+
+## IT-312 — the adapter node's remaining surface, and the arms a write never takes
+
+IT-311 closed with `raft-node.mjs` as the largest remaining debt on the harness ledger
+(91.87 / 91.76 / 95.83 on a local sweep, 85.62 / 85.29 recorded from the runner). The
+unreached arms were the ones an ordinary replicated write never takes: a host-owned
+transport with no partition seam, a snapshot installed without the decision envelope, a
+dispatcher arm that throws, and — measured here for the first time in a process that
+exits cleanly — the gated proposal path and the decision commands on both sides of a
+leader election.
+
+### What the four new cases assert
+
+| Case | Claim |
+| ---- | ----- |
+| AC-C89 | an adapter handed an opaque mTLS 1.3 transport refuses `partition` by name (`this transport has no peer filter`), `blockedPeers` is `null`, and the same three processes still commit and apply the write |
+| AC-C90 | a leader snapshot taken without the decision-register envelope is installed by a lagging follower after compaction, and the revived follower holds every write made while it was down |
+| AC-C91 | a `decision:grant` whose store directory cannot be opened is answered `error` without ending the process, and the next `status` is answered |
+| AC-C92 | a gated proposal on the leader stamps a token from the leader's own term and commit index, a stale token (`0/0`) is refused with the product's `behind` error before an entry exists, a follower is refused `not leader`, and the stamped entry is present in the leader's applied history |
+
+`e2e/tests/cluster-adapter-surface.test.ts` holds AC-C89..C92 over three real OS processes
+on mTLS, and `ci.yml` gives the suite its own `test:adapter-surface` step; the root
+`pnpm e2e` chain runs it after `test:process-lifecycle`.
+
+### The two decision arms that had no clean witness
+
+The gated proposal path was already exercised by fencing AC-F22-5/F22-6, but that suite
+ends by `SIGKILL`-ing the old leader to force a new election, and a `SIGKILL`ed child
+writes no V8 dump. The two store commands had the same shape: `decide` on a follower and
+`decision:grant` on a leader were never asked by any suite. Two cases in
+`cluster-decision-log.test.ts` close both holes on a cluster that terminates cleanly:
+
+| Case | Claim |
+| ---- | ----- |
+| S36 | the bare decision log on a follower refuses `decide` with `E_NOT_ORDERED` and names the leader, rather than failing to answer |
+| S49 | the mirrored store on a leader grants `decision:grant`, returns `{ applied: true, value: { held: 30 }, attempts: 1 }`, and the decision is still not a key in the engine |
+
+### The ledger, after the payment
+
+| Program | Recorded | Sweep after this iteration | Ledger |
+| ------- | -------- | -------------------------- | ------ |
+| `harness/raft-node.mjs` | lines 85.62 / statements 85.29 | **100 / 100 / 100** (branches 86.70, printed and not judged) | entry deleted |
+
+With `raft-node.mjs` paid, **17** programs remain in `BELOW_FLOOR`, plus the three
+`UNMEASURED` programs — 20 across both debt lists out of 35 harness programs. The merged
+local sweep over the 13 raft-node suites plus the new adapter-surface and decision-log
+runs measures `raft-node.mjs` at 163/163 lines, 173/173 statements and 24/24 functions.
+
+### Acceptance
+
+| Criterion | Result |
+| --------- | ------ |
+| AC-C89..C92 over independent processes and mTLS 1.3 | `cluster-adapter-surface.test.ts`: 4 passed |
+| S36 and S49 on a cleanly terminating cluster | `cluster-decision-log.test.ts`: 8 passed |
+| `raft-node.mjs` reaches the 95 % floor on every judged dimension | 100 / 100 / 100 in the combined sweep; `BELOW_FLOOR` entry removed |
+
+### Residue
+
+Branch coverage for `raft-node.mjs` reads 86.70 % and remains printed but not judged, for
+the reason `coverage.ts` states: V8's block records are a property of which functions a
+child compiled before its dump. The remaining below-floor programs are a separate
+campaign; none of them is on the cluster node's adapter path.
+
+## IT-313 — the refusal states its numbers
+
+A served bounded-stale read returned a `witness` carrying `closedTs`, `requiredTs`,
+`nowMs` and `clockSkewMs`. The refusal it mirrored did not: `BoundedStaleReadError`
+carried `reason` and a prose `detail` with the same numbers embedded in a sentence, so a
+caller across a process boundary had to parse text to learn which clock judged the proof
+too old. IT-313 gives the refusal the same structured fields it was decided on.
+
+### What changed
+
+| Surface | Change |
+| ------- | ------ |
+| `BoundedStaleReadError` | optional 4th constructor argument `witness?: FollowerReadWitness`, exposed as `readonly witness` |
+| `RaftGroup.readBoundedStale()` | passes `verdict.witness` when it throws, so the error carries the verdict's own numbers rather than a re-derived copy |
+| `manager-node.mjs` / `ChildNode.readBounded()` | the refusal IPC payload carries `witness` and `barrierCalls`; the harness type `BoundedStaleRefusalWitness` states the shape |
+| `api-reference.md`, `CHANGELOG.md` | document the optional field and its presence rules |
+
+### The cases, and the claim each one makes
+
+| Case | Claim |
+| ---- | ----- |
+| IT-313.1 | a refusal from a real barrier carries numeric `closedTs`, `requiredTs` and `nowMs` matching the verdict |
+| IT-313.2 | `clockSkewMs` is `callerNowMs - nowMs`, with the sign of the caller's offset |
+| IT-313.3 | no stated clock leaves `clockSkewMs` absent rather than zero |
+| IT-313.4 | `E_NO_CLOSED_TS` / `E_CAPABILITY_GAP` omit `witness` because there was nothing to compare |
+| IT-313.5 | the served and refused witnesses agree on the numbers from the same verdict |
+| S61 (E2E) | a real follower refusal carries the witness across IPC: `requiredTs = nowMs - 1000`, `closedTs < requiredTs`, no skew without a stated clock, and `clockSkewMs = callerNow - nowMs < -4000` when the caller states a clock 5 s behind |
+
+### Acceptance
+
+| Criterion | Result |
+| --------- | ------ |
+| refusal witness unit cases | `IT313-the-refusal-states-its-numbers.test.ts`: 5 passed (44 with IT-308 and IT-287) |
+| E2E bounded-stale witness across a process boundary | `cluster-bounded-stale-read.test.ts`: 3 passed |
+| message and `detail` unchanged | existing S61 assertions still match the same sentence |
+
+### Residue
+
+`witness` is absent on `E_NO_CLOSED_TS` and `E_CAPABILITY_GAP` by design — those refusals
+are not comparisons — and the prose remains the human-facing surface. A caller that wants
+to branch on a refusal reads `witness`; nothing in the error text is promoted to a
+contract beyond the fields the witness types already declare.

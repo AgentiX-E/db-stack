@@ -25,6 +25,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
   RaftAdapter,
+  BatchedRaftTransport,
   MemoryStorageEngine,
   EngineBackedReplica,
   DecisionRegister,
@@ -145,6 +146,20 @@ async function main() {
   mkdirSync(dirname(cfg.dataDir), { recursive: true });
   mkdirSync(cfg.dataDir, { recursive: true });
 
+  const tcpConfig = {
+    node: { id: cfg.id, host: cfg.host, port: cfg.port },
+    peers: cfg.peers,
+    tls: { cert: cfg.cert.cert, key: cfg.cert.key, ca: cfg.cert.ca },
+    connectTimeoutMs: 5000,
+    initialRetryMs: 100,
+    maxRetryMs: 5000,
+  };
+  // A transport passed as `transport` still speaks TLS 1.3 and mTLS, but the
+  // adapter did not build it and therefore exposes no partition seam. That is
+  // a real deployment shape (a host-owned transport), and the node must say so
+  // rather than pretending it cut links it cannot reach.
+  const opaqueTransport = cfg.opaqueTransport === true ? new BatchedRaftTransport(tcpConfig, 15_000) : undefined;
+
   adapter = new RaftAdapter({
     id: cfg.id,
     peers: cfg.peers.map((p) => p.id),
@@ -160,6 +175,7 @@ async function main() {
     // Absent means "no lease", which is the shipped default: the process reports what every
     // deployment gets unless a suite asks for the fast path by name.
     readLeaseMs: cfg.readLeaseMs,
+    ...(opaqueTransport ? { transport: opaqueTransport } : {}),
   });
 
   // The engine's applied state, not the log, is what has to survive a restart.
@@ -171,7 +187,14 @@ async function main() {
     // The register travels in front of the engine's bytes. Without it a node that
     // installs a snapshot comes back with no decisions, and the next first decision on a
     // key compares against absence and takes a budget that was already spent.
-    takeSnapshot: async (boundaryIndex) => frameDecisions(register.encode(), await replica.snapshot(boundaryIndex)),
+    takeSnapshot: async (boundaryIndex) => {
+      const engineBytes = await replica.snapshot(boundaryIndex);
+      // `unframedSnapshots` reproduces a snapshot produced by an engine (or a
+      // build) that carries no decision envelope. The receiver must still be
+      // able to restore the engine state through the unframed compatibility
+      // branch, which is what the acceptance case exercises across processes.
+      return cfg.unframedSnapshots === true ? engineBytes : frameDecisions(register.encode(), engineBytes);
+    },
     installSnapshot: async (data) => {
       const framed = unframeDecisions(data);
       if (framed === null) {
@@ -225,14 +248,7 @@ async function main() {
       await replica.apply({ index, term, command: 'kv', data: command });
       send({ type: 'applied', nodeId: cfg.id, data });
     },
-    {
-      node: { id: cfg.id, host: cfg.host, port: cfg.port },
-      peers: cfg.peers,
-      tls: { cert: cfg.cert.cert, key: cfg.cert.key, ca: cfg.cert.ca },
-      connectTimeoutMs: 5000,
-      initialRetryMs: 100,
-      maxRetryMs: 5000,
-    },
+    opaqueTransport ? undefined : tcpConfig,
   );
 
   const decisionLog = new RaftDecisionLog({ port: raftAdapterPort(adapter), register });

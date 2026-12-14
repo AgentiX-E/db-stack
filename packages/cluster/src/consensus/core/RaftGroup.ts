@@ -1355,7 +1355,12 @@ export class RaftGroup {
     );
     const proved = verdict.witness;
     if (!verdict.allowed || proved?.closedTs === undefined || proved.requiredTs === undefined) {
-      throw new BoundedStaleReadError(this.shardId, verdict.reason ?? 'E_CAPABILITY_GAP', verdict.detail);
+      throw new BoundedStaleReadError(
+        this.shardId,
+        verdict.reason ?? 'E_CAPABILITY_GAP',
+        verdict.detail,
+        verdict.witness,
+      );
     }
     // The verdict was reached by comparing `closed.ts`, so an allowed verdict means the
     // proof exists: the cast records that, rather than adding a branch nothing can take.

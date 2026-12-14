@@ -570,7 +570,14 @@ export class ChildNode {
     callerNowMs?: number,
   ): Promise<
     | { ok: true; rows: unknown[]; witness: BoundedStaleWitness; barrierCalls: number; isLeader: boolean }
-    | { ok: false; code: string | null; reason: string | null; message: string }
+    | {
+        ok: false;
+        code: string | null;
+        reason: string | null;
+        message: string;
+        witness: BoundedStaleRefusalWitness | null;
+        barrierCalls: number;
+      }
   > {
     const start = this.messages.length;
     this.send({
@@ -586,8 +593,21 @@ export class ChildNode {
       'a bounded read answer',
     );
     if (msg.type === 'boundedReadRefused') {
-      const refusal = msg.data as { code: string | null; reason: string | null; message: string };
-      return { ok: false, code: refusal.code, reason: refusal.reason, message: refusal.message };
+      const refusal = msg.data as {
+        code: string | null;
+        reason: string | null;
+        message: string;
+        witness?: BoundedStaleRefusalWitness | null;
+        barrierCalls?: number;
+      };
+      return {
+        ok: false,
+        code: refusal.code,
+        reason: refusal.reason,
+        message: refusal.message,
+        witness: refusal.witness ?? null,
+        barrierCalls: refusal.barrierCalls ?? 0,
+      };
     }
     const answer = msg.data as {
       rows: unknown[];
@@ -702,6 +722,11 @@ export interface ClusterNodeSpec {
   electionTick?: number;
   heartbeatTick?: number;
   /**
+   * Raft tick interval, exposed so a suite can shorten elections without shortening
+   * timeouts. `raft-node.mjs` forwards it to the group; absent keeps the default.
+   */
+  tickIntervalMs?: number;
+  /**
    * Entries between snapshots. Small values make snapshot behaviour observable in a
    * short acceptance run; the default (1000) is the production setting.
    */
@@ -712,6 +737,21 @@ export interface ClusterNodeSpec {
    * and that peer can never vote again.
    */
   enableInstallSnapshot?: boolean;
+  /**
+   * Take application snapshots without the decision-register envelope.
+   *
+   * Reproduces a snapshot written before the decision register existed (or by an
+   * engine that owns its own format), so the receiver's unframed compatibility
+   * path can be measured across a real process boundary.
+   */
+  unframedSnapshots?: boolean;
+  /**
+   * Hand the adapter a host-owned TLS transport that exposes no partition seam.
+   *
+   * The transport still negotiates TLS 1.3 with mutual verification, but the
+   * adapter cannot cut its sockets, so a partition request must be refused by name.
+   */
+  opaqueTransport?: boolean;
   /**
    * How long a leader may answer a read from its own copy, in milliseconds.
    *
@@ -745,8 +785,6 @@ export interface EdgeNodeSpec extends ClusterNodeSpec {
   /** Node id → that node's face port, for `E_NOT_LEADER` hints. */
   edgePeers: Record<string, number>;
   shardId?: number;
-  /** Raft tick, exposed so a suite can shorten elections without shortening timeouts. */
-  tickIntervalMs?: number;
 }
 
 /** Spawn one process that runs a Raft group behind an access face. */
@@ -875,6 +913,14 @@ export interface BoundedStaleWitness {
   stalenessMs: number;
   marginMs: number;
   /** The caller's stated clock minus the node's, present only when one was stated. */
+  clockSkewMs?: number;
+}
+
+/** The comparison numbers a refused bounded read reports as data (IT-313). */
+export interface BoundedStaleRefusalWitness {
+  closedTs?: number;
+  requiredTs?: number;
+  nowMs?: number;
   clockSkewMs?: number;
 }
 

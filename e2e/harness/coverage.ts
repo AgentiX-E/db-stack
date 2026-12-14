@@ -297,15 +297,6 @@ export const BELOW_FLOOR: ReadonlyArray<{
     roadmap: 'IT-2026-12-12i',
   },
   {
-    // Functions left the record at IT-303: the two unreached ones were this program's
-    // `SIGTERM` handler and its `main().catch`, and `S94`/`S95` reach both — a boot the
-    // directory refuses and a signal after `ready`. What remains below the floor is the
-    // adapter's own surface, which is what the next pass is for.
-    file: 'harness/raft-node.mjs',
-    measured: { lines: 85.62, statements: 85.29 },
-    roadmap: 'IT-2026-12-12i',
-  },
-  {
     file: 'harness/reply-void.mjs',
     measured: { lines: 88.33, statements: 89.23, functions: 92.85 },
     roadmap: 'IT-2026-12-12i',

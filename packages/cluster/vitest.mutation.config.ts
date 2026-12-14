@@ -100,6 +100,9 @@ export default defineConfig({
       // mutant in `requiredTs` would move, so without it those mutants report "no test
       // was asked" rather than being judged.
       'src/__tests__/unit/IT308-a-duration-is-judged-on-one-clock.test.ts',
+      // IT-313: the refusal's witness. Imports `ClosedTimestamp` for the error it
+      // asserts on, so the constructor's witness field is judged here too.
+      'src/__tests__/unit/IT313-the-refusal-states-its-numbers.test.ts',
       // The watchdog's own suite and the membership suite that reaches it through the
       // adapter: both import the file `QuorumWatchdog.ts` became a mutation target for,
       // and without them its mutants would be reported as "no test was asked".

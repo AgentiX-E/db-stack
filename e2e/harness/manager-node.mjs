@@ -540,6 +540,10 @@ process.on('message', async (message) => {
           type: 'boundedReadRefused',
           data: {
             ...failureOf(error),
+            // The numbers the refusal was decided on travel beside the prose:
+            // a caller across a process boundary must not have to parse a message
+            // to learn which clock said the proof was too old (IT-313).
+            witness: error?.witness ?? null,
             barrierCalls: readBarrierCalls - barrierBefore,
           },
         });
