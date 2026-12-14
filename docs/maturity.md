@@ -408,7 +408,7 @@ rule that never fires.
 | **CDC delivery over a network** | Not covered | The pump hands events to an `ICDCSink` the deployment supplies; the sinks exercised in CI are in-process (a recording sink, `InMemoryCDCSink`, the resolver, the failure injector). A webhook or Kafka sink is application code, and no suite here drives one over a real socket. The ordering, retry and loss properties are measured against the sink contract; a sink that lies about accepting a batch is outside it, and the contract says so. |
 | **Coverage of the gates** | Covered | `pnpm test:scripts && pnpm check:script-coverage` runs the gate suite a second time under Node's own coverage and judges the result: every `scripts/*.mjs` must appear in the report, or be listed with a reason and a roadmap id; every measured gate must clear 95 % on lines, branches and functions; and a recorded debt that was paid — or that grew — fails the gate. It found why nobody could quote a number before: a coverage report lists the files that were **loaded**, so six of the fifteen gates were simply absent from it, and losing all coverage of a gate made the report _shorter_ rather than red — the same shape as the documentation gate that used to skip packages with no `docs/`. **Fifteen** scripts are measured, and **both** lists are now empty. `check-package` was the last entry in `UNMEASURED` (importing it _ran_ the check) and `package-targets.mjs` the last in `BELOW_FLOOR` (three `behaviour` closures that called the built artefact, in a job with no `dist/`). The first is a driver whose process, sinks and target table are parameters, judged by 21 cases that build throwaway packages with a real `dist/` — including the rule that a package ships its docs, which now has a case in which it fires. The second is gone: its closures became `e2e/harness/published-probes.mjs`, a child programme run in the E2E job where there is a build, so the table they lived in had no reason left to be a module of its own. Eight scripts are at 100 % on all three dimensions and every other one clears the floor. The floor is measured on a pinned engine (`22.13.1`) and the gate prints that engine in its header, because V8's branch accounting moved inside the 22.x line: the same commit read 95.45 % for `audit-policy` on one minor and 93.48 % on another. Writing the cases found three defects in gates that predate them, and one in the code they were written against: `check-public-types` reported a type declared inside an exported namespace as one a consumer cannot name, `check-gates` never read the root manifest, `check-docs-api` discovered packages from three hard-coded directory names, and `check-package`'s new summary printed four frames of `node:internal` as the whole diagnosis of a failed probe — the first fixture said so. |
 
-| **Harness `.mjs` child programs** | Gated, campaign open (IT-286, `IT-2026-12-12i`) | Each program is spawned by a suite and its V8 dump merged, so every one is either measured and above the floor or named in `UNMEASURED`/`BELOW_FLOOR` with a reason a gate re-checks (`pnpm coverage:harness`). Twenty-three programs were still below 95 % on the judged dimensions at IT-303; `branches` is printed and not judged, because it is the one dimension that moves between two runs of one commit. |
+| **Harness `.mjs` child programs** | Gated, campaign open (IT-286, `IT-2026-12-12i`) | Each program is spawned by a suite and its V8 dump merged, so every one is either measured and above the floor or named in `UNMEASURED`/`BELOW_FLOOR` with a reason a gate re-checks (`pnpm coverage:harness`). Twenty-three programs were still below 95 % on the judged dimensions at IT-303, and nineteen at IT-306; `branches` is printed and not judged, because it is the one dimension that moves between two runs of one commit. |
 
 Each row is tracked in the roadmap in
 [`db-stack-docs`](https://github.com/AgentiX-E/db-stack-docs/blob/main/plan/ROADMAP.md) with
@@ -6933,3 +6933,102 @@ Nine cases do not make the gateway's control plane covered. `sweep`, `beat`, `pa
 `resume-beats`, a successful `replay-heartbeat` and `bootstrap` are all reached by the other
 federation suites rather than by these two, which is why the number above is quoted over seven suites
 and not over the file's own.
+
+## IT-306 — the three programs whose uncovered lines were all refusals
+
+The decision suite is three programs, and all three sat under the floor together:
+
+| Program | Lines / statements / functions | Lines nobody ran |
+| ------- | ------------------------------ | ---------------- |
+| `federation-decision-member.mjs` | 85.39 / 84.53 / 90.00 | a 200 that is not a decision, a socket that answers nothing, `/grant` when the hosted extension grants nothing, `/state`, the 404, a bind that fails |
+| `federation-decision-site.mjs` | 84.34 / 83.20 / — | a site with no journal, adopting an absent value, four malformed requests, the 404, the `catch`, a bind that fails |
+| `decision-log-server.mjs` | 90.38 / 89.83 / 93.33 | a malformed body, the 404, the `catch`, a bind that fails |
+
+Read down that column and the pattern is not "hard to reach". Every line is a **refusal** — the arm a
+program takes when the deployment is wrong rather than the traffic. The suites that exercise these
+programs ask what a decision *is*: three members, one owner, sixty. None of them asks what happens
+when the request is not one of the protocol's shapes, because a suite that is measuring ordering has
+no reason to send one.
+
+### The guard that looked unreachable, and the endpoint that reaches it
+
+`federation-decision-member.mjs` looks up a site's endpoint before it dials:
+
+```js
+const endpoint = cfg.sites.find((candidate) => candidate.id === site);
+if (endpoint === undefined) {
+  return Promise.reject(new Error(`no endpoint configured for site '${site}'`));
+}
+```
+
+The ring is built from `cfg.sites`, so a ring site always has an endpoint — the guard read as
+defensive code with no producer. It has one: `/migrate?key=…&to=…` takes the destination **from the
+caller**, and `migrateDecision` sequences `quiesce(from)` before `adopt(to)`. So `to=ghost` quiesces a
+real site, fails to adopt at a site this member cannot reach, and the rollback puts the key back:
+
+```
+409 { code: 'E_DECISION_MIGRATION', stage: 'adopt',
+      message: "site 'ghost' did not take 'orders:budget'; site 'dc-a' is serving it again" }
+```
+
+and the next grant still reads `taken: 8` — the budget survived the refused move, which is the claim
+that matters and the reason this arm is a case rather than a `/* c8 ignore */`.
+
+### A 200 that is not a decision is `E_NOT_ORDERED`, not a wire fault
+
+The first version of the case asserted `E_UNEXPECTED` for a link that answers `200 not a decision at
+all`. The member replied `E_NOT_ORDERED`, and the member is right: `RoutedDecisionLog` turns **any**
+failure to reach the owner — a dead socket, a refusal, an unparseable body — into the same answer,
+naming the site. That is the package's decision and the case records it instead of arguing with it:
+
+```ts
+expect(unparsed.reply.code).toBe('E_NOT_ORDERED');
+expect(unparsed.reply.site).toBe('dc-x');
+```
+
+The second arm is the harder one to produce honestly: a TLS server that completes its handshake and
+then never answers. The member's own five-second budget is what turns it into an answer, so the case
+asserts the wait as well as the message (`did not answer within 5s`) — a refusal that arrives is the
+product; a request handler waiting on a socket is the incident getting worse.
+
+### Eight cases, one site and one member each
+
+| Case | What it separates | Fixture |
+| ---- | ----------------- | ------- |
+| `AC-C75` | five wrong requests — unknown decision op, unknown transfer op, `adopt` with no `present`, an unknown path, a body that is not JSON — each refused by name, and `comparisons` still `0` | one site |
+| `AC-C76` | a site with no journal decides and comes back **empty**, and the key's next decision is still a first decision | one site, restarted |
+| `AC-C77` | a key that holds nothing moves as `{ present: false }`, the new owner holds nothing, and the old one stays paused until the ring moves | two sites, one member |
+| `AC-C78` | `/state` names the scope, the sites and the keys; `/grant` on a member hosting an extension that cannot grant is `500`, not `{ granted: 0 }` | one site, one member |
+| `AC-C79` | a 200 that is not a decision and a socket that never answers are both `E_NOT_ORDERED` naming the site | two TLS listeners, two members |
+| `AC-C80` | a move to a site this member has no link to is refused at `adopt`, rolled back, and the budget is the same one | one site, one member |
+| `AC-C81` | a port another process holds is reported over IPC by the site and by the member, rather than awaited | two sites, two members |
+| `AC-C82` | the log server's two calls, its three refusals, and the same bind failure | two log servers |
+
+`AC-C78` is the one that would have been a product defect had it gone the other way: a member whose
+hosted extension has no `grant` answering `200 { granted: 0 }` would read as "the budget is spent" to
+every caller, which is the difference between a deployment mistake and a financial one.
+
+### Measured
+
+| Command / suite | Result |
+| --------------- | ------ |
+| `harness/federation-decision-member.mjs` | 85.39 / 84.53 / 90.00 → **100.00 / 100.00 / 100.00** over five suites; entry deleted |
+| `harness/federation-decision-site.mjs` | 84.34 / 83.20 / — → **100.00 / 100.00 / 100.00**; entry deleted |
+| `harness/decision-log-server.mjs` | 90.38 / 89.83 / 93.33 → **100.00 / 100.00 / 100.00**; entry deleted |
+| `test:decision-wire` | 8 green, 6.9 s (5.3 s of it the one case that waits out the member's budget) |
+| `test:federation-decision`, `-in-doubt`, `-migration`, `test:extension-budget` | 13 green in 17 s, unchanged |
+| `BELOW_FLOOR` | 22 entries → **19** |
+| `test:harness-coverage` | 47 green — the gate's own cases still judge a growing, shrinking and lying ledger |
+
+### What this does not claim
+
+Three programs at 100 % over the suites that spawn them is not a statement about the *runner*: the
+member and the site were measured at 100.00 on a workstation, and the record for the previous program
+in this campaign differed by two statements between the two environments. The entries are deleted
+rather than re-recorded because there is nothing left to record — a dimension can only be short of
+100 % if some line, statement or function was never executed, and none was here. If the runner
+disagrees, the gate will name the file again, which is the behaviour the ledger is for.
+
+`branches` is still printed and not judged. `AC-C79` costs five seconds of a CI job for one assertion
+about a wedged socket; that is the price of the arm, and it is quoted here so the next reader does not
+look for the timeout in the harness.

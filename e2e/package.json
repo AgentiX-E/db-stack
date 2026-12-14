@@ -14,6 +14,7 @@
     "test:federation": "vitest run tests/cross-cluster-sync.test.ts",
     "test:gateway-process": "vitest run tests/federation-gateway-process.test.ts",
     "test:gateway-inbound": "vitest run tests/federation-gateway-inbound.test.ts",
+    "test:decision-wire": "vitest run tests/federation-decision-wire.test.ts",
     "test:three-dc": "vitest run tests/federation-three-dc.test.ts",
     "test:edge": "vitest run tests/federation-edge.test.ts",
     "test:control-plane": "vitest run tests/federation-control-plane.test.ts",

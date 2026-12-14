@@ -211,11 +211,6 @@ export const BELOW_FLOOR: ReadonlyArray<{
     roadmap: 'IT-2026-12-12i',
   },
   {
-    file: 'harness/decision-log-server.mjs',
-    measured: { lines: 90.38, statements: 89.83, functions: 93.33 },
-    roadmap: 'IT-2026-12-12i',
-  },
-  {
     file: 'harness/differential-worker.mjs',
     measured: { lines: 88.37, statements: 87.5, functions: 87.5 },
     roadmap: 'IT-2026-12-12i',
@@ -272,16 +267,6 @@ export const BELOW_FLOOR: ReadonlyArray<{
     // refuse, so neither can be produced through its endpoints.
     file: 'harness/face-supervisor.mjs',
     measured: { lines: 88.09, statements: 86.59, functions: 88.88 },
-    roadmap: 'IT-2026-12-12i',
-  },
-  {
-    file: 'harness/federation-decision-member.mjs',
-    measured: { lines: 85.39, statements: 84.53, functions: 90.0 },
-    roadmap: 'IT-2026-12-12i',
-  },
-  {
-    file: 'harness/federation-decision-site.mjs',
-    measured: { lines: 84.34, statements: 83.2 },
     roadmap: 'IT-2026-12-12i',
   },
   {

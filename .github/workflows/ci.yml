@@ -648,6 +648,12 @@ jobs:
       # must not share the machine with the suites above.
       - name: The gateway's inbound seam (AC-C72..C74)
         run: pnpm --filter @agentix-e/db-e2e run test:gateway-inbound
+      # The decision programs' refusal table: one site and one member per case, plus
+      # two links that are not decision sites at all. Its own invocation because one
+      # case waits out the member's own five-second budget for an owner that answers
+      # nothing, which is a timing no other suite should be sharing.
+      - name: The decision programs' refusals (AC-C75..C82)
+        run: pnpm --filter @agentix-e/db-e2e run test:decision-wire
       # A log written by one process, tailed by another, shipped over TLS, and
       # delivered to a real HTTP receiver — the CDC path end to end, with the
       # conservation identity read from the process that ran.
