@@ -7684,3 +7684,38 @@ The dispatcher's `catch` in `edge-node.mjs` and the cyclic-activation catch in
 `extension-host.mjs`'s `plain()` remain unexecuted by construction; both programs are above the
 95 % floor on every judged dimension and their entries are gone. Branch coverage stays printed
 and not judged by design.
+
+## IT-317 — the runner counts the boot refusal a local V8 record omitted
+
+The first CI run for IT-315 failed the harness gate on `harness/edge-source.mjs`:
+lines 92.85 / statements 93.33 with lines 30–31 unexecuted. Those two lines are the
+program's `EDGE_SOURCE_CONFIG` boot refusal, which no case in the tree spawned bare. A local
+sweep on Node 22.22.3 reported the same program at 100 / 100 / 100 because that build's V8
+record omitted the top-level early-exit statements before the first `await`; CI's Node 22.15.1
+records them as statements and therefore judges them. The same gap explained the runner's lower
+`extension-host.mjs` numbers (93.16 / 93.07), whose own `EXTENSION_HOST_CONFIG` guard had also
+never been executed; local V8 omitted those three lines from its record.
+
+### Cases
+
+| Case | Claim |
+| ---- | ----- |
+| `federation-edge` (new) | a source started without `EDGE_SOURCE_CONFIG` writes `EDGE_SOURCE_CONFIG` to stderr and exits 2 |
+| S99 | a host started without `EXTENSION_HOST_CONFIG` writes `EXTENSION_HOST_CONFIG` to stderr and exits 2 |
+| AC-E30 (IT-316) | the edge node's bare start covers the same three lines for `EDGE_NODE_CONFIG` |
+
+### Acceptance
+
+| Suite | Result |
+| ----- | ------ |
+| `federation-edge.test.ts` | 5 passed |
+| `extension-shared-deps.test.ts` | 22 passed |
+| `cluster-edge-face.test.ts` | 22 passed |
+| lint / typecheck / format (e2e) | green |
+
+### Lesson
+
+Coverage is a measurement of an environment: an early-exit arm omitted from a local record is
+still a branch an operator can reach and a runner can count. Every harness program with a
+configuration guard is measured by spawning it bare, not by assuming the guard is already
+exercised because the happy path passed.

@@ -519,6 +519,24 @@ describe('Shared dependencies across real installs and real processes', () => {
     expect(await call(pinned.ready.port, '/handover')).toEqual({ error: 'not configured for a handover' });
   });
 
+  it('S99 — a host started without its configuration names the variable and exits 2', async () => {
+    // The boot refusal is the same one every process in the harness carries: no
+    // configuration is an operator error, and the exit status tells the supervisor
+    // not to restart it while the variable name is the next edit.
+    const environment = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => key !== 'EXTENSION_HOST_CONFIG'),
+    );
+    const child = spawn(process.execPath, [HOST], {
+      env: environment,
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+    });
+    const stderr: string[] = [];
+    child.stderr?.on('data', (chunk: Buffer) => stderr.push(chunk.toString()));
+    const code = await new Promise<number | null>((resolve) => child.once('exit', (status) => resolve(status)));
+    expect(code).toBe(2);
+    expect(stderr.join('')).toContain('EXTENSION_HOST_CONFIG');
+  });
+
   it('S98 — a host whose port is already bound reports the bind failure and stops cleanly', async () => {
     // A real port held by a real socket. The listener emits `error`, the program turns
     // it into a named message instead of an unhandled exception, and the stop command

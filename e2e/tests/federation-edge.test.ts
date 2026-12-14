@@ -28,6 +28,8 @@
  */
 
 import { afterEach, describe, expect, it } from 'vitest';
+import { spawn } from 'node:child_process';
+import { join } from 'node:path';
 import { EdgeReplica, TcpSecureTransport, makeHLC, type EdgeSourceConfig } from '@agentix-e/db-federation';
 import {
   ChildNode,
@@ -256,6 +258,23 @@ describe('E2E — edge CDC intake over real mTLS (AC-F13)', () => {
     } finally {
       await pair.edge.disconnect();
     }
+  });
+
+  it('a source started without its configuration names the variable and exits 2', async () => {
+    // The runner counts top-level statements a local V8 build may omit from a record
+    // that never executed them. The guard is a real behaviour of the program: without
+    // its configuration it writes nothing to a socket and tells the unit file which
+    // variable is missing before exiting 2.
+    const environment = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'EDGE_SOURCE_CONFIG'));
+    const child = spawn(process.execPath, [join(import.meta.dirname, '..', 'harness', 'edge-source.mjs')], {
+      env: environment,
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+    });
+    const stderr: string[] = [];
+    child.stderr?.on('data', (chunk: Buffer) => stderr.push(chunk.toString()));
+    const code = await new Promise<number | null>((resolve) => child.once('exit', (status) => resolve(status)));
+    expect(code).toBe(2);
+    expect(stderr.join('')).toContain('EDGE_SOURCE_CONFIG');
   });
 
   it('disconnect disposes the real transport handle, closing the socket', async () => {
