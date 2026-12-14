@@ -134,11 +134,45 @@ the batch is refused as `E_ESCALATION_REFUSED` with `units` naming the operation
 the grantor lacks, and materializes zero entries. Being registered is not the
 same as being grantable. Absent, the result and semantics are unchanged.
 
+Two tenancy bounds are expressed on the same item, both driven by the host's
+vocabulary and both additive:
+
+- `forRole: true` marks a role definition. When `nonDelegable` supplies the
+  host's closed subset of operations that may not be delegated, naming one of
+  them refuses the batch as `E_TENANT_ADMIN_ONLY` with `units` naming the
+  offending operations. On a binding (`forRole` absent or false) the
+  classification has no effect.
+- `reservedRole: true` marks a binding of a role reserved to the platform.
+  Binding it without `platform: true` refuses the batch as
+  `E_TENANT_ADMIN_ONLY` with no `units` (no operation is at fault).
+
+Registration is checked first, then escalation, then the non-delegable role
+definition, then the reserved-role binding; a refusal materializes zero entries.
+With the new fields absent the result is bit-identical to the previous shape.
+
 ```typescript
 import { registerResource, judgeOperationSet, assignOperationSets } from '@agentix-e/db-node/auth';
 
 registerResource({ resourceId: 'relation.orders', operations: ['read'], source: 'host', integrity: 'sha256:abc' });
 judgeOperationSet(['read', 'write'], ['delete'], { contiguous: false }); // E_UNKNOWN_UNIT
+
+assignOperationSets([{
+  roleId: 'tenant-editor', resourceId: 'relation.orders',
+  operationSet: ['read'], registered: ['read', 'grant'],
+  forRole: true, nonDelegable: ['grant'], grantorOperations: ['read', 'grant'],
+}]); // OK
+
+assignOperationSets([{
+  roleId: 'tenant-editor', resourceId: 'relation.orders',
+  operationSet: ['read', 'grant'], registered: ['read', 'grant'],
+  forRole: true, nonDelegable: ['grant'], grantorOperations: ['read', 'grant'],
+}]); // { code: 'E_TENANT_ADMIN_ONLY', materialized: 0, units: ['grant'] }
+
+assignOperationSets([{
+  roleId: 'tenant-admin', resourceId: 'relation.orders',
+  operationSet: ['read'], registered: ['read'],
+  reservedRole: true, grantorOperations: ['read'],
+}]); // { code: 'E_TENANT_ADMIN_ONLY', materialized: 0 }
 ```
 
 ## Superadmin gate (C-77)

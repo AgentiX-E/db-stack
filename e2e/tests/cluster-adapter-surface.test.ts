@@ -187,9 +187,22 @@ describe('an adapter node whose transport has no partition seam', () => {
     if (followerRefusal.ok) return;
     expect(followerRefusal.error).toBe('not leader');
 
-    const status = await leader.status<AdapterStatus & { fencedApplied: Array<{ token: string; key: string }> }>();
-    expect(status.fencedApplied.some((entry) => entry.key === key && entry.token === answer.token)).toBe(true);
-    expect(status.fencedApplied.some((entry) => entry.key === `${key}/stale`)).toBe(false);
+    // `propose` resolves on commit, not on apply: the stamped entry reaches the
+    // apply handler a moment later, so the check waits for replication and
+    // application instead of reading one asynchronous snapshot.
+    type FencedStatus = AdapterStatus & { fencedApplied: Array<{ token: string; key: string }> };
+    const applied = await waitUntil(
+      async () => {
+        const all = await Promise.all(nodes.filter((node) => !node.exited).map((node) => node.status<FencedStatus>()));
+        return all.every((row) => row.fencedApplied.some((entry) => entry.key === key && entry.token === answer.token))
+          ? all
+          : undefined;
+      },
+      30_000,
+      'every process to apply the gated entry with its stamped token',
+      200,
+    );
+    expect(applied.some((row) => row.fencedApplied.some((entry) => entry.key === `${key}/stale`))).toBe(false);
   }, 90_000);
 });
 

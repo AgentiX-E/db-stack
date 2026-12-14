@@ -20,6 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     widened reason type; `QuotaRefusal` is unchanged.
   - `AssignmentItem.grantorOperations` turns "registered" into "grantable": an operation the grantor does
     not hold is refused as `E_ESCALATION_REFUSED` with `units` naming the offending operations.
+  - `AssignmentItem.forRole` with `nonDelegable` and `reservedRole` with `platform` express the tenancy
+    bounds issue #16 measured: a role definition naming a non-delegable operation, or a binding of a
+    reserved role by a caller that is not acting as the platform, is refused as `E_TENANT_ADMIN_ONLY`
+    (the role-definition refusal names the offending operations in `units`); absent the fields the
+    result is unchanged. Measured by `IT314`.
   - `verifyPairedTrails` verifies named chains and pairs their operations by `traceId`, reporting paired
     and unpaired ops; writer ids are documented as labels where `tenant/<id>` and `platform` are sanctioned
     chain names, so a future validator cannot reject `/` and break every tenant chain.

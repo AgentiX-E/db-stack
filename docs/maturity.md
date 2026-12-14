@@ -7531,3 +7531,62 @@ too old. IT-313 gives the refusal the same structured fields it was decided on.
 are not comparisons — and the prose remains the human-facing surface. A caller that wants
 to branch on a refusal reads `witness`; nothing in the error text is promoted to a
 contract beyond the fields the witness types already declare.
+
+## IT-314 — the non-delegable operation and the reserved role
+
+Issue #16 measured the two requests the delegation lattice of IT-310 still admitted. The
+lattice enforces `role ⊆ ceiling ⊆ GRANTABLE` and `grantorOps ⊇ roleOps`, but every
+operation is equally grantable at that layer: a role definition naming
+`novadb.binding:grant` passed, and a tenant admin — whose operations _are_ the ceiling —
+could bind the reserved `tenant-admin` role to another principal. Each host would have
+re-derived the same four permission-management names and the same refusal, giving two
+answers to "may this role exist".
+
+### What changed
+
+| Surface          | Change                                                                                                                                           |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Catalog.ts`     | `AssignmentItem` gains optional `forRole`, `nonDelegable`, `reservedRole`, `platform`; `AssignmentResult['code']` gains `E_TENANT_ADMIN_ONLY`    |
+| role definition  | `forRole: true` with an operation in `nonDelegable` is refused as `E_TENANT_ADMIN_ONLY`; `units` names the offending operations in request order |
+| reserved binding | `reservedRole: true` without `platform: true` is refused as `E_TENANT_ADMIN_ONLY`, with no `units` because no operation is at fault              |
+| order            | registration, then escalation, then non-delegable role definition, then reserved-role binding; every refusal materializes zero entries           |
+
+The new fields are optional and the host supplies the vocabulary: no operation name and no
+role name is hardcoded in the primitive, and with the fields absent the result object is
+bit-identical to IT-310 (`OK` carries no `units` key).
+
+### The cases
+
+| Case     | Claim                                                                                                                                                                                 |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| IT-314.1 | a role definition naming one or more non-delegable operations is refused, `units` lists only the offending operations in request order; delegable-only and empty classifications pass |
+| IT-314.2 | the classification applies to role definitions, not bindings; explicit `forRole: false` and absent `nonDelegable` keep the previous result                                            |
+| IT-314.3 | a reserved role binding requires `platform: true`; absent or false is refused, a non-reserved binding needs no flag                                                                   |
+| IT-314.4 | batch atomicity and check order: a later bad item materializes zero; registration precedes classification, escalation precedes classification; empty batch and result shape unchanged |
+
+17 cases in `packages/node/src/auth/__tests__/IT314-non-delegable-operations.test.ts`;
+`Catalog.ts` reads 100 / 100 / 100 / 100 with IT-314, IT-310 and IT-183 loaded.
+
+### Acceptance
+
+| Criterion                                                   | Result                                          |
+| ----------------------------------------------------------- | ----------------------------------------------- |
+| the two issue-#16 requests refused as `E_TENANT_ADMIN_ONLY` | IT-314.1 and IT-314.3 pass                      |
+| #15 and #183 assertions and result shapes unchanged         | 72 passed across IT-314, IT-310 and IT-183      |
+| `Catalog.ts` coverage                                       | 100 % statements, branches, functions and lines |
+
+### The race AC-C92 exposed on the runner
+
+The first CI run for IT-312 failed `cluster-adapter-surface` AC-C92 on
+`status.fencedApplied`: the case read one status snapshot immediately after
+`proposeGated` resolved. `propose` resolves on commit, while `fencedApplied` is appended in
+the apply handler a moment later, so the assertion depended on scheduling and passed
+locally. The case now waits for every live process to report the key with the stamped token
+and only then asserts the stale key never appears.
+
+### Residue
+
+The host still keeps its own independent check at the decision point (for example that the
+actor currently holds the reserved role) — the primitive refuses the request it can see, not
+the state it cannot. The vocabulary of non-delegable operations and reserved roles remains
+the host's to supply.

@@ -108,12 +108,29 @@ export interface AssignmentItem {
    * Absent means no escalation check — the behaviour before the field existed.
    */
   grantorOperations?: string[];
+  /**
+   * The host's closed subset of operations that may not be delegated. When
+   * supplied on a role definition (`forRole: true`), naming one is refused as
+   * `E_TENANT_ADMIN_ONLY` with `units` naming the offending operations. It has
+   * no effect on a binding and, absent, no classification is applied.
+   */
+  nonDelegable?: readonly string[];
+  /** True when the item defines a role rather than binding one. Absent means false. */
+  forRole?: boolean;
+  /** True when the role being bound is reserved to the platform. Absent means false. */
+  reservedRole?: boolean;
+  /** True when the caller acts as the platform. Required to bind a reserved role. */
+  platform?: boolean;
 }
 
 export interface AssignmentResult {
-  code: 'OK' | 'E_PARTIAL_FAILURE' | 'E_ESCALATION_REFUSED';
+  code: 'OK' | 'E_PARTIAL_FAILURE' | 'E_ESCALATION_REFUSED' | 'E_TENANT_ADMIN_ONLY';
   materialized: number;
-  /** Offending operations when `code` is `E_ESCALATION_REFUSED`. */
+  /**
+   * Offending operations when `code` is `E_ESCALATION_REFUSED` or
+   * `E_TENANT_ADMIN_ONLY` from a non-delegable role definition. Absent when no
+   * operation is at fault, including a reserved-role binding refusal.
+   */
   units?: string[];
 }
 
@@ -121,7 +138,10 @@ export interface AssignmentResult {
  * All-or-nothing batch assignment. Every item must pass judgeOperationSet;
  * a single failure materializes zero entries (no partial state). When an item
  * names `grantorOperations`, the selected set must also be a subset of what the
- * grantor holds: being registered is not the same as being grantable.
+ * grantor holds: being registered is not the same as being grantable. When a
+ * role definition names `nonDelegable` operations, or a `reservedRole` is bound
+ * without `platform: true`, the batch is refused as `E_TENANT_ADMIN_ONLY`.
+ * Registration is checked first, then escalation, then the two tenancy bounds.
  */
 export function assignOperationSets(items: AssignmentItem[]): AssignmentResult {
   if (items.length === 0) {
@@ -138,6 +158,16 @@ export function assignOperationSets(items: AssignmentItem[]): AssignmentResult {
       if (offending.length > 0) {
         return { code: 'E_ESCALATION_REFUSED', materialized: 0, units: offending };
       }
+    }
+    if (item.forRole === true && item.nonDelegable !== undefined) {
+      const sealed = new Set(item.nonDelegable);
+      const offending = item.operationSet.filter((operation) => sealed.has(operation));
+      if (offending.length > 0) {
+        return { code: 'E_TENANT_ADMIN_ONLY', materialized: 0, units: offending };
+      }
+    }
+    if (item.reservedRole === true && item.platform !== true) {
+      return { code: 'E_TENANT_ADMIN_ONLY', materialized: 0 };
     }
   }
   return { code: 'OK', materialized: items.length };
