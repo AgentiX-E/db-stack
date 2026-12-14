@@ -63,6 +63,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Both e2e harness nodes that hold an outbox carried no-op copies of the three members; they are
   gone, and with them three unreachable functions in each program.
 
+- **Breaking: the SQL read path judges the bound on the node's clock, and names the caller's clock
+  for what it is.** The entry above closed this at the frame. One layer below, `proposeRead()` with
+  `mode: 'bounded_stale'` forwarded `nowMs` to `RaftGroup.readBoundedStale()`, which used it as
+  *the* clock: for `requiredTs`, for the witness's `nowMs`, and for the age it reported. Three
+  processes over mTLS, leader and one follower killed, survivor holding a 3000 ms-old proof: a
+  caller 5 s behind was **served** under a 500 ms bound and told `stalenessMs: 0` while the
+  witness carried a `closedTs` 2000 ms *after* its own `nowMs`; a caller 5 s ahead was **refused**
+  a 5 s bound for that same proof.
+
+  `ReadModeOptions.nowMs` is now `ReadModeOptions.callerNowMs`, and `RaftGroup.readBoundedStale()`
+  takes `callerNowMs` — the caller's clock, reported as `clockSkewMs` and never an input to the
+  arithmetic. The verdict is derived from the group's own monotonic clock (the one the group
+  already injects for liveness), captured once per read, so `requiredTs` and the witness's `nowMs`
+  come from one reading rather than two. `StalenessWitness` gains `clockSkewMs`, absent when the
+  caller stated nothing. A caller that stated an instant and no `maxStaleMs` is still refused with
+  `E_CAPABILITY_GAP`: a clock is not a promise.
+
 ### Fixed
 
 - **A leader started a snapshot transfer per replication decision, and never advanced

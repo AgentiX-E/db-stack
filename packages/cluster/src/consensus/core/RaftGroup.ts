@@ -1274,7 +1274,7 @@ export class RaftGroup {
    * reader could not distinguish "this node never heard from a leader" from "this node's
    * proof is ancient" — the two need different reactions.
    */
-  async closedTimestamp(nowMs: number = Date.now()): Promise<ClosedTimestamp | null> {
+  async closedTimestamp(nowMs: number = this._clock.now()): Promise<ClosedTimestamp | null> {
     if (await this.isLeader()) {
       return { index: await this.raft.getCommitIndex(), observedAt: nowMs, ts: nowMs, marginMs: 0 };
     }
@@ -1307,7 +1307,12 @@ export class RaftGroup {
   async readBoundedStale(
     sql: string,
     params: any[] | undefined,
-    options: { readonly maxStaleMs?: number; readonly nowMs?: number; readonly queryId?: string } = {},
+    options: {
+      readonly maxStaleMs?: number;
+      /** The caller's clock. Reported as `clockSkewMs`; never used to derive the bound. */
+      readonly callerNowMs?: number;
+      readonly queryId?: string;
+    } = {},
   ): Promise<{ rows: any[]; witness: StalenessWitness }> {
     const path = this.readPath();
     if (path.kind !== 'sql') {
@@ -1317,26 +1322,37 @@ export class RaftGroup {
       );
     }
 
-    const nowMs = options.nowMs ?? Date.now();
+    // One clock, and it is this node's. The proof this read is judged against was stamped
+    // by this process's tracker when a leader's message arrived here, so `nowMs` on the
+    // option bag used to be the answer to the wrong question: it made the same policy a
+    // different bound per caller, silently. Measured on `96aa176`: a caller 5 s behind was
+    // served a 3 s-old proof under a 500 ms bound, and a caller 5 s ahead was refused the
+    // same proof under a 5 s bound (issue #13, IT-308).
+    //
+    // The clock is the group's injected one rather than `Date.now()` for the same reason
+    // the liveness stamps use it: it never goes backwards, so an NTP step cannot make a
+    // proof look fresher than it is.
+    const nodeNow = this._clock.now();
     // One answer, from one place: the same call the control plane reports, so the number
     // a status page shows is the number this read decides on.
-    const closed = await this.closedTimestamp(nowMs);
+    const closed = await this.closedTimestamp(nodeNow);
 
     // Constructed per call because the signal is per call: the barrier is a policy over
-    // numbers, and the numbers are this node's answer at this moment. The clock is this
-    // process's too — `options.nowMs` is the *host's* instant for a host that embeds the
-    // group, which is the same process, so it stays the node's clock here. What must not
-    // happen is the edge's version of this call, where `nowMs` arrives from a remote
-    // caller; `FollowerReadBarrierOptions.now` is what keeps the bound on one clock
-    // (IT-304).
-    const verdict = await new FollowerReadBarrier({ closedTimestamp: () => closed?.ts }, { now: () => nowMs }).decide({
-      queryId: options.queryId ?? `shard-${this.shardId}@${nowMs}`,
-      groupId: String(this.shardId),
-      nodeId: String(this.nodeId),
-      mode: 'bounded_stale',
-      nowMs,
-      maxStaleMs: options.maxStaleMs,
-    });
+    // numbers, and the numbers are this node's answer at this moment. `now` is frozen at
+    // the instant captured above, so `requiredTs` and the witness's `nowMs` are derived
+    // from one reading of one clock rather than two readings of it. A caller that states
+    // its own instant gets it back as `clockSkewMs`, the same field the frame's `verdict`
+    // reports (IT-304); it is not an input to the arithmetic.
+    const verdict = await new FollowerReadBarrier({ closedTimestamp: () => closed?.ts }, { now: () => nodeNow }).decide(
+      {
+        queryId: options.queryId ?? `shard-${this.shardId}@${nodeNow}`,
+        groupId: String(this.shardId),
+        nodeId: String(this.nodeId),
+        mode: 'bounded_stale',
+        ...(options.callerNowMs === undefined ? {} : { nowMs: options.callerNowMs }),
+        maxStaleMs: options.maxStaleMs,
+      },
+    );
     const proved = verdict.witness;
     if (!verdict.allowed || proved?.closedTs === undefined || proved.requiredTs === undefined) {
       throw new BoundedStaleReadError(this.shardId, verdict.reason ?? 'E_CAPABILITY_GAP', verdict.detail);
@@ -1350,18 +1366,20 @@ export class RaftGroup {
       rows,
       witness: {
         mode: 'bounded_stale',
-        nowMs,
+        // This node's instant, because it is the one the verdict was reached on. The
+        // caller's stated clock, when there was one, is `clockSkewMs` below.
+        nowMs: nodeNow,
         requiredTs: proved.requiredTs,
         closedTs: proved.closedTs,
         closedIndex: proof.index,
-        // A duration, so it cannot be negative: the proof is stamped by this node's
-        // clock and `nowMs` is that clock. A host that supplies an instant older than
-        // the proof it already holds has described a moment before its own state, and
-        // zero is the only age that can be stated without contradiction — `closedTs`
-        // and `nowMs` are both in this witness, so the inconsistency stays visible
-        // instead of being rounded away (IT-304).
-        stalenessMs: Math.max(0, nowMs - proof.ts),
+        // A duration on one clock, so it cannot be negative. The clamp stays because the
+        // tracker's `observedAt` is stamped by the transport while `nodeNow` is the
+        // group's monotonic reading, and a proof delivered in the same millisecond can
+        // sit a fraction above it; `closedTs` and `nowMs` are both in this witness, so a
+        // disagreement would still be visible rather than rounded away.
+        stalenessMs: Math.max(0, nodeNow - proof.ts),
         marginMs: proof.marginMs,
+        ...(proved.clockSkewMs === undefined ? {} : { clockSkewMs: proved.clockSkewMs }),
       },
     };
   }

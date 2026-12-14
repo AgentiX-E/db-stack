@@ -556,18 +556,30 @@ export class ChildNode {
    * caller that cannot see `stalenessMs` and `closedIndex` has no way to hold the node
    * to the bound it asked for, which is the whole difference between this mode and
    * reading a replica and hoping.
+   *
+   * `callerNowMs` is this client's opinion of the time, forwarded so the node can report
+   * the difference. It is deliberately the *last* argument: it is the one a case should
+   * have to say out loud, because a case that passes it is asking about clocks rather
+   * than about reads.
    */
   async readBounded(
     sql: string,
     maxStaleMs: number,
     params: unknown[] = [],
     timeoutMs = 20_000,
+    callerNowMs?: number,
   ): Promise<
     | { ok: true; rows: unknown[]; witness: BoundedStaleWitness; barrierCalls: number; isLeader: boolean }
     | { ok: false; code: string | null; reason: string | null; message: string }
   > {
     const start = this.messages.length;
-    this.send({ cmd: 'read:bounded', sql, params, maxStaleMs });
+    this.send({
+      cmd: 'read:bounded',
+      sql,
+      params,
+      maxStaleMs,
+      ...(callerNowMs === undefined ? {} : { nowMs: callerNowMs }),
+    });
     const msg = await this.waitFor(
       (m) => (m.type === 'boundedReadAnswer' || m.type === 'boundedReadRefused') && this.messages.indexOf(m) >= start,
       timeoutMs,
@@ -862,6 +874,8 @@ export interface BoundedStaleWitness {
   closedIndex: number;
   stalenessMs: number;
   marginMs: number;
+  /** The caller's stated clock minus the node's, present only when one was stated. */
+  clockSkewMs?: number;
 }
 
 export interface ManagerNodeSpec {

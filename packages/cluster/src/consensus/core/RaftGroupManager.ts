@@ -89,8 +89,15 @@ export interface ReadModeOptions {
    * under a new name, and is refused with `E_CAPABILITY_GAP`.
    */
   readonly maxStaleMs?: number;
-  /** The caller's clock, for tests and for a caller that batches decisions. */
-  readonly nowMs?: number;
+  /**
+   * The caller's clock, reported in the witness as `clockSkewMs`.
+   *
+   * It is not an input to the bound: the proof a `bounded_stale` read is judged against
+   * is stamped by this node, so a duration measured with a foreign clock would be a
+   * different promise per caller — the defect issue #13 measured and IT-308 closed.
+   * Named for whose clock it is, so the next caller cannot mistake it for the node's.
+   */
+  readonly callerNowMs?: number;
 }
 
 /**
@@ -1431,7 +1438,7 @@ export class RaftGroupManager implements IConsensusLayer {
     if (options.mode === 'bounded_stale') {
       const { rows, witness } = await group.readBoundedStale(sql, params, {
         maxStaleMs: options.maxStaleMs,
-        nowMs: options.nowMs,
+        callerNowMs: options.callerNowMs,
       });
       return { rows, quorumResult: group.isReadQuorumReached(1, 1), witness };
     }

@@ -192,6 +192,13 @@ Three properties are worth stating plainly, because each is a decision rather th
    a client five seconds behind asked for 500 ms and was served a three-second-old answer. If a
    client's clock is wrong, `clockSkewMs` in the witness says so, and the answer is still the
    one the deployment asked for.
+5. **`proposeRead()` keeps the same rule, and states it in the option name.** A host that
+   embeds the middleware passes `callerNowMs`, not `nowMs`: it is the host's clock, reported in
+   the witness as `clockSkewMs`, and the verdict is derived from the group's own monotonic clock.
+   The node's clock is a property of the node — an injected clock at construction, never a
+   per-call argument — so a batched or replayed decision cannot move the bound it is judged on.
+   A caller that states an instant and no `maxStaleMs` is still refused with
+   `E_CAPABILITY_GAP`: a clock is not a promise.
 
 ### 1.5 Proposing many entries
 

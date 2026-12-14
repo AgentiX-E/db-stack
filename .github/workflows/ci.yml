@@ -599,6 +599,14 @@ jobs:
       # usefully when nothing else is competing for the machine.
       - name: The stale bound, judged on the node's clock (AC-C62..C65)
         run: pnpm --filter @agentix-e/db-e2e run test:clock-skew
+      # Issue #13, as a suite: the same bound one layer below the frame, on the SQL read
+      # path a client actually takes. Three manager processes over mTLS with SQLite behind
+      # them, the leader and one follower killed, and a caller whose stated clock is five
+      # seconds off in either direction. Own invocation because it kills two of three
+      # processes and then waits for a proof to age: a sibling suite on the same seconds
+      # would turn "the answer is 3.5 s old" into a claim about the runner.
+      - name: The stale bound, judged on the read path's clock (AC-C85..C88)
+        run: pnpm --filter @agentix-e/db-e2e run test:read-clock-skew
       - name: Upload E2E logs
         if: failure()
         uses: actions/upload-artifact@v4

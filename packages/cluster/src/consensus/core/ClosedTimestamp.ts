@@ -156,6 +156,16 @@ export interface StalenessWitness {
   readonly stalenessMs: number;
   /** The margin subtracted from the observation; `0` on a leader. */
   readonly marginMs: number;
+  /**
+   * The caller's stated clock minus this node's, when the caller stated one.
+   *
+   * Reported rather than acted on: the verdict is derived from this node's clock alone,
+   * and a caller that can see its own drift can correct it at the source instead of
+   * discovering it as a freshness it was never promised (IT-304 at the frame, IT-308
+   * here). Absent — not zero — when the caller said nothing, because "no clock was
+   * stated" and "the caller is in step" are different facts.
+   */
+  readonly clockSkewMs?: number;
 }
 
 /**

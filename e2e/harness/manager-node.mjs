@@ -20,7 +20,7 @@
  * IPC contract
  * ------------
  *   parent → node : { cmd: 'propose', data } | { cmd: 'proposeRead', sql, params }
- *                   { cmd: 'read:bounded', sql, params, maxStaleMs }
+ *                   { cmd: 'read:bounded', sql, params, maxStaleMs, nowMs? }
  *                   { cmd: 'readPath' } | { cmd: 'restore' } | { cmd: 'walFloor' }
  *                   { cmd: 'outbox' } | { cmd: 'stop' }
  *   node → parent : { type: 'ready', data: { controlPort, peerPort, pid } }
@@ -511,6 +511,10 @@ process.on('message', async (message) => {
        * fresh it can prove its own state is. The answer carries the witness — the
        * closed timestamp, the index behind it and the staleness — because the point of
        * the mode is that the caller is told the number rather than a reassurance.
+       *
+       * `nowMs`, when the case sends one, is the caller's clock and travels to the group
+       * as `callerNowMs`: reported in the witness as a skew, never used to derive the
+       * bound (IT-308, issue #13).
        */
       const group = servedGroup();
       const barrierBefore = readBarrierCalls;
@@ -518,6 +522,7 @@ process.on('message', async (message) => {
         const answer = await manager.proposeRead(SHARD_ID, message.sql, message.params, {
           mode: 'bounded_stale',
           maxStaleMs: message.maxStaleMs,
+          ...(typeof message.nowMs === 'number' ? { callerNowMs: message.nowMs } : {}),
         });
         const progress = await group.getProgress();
         send({

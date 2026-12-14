@@ -95,6 +95,11 @@ export default defineConfig({
       // `read()`, `readBytes()` and `proposeRead()`.
       'src/__tests__/unit/IT284-the-sql-read-names-its-port.test.ts',
       'src/__tests__/unit/IT287-a-stale-read-states-its-bound.test.ts',
+      // IT-308: the same read path one layer below the frame. It imports
+      // `ClosedTimestamp` for the error type it throws and drives the arithmetic a
+      // mutant in `requiredTs` would move, so without it those mutants report "no test
+      // was asked" rather than being judged.
+      'src/__tests__/unit/IT308-a-duration-is-judged-on-one-clock.test.ts',
       // The watchdog's own suite and the membership suite that reaches it through the
       // adapter: both import the file `QuorumWatchdog.ts` became a mutation target for,
       // and without them its mutants would be reported as "no test was asked".

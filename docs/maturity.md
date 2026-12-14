@@ -7182,3 +7182,88 @@ The rule this leaves behind: **an entry may be deleted only when a suite asserts
 lines, not when a merged dump says a process somewhere executed them.** IT-305's entry was deleted on
 the same kind of reading, and it has not been contradicted — but that is luck, and it is recorded here
 as such rather than as a method.
+
+## IT-308 — the bound one layer down
+
+Issue #12 taught `FollowerReadBarrier` that a duration is judged on the clock that stamped the
+proof. `raftGroupPort.verdict()` was repaired, the frame suite measured three callers with three
+clocks, and the guide said so. The same arithmetic ran one layer below, on the path a SQL client
+actually takes, and nothing looked: `proposeRead({ mode: 'bounded_stale' })` forwarded the caller's
+`nowMs` into `RaftGroup.readBoundedStale()`, which used it as *the* clock.
+
+```ts
+const nowMs = options.nowMs ?? Date.now();
+const closed = await this.closedTimestamp(nowMs);              // a follower ignores the argument
+const verdict = await new FollowerReadBarrier({ closedTimestamp: () => closed?.ts }, { now: () => nowMs })
+  .decide({ …, nowMs, maxStaleMs: options.maxStaleMs });       // ← the bound, derived from it
+…
+stalenessMs: Math.max(0, nowMs - proof.ts)                     // ← the age, clamped
+```
+
+`closedTimestamp(nowMs)` answers a *follower* from its own tracker — an instant this node stamped —
+and answers a *leader* with the instant it was handed. So the one argument meant two different
+things depending on the role, and `requiredTs`, the witness's `nowMs`, and the reported age all
+inherited whichever one it was.
+
+### What it cost
+
+Reproduced on `96aa176` with three OS processes, one shard, real `RaftGroup` per process over
+mTLS, leader and one follower killed so the survivor holds a proof it cannot refresh:
+`proofAge 3000 ms, margin 240, closedIndex 2, commitIndex 2, leaderAfterCut false`.
+
+| caller's clock | `maxStaleMs` | verdict | served age | witness `nowMs` | witness `stalenessMs` |
+| --- | --- | --- | --- | --- | --- |
+| not stated | 500 | `E_STALE_BOUND_EXCEEDED` | — | node | — |
+| not stated | 5000 | served | 3000 ms | node | 3000 |
+| **node − 5000** | **500** | **served** | **3000 ms** | **node − 5000** | **0** |
+| node + 5000 | 5000 | `E_STALE_BOUND_EXCEEDED` | — | — | — |
+
+The first two rows are the node's own clock working. The last two are one policy, two callers, two
+contradictory answers — and the third row's witness is self-refuting: `stalenessMs: 0` for an
+answer three seconds old, with a `closedTs` 2000 ms *after* its own `nowMs`. Two numbers in one
+record can be checked against each other, and this pair could not both be true.
+
+### The fix
+
+| Area | Change |
+| ---- | ------ |
+| `RaftGroup.readBoundedStale` | the clock is `this._clock.now()` — the group's injected monotonic clock, captured once per read; `requiredTs` and the witness's `nowMs` come from that one reading |
+| `RaftGroup.closedTimestamp` | default instant is the same monotonic clock, so the control plane's number and the read decision are one number |
+| `ReadModeOptions` | `nowMs` → `callerNowMs`, documented as reported and never derived from |
+| `StalenessWitness` | gains `clockSkewMs`, absent when the caller stated nothing |
+| `e2e/harness` | `readBounded(…, callerNowMs)` and a `nowMs` passthrough on `read:bounded`, so a case can state a clock across a real process boundary |
+
+The option was renamed rather than merely re-documented. `nowMs` on an option bag reads as "the
+instant this call is about"; `callerNowMs` reads as "whose clock this is", and the arithmetic that
+caused the defect cannot be written from the name without noticing.
+
+### Acceptance
+
+| Criterion | Result |
+| --------- | ------ |
+| a caller 5 s behind is refused the 500 ms bound, with `requiredTs` from the node's clock | `IT-308.1`, `AC-C85` |
+| a caller 5 s ahead is served a bound it can meet, and told how stale the answer is | `IT-308.2`, `AC-C86` |
+| one proof and one bound produce one verdict for every stated clock | `IT-308.3a/.3b` (four clocks, both outcomes), `AC-C87` |
+| the witness never reports a proof newer than its own clock, and its age is `nowMs − closedTs` | `IT-308.4`, `AC-C88` |
+| a stated clock is not a promise: no `maxStaleMs` is still `E_CAPABILITY_GAP` | `IT-308.7` |
+| the clock boundary is exact: a proof exactly at the bound is served, one millisecond past it refused | `IT-308.9` |
+| the same numbers survive a process boundary, a real frame and a real partition | `AC-C85..C88`, five cases, 8.6 s |
+
+### Measured
+
+| Condition | Result |
+| --------- | ------ |
+| `IT308` + `IT287` + `IT178` + `raftGroupPort` | **92 green** |
+| cluster unit suite (`test:unit`, integration and chaos excluded) | **2 948 cases: 2 947 passed, 1 failed** — `InstallSnapshotHandler` `AC 20.16` expects `/nonexistent` to be absent, and this host has a directory by that name; the failure is the fixture's, not the change's |
+| `AC-C85..C88` on three processes over mTLS | **5/5 green in 8.6 s**, no barrier calls on the follower |
+| `pnpm lint`, `typecheck`, `typecheck:tests`, `prettier`, `check:english`, `check:docs-api`, `check:public-types`, `check:doc-examples` | green |
+
+### Residue
+
+`branches` is still printed and not judged. Nineteen harness programs remain below the floor, and
+`raft-node.mjs` (85.62 / 85.29) is still the worst. The `E_STALE_BOUND_EXCEEDED` refusal carries
+its numbers in prose (`closedTs=… below requiredTs=… (from nodeNow=…)`) but not as a record; a
+caller that wants the skew of a *refused* read has to parse the message, while a served read gets
+`clockSkewMs` as a field. That asymmetry is deliberate for now — the wire's refusal already
+reports both clocks, and the in-process error has one consumer — and it is written here so the next
+iteration does not rediscover it as a surprise.
