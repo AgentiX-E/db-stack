@@ -124,6 +124,13 @@ export const TARGETS = {
       // message changed.
       "packages/node/src/extension/reach-guard.ts",
       "packages/node/src/health/copy-evidence.ts",
+      // IT-323: the standard resource-type table and its check primitive. Every
+      // comparison here is a decision an operator relies on — an enum domain that
+      // widens, a deny that stops winning over a matching allow, a mask that comes
+      // off when its reference is missing, an operation table that accepts an
+      // unknown verb at role-definition time. Coverage executes the branches; the
+      // mutants are what turns them into judged answers.
+      "packages/node/src/auth/identity/StandardTenancy.ts",
     ],
     testConfig: "packages/node/vitest.mutation.config.ts",
     concurrency: 4,

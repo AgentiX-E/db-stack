@@ -215,6 +215,10 @@ export default defineConfig({
       'src/security/__tests__/IT152-constructor-work-factor.test.ts',
       'src/security/__tests__/IT157-salt-at-construction.test.ts',
       'src/security/impl/KeyRotationManager.monotonic.test.ts',
+      // IT-323: the standard resource-type table and its condition/mask evaluator
+      // joined the node target. This is the one unit-level suite that imports the
+      // mutated module, so `check:gates`' import derivation names it here.
+      'src/auth/__tests__/IT322-standard-tenancy.test.ts',
     ],
     exclude: [],
     pool: 'forks',

@@ -167,7 +167,7 @@ under `packages/node/docs/`.
 | `monitor`        | Alert rules, thresholds, de-duplication                                          | U · I         |
 | `backup`         | Capture, digests, bucket confirmation, durable inventory, PITR                   | U · I · M · P |
 | `maintenance`    | Maintenance windows, occurrence projection                                       | U · I · M     |
-| `auth`           | Authentication interfaces and opt-in identity decision primitives, including the standard resource-type table | U · I         |
+| `auth`           | Authentication interfaces and opt-in identity decision primitives, including the standard resource-type table | U · I · M     |
 | `security`       | Key rotation, envelope encryption, tamper-evident audit chain                    | U · I · M     |
 | `audit`          | Append-only storage, per-writer hash chain, verify, read/write ports             | U · I · M · P |
 | `observability`  | W3C trace context, OpenTelemetry export                                          | U · I         |
@@ -7977,3 +7977,37 @@ The module is an opt-in vocabulary and check primitive; it does not replace the 
 registration or the `DecisionEngine` policy tree, and it introduces no refusal code beyond the
 existing tenancy vocabulary (`E_TENANT_SUSPENDED`, `E_NOT_GRANTED`, `E_CONDITION_UNMET`,
 `E_EXPLICIT_DENY` and the four vocabulary codes).
+
+## IT-323 — the standard tenancy vocabulary is judged by mutation
+
+IT-322 added `StandardTenancy` with 29 cases and 100 % coverage on all four dimensions, but the file
+had no mutation gate: a branch that is executed was still not a branch that is judged. IT-323 adds
+it to the node target in `mutation/targets.mjs` and names its conformance suite in
+`packages/node/vitest.mutation.config.ts` so `check:gates` sees the import graph satisfied.
+
+### Cases added against the survivors
+
+The first targeted run measured **91.38 %** (424 killed, 40 survived). The survivors were of three
+shapes: refusal detail messages that no case asserted, missing boundaries the cases had not reached,
+and two redundant paths. Twenty-two detail assertions now pin the named value in every refusal
+(the type, attribute, operator, reference, bound and mask property); four cases pin non-coercion in
+the evaluator (a non-string operand is not a reference, a non-number is not a comparison), the
+64-entry list ceiling, a single-child `all`/`any`, depth through `all`/`any`, and the eq-path
+reference check. Two source simplifications removed duplication instead of testing around it:
+`validateSelector` delegates the type refusal to `validateCondition`, which already owns it, and the
+mask loop no longer fabricates an empty array default. The suite is now **33 cases**.
+
+### Acceptance
+
+| Criterion                                             | Result                                                         |
+| ----------------------------------------------------- | -------------------------------------------------------------- |
+| `IT322-standard-tenancy.test.ts`                      | 33 passed                                                      |
+| `StandardTenancy.ts` judged coverage                  | 100 / 100 / 100 / 100                                          |
+| targeted mutation (`--mutate .../StandardTenancy.ts`) | **99.78 %** — 461 killed, 0 timeouts, 1 equivalent survivor    |
+| node mutation target                                  | 19 files across six modules; gate still breaks at 86           |
+| node README                                           | 4 605 cases in 275 files, auth 161 cases, mutation row updated |
+
+The single survivor is the `?? ''` fallback for the operator of an empty condition in
+`evaluateCondition`: every unknown operator, including the fallback, takes the `default: return false`
+branch, so no input distinguishes the replacement from the original. It is left recorded rather than
+suppressed; no `// Stryker disable` exists in the repository.

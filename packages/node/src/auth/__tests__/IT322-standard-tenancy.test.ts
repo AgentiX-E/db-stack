@@ -43,6 +43,18 @@ function refusalCode(fn: () => void): string {
   return (caught as TenancyVocabularyError).code;
 }
 
+/** Run a refusal and return the named code without hiding the error class. */
+function refusalOf(fn: () => void): TenancyVocabularyError {
+  let caught: unknown;
+  try {
+    fn();
+  } catch (error) {
+    caught = error;
+  }
+  expect(caught).toBeInstanceOf(TenancyVocabularyError);
+  return caught as TenancyVocabularyError;
+}
+
 const NEW_ROWS: ReadonlyArray<
   [StandardResourceType, readonly string[], Readonly<Record<string, 'string' | readonly string[]>>]
 > = [
@@ -140,6 +152,18 @@ describe('IT-322.2 — the five rows validate their own attributes', () => {
     );
   });
 
+  it('names the offending type, attribute or value in its refusal detail', () => {
+    expect(refusalOf(() => validateResourceAttributes('novadb.mystery', {})).detail).toBe(
+      'resource type novadb.mystery is not in the standard table',
+    );
+    expect(refusalOf(() => validateResourceAttributes('novadb.ontology.document', { mystery: 'x' })).detail).toBe(
+      'resource attribute mystery',
+    );
+    expect(refusalOf(() => validateResourceAttributes('novadb.ontology.projection', { face: 'sql' })).detail).toBe(
+      'face=sql is outside its domain',
+    );
+  });
+
   it('refuses an out-of-domain enum as E_ATTRIBUTE_ENUM', () => {
     expect(refusalCode(() => validateResourceAttributes('novadb.ontology.projection', { face: 'sql' }))).toBe(
       'E_ATTRIBUTE_ENUM',
@@ -228,6 +252,82 @@ describe('IT-322.4 — the closed condition language validates refs, shapes and 
     );
   });
 
+  it('names the malformed shape, reference, attr or bound in its refusal detail', () => {
+    expect(refusalOf(() => validateCondition({ eq: ['resource.region', 'eu'] }, 'novadb.mystery')).detail).toBe(
+      'resource type novadb.mystery is not in the standard table',
+    );
+    expect(refusalOf(() => validateCondition({ exists: 'resource.mystery' }, DOCUMENT)).detail).toBe(
+      'resource attribute mystery',
+    );
+    expect(refusalOf(() => validateCondition({ exists: 'role.mystery' }, DOCUMENT)).detail).toBe(
+      'role attribute mystery',
+    );
+    expect(refusalOf(() => validateCondition('x' as unknown as Condition, DOCUMENT)).detail).toBe(
+      'condition must be an object',
+    );
+    expect(refusalOf(() => validateCondition([] as unknown as Condition, DOCUMENT)).detail).toBe(
+      'condition must be an object',
+    );
+    expect(refusalOf(() => validateCondition({} as Condition, DOCUMENT)).detail).toBe(
+      'condition carries exactly one operator',
+    );
+    expect(
+      refusalOf(() => validateCondition({ contains: ['context.purpose', 'audit'] } as Condition, DOCUMENT)).detail,
+    ).toBe('operator contains');
+    expect(refusalOf(() => validateCondition({ all: [] } as Condition, DOCUMENT)).detail).toBe(
+      'all takes one to sixteen conditions',
+    );
+    expect(refusalOf(() => validateCondition({ any: 'x' } as Condition, DOCUMENT)).detail).toBe(
+      'any takes one to sixteen conditions',
+    );
+    expect(refusalOf(() => validateCondition({ eq: ['context.purpose'] } as Condition, DOCUMENT)).detail).toBe(
+      'eq takes [reference, value]',
+    );
+    expect(refusalOf(() => validateCondition({ in: ['context.purpose', 'audit'] } as Condition, DOCUMENT)).detail).toBe(
+      'in takes a list of one to sixty-four scalars',
+    );
+    expect(refusalOf(() => validateCondition({ lt: ['context.score', 'ten'] } as Condition, DOCUMENT)).detail).toBe(
+      'lt takes a number',
+    );
+    expect(refusalOf(() => validateCondition({ prefix: ['resource.domain', 1] } as Condition, DOCUMENT)).detail).toBe(
+      'prefix takes a string',
+    );
+    expect(refusalOf(() => validateCondition({ exists: 42 } as Condition, DOCUMENT)).detail).toBe(
+      'reference 42 must be namespaced',
+    );
+    expect(refusalOf(() => validateCondition({ exists: 'subject.id' } as Condition, DOCUMENT)).detail).toBe(
+      'reference subject.id must be namespaced',
+    );
+    const coercibleRef = { toString: () => 'context.x' };
+    expect(refusalCode(() => validateCondition({ eq: [coercibleRef, 'x'] } as unknown as Condition, DOCUMENT))).toBe(
+      'E_CONDITION_INVALID',
+    );
+    expect(refusalCode(() => validateCondition({ eq: ['resource.mystery', 'x'] } as Condition, DOCUMENT))).toBe(
+      'E_ATTRIBUTE_UNKNOWN',
+    );
+    const budget = refusalOf(() => {
+      const leaves = (count: number): Condition => ({
+        all: Array.from({ length: count }, () => ({ exists: 'context.x' })),
+      });
+      validateCondition({ all: [leaves(16), leaves(16), leaves(16), leaves(12)] }, DOCUMENT);
+    });
+    expect(budget.detail).toBe('condition exceeds the node budget');
+    const depthBudget = refusalOf(() => {
+      let nested: Condition = { exists: 'context.x' };
+      for (let i = 0; i < 9; i++) nested = { all: [nested] };
+      validateCondition(nested, DOCUMENT);
+    });
+    expect(depthBudget.detail).toBe('condition exceeds the nesting budget');
+  });
+
+  it('accepts a single child under all and any and a full list of sixty-four', () => {
+    expect(() => validateCondition({ all: [{ exists: 'context.x' }] }, DOCUMENT)).not.toThrow();
+    expect(() => validateCondition({ any: [{ exists: 'context.x' }] }, DOCUMENT)).not.toThrow();
+    const sixtyFour = Array.from({ length: 64 }, () => 'audit');
+    expect(() => validateCondition({ in: ['context.purpose', sixtyFour] }, DOCUMENT)).not.toThrow();
+    expect(() => validateCondition({ nin: ['context.purpose', sixtyFour] }, DOCUMENT)).not.toThrow();
+  });
+
   it('refuses malformed shapes and bad references as E_CONDITION_INVALID', () => {
     const bad: unknown[] = [
       'not-an-object',
@@ -280,6 +380,13 @@ describe('IT-322.4 — the closed condition language validates refs, shapes and 
     };
     expect(() => validateCondition(nestedNot(8), DOCUMENT)).not.toThrow();
     expect(refusalCode(() => validateCondition(nestedNot(9), DOCUMENT))).toBe('E_CONDITION_INVALID');
+    const nestedAll = (depth: number): Condition => {
+      let condition: Condition = { exists: 'context.x' };
+      for (let i = 0; i < depth; i++) condition = { all: [condition] };
+      return condition;
+    };
+    expect(() => validateCondition(nestedAll(8), DOCUMENT)).not.toThrow();
+    expect(refusalCode(() => validateCondition(nestedAll(9), DOCUMENT))).toBe('E_CONDITION_INVALID');
   });
 });
 
@@ -340,6 +447,17 @@ describe('IT-322.5 — the condition evaluator is closed and total', () => {
     expect(evaluateCondition({ eq: ['context.purpose', 'audit'] }, {})).toBe(false);
     expect(evaluateCondition({ contains: ['context.purpose', 'audit'] }, env)).toBe(false);
     expect(evaluateCondition({}, env)).toBe(false);
+  });
+
+  it('never coerces a non-string operand into a reference or a non-number into a comparison', () => {
+    const coercible = { toString: () => 'context.expected' };
+    expect(evaluateCondition({ eq: ['resource.classification', coercible] }, env)).toBe(false);
+    expect(evaluateCondition({ in: ['context.missing', [undefined]] }, env)).toBe(false);
+    expect(evaluateCondition({ lt: ['context.purpose', 'z'] }, env)).toBe(false);
+    expect(evaluateCondition({ gt: ['context.score', '0'] }, env)).toBe(false);
+    expect(evaluateCondition({ gt: ['resource.pii', 0] }, env)).toBe(false);
+    expect(evaluateCondition({ lte: ['resource.pii', 1] }, env)).toBe(false);
+    expect(evaluateCondition({ gte: ['context.purpose', 'a'] }, env)).toBe(false);
   });
 });
 
@@ -427,6 +545,18 @@ describe('IT-322.6 — bindings carry an optional mask evaluated at check time',
         }),
       ),
     ).toBe('E_CONDITION_INVALID');
+    expect(
+      refusalOf(() =>
+        validateBinding({
+          selector: { type: 'novadb.ontology.document' },
+          effect: 'allow',
+          mask: [{ property: '' }],
+        }),
+      ).detail,
+    ).toBe('mask property must be a non-empty string');
+    expect(refusalOf(() => validateBinding({ selector: { type: 'novadb.mystery' }, effect: 'allow' })).detail).toBe(
+      'resource type novadb.mystery is not in the standard table',
+    );
     expect(
       refusalCode(() =>
         validateBinding({

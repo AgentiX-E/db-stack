@@ -379,9 +379,9 @@ export function evaluateCondition(condition: Condition | null | undefined, env: 
 }
 
 function validateSelector(selector: BindingSelector): void {
-  if (schemaOf(selector.type) === undefined) {
-    refuse('E_RESOURCE_TYPE_UNKNOWN', `resource type ${selector.type} is not in the standard table`);
-  }
+  // Both calls validate the selector type first, so one check here would be a
+  // second answer to the same question. Keeping one owner of the refusal is what
+  // makes `E_RESOURCE_TYPE_UNKNOWN` name its type in one place.
   validateCondition(selector.resource ?? null, selector.type);
   validateCondition(selector.role ?? null, selector.type);
 }
@@ -451,8 +451,11 @@ export function checkTenancyAccess(input: StandardCheckInput): StandardCheckResu
       checks: { masked: [] },
     };
   }
-  const masked = (allow.mask ?? [])
-    .filter((mask) => !evaluateCondition(mask.unless ?? null, env))
-    .map((mask) => mask.property);
+  const masked: string[] = [];
+  if (allow.mask !== undefined) {
+    for (const mask of allow.mask) {
+      if (!evaluateCondition(mask.unless ?? null, env)) masked.push(mask.property);
+    }
+  }
   return { allowed: true, checks: { masked } };
 }
