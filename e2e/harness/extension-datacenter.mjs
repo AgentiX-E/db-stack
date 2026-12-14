@@ -338,7 +338,11 @@ const server = https.createServer(
         try {
           peer = await beliefOf(from);
         } catch (error) {
-          answer(res, 502, { dc: cfg.dc, error: error instanceof Error ? error.message : String(error) });
+          // The refusal names the failure in fixed words rather than echoing the thrown
+          // message: a response body carrying exception text is a disclosure surface.
+          const refusal =
+            error instanceof SyntaxError ? 'the peer did not answer with JSON' : 'the peer could not be reached';
+          answer(res, 502, { dc: cfg.dc, error: refusal });
           return;
         }
         const conflictsBefore = store.conflicts.length;

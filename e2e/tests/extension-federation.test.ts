@@ -628,7 +628,7 @@ describe('The datacenter refusal surface', () => {
     try {
       const refused = await call<{ dc: string; error: string }>(dc.port, `/adopt?from=${roguePort}`);
       expect(refused.dc).toBe('dc-a');
-      expect(refused.error).toMatch(/JSON/i);
+      expect(refused.error).toBe('the peer did not answer with JSON');
     } finally {
       await new Promise<void>((resolve) => rogue.close(() => resolve()));
     }
