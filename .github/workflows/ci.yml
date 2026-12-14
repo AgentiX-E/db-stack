@@ -818,6 +818,25 @@ jobs:
     # 45 minutes was the full suite under `--coverage`; the V8 dumps every child now
     # writes cost I/O on top of that, so the budget grows with the measurement.
     timeout-minutes: 55
+    # The coverage job is also the report that judges every harness program. Without
+    # PostgreSQL the host-infrastructure suite skips its RLS case, which left
+    # pg-rls-client.mjs unmeasured in the one report the gate reads; the service
+    # supplies the server the program asks for, so all 35 programs are measured here.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: testpass
+          POSTGRES_DB: dbstack_test
+        ports:
+          - 15432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d dbstack_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DBSTACK_PG_URL: postgresql://postgres:testpass@127.0.0.1:15432/dbstack_test
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4

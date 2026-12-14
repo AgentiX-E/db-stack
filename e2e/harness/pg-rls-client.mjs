@@ -26,19 +26,10 @@ function send(message) {
   process.send?.(message);
 }
 
-let pg;
-try {
-  pg = await import('pg');
-} catch (err) {
-  send({ type: 'error', data: { message: `pg driver unavailable: ${err.message}` } });
-  process.exit(3);
-}
-
-const Client = pg.Client ?? pg.default?.Client;
-if (!Client) {
-  send({ type: 'error', data: { message: 'pg driver has no Client export' } });
-  process.exit(3);
-}
+// `pg` is a dev dependency of this package and installed with the workspace, so
+// the import cannot fail and the module always exports Client; the branches that
+// answered those states could not run in a real process.
+const { Client } = await import('pg');
 
 async function run() {
   const client = new Client({ connectionString: cfg.connectionString });

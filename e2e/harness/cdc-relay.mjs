@@ -21,8 +21,10 @@
  *
  * IPC contract
  * ------------
- *   parent → relay : { cmd: 'status' } | { cmd: 'stop' }
+ *   parent → relay : { cmd: 'status' } | { cmd: 'stop' } | { cmd: 'release' }
+ *                    | { cmd: 'send', messageId?, type?, payload? } (sender only)
  *   relay  → parent : { type: 'ready' } | { type: 'status', data } | { type: 'error', data }
+ *                    | { type: 'released', data } | { type: 'stopped' } | { type: 'sent', data }
  */
 
 import { appendFileSync, closeSync, fsyncSync, mkdirSync, openSync } from 'node:fs';
@@ -31,6 +33,7 @@ import {
   CDCSubscriptionPump,
   CDCPublicationRegistry,
   ExactlyOnceCDCPipeline,
+  HLC,
   createCDCPipeline,
   FileChangeLogReader,
   HttpCDCSink,
@@ -56,6 +59,26 @@ function send(message) {
 
 function stage(name) {
   process.stderr.write(`[relay ${cfg.role}:${cfg.nodeId}] ${name}\n`);
+}
+
+/**
+ * A frame a test asks the sender to put on the wire.
+ *
+ * The normal path builds every frame from a change the pipeline produced, so the
+ * receiver's two defensive arms — an acknowledgement arriving on a data channel, and
+ * a payload that is not a change — had no producer in the harness. This command is
+ * that producer, and it goes through the same TLS transport the changes use.
+ */
+function probeFrame(msg) {
+  return {
+    messageId: msg.messageId ?? `probe-${Date.now()}`,
+    sourcePeerId: cfg.nodeId,
+    targetPeerId: cfg.peer.nodeId,
+    payload: new TextEncoder().encode(msg.payload ?? ''),
+    timestamp: new HLC(cfg.nodeId).now(),
+    createdAt: Date.now(),
+    ...(msg.type === undefined ? {} : { type: msg.type }),
+  };
 }
 
 let transport;
@@ -294,6 +317,11 @@ async function main() {
       } else if (msg.cmd === 'release') {
         applyLimit = Infinity;
         send({ type: 'released', data: { applied, held } });
+      } else if (msg.cmd === 'send') {
+        if (cfg.role !== 'sender') throw new Error('only a sender can send a probe frame');
+        const frame = probeFrame(msg);
+        const sent = await transport.send(frame);
+        send({ type: 'sent', data: { messageId: frame.messageId, sent } });
       } else if (msg.cmd === 'stop') {
         if (pump) await pump.stop();
         if (pipeline) await pipeline.cleanup();

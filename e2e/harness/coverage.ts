@@ -112,13 +112,6 @@ export const UNMEASURED: ReadonlyArray<{ file: string; reason: string; roadmap: 
     roadmap: 'IT-2026-12-12i',
   },
   {
-    file: 'harness/pg-rls-client.mjs',
-    reason:
-      'it needs `DBSTACK_PG_URL`, and the coverage job has no PostgreSQL. It is measured in the ' +
-      'host-infrastructure job, which supplies a real server, so the number exists — just not in this report',
-    roadmap: 'IT-2026-12-12i',
-  },
-  {
     file: 'harness/extension-fixtures.mjs',
     reason:
       'it is the one program in this directory that suites *import* rather than spawn, so V8 records the ' +

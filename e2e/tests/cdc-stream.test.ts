@@ -638,4 +638,105 @@ describe('the CDC relay control surface', () => {
     expect(code).toBe(1);
     expect(stderr.join('')).toContain('[relay sender] fatal');
   }, 60_000);
+
+  it('a relay started without CDC_RELAY_CONFIG names the variable and exits 2', async () => {
+    const environment = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'CDC_RELAY_CONFIG'));
+    const child = spawn(process.execPath, [join(import.meta.dirname, '..', 'harness', 'cdc-relay.mjs')], {
+      env: environment,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const stderr: string[] = [];
+    child.stderr?.on('data', (chunk: Buffer) => stderr.push(chunk.toString()));
+    const code = await new Promise<number | null>((resolve) => child.once('exit', (exitCode) => resolve(exitCode)));
+    expect(code).toBe(2);
+    expect(stderr.join('')).toContain('CDC_RELAY_CONFIG missing');
+  }, 60_000);
+
+  it('a receiver ignores cdc_ack frames and refuses an undecodable frame by name', async () => {
+    const [eastPort, westPort] = await getFreePorts(2);
+    const logDir = makeTempDir('cdc-probe-log');
+    const eastDir = makeTempDir('cdc-probe-east');
+    const westDir = makeTempDir('cdc-probe-west');
+    dirs.push(logDir, eastDir, westDir);
+
+    const writer = track(spawnChangeWriter({ dir: logDir, table: TABLE, nodeId: 'probe' }, 'writer-probe'));
+    await writer.waitForType('ready', 30_000);
+
+    const appliedFile = join(westDir, 'applied.jsonl');
+    const receiver = track(
+      spawnCdcRelay(
+        {
+          role: 'receiver',
+          nodeId: 'dc-probe-west',
+          transportNodeId: 2,
+          dir: westDir,
+          appliedFile,
+          listen: { host: '127.0.0.1', port: westPort },
+          peer: { nodeId: 'dc-probe-east', host: '127.0.0.1', port: eastPort, transportNodeId: 1 },
+          tls: certs.nodes[1],
+        },
+        'receiver-probe',
+      ),
+    );
+    await receiver.waitForType('ready', 40_000);
+    const sender = track(
+      spawnCdcRelay(
+        {
+          role: 'sender',
+          nodeId: 'dc-probe-east',
+          transportNodeId: 1,
+          dir: eastDir,
+          logDir,
+          table: TABLE,
+          listen: { host: '127.0.0.1', port: eastPort },
+          peer: { nodeId: 'dc-probe-west', host: '127.0.0.1', port: westPort, transportNodeId: 2 },
+          tls: certs.nodes[0],
+          pollIntervalMs: 10,
+          pumpIntervalMs: 20,
+          ackTimeoutMs: 100,
+        },
+        'sender-probe',
+      ),
+    );
+    await sender.waitForType('ready', 40_000);
+    await waitUntil(
+      async () => ((await sender.status<SenderStatus>()).transport?.peersConnected ?? 0) >= 1,
+      30_000,
+      'the sender to connect to the receiver',
+      100,
+      () => sender.status<SenderStatus>(),
+    );
+
+    // The control surface belongs to a sender; a receiver that is asked to send a
+    // frame answers with the error the IPC handler's own catch produces.
+    const refused = await receiver.request<string>('send', { payload: '' }, 'error');
+    expect(refused).toContain('only a sender can send a probe frame');
+
+    const ack = await sender.request<{ messageId: string; sent: boolean }>(
+      'send',
+      { messageId: 'ack-ignored', type: 'cdc_ack', payload: '{"ok":true}' },
+      'sent',
+    );
+    expect(ack).toEqual({ messageId: 'ack-ignored', sent: true });
+
+    const poison = await sender.request<{ messageId: string; sent: boolean }>(
+      'send',
+      { messageId: 'poison-1', payload: 'not a change' },
+      'sent',
+    );
+    expect(poison).toEqual({ messageId: 'poison-1', sent: true });
+
+    // Seeing the refusal in the receiver's own stderr proves both frames crossed the
+    // TLS socket in order: the ack was ignored, then the poison was named.
+    await waitUntil(
+      async () => receiver.stderrTail.some((line) => line.includes('undecodable frame poison-1')),
+      15_000,
+      'the receiver to name the undecodable frame',
+      50,
+    );
+    const status = await receiver.status<ReceiverStatus>();
+    expect(status.applied).toBe(0);
+    expect(status.delivered).toBe(0);
+    expect(status.deduped).toBe(0);
+  }, 120_000);
 });

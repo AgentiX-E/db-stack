@@ -408,7 +408,7 @@ rule that never fires.
 | **CDC delivery over a network** | Not covered | The pump hands events to an `ICDCSink` the deployment supplies; the sinks exercised in CI are in-process (a recording sink, `InMemoryCDCSink`, the resolver, the failure injector). A webhook or Kafka sink is application code, and no suite here drives one over a real socket. The ordering, retry and loss properties are measured against the sink contract; a sink that lies about accepting a batch is outside it, and the contract says so. |
 | **Coverage of the gates** | Covered | `pnpm test:scripts && pnpm check:script-coverage` runs the gate suite a second time under Node's own coverage and judges the result: every `scripts/*.mjs` must appear in the report, or be listed with a reason and a roadmap id; every measured gate must clear 95 % on lines, branches and functions; and a recorded debt that was paid — or that grew — fails the gate. It found why nobody could quote a number before: a coverage report lists the files that were **loaded**, so six of the fifteen gates were simply absent from it, and losing all coverage of a gate made the report _shorter_ rather than red — the same shape as the documentation gate that used to skip packages with no `docs/`. **Fifteen** scripts are measured, and **both** lists are now empty. `check-package` was the last entry in `UNMEASURED` (importing it _ran_ the check) and `package-targets.mjs` the last in `BELOW_FLOOR` (three `behaviour` closures that called the built artefact, in a job with no `dist/`). The first is a driver whose process, sinks and target table are parameters, judged by 21 cases that build throwaway packages with a real `dist/` — including the rule that a package ships its docs, which now has a case in which it fires. The second is gone: its closures became `e2e/harness/published-probes.mjs`, a child programme run in the E2E job where there is a build, so the table they lived in had no reason left to be a module of its own. Eight scripts are at 100 % on all three dimensions and every other one clears the floor. The floor is measured on a pinned engine (`22.13.1`) and the gate prints that engine in its header, because V8's branch accounting moved inside the 22.x line: the same commit read 95.45 % for `audit-policy` on one minor and 93.48 % on another. Writing the cases found three defects in gates that predate them, and one in the code they were written against: `check-public-types` reported a type declared inside an exported namespace as one a consumer cannot name, `check-gates` never read the root manifest, `check-docs-api` discovered packages from three hard-coded directory names, and `check-package`'s new summary printed four frames of `node:internal` as the whole diagnosis of a failed probe — the first fixture said so. |
 
-| **Harness `.mjs` child programs** | Gated, campaign complete (IT-320) | Each program is spawned by a suite and its V8 dump merged, so every one is either measured and above the floor or named in `UNMEASURED` with a reason a gate re-checks (`pnpm coverage:harness`). Twenty-three programs were still below 95 % on the judged dimensions at IT-303, nineteen at IT-306, seventeen after IT-312, and **zero** after IT-320: `BELOW_FLOOR` is empty, leaving the three by-construction `UNMEASURED` entries (`blackhole.mjs`, `pg-rls-client.mjs`, `extension-fixtures.mjs`). `branches` is printed and not judged, because it is the one dimension that moves between two runs of one commit. |
+| **Harness `.mjs` child programs** | Gated, campaign complete (IT-321) | Each program is spawned by a suite and its V8 dump merged, so every one is either measured and above the floor or named in `UNMEASURED` with a reason a gate re-checks (`pnpm coverage:harness`). Twenty-three programs were still below 95 % on the judged dimensions at IT-303, nineteen at IT-306, seventeen after IT-312, and **zero** after IT-320: `BELOW_FLOOR` is empty. IT-321 supplied PostgreSQL to the coverage job so `pg-rls-client.mjs` is measured there too, leaving the two by-construction `UNMEASURED` entries (`blackhole.mjs`, `extension-fixtures.mjs`). `branches` is printed and not judged, because it is the one dimension that moves between two runs of one commit. |
 
 Each row is tracked in the roadmap in
 [`db-stack-docs`](https://github.com/AgentiX-E/db-stack-docs/blob/main/plan/ROADMAP.md) with
@@ -7890,3 +7890,53 @@ finding rather than an absorption.
 Branch coverage stays printed and not judged by design. The three `UNMEASURED` entries are
 `blackhole.mjs` (frozen event loop by construction), `pg-rls-client.mjs` (Runner PostgreSQL)
 and `extension-fixtures.mjs` (imported by suites, so V8 records Vitest's rewritten text).
+
+## IT-321 — the ledger read on the Runner: the relay's quiet frames and the PostgreSQL client
+
+**Opened.** 2026-12-14, from CI run `49319562801` on `8e0fd3d`: `Coverage (e2e harness)` failed.
+`cdc-relay.mjs` read lines 94.56 / statements 94.05 against the 95 % floor, with lines 47-48,
+141, 159-160 and 306 unexecuted — the bare-config guard, the receiver's `cdc_ack` arm, its
+undecodable-frame arm and the IPC handler's catch. The same table named `pg-rls-client.mjs`
+unmeasured because the coverage job supplied no PostgreSQL, while its entry said the number
+existed in the host-infrastructure job — no step there measured it.
+**Delivered.** 2026-12-14, 45 min estimated, 25 min taken.
+**Phase.** P1 — make the last floor reading true on the Runner and measure the fourth program.
+
+### Changes
+
+| Area | Change | Files |
+| ---- | ------ | ----- |
+| CDC relay | `send` IPC command builds a probe frame on the sender's TLS transport and answers `sent`; the receiver refuses the command through the handler catch; a bare start exits 2 | `e2e/harness/cdc-relay.mjs`, `e2e/harness/support.ts` |
+| CDC tests | a bare relay names the variable and exits 2; a real TLS `cdc_ack` frame is ignored, an undecodable frame is named and refused while the receiver's counters stay zero | `e2e/tests/cdc-stream.test.ts` |
+| PostgreSQL client | the unreachable driver/Client branches are deleted (`pg` is a workspace dependency); missing config exits 2; an unreachable server is reported, IPC noise is ignored, and stop exits 0 | `e2e/harness/pg-rls-client.mjs`, `e2e/tests/host-infrastructure.test.ts` |
+| Coverage job | `postgres:16-alpine` service and `DBSTACK_PG_URL` added to `coverage-e2e`, so the RLS suite runs and the client is measured in the gate's own report | `.github/workflows/ci.yml` |
+| Ledger | `pg-rls-client.mjs` entry deleted; 2 unmeasured remain | `e2e/harness/coverage.ts` |
+| Docs | maturity IT-321 | `docs/maturity.md`, `db-stack-docs` |
+
+### Findings
+
+- On the Runner, IT-320's `cdc-relay` number was 94.56 / 94.05, below the floor; the local
+  reading had counted lines 47-48 as executed. The bare start, the acknowledgment frame, the
+  undecodable frame and the IPC catch now have real cases, and the local reading is
+  100 / 100 / 100 with no missed line.
+- `pg-rls-client.mjs` carried two unreachable branches (driver import failure, missing `Client`
+  export) and was never measured in the coverage job. With a real PostgreSQL service the
+  program reads 100 / 100 / 100, and both the bare-start and the unreachable-server cases
+  exercise the remaining refusal paths.
+
+### Verification
+
+| Condition | Result |
+| --------- | ------ |
+| `cdc-stream.test.ts` | 12 passed |
+| `host-infrastructure.test.ts` (local PostgreSQL 16) | 13 passed |
+| `host-infrastructure.test.ts` (no `DBSTACK_PG_URL`) | 12 passed, 1 skipped |
+| judged coverage, local | `cdc-relay.mjs` 100 / 100 / 100; `pg-rls-client.mjs` 100 / 100 / 100 |
+| ledger | 0 below-floor + 2 unmeasured = 2 of 35 harness programs |
+| lint / typecheck / format (e2e) | green |
+
+### Residue
+
+The two remaining `UNMEASURED` entries are by construction: `blackhole.mjs` freezes its event
+loop before any exit hook, and `extension-fixtures.mjs` is imported rather than spawned, so V8
+records Vitest's rewritten text.

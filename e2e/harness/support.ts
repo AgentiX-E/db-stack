@@ -74,6 +74,9 @@ export interface NodeMessage {
     | 'done'
     // The CDC relay's answer to `release`, which lifts the receiver's `applyLimit`.
     | 'released'
+    // The CDC relay's answer to `send`: the id of the probe frame and whether the
+    // transport accepted it onto the wire.
+    | 'sent'
     // The federation gateway's control-plane answers: a change adopted from the
     // local engine, a sweep the suite asked for, a heartbeat it sent or injected,
     // and the transfer id a bootstrap started with.

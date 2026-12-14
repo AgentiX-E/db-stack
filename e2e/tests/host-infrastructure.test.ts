@@ -388,3 +388,41 @@ describe.runIf(Boolean(PG_URL))('PostgreSQL RLS against a real server', () => {
     );
   }, 60_000);
 });
+
+describe('PostgreSQL RLS client refusals', () => {
+  it('AC-R5: a client started without PG_RLS_CLIENT_CONFIG names the variable and exits 2', async () => {
+    const environment = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => key !== 'PG_RLS_CLIENT_CONFIG'),
+    );
+    const child = new ChildNode(
+      'pg-rls-client-bare',
+      spawn(process.execPath, [join(HARNESS, 'pg-rls-client.mjs')], {
+        env: environment,
+        stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+      }),
+    );
+    await child.waitForExit(15_000);
+    expect(child.exitStatus).toBe(2);
+    expect(child.stderrTail.join('\n')).toContain('PG_RLS_CLIENT_CONFIG');
+  });
+
+  it('AC-R5: an unreachable server is reported as an error, IPC noise is ignored, and stop exits 0', async () => {
+    const [closedPort] = await getFreePorts(1);
+    const client = track(
+      spawnWith(
+        'PG_RLS_CLIENT_CONFIG',
+        'pg-rls-client.mjs',
+        { connectionString: `postgresql://postgres:testpass@127.0.0.1:${closedPort}/dbstack_test` },
+        'pg-rls-client-unreachable',
+      ),
+    );
+    await client.waitForType('ready', 30_000);
+    client.send({});
+    client.send({ cmd: '' });
+    const failure = await client.request<{ message: string }>('run', {}, 'error', 30_000);
+    expect(failure.message).toContain('ECONNREFUSED');
+    client.send({ cmd: 'stop' });
+    await client.waitForExit(15_000);
+    expect(client.exitStatus).toBe(0);
+  }, 60_000);
+});
