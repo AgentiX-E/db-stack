@@ -7590,3 +7590,49 @@ The host still keeps its own independent check at the decision point (for exampl
 actor currently holds the reserved role) — the primitive refuses the request it can see, not
 the state it cannot. The vocabulary of non-delegable operations and reserved roles remains
 the host's to supply.
+
+## IT-315 — three harness programs paid: the vanished client, the malformed frame, the occupied port
+
+Three programs sat on the harness ledger for the refusal paths an ordinary happy-path suite
+never reaches. Each was paid by a real process over real sockets, not by a unit stub.
+
+### What the three cases assert
+
+| Case | Claim |
+| ---- | ----- |
+| AC-F22-13 | a client that writes a burst of 200 requests and leaves before the replies are written makes the fenced store report `socket: write EPIPE` over IPC, and the next mTLS client is still served (`fenced-store.mjs` 100 / 100 / 100) |
+| AC-F13 (new arm) | an empty IPC message is ignored, a null frame is caught and reported as an error without ending the source, and the same process still pushes a real CDC frame over mTLS (`edge-source.mjs` 100 / 100 / 100) |
+| AC-RV5 / AC-RV6 | arming `decision` drops a `/decision` request with a malformed body (its kind is still `decision`), arming `root` drops `/`, `{ cmd: 'state' }` answers `{ armed: null, forwarded: 2, dropped: 2 }`, `pass` heals the link; a second link on the occupied port reports `EADDRINUSE` and the first still answers (`reply-void.mjs` 100 / 100 / 100) |
+
+### The previous ledger note was wrong
+
+The `fenced-store.mjs` entry stated that a client could not fail an established TLS 1.3
+connection from outside, so the socket `'error'` listener was unreachable. A burst large
+enough to leave unread replies in the client's receive buffer followed by `socket.destroy()`
+makes the peer send a reset, and the server's next write raises `EPIPE` — measured 5/5 before
+the case was added. The entry is deleted.
+
+### The ledger, after this payment
+
+| Program | Recorded | After | Ledger |
+| ------- | -------- | ----- | ------ |
+| `harness/fenced-store.mjs` | functions 92.30 | **100 / 100 / 100** | entry deleted |
+| `harness/edge-source.mjs` | lines 89.28 / statements 86.66 | **100 / 100 / 100** | entry deleted |
+| `harness/reply-void.mjs` | lines 88.33 / statements 89.23 / functions 92.85 | **100 / 100 / 100** | entry deleted |
+
+**14** programs remain in `BELOW_FLOOR`, plus 3 `UNMEASURED` — 17 across both debt lists
+out of 35 harness programs.
+
+### Acceptance
+
+| Criterion | Result |
+| --------- | ------ |
+| `fenced-store-protocol.test.ts` | 5 passed |
+| `federation-edge.test.ts` | 4 passed |
+| `reply-void-unreachable-owner.test.ts` | 4 passed |
+| judged dimensions on the three programs | 100 / 100 / 100 each in their suites |
+
+### Residue
+
+Branch coverage stays printed and not judged by design. The remaining 14 below-floor
+programs are outside the cluster adapter and node tenancy paths.

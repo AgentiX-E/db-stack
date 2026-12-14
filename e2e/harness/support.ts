@@ -95,6 +95,8 @@ export interface NodeMessage {
     // the client it dropped because the CA did not vouch for it.
     | 'reply'
     | 'state'
+    // The reply-void link's answer to `arm` / `pass`: which request kind is currently armed.
+    | 'armed'
     | 'result'
     // The replica-port probe's verdicts: one row per arm of `IShardReplica`, each with
     // whether it held and, when it did not, what it saw instead of the contract.

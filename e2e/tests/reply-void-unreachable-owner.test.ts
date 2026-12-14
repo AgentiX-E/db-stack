@@ -76,12 +76,12 @@ async function startOwner(): Promise<number> {
 }
 
 /** The link, in its own process, pointed at whatever port the case decided is the owner. */
-async function startLink(upstreamPort: number): Promise<{ node: ChildNode; port: number }> {
+async function startLink(upstreamPort: number, listenPort = 0): Promise<{ node: ChildNode; port: number }> {
   const child = spawn(process.execPath, [VOID], {
     env: {
       ...process.env,
       REPLY_VOID_CONFIG: JSON.stringify({
-        port: 0,
+        port: listenPort,
         upstream: { port: upstreamPort },
         cert: { key: certs.nodes[1]!.key, cert: certs.nodes[1]!.cert, ca: certs.caPem },
       }),
@@ -139,6 +139,62 @@ describe('reply-void — the failing hop is described, not propagated', () => {
       path: '/decision',
       body: JSON.stringify({ op: 'cas' }),
     });
+  });
+
+  it('AC-RV5: the path and a malformed decision body are classified, armed requests are dropped, and state answers', async () => {
+    const owner = await startOwner();
+    const { node, port } = await startLink(owner);
+
+    const armed = (match: string | null) =>
+      node.waitFor(
+        (message) => message.type === 'armed' && (message.data as { match?: string | null }).match === match,
+        10_000,
+        `armed=${String(match)}`,
+      );
+
+    // A malformed body on `/decision` is still that kind, and the root path has its
+    // own kind; arming each one drops exactly that request.
+    node.send({ cmd: 'arm', match: 'decision' });
+    await armed('decision');
+    await expect(ask(port, '/decision', '{ not json')).rejects.toThrow();
+
+    node.send({ cmd: 'arm', match: 'root' });
+    await armed('root');
+    await expect(ask(port, '/', '')).rejects.toThrow();
+
+    const state = node.waitForType('state', 10_000);
+    node.send({ cmd: 'state' });
+    const snapshot = await state;
+    expect(snapshot.data).toEqual({ armed: null, forwarded: 2, dropped: 2 });
+
+    node.send({ cmd: 'pass' });
+    await armed(null);
+    const answer = await ask(port, '/', '');
+    expect(answer.status).toBe(200);
+  });
+
+  it('AC-RV6: a second link that cannot bind reports the listen error and does not disturb the first', async () => {
+    const owner = await startOwner();
+    const { port } = await startLink(owner);
+
+    const duplicate = spawn(process.execPath, [VOID], {
+      env: {
+        ...process.env,
+        REPLY_VOID_CONFIG: JSON.stringify({
+          port,
+          upstream: { port: owner },
+          cert: { key: certs.nodes[1]!.key, cert: certs.nodes[1]!.cert, ca: certs.caPem },
+        }),
+      },
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+    });
+    children.push(duplicate);
+    const second = new ChildNode('reply-void-duplicate', duplicate);
+    const reported = await second.waitForType('error', 15_000);
+    expect((reported.data as { message: string }).message).toMatch(/EADDRINUSE/);
+
+    const answer = await ask(port, '/', '');
+    expect(answer.status).toBe(200);
   });
 
   it('AC-RV2/RV3/RV4: an unreachable owner is a named 502, and the message goes to stderr only', async () => {

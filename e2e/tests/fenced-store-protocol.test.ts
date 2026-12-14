@@ -253,6 +253,33 @@ describe('The fenced store refuses what it cannot read', () => {
   }, 60_000);
 });
 
+describe('A client that vanishes mid-reply', () => {
+  it('AC-F22-13: reports the socket failure and keeps serving the next client', async () => {
+    const socket = await connect();
+    // A burst in one TCP segment, then the client is gone before all the replies are
+    // written: the next write lands on a socket whose peer no longer exists (`EPIPE`).
+    const burst = Array.from({ length: 200 }, (_, index) =>
+      JSON.stringify({ id: 100 + index, token: '5/1', key: `ledger/burst-${index}`, value: 'burst' }),
+    ).join('\n');
+    socket.write(`${burst}\n`);
+    socket.destroy();
+
+    const reported = await store.waitForType('error', 10_000);
+    expect((reported.data as { message: string }).message).toMatch(/^socket: /);
+
+    // The resource survived the error event: a fresh mTLS client is served.
+    const next = await connect();
+    try {
+      const admitted = await send(next, { id: 1000, token: '6/1', key: 'ledger/after-error', value: 'ok' });
+      expect(admitted.admitted).toBe(true);
+      expect(admitted.highest).toBe('6/1');
+      expect((await state()).protocol).toBe('TLSv1.3');
+    } finally {
+      next.end();
+    }
+  }, 60_000);
+});
+
 describe('The fenced store recovers the position, not the file', () => {
   it('AC-F22-12: a torn tail and an unreadable token are skipped, and the position survives', async () => {
     // What a kill mid-append leaves: a complete record, a record cut in half, and a

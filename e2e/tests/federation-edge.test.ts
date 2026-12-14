@@ -232,6 +232,32 @@ describe('E2E — edge CDC intake over real mTLS (AC-F13)', () => {
     }
   });
 
+  it('an empty command is ignored and a malformed frame is reported without ending the source', async () => {
+    const pair = await bootPair({});
+    try {
+      // A message with no command is framing noise, not a crash.
+      pair.source.send({});
+      const reported = pair.source.waitForType('error', 10_000);
+      // A null frame makes the source's `frame.lsn` read throw; the dispatcher catches
+      // it and reports it over IPC instead of exiting.
+      pair.source.send({ cmd: 'push', frames: [null] });
+      const error = await reported;
+      expect((error.data as { message: string }).message.length).toBeGreaterThan(0);
+
+      // The same process still pushes a real frame over the live mTLS channel.
+      pair.source.send({ cmd: 'push', frames: CONFLICT.slice(0, 1) });
+      const pushed = await pair.source.waitForType('pushed', 30_000);
+      expect(deliveredOf(pushed)).toEqual([true]);
+      await waitUntil(
+        async () => (pair.edge.getAllData().length === 1 ? true : undefined),
+        30_000,
+        'the frame after the refused one to reach the replica',
+      );
+    } finally {
+      await pair.edge.disconnect();
+    }
+  });
+
   it('disconnect disposes the real transport handle, closing the socket', async () => {
     const pair = await bootPair({});
     const transport = pair.replicaTransport;
