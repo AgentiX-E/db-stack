@@ -33,7 +33,13 @@
  * @module @agentix-e/db-node/governance
  */
 
-import type { GovernanceStore, QuotaCost, QuotaDecision, QuotaLimits } from '../interfaces/types.js';
+import type {
+  GovernanceStore,
+  QuotaAdmissionGuard,
+  QuotaCost,
+  QuotaDecision,
+  QuotaLimits,
+} from '../interfaces/types.js';
 import type { IQuotaTree } from '../interfaces/index.js';
 import { GovernanceError } from '../errors.js';
 import { WriteQueue, ancestorsOf, assertLimit, assertScope, copy } from './support.js';
@@ -51,10 +57,14 @@ export class QuotaTree implements IQuotaTree {
   private readonly scopes = new Map<string, QuotaLimits>();
   private readonly counters = new Map<string, number>();
   private readonly store: GovernanceStore<Declaration> | undefined;
+  private readonly admissionGuard: QuotaAdmissionGuard | undefined;
   private readonly writes = new WriteQueue();
 
-  constructor(options: { readonly store?: GovernanceStore<Declaration> } = {}) {
+  constructor(
+    options: { readonly store?: GovernanceStore<Declaration>; readonly admissionGuard?: QuotaAdmissionGuard } = {},
+  ) {
     this.store = options.store;
+    this.admissionGuard = options.admissionGuard;
   }
 
   async load(): Promise<void> {
@@ -127,6 +137,17 @@ export class QuotaTree implements IQuotaTree {
     const name = assertScope(scope);
     const rows = assertLimit(cost.rows, 'rows', `the cost of "${name}"`);
     const bytes = assertLimit(cost.bytes, 'bytes', `the cost of "${name}"`);
+    // The tenancy answer comes before any limits are read: a suspended tenant
+    // must be refused even when it declared nothing (or declared room), and the
+    // guard is asked once per admission with the root segment only.
+    if (this.admissionGuard !== undefined) {
+      const slash = name.indexOf('/');
+      const root = slash === -1 ? name : name.slice(0, slash);
+      const verdict = this.admissionGuard(root);
+      if (!verdict.admitted) {
+        return { admitted: false, reason: verdict.reason ?? 'E_QUOTA_GUARD' };
+      }
+    }
     const chain: ChainEntry[] = [];
     for (const candidate of ancestorsOf(name)) {
       const limits = this.scopes.get(candidate);

@@ -101,6 +101,11 @@ export default defineConfig({
       'src/governance/__tests__/ViewPolicyRegistry.test.ts',
       'src/governance/__tests__/QuotaTree.test.ts',
       'src/governance/__tests__/JsonFileStore.test.ts',
+      // IT-310: the admission guard's ordering (root scope, before limits) and the
+      // chain pairing the audit helper reports. Both judge comparisons a mutant
+      // can invert without moving line coverage.
+      'src/governance/__tests__/IT310-quota-admission-guard.test.ts',
+      'src/audit/__tests__/IT310-writer-namespace-and-pairing.test.ts',
       'src/experiment/__tests__/ExperimentRunner.test.ts',
       // The ports' refusals: which fault is the caller's and which is the node's,
       // and the one translation (GovernanceError → 400) that a widening mutant

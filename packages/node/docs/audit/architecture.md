@@ -69,6 +69,11 @@ Why each part is there:
 | `writer` in the pre-image | one writer's chain could be spliced into another's |
 | `seq` in the pre-image | a deleted entry whose neighbours were renumbered would verify |
 | per-writer chains | two processes appending to one trail would fight over one sequence |
+| writer ids as labels (`tenant/<id>`, `platform`) | a validator that rejected `/` would break every per-tenant chain |
+
+Writer ids are not validated by this layer. Namespacing them is the sanctioned way to give a tenant its own
+chain without changing any digest or domain, and the `traceId` inside the pre-image is the correlation key
+`verifyPairedTrails` uses to check that two chains agree on the ops they both record.
 
 ## What verification reports
 

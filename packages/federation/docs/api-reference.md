@@ -76,6 +76,15 @@ while either of those is pending takes its place in the queue instead of writing
 past it. One order per peer, whichever of the three routes the frame takes — a
 transport that promises it on one route and not the others has not promised it.
 
+`InProcessTransport` keeps the same order across its simulated jitter by arming
+one timer per recipient for the head of a FIFO queue. The delivery instants are
+still monotonic, but they are no longer what stands between two frames and their
+order: `setTimeout` resolves a relative delay against the event loop's cached
+time, so a wall-clock step between two sends could give the second frame a
+shorter delay than the first and let it expire first (IT-309). Only the head of
+each recipient's queue is ever scheduled, so the next frame cannot arrive before
+its predecessor however the two clocks disagree.
+
 ```typescript
 interface ITransport {
   send(message: TransportMessage): Promise<boolean>;

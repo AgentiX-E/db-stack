@@ -63,18 +63,39 @@ root.isSuperAdmin('https://idp|root'); // true
 
 ## Access context (C-72)
 
-`AccessContextVerdict` decides expiry and revocation for a short-lived access
-context. `MAX_CONTEXT_TTL_SECONDS` is the 300-second cap. A revoked context is
-named `E_CONTEXT_REVOKED`; an expired one is `E_CONTEXT_EXPIRED`.
+`AccessContextVerdict` decides expiry, revocation and class epoch for a
+short-lived access context. `MAX_CONTEXT_TTL_SECONDS` is the 300-second cap. A
+revoked context is named `E_CONTEXT_REVOKED`, a stale class epoch is named
+`E_CONTEXT_EPOCH_MISMATCH`, and an expired one is named `E_CONTEXT_EXPIRED`.
+
+`mintAccessContext` is the mint site. It refuses a TTL above 300 seconds with
+`E_CONTEXT_TTL_EXCEEDED` (and a negative or fractional TTL with
+`E_CONTEXT_TTL_INVALID`) instead of clamping silently, so the issuer learns it
+cannot mint that context. `AccessContextVerdict` keeps the clamp for contexts
+minted outside the helper, so its verdict for existing inputs is unchanged.
+
+Contexts may carry `epoch` (the epoch of the tenant or principal class at mint
+time). A verifier that supplies `currentEpoch` denies a mismatch, which
+invalidates a whole class of contexts at once — suspending a tenant, archiving
+it, or moving a principal out of it — without enumerating and revoking each one.
+Absent on either side, no comparison is made.
 
 ```typescript
-import { AccessContextVerdict, MAX_CONTEXT_TTL_SECONDS } from '@agentix-e/db-node/auth';
+import {
+  AccessContextVerdict,
+  MAX_CONTEXT_TTL_SECONDS,
+  mintAccessContext,
+} from '@agentix-e/db-node/auth';
 
 MAX_CONTEXT_TTL_SECONDS; // 300
-const verdict = AccessContextVerdict({
+const context = mintAccessContext({
   principalId: 'u1', tenant: 't1', digest: 'sha256:abc',
-  issuedAtMs: 1_000, ttlSeconds: 300, revoked: false, nowMs: 2_000,
+  issuedAtMs: 1_000, ttlSeconds: 300, epoch: 7,
 });
+const verdict = AccessContextVerdict({
+  ...context, revoked: false, nowMs: 2_000, currentEpoch: 7,
+});
+// A tenant suspended since mint: { decision: 'deny', reason: 'E_CONTEXT_EPOCH_MISMATCH' }
 ```
 
 ## Decision engine and capabilities (C-73 / C-81)
@@ -106,6 +127,12 @@ host authorization adapter; it also fails closed by default.
 `E_DUPLICATE_UNITS`, `E_UNKNOWN_UNIT`, `E_RANGE_HOLE`) rather than a boolean.
 `assignOperationSets` applies a batch all-or-nothing: one failing item
 materializes zero entries.
+
+An `AssignmentItem` may carry `grantorOperations` — what the grantor holds.
+When supplied, every operation in `operationSet` must be one of them; otherwise
+the batch is refused as `E_ESCALATION_REFUSED` with `units` naming the operations
+the grantor lacks, and materializes zero entries. Being registered is not the
+same as being grantable. Absent, the result and semantics are unchanged.
 
 ```typescript
 import { registerResource, judgeOperationSet, assignOperationSets } from '@agentix-e/db-node/auth';

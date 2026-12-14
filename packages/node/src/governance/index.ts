@@ -31,10 +31,13 @@ export type {
   GovernanceOptions,
   GovernanceStore,
   PolicyDocument,
+  QuotaAdmissionGuard,
+  QuotaAdmissionGuardDecision,
   QuotaCost,
   QuotaDecision,
   QuotaLimits,
   QuotaRefusal,
+  QuotaRefusalReason,
   ViewPolicy,
 } from './interfaces/types.js';
 export type { IQuotaTree, IViewPolicyRegistry } from './interfaces/index.js';

@@ -1,6 +1,6 @@
 # @agentix-e/db-node
 
-**Everything a single database node needs — 25 modules, 4 521 test cases in 270 files, every
+**Everything a single database node needs — 25 modules, 4 555 test cases in 273 files, every
 coverage dimension at or above 95 %.**
 
 Twenty modules that operate on **one node**, in one package. A probe probes its own
@@ -25,8 +25,8 @@ node.health.HealthOrchestrator;
 | Module                                    | What it is                                                                                                        | Cases |
 | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ----- |
 | [`core`](./src/core/)                     | The shared base: 40+ types, the provider registry and a monotonic clock.                                          | 661   |
-| [`audit`](./src/audit/)                   | Append-only audit log: crash-safe segments, a hash chain per writer, rotation, export, query, verification.       | 313   |
-| [`auth`](./src/auth/)                     | Auth interfaces plus opt-in identity decision primitives (bootstrap, catalog, decision engine, gate).             | 94    |
+| [`audit`](./src/audit/)                   | Append-only audit log: crash-safe segments, a hash chain per writer, rotation, export, query, verification.       | 323   |
+| [`auth`](./src/auth/)                     | Auth interfaces plus opt-in identity decision primitives (bootstrap, catalog, decision engine, gate).             | 111    |
 | [`autoscaler`](./src/autoscaler/)         | Scaling decisions from multi-dimensional metrics.                                                                 | 180   |
 | [`autotuner`](./src/autotuner/)           | Tuning recommendations for engine parameters.                                                                     | 36    |
 | [`backup`](./src/backup/)                 | Real capture, digests, bucket confirmation, a durable inventory, chains, PITR, serialized restores.               | 355   |
@@ -37,7 +37,7 @@ node.health.HealthOrchestrator;
 | [`control`](./src/control/)               | Thirty-six declared endpoints, thirty-three host-port handlers, a derived OpenAPI document, and an mTLS listener. | 208   |
 | [`extension`](./src/extension/)           | Engine-agnostic extension registry: slot resolution, two-version lease, hot reload via callback ports.            | 405   |
 | [`experiment`](./src/experiment/)         | Verification suites: start a run, bound it, poll it, read what it asserted.                                       | 43    |
-| [`governance`](./src/governance/)         | Operator declarations: view policies and quota scopes, durable through one atomic file write.                     | 95    |
+| [`governance`](./src/governance/)         | Operator declarations: view policies and quota scopes, durable through one atomic file write.                     | 102    |
 | [`health`](./src/health/)                 | Liveness, readiness and startup probes, awaited, with a bounded deadline.                                         | 177   |
 | [`logger`](./src/logger/)                 | The `ILogger` port and an in-memory implementation.                                                               | 59    |
 | [`maintenance`](./src/maintenance/)       | VACUUM / ANALYZE / REINDEX scheduling.                                                                            | 401   |
@@ -50,8 +50,8 @@ node.health.HealthOrchestrator;
 | [`security`](./src/security/)             | TLS, RBAC and encryption at rest — the implementation of `auth`.                                                  | 656   |
 | [`slacollector`](./src/slacollector/)     | SLA event collection.                                                                                             | 13    |
 
-**Total: `pnpm coverage` reports 270 files and 4 521 tests, 0 failures** (`test:unit`: 251 files /
-4 189; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
+**Total: `pnpm coverage` reports 273 files and 4 555 tests, 0 failures** (`test:unit`: 254 files /
+4 223; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
 column adds up to the total. `pnpm check:test-counts` reads the runner's JSON report and fails when
 any of these numbers disagrees with it — a number in prose has no compiler, so this gate is that
 compiler.
@@ -103,7 +103,7 @@ the one to read first: it states what the module decides and what it deliberatel
 does not.
 
 ```bash
-npm test              # 270 files, 4 521 tests
+npm test              # 273 files, 4 555 tests
 npm run coverage      # writes coverage/test-report.json, the file check:test-counts reads
 ```
 

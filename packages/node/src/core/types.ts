@@ -236,7 +236,14 @@ export interface AuditEntry {
  * names what the previous entry sealed).
  */
 export interface AuditChainLink {
-  /** The store instance that appended the entry; one chain per writer. */
+  /**
+   * The store instance that appended the entry; one chain per writer.
+   *
+   * A label, not a validated identifier: namespaced ids such as `tenant/<id>`
+   * or `platform` are the sanctioned way to keep one chain per tenant, and the
+   * `/` is covered by the digest like any other character. Validation, if any,
+   * belongs to the host and must keep `/` legal.
+   */
   writer: string;
   /** 1-based position in that writer's chain. */
   seq: number;

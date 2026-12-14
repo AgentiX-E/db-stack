@@ -70,6 +70,34 @@ export interface QuotaCost {
 export type QuotaRefusal = 'E_QUOTA_CONCURRENCY' | 'E_QUOTA_ROWS' | 'E_QUOTA_BYTES';
 
 /**
+ * A refusal reason: one of the built-in limits, a host guard's own code (for
+ * example `E_TENANT_SUSPENDED`), or `E_QUOTA_GUARD` when the guard refuses
+ * without naming one.
+ */
+export type QuotaRefusalReason = QuotaRefusal | string;
+
+/**
+ * What an admission guard answers for one root scope.
+ *
+ * `reason` is carried into the refusal unchanged so a host can name the
+ * tenancy state the caller met; omitted, the refusal is `E_QUOTA_GUARD`.
+ */
+export interface QuotaAdmissionGuardDecision {
+  readonly admitted: boolean;
+  readonly reason?: string;
+}
+
+/**
+ * A host-injected tenancy check, consulted once per `admit()` with the root
+ * segment of the scope before any limits are read.
+ *
+ * `QuotaTree` is registry-free: it knows limits, not tenants. Without this port a
+ * suspended tenant and a tenant that never existed were admitted whenever no
+ * declaration refused them, which left the tenancy answer to every call site.
+ */
+export type QuotaAdmissionGuard = (rootScope: string) => QuotaAdmissionGuardDecision;
+
+/**
  * The answer to `admit`.
  *
  * An admitted unit carries its own `release`. The caller must call it exactly
@@ -79,7 +107,7 @@ export type QuotaRefusal = 'E_QUOTA_CONCURRENCY' | 'E_QUOTA_ROWS' | 'E_QUOTA_BYT
  */
 export type QuotaDecision =
   | { readonly admitted: true; readonly release: () => void }
-  | { readonly admitted: false; readonly reason: QuotaRefusal };
+  | { readonly admitted: false; readonly reason: QuotaRefusalReason };
 
 /**
  * A whole-set snapshot store.

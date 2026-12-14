@@ -7267,3 +7267,102 @@ caller that wants the skew of a *refused* read has to parse the message, while a
 `clockSkewMs` as a field. That asymmetry is deliberate for now — the wire's refusal already
 reports both clocks, and the in-process error has one consumer — and it is written here so the next
 iteration does not rediscover it as a surprise.
+
+## IT-309 — the order that depended on two clocks agreeing
+
+`IT155` promised that `InProcessTransport` keeps per-peer send order under jitter, and asserted it
+with two real timers and a two-value `Math.random` mock. It passed 25 times out of 25 on a
+workstation and inverted once on a runner: `[ 'SECOND', 'FIRST' ]`. The clamp in
+`_deliveryDelay()` computed monotonic *wall-clock* delivery instants:
+
+```ts
+const now = Date.now();
+const earliest = this._nextDeliveryAt.get(targetId) ?? now;
+const deliveryAt = Math.max(now + this.latencyMs + jitter, earliest + 1);
+return Math.max(0, deliveryAt - now);          // handed to setTimeout
+```
+
+The arithmetic was right about the instants and wrong about what `setTimeout` measures. Its delay
+is relative to the event loop's cached time, which updates once per loop turn, not on every read of
+`Date.now()`. Two sends inside one loop turn share that cached base. If the wall clock advances by
+`k` milliseconds between them, the second frame's relative delay is `deliveryAt₂ − now₂ =
+deliveryAt₁ + 1 − now₂`, which is **smaller** than the first's as soon as `k > 1`. Both timers are
+then placed at `loopTime + delay`, and the second expires first.
+
+### A reproduction instead of a retry
+
+The inversion was made deterministic by stepping the wall clock (`Date.now` offset `+5`) between two
+sends while the loop's time stayed put: jitter `0.99` for `FIRST`, `0.01` for `SECOND`, the second
+delay 96 ms against the first's 100 ms — `['SECOND', 'FIRST']` on every run, pre-fix. The defect
+was real, not a flaky test, so the test stayed and the transport changed.
+
+### The fix
+
+Each recipient has a FIFO (`_queues`) and one armed timer, always for the head. A send computes its
+scheduled instant with the same monotonic arithmetic and appends it; only the head is handed to
+`setTimeout`, and the next is armed when the head delivers. Order is now a property of the
+structure — a later frame has no timer to fire until every frame before it has been delivered —
+and the instant arithmetic only paces delivery. Stamping happens at send time, per recipient, as
+before.
+
+### Acceptance
+
+| Criterion | Result |
+| --------- | ------ |
+| a wall-clock step between two sends does not reorder `send()` | `IT-309` case 1 |
+| the same step does not reorder a broadcast to two recipients | `IT-309` case 2 |
+| a twelve-frame burst with an adversarial jitter sequence and a step on every send arrives in order | `IT-309` case 3 |
+| the original two-timer cases still pass | `IT155` 2/2 |
+| transport unit and branch files unchanged | `InProcessTransport.test.ts` 22, `.branches.test.ts` 12 |
+| `federation` unit suite | 165 files, **2 197 passed** |
+
+### Residue
+
+The queue lives on the sending transport and is not cleared by `destroy()`; pending timers still
+deliver to the recipient as before. A frame queued behind a long-latency head waits for the head
+rather than the head's original instant — that was already true of the monotonic clamp, and the
+single-timer structure makes it explicit.
+
+## IT-310 — the tenancy seam in the four primitives
+
+Issue #15 measured that a tenant was not the unit four decisions were about, and asked for four
+additive halves. All four are in, absent inputs keep the previous behaviour bit-for-bit, and no
+existing digest, chain domain, error code or default changed.
+
+### What was missing, and what each addition decides
+
+| Area | Before | After |
+| ---- | ------ | ----- |
+| `AccessContext` | revocation per context only; TTL > 300 silently clamped | `mintAccessContext` refuses > 300 with `E_CONTEXT_TTL_EXCEEDED` (and invalid TTL with `E_CONTEXT_TTL_INVALID`); `epoch` / `currentEpoch` deny a stale class epoch with `E_CONTEXT_EPOCH_MISMATCH`; the verdict keeps its clamp for raw inputs |
+| `QuotaTree` | suspended or never-created root scope admitted (no declarations = unlimited) | optional `admissionGuard(rootScope)` consulted once per `admit()`, before limits are read; refusal carries the guard's reason or `E_QUOTA_GUARD` |
+| `Catalog` | `registered` was the whole rule; grantor's holdings unexpressible | `AssignmentItem.grantorOperations`; a grant including an op the grantor lacks returns `{ code: 'E_ESCALATION_REFUSED', materialized: 0, units: [...] }` |
+| `auditChain` | `/` in writer ids worked by accident; no cross-chain op check | writer ids documented as sanctioned labels (`tenant/<id>`, `platform`); `verifyPairedTrails` verifies each chain and pairs ops by `traceId` (`traceId` is in the pre-image, so correlation cannot be forged without breaking a link) |
+
+### Acceptance
+
+| Criterion | Result |
+| --------- | ------ |
+| a TTL above 300 s is refused at the mint site, not clamped | `IT-310.1` (6 cases) |
+| a stale class epoch is named, revocation still first | `IT-310.2` (5 cases) |
+| escalation is refused with offending ops named, all-or-nothing | `IT-310.3` (7 cases) |
+| the guard sees the root segment once, before limits, and absent means unchanged | `IT-310.4` (7 cases) |
+| namespaced writer ids are separate chains and verify together | `IT-310.5` (3 cases) |
+| paired trails report paired/unpaired/untagged and fail on a broken chain | `IT-310.6` (7 cases) |
+| total | **34 cases across auth, governance and audit**, all green |
+
+Coverage of the changed files from a targeted run: `AccessContext.ts` 100/100/100/100,
+`Catalog.ts` 100/100/100/100, `QuotaTree.ts` lines 100 / branches 98.5 (the uncovered branch is the
+pre-existing `load()` optional-store path). `auditChain.ts` is judged by the full audit suite, and
+its two new test files are in the node mutation include list so the new comparisons are judged, not
+just executed.
+
+Node package report after the iteration: **273 files, 4 555 tests** (`test:unit` 254 / 4 223,
+`test:integration` 19 / 332); the local 20 failures are the pre-existing reach-guard and inode
+suites that also fail on clean `af12e7a` in this sandbox and passed in CI on that commit.
+
+### Residue
+
+No tenant concept lives inside `QuotaTree` or `Catalog`: the guard and `grantorOperations` are
+optional inputs, and the two-level boundary vocabulary stays one layer up. `traceId` is optional, so
+pairing is best-effort and `untagged` says how much of a chain made no claim. Writer-id validation
+remains the host's, with `/` documented as legal; a future validator must keep it legal.

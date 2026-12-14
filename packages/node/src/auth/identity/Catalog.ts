@@ -101,16 +101,27 @@ export interface AssignmentItem {
   resourceId: string;
   operationSet: string[];
   registered: string[];
+  /**
+   * What the grantor holds. When supplied, every operation in `operationSet`
+   * must be one of these; otherwise the grant is refused as
+   * `E_ESCALATION_REFUSED` and `units` names the operations the grantor lacks.
+   * Absent means no escalation check — the behaviour before the field existed.
+   */
+  grantorOperations?: string[];
 }
 
 export interface AssignmentResult {
-  code: 'OK' | 'E_PARTIAL_FAILURE';
+  code: 'OK' | 'E_PARTIAL_FAILURE' | 'E_ESCALATION_REFUSED';
   materialized: number;
+  /** Offending operations when `code` is `E_ESCALATION_REFUSED`. */
+  units?: string[];
 }
 
 /**
  * All-or-nothing batch assignment. Every item must pass judgeOperationSet;
- * a single failure materializes zero entries (no partial state).
+ * a single failure materializes zero entries (no partial state). When an item
+ * names `grantorOperations`, the selected set must also be a subset of what the
+ * grantor holds: being registered is not the same as being grantable.
  */
 export function assignOperationSets(items: AssignmentItem[]): AssignmentResult {
   if (items.length === 0) {
@@ -120,6 +131,13 @@ export function assignOperationSets(items: AssignmentItem[]): AssignmentResult {
     const verdict = judgeOperationSet(item.registered, item.operationSet, { contiguous: false });
     if (verdict.code !== 'OK') {
       return { code: 'E_PARTIAL_FAILURE', materialized: 0 };
+    }
+    if (item.grantorOperations !== undefined) {
+      const held = new Set(item.grantorOperations);
+      const offending = item.operationSet.filter((operation) => !held.has(operation));
+      if (offending.length > 0) {
+        return { code: 'E_ESCALATION_REFUSED', materialized: 0, units: offending };
+      }
     }
   }
   return { code: 'OK', materialized: items.length };

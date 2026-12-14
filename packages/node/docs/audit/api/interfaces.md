@@ -46,6 +46,17 @@
 | `limit?` | `number` |
 | `offset?` | `number` |
 
+## Chain verification helpers
+
+| Helper | Return | Contract |
+|---|---|---|
+| `verifyPairedTrails(chains)` | `PairedAuditVerification` | Verifies each named chain and pairs operations by `traceId`; reports `paired`, `unpaired` (`opId`, `presentIn`, `missingFrom`) and `untagged` |
+
+`PairedAuditVerification` names `chains` (`AuditChainReport[]` with each chain's `name` and `verification`),
+`paired` (`string[]`), `unpaired` (`UnpairedAuditOp[]`) and `untagged` (`number`).
+
+Writer ids are labels, not validated identifiers: `tenant/<id>` and `platform` are legal chain names.
+
 ## Implementations
 
 - **`InMemoryAuditStore`** — Map-based storage with ordered array for queries. Uses `randomUUID()`.

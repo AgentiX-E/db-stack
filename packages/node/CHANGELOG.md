@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The tenancy seam in the identity, quota and audit primitives.** Issue #15 measured that a tenant was
+  not the unit these decisions were about, in four additive halves whose absence is today's behaviour:
+  - `AccessContext` gains `epoch` / `currentEpoch` and `mintAccessContext`, which refuses a TTL above
+    `MAX_CONTEXT_TTL_SECONDS` with `E_CONTEXT_TTL_EXCEEDED` instead of clamping it silently; the verdict
+    names a stale class epoch `E_CONTEXT_EPOCH_MISMATCH` so a tenant can be invalidated without enumerating
+    its contexts.
+  - `QuotaTree` takes an optional `admissionGuard(rootScope)` consulted once per `admit()` before any
+    limits are read; a refusal carries the guard's reason or `E_QUOTA_GUARD`. `QuotaRefusalReason` is the
+    widened reason type; `QuotaRefusal` is unchanged.
+  - `AssignmentItem.grantorOperations` turns "registered" into "grantable": an operation the grantor does
+    not hold is refused as `E_ESCALATION_REFUSED` with `units` naming the offending operations.
+  - `verifyPairedTrails` verifies named chains and pairs their operations by `traceId`, reporting paired
+    and unpaired ops; writer ids are documented as labels where `tenant/<id>` and `platform` are sanctioned
+    chain names, so a future validator cannot reject `/` and break every tenant chain.
+  - Measured by `IT310` in `auth`, `governance` and `audit`.
+
 ### Fixed
 
 - **A copy that is installed and will not answer for its manifest is no longer reported as absent.** Issue #8

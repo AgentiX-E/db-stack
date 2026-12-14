@@ -20,11 +20,29 @@ if (decision.admitted) {
     decision.release();
   }
 } else {
-  decision.reason; // "E_QUOTA_CONCURRENCY" | "E_QUOTA_ROWS" | "E_QUOTA_BYTES"
+  decision.reason; // "E_QUOTA_CONCURRENCY" | "E_QUOTA_ROWS" | "E_QUOTA_BYTES" | guard reason
 }
 ```
 
 ## `QuotaTree`
+
+An optional `admissionGuard` port answers whether a root scope may run work at
+all. It is consulted once per `admit()` with the root segment of the scope (the
+first segment before `/`), before any limits are read — so a suspended or
+archived tenant is refused even when it declared no limits. Absent, admission is
+unchanged. A refusal carries the guard's `reason` unchanged, or `E_QUOTA_GUARD`
+when it gave none.
+
+```ts
+const tree = new QuotaTree({
+  admissionGuard: (root) =>
+    suspended.has(root) ? { admitted: false, reason: 'E_TENANT_SUSPENDED' } : { admitted: true },
+});
+tree.admit('tenant-a/reporting', { rows: 1, bytes: 1 }); // { admitted: false, reason: 'E_TENANT_SUSPENDED' }
+```
+
+The guard sees a root segment, so a tenant id used as a quota root must be
+segment-safe under the scope grammar (`/^[A-Za-z0-9][A-Za-z0-9._:-]*$/`).
 
 | Member               | Contract                                                                         |
 | -------------------- | -------------------------------------------------------------------------------- |

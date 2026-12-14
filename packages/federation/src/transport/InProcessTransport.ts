@@ -24,6 +24,13 @@ import { EventEmitter } from 'events';
  */
 const globalRegistry = new Map<string, Map<string, InProcessTransport>>();
 
+/** A frame waiting for its turn to a single recipient. */
+interface PendingDelivery {
+  readonly target: InProcessTransport;
+  readonly message: TransportMessage;
+  readonly deliverAt: number;
+}
+
 export interface InProcessTransportConfig {
   /** Node identifier */
   nodeId: string;
@@ -65,12 +72,14 @@ export class InProcessTransport implements ITransport {
   /** Cached list of peer infos — rebuilt lazily */
   private _peerCache: PeerInfo[] = [];
   /**
-   * The earliest wall-clock instant the next frame may be delivered to each
-   * peer. Bumped past the previous frame's delivery instant so jitter shortens
-   * individual waits without ever letting a later send overtake an earlier one
-   * (api-reference.md: per-peer send order is promised to onMessage).
+   * Pending deliveries per recipient, in send order, with the earliest
+   * wall-clock instant each may arrive. One timer is active per recipient and
+   * it only ever belongs to the head of the queue, so a later frame cannot be
+   * delivered before its predecessor regardless of how the wall clock and the
+   * event loop's cached time disagree (api-reference.md: per-peer send order
+   * is promised to onMessage; IT-309).
    */
-  private readonly _nextDeliveryAt = new Map<string, number>();
+  private readonly _queues = new Map<string, PendingDelivery[]>();
 
   constructor(config: InProcessTransportConfig) {
     this.nodeId = config.nodeId;
@@ -111,9 +120,7 @@ export class InProcessTransport implements ITransport {
 
     // Simulate latency
     if (this.latencyMs > 0 || this.jitterMs > 0) {
-      setTimeout(() => {
-        target._receive(this._stamped(message));
-      }, this._deliveryDelay(message.targetPeerId));
+      this._enqueue(message.targetPeerId, target, this._stamped(message));
     } else {
       // Synchronous delivery for zero-latency tests
       target._receive(this._stamped(message));
@@ -144,9 +151,7 @@ export class InProcessTransport implements ITransport {
       const payloadSize = message.payload.byteLength;
 
       if (this.latencyMs > 0 || this.jitterMs > 0) {
-        setTimeout(() => {
-          transport._receive(this._stampedFor(message, peerId));
-        }, this._deliveryDelay(peerId));
+        this._enqueue(peerId, transport, this._stampedFor(message, peerId));
       } else {
         transport._receive(this._stampedFor(message, peerId));
       }
@@ -160,6 +165,45 @@ export class InProcessTransport implements ITransport {
   }
 
   /**
+   * Queue the next frame to a peer, keeping delivery instants monotonic.
+   * Jitter still varies each wait, but a later frame's instant is at least one
+   * millisecond after its predecessor's — and, crucially, only the queue's
+   * head is ever handed to `setTimeout`, so the instant comparison is not the
+   * thing standing between two frames and their order. A wall-clock step
+   * between sends used to shrink the second frame's relative delay below the
+   * first's, and both timers were measured from the event loop's cached time;
+   * the second then expired first (IT-309).
+   */
+  private _enqueue(targetId: string, target: InProcessTransport, message: TransportMessage): void {
+    const jitter = this.jitterMs > 0 ? Math.floor(Math.random() * this.jitterMs) : 0;
+    const now = Date.now();
+    let queue = this._queues.get(targetId);
+    if (!queue) {
+      queue = [];
+      this._queues.set(targetId, queue);
+    }
+    const previous = queue[queue.length - 1]?.deliverAt;
+    const earliest = previous ?? now;
+    const deliverAt = Math.max(now + this.latencyMs + jitter, earliest + 1);
+    queue.push({ target, message, deliverAt });
+    if (queue.length === 1) this._scheduleNext(targetId, queue);
+  }
+
+  /** Arm the single timer for the head of a recipient's queue. */
+  private _scheduleNext(targetId: string, queue: PendingDelivery[]): void {
+    const head = queue[0]!;
+    setTimeout(
+      () => {
+        queue.shift();
+        if (queue.length === 0) this._queues.delete(targetId);
+        head.target._receive(head.message);
+        if (queue.length > 0) this._scheduleNext(targetId, queue);
+      },
+      Math.max(0, head.deliverAt - Date.now()),
+    );
+  }
+
+  /**
    * The frame as this transport sends it: the caller's message plus this
    * transport's incarnation.
    *
@@ -167,20 +211,6 @@ export class InProcessTransport implements ITransport {
    * retry that re-sends the same message has to be stamped by the transport that
    * sends *that* attempt, not by the first one.
    */
-  /**
-   * Delay for the next frame to a peer, keeping delivery instants monotonic.
-   * Jitter still varies each wait, but a later send can never be scheduled
-   * before an earlier one to the same peer — the ordering send() promises.
-   */
-  private _deliveryDelay(targetId: string): number {
-    const jitter = this.jitterMs > 0 ? Math.floor(Math.random() * this.jitterMs) : 0;
-    const now = Date.now();
-    const earliest = this._nextDeliveryAt.get(targetId) ?? now;
-    const deliveryAt = Math.max(now + this.latencyMs + jitter, earliest + 1);
-    this._nextDeliveryAt.set(targetId, deliveryAt);
-    return Math.max(0, deliveryAt - now);
-  }
-
   private _stamped(message: TransportMessage): TransportMessage {
     return { ...message, sourceEpoch: this.epoch };
   }

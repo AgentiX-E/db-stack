@@ -14,10 +14,13 @@ export type {
   GovernanceOptions,
   GovernanceStore,
   PolicyDocument,
+  QuotaAdmissionGuard,
+  QuotaAdmissionGuardDecision,
   QuotaCost,
   QuotaDecision,
   QuotaLimits,
   QuotaRefusal,
+  QuotaRefusalReason,
   ViewPolicy,
 } from './types.js';
 

@@ -295,6 +295,7 @@ The pieces are published because the rule has to be checkable by someone who doe
 | `sealEntry(entry, writer, seq, prev)` | The `AuditChainLink` a writer attaches |
 | `recomputeDigest(entry)` | The digest an entry *claims*, recomputed from its content |
 | `verifyTrail(entries, options?)` | Verify a sequence; returns `AuditTrailVerification` |
+| `verifyPairedTrails(chains)` | Verify each named chain and pair ops by `traceId`; returns `PairedAuditVerification` |
 | `parseSegmentText(text)` | One segment's bytes as `{ entries, unparsable, tornTail }` — the reader `verify()` and the prune share |
 | `describeVerification(result)` | One sentence for an operator |
 
@@ -335,6 +336,17 @@ Four properties worth knowing before you rely on it:
 - **Chains are per writer.** Two processes may append to one trail, and each keeps its own sequence. The
   `writer` id defaults to a fresh UUID per store construction: reusing a name across processes would
   restart the sequence and look exactly like a deleted entry.
+- **Writer ids are labels, and namespacing them is sanctioned.** The chain layer never validates a writer
+  id, so `tenant/<id>` and `platform` are legal chain names today; each gets its own sequence from
+  `GENESIS_DIGEST`, and the `/` is covered by the digest like any other character. A deployment that gives
+  each tenant its own chain relies on this contract — a future validator that rejected `/` would break
+  every tenant chain silently.
+- **Correlation is checkable.** `traceId` is inside the chain pre-image (`entry.traceId ?? null`), so using
+  it as the cross-chain op id gives a correlation that cannot be altered without breaking the link.
+  `verifyPairedTrails({ platform: platformEntries, 'tenant/acme': tenantEntries })` verifies each chain and
+  reports `paired` ops (in every chain) and `unpaired` ops (with `presentIn` and `missingFrom`), plus
+  `untagged` for entries that carry no `traceId`. `ok` requires every chain to verify and no op to be
+  unpaired.
 - **A pruned prefix is not a broken link.** Retention removes whole segments from the front; the first
   surviving entry of a writer may legitimately name a `prev` that is gone. That is why the reason is
   `sequence-gap` only for a gap *inside* what is present.

@@ -16,6 +16,12 @@
  *     store instance therefore carries a writer id, and links only to its own
  *     previous entry. Integrity inside a writer's run — the thing an attacker
  *     edits — is preserved, and the file stays append-only.
+ *
+ *     Writer ids are labels, not paths, and this module never validates them: a
+ *     deployment may namespace them (`tenant/<id>`, `platform`) to give each tenant
+ *     its own chain, and the `/` is part of the pre-image like any other character.
+ *     That is a sanctioned contract, not an accident of the current checks — a
+ *     future validator that rejected `/` would silently break every tenant chain.
  *   - **A chain, not a signature.** The digest is unkeyed SHA-256, so it detects
  *     an edit made without recomputing the rest of the chain, and it does not
  *     detect a rewrite by somebody who can write the whole file. That limit is
@@ -484,6 +490,93 @@ export function verifyTrail(entries: readonly AuditEntry[], options: VerifyTrail
     anchorUnreadable,
     reported,
     heads: chainHeads(state),
+  };
+}
+
+/** One named chain and its own verification, as pair checking reports it. */
+export interface AuditChainReport {
+  readonly name: string;
+  readonly verification: AuditTrailVerification;
+}
+
+/** An op id (`traceId`) that does not appear in every paired chain. */
+export interface UnpairedAuditOp {
+  readonly opId: string;
+  readonly presentIn: readonly string[];
+  readonly missingFrom: readonly string[];
+}
+
+/**
+ * The answer to "do these chains verify, and do their correlated ops agree".
+ *
+ * `ok` needs both: every chain verifies on its own, and every `traceId` seen in
+ * any chain appears in all of them. Entries without a `traceId` are counted in
+ * `untagged` and take no part in pairing — correlation is best-effort while
+ * `traceId` is optional.
+ */
+export interface PairedAuditVerification {
+  readonly ok: boolean;
+  readonly chains: readonly AuditChainReport[];
+  readonly paired: readonly string[];
+  readonly unpaired: readonly UnpairedAuditOp[];
+  readonly untagged: number;
+}
+
+/**
+ * Verify a set of named chains and pair their operations by `traceId`.
+ *
+ * Each chain is verified with `verifyTrail` first, so a paired claim cannot hold
+ * over a trail whose links are broken. `traceId` is inside the chain pre-image
+ * (`entry.traceId ?? null`), so using it as the cross-chain op id gives a
+ * correlation that cannot be altered without breaking the link. The report names
+ * every op that is missing from at least one chain rather than passing when some
+ * entries simply carried no trace: an unpaired op is a fact, not a gap to skip.
+ *
+ * Chain names are the namespaces the caller pairs (for example `platform` and
+ * `tenant/acme`); results are ordered by name and by op id, independent of the
+ * input map's insertion order.
+ */
+export function verifyPairedTrails(chains: Readonly<Record<string, readonly AuditEntry[]>>): PairedAuditVerification {
+  const names = Object.keys(chains).sort();
+  const reports: AuditChainReport[] = [];
+  const occurrences = new Map<string, Set<string>>();
+  let untagged = 0;
+  for (const name of names) {
+    const entries = chains[name]!;
+    reports.push({ name, verification: verifyTrail(entries) });
+    for (const entry of entries) {
+      if (entry.traceId === undefined || entry.traceId === '') {
+        untagged += 1;
+        continue;
+      }
+      let holders = occurrences.get(entry.traceId);
+      if (holders === undefined) {
+        holders = new Set();
+        occurrences.set(entry.traceId, holders);
+      }
+      holders.add(name);
+    }
+  }
+  const paired: string[] = [];
+  const unpaired: UnpairedAuditOp[] = [];
+  for (const opId of [...occurrences.keys()].sort()) {
+    const holders = occurrences.get(opId) as Set<string>;
+    if (holders.size === names.length) {
+      paired.push(opId);
+    } else {
+      unpaired.push({
+        opId,
+        presentIn: names.filter((name) => holders.has(name)),
+        missingFrom: names.filter((name) => !holders.has(name)),
+      });
+    }
+  }
+  return {
+    ok: reports.every((report) => report.verification.ok) && unpaired.length === 0,
+    chains: reports,
+    paired,
+    unpaired,
+    untagged,
   };
 }
 

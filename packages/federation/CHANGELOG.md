@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **In-process jitter could still deliver a later frame first.** `_deliveryDelay` kept the
+  *wall-clock* delivery instants monotonic per recipient, but `setTimeout` resolves its delay
+  against the event loop's cached time. When the wall clock advanced by more than 1 ms between two
+  sends inside one loop turn, the second frame's relative delay became smaller than the first's and
+  both timers expired against the same cached time — so the second arrived first. Observed once on a
+  runner as IT155's `['SECOND','FIRST']` and reproduced deterministically by stepping the wall
+  clock between sends (IT-309). Delivery is now a FIFO per recipient with a single timer armed for
+  the head, making order a property of the structure rather than of two clocks agreeing. Measured by
+  `IT-309` (send, broadcast, and a twelve-frame burst with a forward clock step on every send) and
+  `IT155`.
+
 - **A closed timestamp from the future no longer proves any bound.** `closedTs` is stated on the
   reporting member's clock and `observedAt` is the reader's clock at arrival, and the gate compares
   the instant against `now - maxStaleMs` on the reader's clock — so an instant ahead of `now` was
