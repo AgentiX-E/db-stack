@@ -53,6 +53,8 @@ export interface ContractMemberSpec {
   readonly catalog?: string;
   readonly contractId?: string;
   readonly allowTieBreakById?: boolean;
+  /** The port to bind; zero asks the OS for a free one. */
+  readonly port?: number;
 }
 
 export interface ContractMember {
@@ -87,12 +89,9 @@ export interface Verification {
  * harness that dies during `import` (a missing build, a typo in the config) otherwise
  * reports "timed out", which is the one diagnosis that is never true.
  */
-export async function startContractMember(
-  certs: ContractCertificates,
-  spec: ContractMemberSpec,
-): Promise<ContractMember> {
+export function spawnContractMember(certs: ContractCertificates, spec: ContractMemberSpec): ChildProcess {
   const config = {
-    port: 0,
+    port: spec.port ?? 0,
     member: spec.member,
     catalog: spec.catalog ?? 'pg',
     mode: spec.mode ?? 'adjudicator',
@@ -104,11 +103,17 @@ export async function startContractMember(
     allowTieBreakById: spec.allowTieBreakById === true,
     cert: certs,
   };
-  const child = spawn(process.execPath, [MEMBER], {
+  return spawn(process.execPath, [MEMBER], {
     env: { ...process.env, CONTRACT_MEMBER_CONFIG: JSON.stringify(config) },
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   });
+}
 
+export async function startContractMember(
+  certs: ContractCertificates,
+  spec: ContractMemberSpec,
+): Promise<ContractMember> {
+  const child = spawnContractMember(certs, spec);
   return awaitMemberReady(child, spec.member);
 }
 

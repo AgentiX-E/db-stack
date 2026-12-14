@@ -180,23 +180,8 @@ export const BELOW_FLOOR: ReadonlyArray<{
   roadmap: string;
 }> = [
   {
-    file: 'harness/audit-reader.mjs',
-    measured: { lines: 77.77, statements: 76.66, functions: 88.88 },
-    roadmap: 'IT-2026-12-12i',
-  },
-  {
     file: 'harness/cdc-relay.mjs',
     measured: { lines: 85.86, statements: 85.14, functions: 86.66 },
-    roadmap: 'IT-2026-12-12i',
-  },
-  {
-    file: 'harness/cdc-sink-server.mjs',
-    measured: { lines: 89.79, statements: 87.27, functions: 88.88 },
-    roadmap: 'IT-2026-12-12i',
-  },
-  {
-    file: 'harness/contract-member.mjs',
-    measured: { lines: 87.83, statements: 87.01, functions: 92.3 },
     roadmap: 'IT-2026-12-12i',
   },
   {

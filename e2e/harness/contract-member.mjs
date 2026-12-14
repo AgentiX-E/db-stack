@@ -111,16 +111,23 @@ function bodyOf(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
+    let oversized = false;
     req.on('data', (chunk) => {
+      if (oversized) return;
       size += chunk.length;
       if (size > 64 * 1024) {
+        // Keep draining instead of destroying the request: the caller is about to be
+        // answered with a named 400, and destroying the socket first turns that
+        // refusal into a reset the client never reads.
+        oversized = true;
+        chunks.length = 0;
         reject(new RangeError('the body is larger than a decision needs'));
-        req.destroy();
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
+      if (oversized) return;
       try {
         resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
       } catch (error) {

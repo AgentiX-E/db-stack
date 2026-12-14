@@ -19,15 +19,16 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { existsSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, readdirSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  ChildNode,
   makeTempDir,
   removeTempDir,
   spawnAuditReader,
   spawnAuditWriter,
   waitUntil,
-  type ChildNode,
 } from '../harness/support';
 
 interface TrailReport {
@@ -55,6 +56,10 @@ function track(child: ChildNode): ChildNode {
 async function readTrail(dataDir: string, limit = 100_000): Promise<TrailReport> {
   const reader = track(spawnAuditReader({ store: { dataDir }, limit }, `reader-${Date.now()}`));
   await reader.waitForType('ready', 20_000);
+  // An IPC message without a command is framing noise; the reader drops it and still
+  // answers the read below.
+  reader.send({});
+  reader.send({ cmd: '' });
   return reader.request<TrailReport>('read', {}, 'read', 30_000);
 }
 
@@ -165,4 +170,47 @@ describe('operations — real processes, real files, real crashes', () => {
     expect(existsSync(join(dataDir, 'audit-20200101-0001.ndjson.gz.part'))).toBe(false);
     await stopAll();
   }, 90_000);
+
+  it('AC-O4: a reader whose directory disappears reports read failed and exits 1', async () => {
+    const dataDir = tempDir('audit-read-failed-');
+    const reader = track(spawnAuditReader({ store: { dataDir }, limit: 100 }, 'audit-reader-vanished'));
+    await reader.waitForType('ready', 20_000);
+    rmSync(dataDir, { recursive: true, force: true });
+    reader.send({ cmd: 'read' });
+    const failure = await reader.waitForType('error', 20_000);
+    expect(failure.fatal).toBe(true);
+    expect(String(failure.data)).toContain('read failed');
+    await reader.waitForExit(15_000);
+    expect(reader.exitStatus).toBe(1);
+    await stopAll();
+  }, 60_000);
+
+  it('AC-O5: a reader pointed at a file reports start failed and exits 1', async () => {
+    const dir = tempDir('audit-start-failed-');
+    const notADirectory = join(dir, 'not-a-directory');
+    writeFileSync(notADirectory, 'this is a file');
+    const reader = track(spawnAuditReader({ store: { dataDir: notADirectory }, limit: 100 }, 'audit-reader-bad-store'));
+    const failure = await reader.waitForType('error', 20_000);
+    expect(failure.fatal).toBe(true);
+    expect(String(failure.data)).toContain('start failed');
+    await reader.waitForExit(15_000);
+    expect(reader.exitStatus).toBe(1);
+    await stopAll();
+  }, 60_000);
+
+  it('AC-O6: a reader started without its configuration names the variable and exits 2', async () => {
+    const environment = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => key !== 'AUDIT_READER_CONFIG'),
+    );
+    const child = new ChildNode(
+      'audit-reader-bare',
+      spawn(process.execPath, [join(import.meta.dirname, '..', 'harness', 'audit-reader.mjs')], {
+        env: environment,
+        stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+      }),
+    );
+    await child.waitForExit(15_000);
+    expect(child.exitStatus).toBe(2);
+    expect(child.stderrTail.join('\n')).toContain('AUDIT_READER_CONFIG');
+  }, 60_000);
 });

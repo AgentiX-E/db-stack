@@ -30,9 +30,18 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { spawn } from 'node:child_process';
+import { join } from 'node:path';
 
 import type { ContractCertificates, ContractMember } from '../harness/contract';
-import { callContract, decisionsOf, postContract, startContractMember, stopMembers } from '../harness/contract';
+import {
+  callContract,
+  decisionsOf,
+  postContract,
+  spawnContractMember,
+  startContractMember,
+  stopMembers,
+} from '../harness/contract';
 import { makeCertificates } from '../harness/support';
 
 const EPOCH = 17;
@@ -131,6 +140,83 @@ describe('Three hosts, one decision', () => {
       detail: 'the body is not JSON',
     });
   });
+
+  it('S16c — a body without a decision is refused as E_MALFORMED', async () => {
+    const refused = await postContract<{ agree: boolean; code: string; detail: string }>(
+      certs,
+      members[0]!.port,
+      '/verify',
+      { peer: 'node-1' },
+    );
+    expect(refused).toEqual({
+      agree: false,
+      code: 'E_MALFORMED',
+      detail: 'the peer did not send a decision',
+    });
+  });
+
+  it('S16d — an oversized body is refused with E_MALFORMED_BODY instead of resetting the socket', async () => {
+    // The body is over the 64 KiB decision ceiling. Draining the request before the
+    // 400 is written is what makes the refusal readable on the wire; destroying the
+    // request first produced a reset and no code at all.
+    const refused = await postContract<{ agree: boolean; code: string; detail: string }>(
+      certs,
+      members[0]!.port,
+      '/verify',
+      { peer: 'node-1', decision: { decisionId: 'x'.repeat(200_000) } },
+    );
+    expect(refused).toEqual({
+      agree: false,
+      code: 'E_MALFORMED_BODY',
+      detail: 'the body is larger than a decision needs',
+    });
+  });
+
+  it('S24 — an unknown path answers 404, an occupied port reports EADDRINUSE, and a bare start names its variable', async () => {
+    expect(await callContract(certs, members[0]!.port, '/not-a-contract-route')).toEqual({ error: 'not found' });
+
+    const busy = spawnContractMember(certs, {
+      member: 'busy',
+      contractEpoch: EPOCH,
+      candidates: [],
+      port: members[0]!.port,
+    });
+    try {
+      const message = await new Promise<{ type?: string; data?: { message?: string } }>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('busy member reported neither ready nor error')), 30_000);
+        busy.on('message', (raw) => {
+          const typed = raw as { type?: string; data?: { message?: string } };
+          if (typed.type !== 'error' && typed.type !== 'ready') return;
+          clearTimeout(timer);
+          resolve(typed);
+        });
+        busy.once('exit', (code) => {
+          clearTimeout(timer);
+          reject(new Error(`busy member exited early with ${String(code)}`));
+        });
+      });
+      expect(message.type).toBe('error');
+      expect(message.data?.message).toContain('EADDRINUSE');
+      busy.send({ cmd: 'stop' });
+      await new Promise<void>((resolve) => busy.once('exit', () => resolve()));
+      expect(busy.exitCode).toBe(0);
+    } finally {
+      if (busy.exitCode === null) busy.kill('SIGKILL');
+    }
+
+    const environment = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => key !== 'CONTRACT_MEMBER_CONFIG'),
+    );
+    const bare = spawn(process.execPath, [join(import.meta.dirname, '..', 'harness', 'contract-member.mjs')], {
+      env: environment,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const stderr: string[] = [];
+    bare.stderr?.on('data', (chunk: Buffer) => stderr.push(chunk.toString()));
+    const code = await new Promise<number | null>((resolve) => bare.once('exit', (status) => resolve(status)));
+    expect(code).toBe(2);
+    expect(stderr.join('')).toContain('CONTRACT_MEMBER_CONFIG');
+  }, 90_000);
 
   it('S16 — each host agrees by recomputing, and the agreement is on the record', async () => {
     const views = await decisionsOf(certs, members);

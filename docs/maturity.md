@@ -7766,3 +7766,54 @@ start every configuration guard needs.
 
 Branch coverage stays printed and not judged by design. The remaining eight below-floor
 programs are the CDC, extension and supervisor families.
+
+## IT-319 — the contract member, the CDC sink and the audit reader paid
+
+Three programs remained on the ledger for refusal paths that ordinary flows never take. Each
+is now produced by a real process on its real wire, together with the bare start every
+configuration guard needs.
+
+### Cases
+
+| Case | Claim |
+| ---- | ----- |
+| S16c | `POST /verify` with a body carrying no decision answers `{ agree: false, code: 'E_MALFORMED' }` |
+| S16d | a 200 KiB `/verify` body is refused with `{ code: 'E_MALFORMED_BODY', detail: 'the body is larger than a decision needs' }` on the same TLS connection |
+| S24 | an unknown path answers `{ error: 'not found' }`; a second host on an occupied port reports `EADDRINUSE` over IPC and stops 0; a bare start names `CONTRACT_MEMBER_CONFIG` and exits 2 |
+| AC-C20 | the sink refuses malformed JSON with 400 `bad json`; IPC messages without a command are ignored; a supervisor SIGTERM exits 0; a bare start names `CDC_SINK_CONFIG` and exits 2 |
+| AC-O4 | a reader whose directory disappears after boot reports `read failed`, `fatal: true`, and exits 1 |
+| AC-O5 | a reader pointed at a file instead of a directory reports `start failed` and exits 1 |
+| AC-O6 | a reader started without `AUDIT_READER_CONFIG` names the variable and exits 2 |
+
+### Finding — the oversized body reset the socket before its refusal
+
+`contract-member.mjs`'s `bodyOf()` called `req.destroy()` the moment the body crossed 64 KiB and
+then the handler answered 400 on a destroyed socket; the client saw a connection reset, not a
+named refusal. The parser now drains the request (`oversized` guard) so the 400 reaches the
+caller, and S16d asserts the full response over real mutual TLS.
+
+### The ledger, after this payment
+
+| Program | Recorded | After | Ledger |
+| ------- | -------- | ----- | ------ |
+| `harness/contract-member.mjs` | lines 87.83 / statements 87.01 / functions 92.30 | **100 / 100 / 100** | entry deleted |
+| `harness/cdc-sink-server.mjs` | lines 89.79 / statements 87.27 / functions 88.88 | **100 / 100 / 100** | entry deleted |
+| `harness/audit-reader.mjs` | lines 77.77 / statements 76.66 / functions 88.88 | **100 / 100 / 100** | entry deleted |
+
+**5** programs remain in `BELOW_FLOOR`, plus 3 `UNMEASURED` — 8 across both debt lists out of
+35 harness programs.
+
+### Acceptance
+
+| Criterion | Result |
+| --------- | ------ |
+| `contract-cluster.test.ts` | 14 passed |
+| `cdc-stream.test.ts` | 7 passed |
+| `operations-real-process.test.ts` | 6 passed |
+| judged coverage on the three programs | 100 / 100 / 100 each |
+| lint / typecheck / format (e2e) | green |
+
+### Residue
+
+Five below-floor programs remain: `cdc-relay`, `extension-datacenter`, `extension-member`,
+`face-supervisor` and `published-probes`.

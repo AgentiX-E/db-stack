@@ -24,7 +24,9 @@
  */
 
 import { afterAll, describe, expect, it } from 'vitest';
+import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import http from 'node:http';
 import { join } from 'node:path';
 import {
   type ChildNode,
@@ -356,3 +358,58 @@ const state = {
   receivedFile: '',
   senderConfig: {} as Record<string, unknown>,
 };
+
+describe('the CDC sink refusal surface', () => {
+  it('AC-C20: a malformed POST is refused 400, IPC noise is ignored, SIGTERM exits 0, and a bare start exits 2', async () => {
+    const [port] = await getFreePorts(1);
+    const dir = makeTempDir('cdc-sink-refusal');
+    dirs.push(dir);
+    const sink = track(spawnCdcSinkServer({ port: port!, receivedFile: join(dir, 'received.jsonl') }, 'sink-refusal'));
+    await sink.waitForType('ready', 30_000);
+
+    // Messages without a command are framing noise on the IPC channel.
+    sink.send({});
+    sink.send({ cmd: '' });
+
+    const response = await new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const request = http.request(
+        {
+          host: '127.0.0.1',
+          port: port!,
+          method: 'POST',
+          path: '/cdc',
+          headers: { 'content-type': 'application/json' },
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          res.on('end', () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }));
+        },
+      );
+      request.on('error', reject);
+      request.end('{not-json');
+    });
+    expect(response.status).toBe(400);
+    expect(response.body).toContain('bad json');
+
+    const status = await sink.request<SinkStatus>('status', {}, 'status');
+    expect(status.requests).toBe(1);
+    expect(status.rejected).toBe(1);
+    expect(status.accepted).toBe(0);
+
+    sink.process.kill('SIGTERM');
+    await sink.waitForExit(15_000);
+    expect(sink.exitStatus).toBe(0);
+
+    const environment = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'CDC_SINK_CONFIG'));
+    const bare = spawn(process.execPath, [join(import.meta.dirname, '..', 'harness', 'cdc-sink-server.mjs')], {
+      env: environment,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const stderr: string[] = [];
+    bare.stderr?.on('data', (chunk: Buffer) => stderr.push(chunk.toString()));
+    const code = await new Promise<number | null>((resolve) => bare.once('exit', (exitCode) => resolve(exitCode)));
+    expect(code).toBe(2);
+    expect(stderr.join('')).toContain('CDC_SINK_CONFIG');
+  }, 60_000);
+});
