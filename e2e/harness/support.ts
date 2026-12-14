@@ -35,6 +35,8 @@ const PARENT_ERR = process.stderr;
 export interface NodeMessage {
   type:
     | 'ready'
+    // The supervisor's IPC answer to `{ cmd: 'addresses' }`: both ports and the face pid.
+    | 'addresses'
     | 'applied'
     | 'proposed'
     | 'proposed:gated'
@@ -842,6 +844,8 @@ export interface FaceSupervisorSpec {
   upstreamPort: number;
   /** The upstream a reload moves it to. */
   reloadTo: number;
+  /** Optional admission window a reload also asks the face to adopt. */
+  reloadQueue?: Record<string, unknown>;
   /** How long a graceful close waits for in-flight work. */
   graceMs?: number;
 }

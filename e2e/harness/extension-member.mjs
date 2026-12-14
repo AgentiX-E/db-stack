@@ -41,6 +41,7 @@ import { join } from 'node:path';
 import {
   FileStoreBackend,
   MirroredStore,
+  rowStamp,
   sharedStore,
   stampClock,
   startExtensionHost,
@@ -177,13 +178,35 @@ const server = https.createServer(
           failures: store === undefined ? 0 : store.failures.length,
         });
         return;
+      case '/forget': {
+        const key = url.searchParams.get('key') ?? 'budget';
+        const removed = host.context.store.delete(key);
+        if (store !== undefined) await store.flush();
+        answer(res, 200, {
+          member: cfg.member,
+          removed,
+          held: host.context.store.get('budget') ?? null,
+          keys: host.context.store.keys(),
+          failures: store === undefined ? 0 : store.failures.length,
+        });
+        return;
+      }
+      case '/prune': {
+        const wall = Number(url.searchParams.get('wall') ?? cfg.wall ?? 1_000);
+        const pruned = store === undefined ? 0 : await store.prune(rowStamp(BigInt(wall), 0, cfg.member));
+        answer(res, 200, { member: cfg.member, pruned, keys: host.context.store.keys() });
+        return;
+      }
       default:
         answer(res, 404, { error: 'not found' });
     }
   },
 );
 
-server.on('error', (error) => send({ type: 'error', data: { message: error.message } }));
+server.on('error', (error) => {
+  send({ type: 'error', data: { message: error.message } });
+  setTimeout(() => process.exit(1), 20);
+});
 
 server.listen(cfg.port ?? 0, cfg.host ?? '127.0.0.1', () => {
   send({

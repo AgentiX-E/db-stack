@@ -124,6 +124,15 @@ export const PROBES = [
       assert.equal(injector.injectedBy('connection_drop'), 1, 'the drop is counted');
       assert.equal(events.length, 0, 'nothing reached the wrapped sink');
       assert.equal(injector.connected, false, 'the injector is disconnected afterwards');
+
+      // The other half of the instrument: with no fault configured the batch reaches
+      // the wrapped sink, and closing the injector closes the sink it wraps.
+      const healthy = new loaded.CDCFailureInjector(sink, []);
+      await healthy.connect();
+      await healthy.emit([{ id: 'e2', type: 'insert', table: 't', key: 'k2', data: {}, timestamp: 2n }]);
+      assert.equal(events.length, 1, 'a batch without a configured fault reaches the wrapped sink');
+      assert.equal(events[0].id, 'e2', 'the delivered event is the one that was emitted');
+      await healthy.disconnect();
     },
   },
 ];
@@ -159,6 +168,5 @@ export const CONTROLS = [
     name: 'a probe naming a symbol the artefact does not publish',
     specifier: '@agentix-e/db-cluster',
     expect: ['RaftAdapter', 'NotARealExport'],
-    behaviour: () => undefined,
   },
 ];

@@ -7817,3 +7817,74 @@ caller, and S16d asserts the full response over real mutual TLS.
 
 Five below-floor programs remain: `cdc-relay`, `extension-datacenter`, `extension-member`,
 `face-supervisor` and `published-probes`.
+
+## IT-320 — the CDC relay, the extension pair, the supervisor and the published probes paid
+
+The five remaining harness entries were paid in one iteration: each program's uncovered
+arms were refusal or failure surfaces that the normal flows never produce, and each was
+driven by a real process over its real wire.
+
+### Cases
+
+| Case             | Claim                                                                                                                                                                                       |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| AC-C21           | a receiver at `applyLimit: 1` applies one change, holds the rest (`held >= 1`), and a `release` command admits the remaining frames; a replayed sender is deduplicated with no second apply |
+| AC-C22           | a sender without a sink reports `pump: null` / `pumpConservation: null`, counts refused outbox sends, ignores IPC noise, stops cleanly on command, and exits 0 on SIGTERM                   |
+| AC-C23           | a relay whose log path is a file names a fatal error and exits 1                                                                                                                            |
+| S14e             | a shared member forgets a row, prunes its tombstone through the pull backend's `remove`, and answers an unknown route with 404                                                              |
+| S25              | a member whose port is already taken reports `EADDRINUSE` over IPC and exits 1                                                                                                              |
+| S30              | a datacenter forgets/prunes a row and answers an unknown route with 404                                                                                                                     |
+| S31              | a peer whose belief is not JSON is refused with 502 instead of hanging                                                                                                                      |
+| S32              | `/settle` reports the backend write it refused (`operation: 'put'`, key intact)                                                                                                             |
+| S33              | a datacenter whose port is already taken reports `EADDRINUSE` and exits 1                                                                                                                   |
+| AC-E31           | the supervisor answers `{ cmd: 'addresses' }` over IPC, ignores noise, and stops on command                                                                                                 |
+| AC-E32           | a SIGSTOPped face is reported as a drain timeout (1100 ms) instead of waiting forever                                                                                                       |
+| AC-E33           | a reload refused by the face (`queue.maxQueueDepth`) is reported by the supervisor with the face's sentence                                                                                 |
+| published probes | a fault-free injector delivers the batch and closes the wrapped sink; the missing-export control has no behaviour to run                                                                    |
+
+### Findings
+
+- `extension-member.mjs` and `extension-datacenter.mjs` answered a bind failure over IPC
+  but stayed alive; both now send the error and exit 1, so a supervisor observes a process
+  that is really gone.
+- `extension-datacenter.mjs`'s `/adopt` rejected the request handler when the peer's
+  response was not JSON; it now answers 502 with the parse message.
+- `face-supervisor.mjs`'s `ask()` deadline for a drain ignored the requested drain window;
+  it now sits 1 s above it, and reload can pass an optional queue window so a face refusal
+  is reachable through the control endpoint. The unreachable `.catch` around the
+  non-rejecting `ControlServer.stop()` was removed.
+- `published-probes.mjs`'s missing-export control carried a no-op `behaviour` that the
+  missing check made unreachable; `behaviour` is optional on the probe shape and the
+  runner calls it with `?.`.
+
+### The ledger, after this payment
+
+| Program                            | Recorded                                         | After                      | Ledger        |
+| ---------------------------------- | ------------------------------------------------ | -------------------------- | ------------- |
+| `harness/cdc-relay.mjs`            | lines 85.86 / statements 85.14 / functions 86.66 | **96.73 / 96.03 / 100.00** | entry deleted |
+| `harness/extension-datacenter.mjs` | lines 91.3 / statements 90.81 / functions 88.0   | **100 / 100 / 100**        | entry deleted |
+| `harness/extension-member.mjs`     | lines 91.48 / statements 90.38 / functions 85.71 | **100 / 100 / 100**        | entry deleted |
+| `harness/face-supervisor.mjs`      | lines 88.09 / statements 86.59 / functions 88.88 | **98.80 / 97.91 / 96.15**  | entry deleted |
+| `harness/published-probes.mjs`     | lines 93.18 / statements 93.61 / functions 76.92 | **100 / 100 / 100**        | entry deleted |
+
+**0** programs remain in `BELOW_FLOOR`, plus 3 `UNMEASURED` — 3 across both debt lists out of
+35 harness programs. `BELOW_FLOOR` stays declared as an empty list so a future slip is a
+finding rather than an absorption.
+
+### Acceptance
+
+| Criterion                                                  | Result    |
+| ---------------------------------------------------------- | --------- |
+| `cdc-stream.test.ts`                                       | 10 passed |
+| `extension-cluster.test.ts`                                | 8 passed  |
+| `extension-federation.test.ts`                             | 16 passed |
+| `face-control.test.ts` / `face-standalone-control.test.ts` | 19 passed |
+| `published-artefact.test.ts`                               | 10 passed |
+| `harness-contract.test.ts` / `harness-coverage.test.ts`    | 98 passed |
+| lint / typecheck / format (e2e)                            | green     |
+
+### Residue
+
+Branch coverage stays printed and not judged by design. The three `UNMEASURED` entries are
+`blackhole.mjs` (frozen event loop by construction), `pg-rls-client.mjs` (Runner PostgreSQL)
+and `extension-fixtures.mjs` (imported by suites, so V8 records Vitest's rewritten text).

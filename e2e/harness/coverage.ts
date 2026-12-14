@@ -174,46 +174,16 @@ export const UNMEASURED: ReadonlyArray<{ file: string; reason: string; roadmap: 
  * touched, and the sweep to judge the number — a red on a subset says the scope was narrow,
  * not that the debt grew.
  */
+/**
+ * Empty since IT-320: every harness program reaches the 95 % floor on lines,
+ * statements and functions in the full sweep. The list stays declared so a future
+ * program that slips below the floor is reported as a finding rather than absorbed.
+ */
 export const BELOW_FLOOR: ReadonlyArray<{
   file: string;
   measured: Partial<Record<Dimension, number>>;
   roadmap: string;
-}> = [
-  {
-    file: 'harness/cdc-relay.mjs',
-    measured: { lines: 85.86, statements: 85.14, functions: 86.66 },
-    roadmap: 'IT-2026-12-12i',
-  },
-  {
-    file: 'harness/extension-datacenter.mjs',
-    measured: { lines: 91.3, statements: 90.81, functions: 88.0 },
-    roadmap: 'IT-2026-12-12i',
-  },
-  {
-    file: 'harness/extension-member.mjs',
-    measured: { lines: 91.48, statements: 90.38, functions: 85.71 },
-    roadmap: 'IT-2026-12-12i',
-  },
-  {
-    // IT-2026-12-13i: AC-E26..E28 drove the three ways this supervisor meets an operator
-    // when the deployment will not start — no configuration, a face whose bind fails, and a
-    // SIGTERM that has to take the face with it — and the record is raised to what the
-    // runner then measured, because a debt that improves without the record moving protects
-    // nothing. What remains is the two arms of `ask()` that answer a face which hangs or
-    // answers `error`, and this supervisor hardcodes the only reload options a face can
-    // refuse, so neither can be produced through its endpoints.
-    file: 'harness/face-supervisor.mjs',
-    measured: { lines: 88.09, statements: 86.59, functions: 88.88 },
-    roadmap: 'IT-2026-12-12i',
-  },
-  // Re-recorded at IT-294: one of its two records is a transform (see `addressesFile`),
-  // and dropping it is what this number is — the program as a spawned child measures it.
-  {
-    file: 'harness/published-probes.mjs',
-    measured: { lines: 93.18, statements: 93.61, functions: 76.92 },
-    roadmap: 'IT-2026-12-12i',
-  },
-];
+}> = [];
 
 /* -------------------------------------------------------------------------- */
 /* V8 dumps                                                                   */

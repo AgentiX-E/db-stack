@@ -25,7 +25,7 @@
 
 import { afterAll, describe, expect, it } from 'vitest';
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { join } from 'node:path';
 import {
@@ -411,5 +411,231 @@ describe('the CDC sink refusal surface', () => {
     const code = await new Promise<number | null>((resolve) => bare.once('exit', (exitCode) => resolve(exitCode)));
     expect(code).toBe(2);
     expect(stderr.join('')).toContain('CDC_SINK_CONFIG');
+  }, 60_000);
+});
+
+/**
+ * The control surface of one relay: the hold/release window, the sinkless status,
+ * the IPC guard, the signal that ends a clean process, and the fatal path.
+ *
+ * Separate from the stream cases because each one ends its relays rather than
+ * sharing a running system: the hold case needs a receiver that has already
+ * applied one change and refuses the rest, and the remaining cases are about a
+ * process that has no peer to ship to.
+ */
+describe('the CDC relay control surface', () => {
+  it('AC-C21: a receiver holds past its apply limit and release admits the rest', async () => {
+    const [eastPort, westPort] = await getFreePorts(2);
+    const logDir = makeTempDir('cdc-hold-log');
+    const eastDir = makeTempDir('cdc-hold-east');
+    const westDir = makeTempDir('cdc-hold-west');
+    dirs.push(logDir, eastDir, westDir);
+    const writer = track(spawnChangeWriter({ dir: logDir, table: TABLE, nodeId: 'east-hold' }, 'writer-hold'));
+    await writer.waitForType('ready', 30_000);
+    const appliedFile = join(westDir, 'applied.jsonl');
+    const receiver = track(
+      spawnCdcRelay(
+        {
+          role: 'receiver',
+          nodeId: 'dc-hold-west',
+          transportNodeId: 2,
+          dir: westDir,
+          appliedFile,
+          applyLimit: 1,
+          listen: { host: '127.0.0.1', port: westPort },
+          peer: { nodeId: 'dc-hold-east', host: '127.0.0.1', port: eastPort, transportNodeId: 1 },
+          tls: certs.nodes[1],
+        },
+        'receiver-hold',
+      ),
+    );
+    await receiver.waitForType('ready', 40_000);
+    const sender = track(
+      spawnCdcRelay(
+        {
+          role: 'sender',
+          nodeId: 'dc-hold-east',
+          transportNodeId: 1,
+          dir: eastDir,
+          logDir,
+          table: TABLE,
+          listen: { host: '127.0.0.1', port: eastPort },
+          peer: { nodeId: 'dc-hold-west', host: '127.0.0.1', port: westPort, transportNodeId: 2 },
+          tls: certs.nodes[0],
+          pollIntervalMs: 10,
+          pumpIntervalMs: 20,
+          ackTimeoutMs: 100,
+        },
+        'sender-hold',
+      ),
+    );
+    await sender.waitForType('ready', 40_000);
+
+    writer.send({ cmd: 'write', records: 3 });
+    await writer.waitForType('done', 30_000);
+
+    await waitUntil(
+      async () => {
+        const status = await receiver.status<ReceiverStatus & { held: number; applyLimit: number }>();
+        return status.applied === 1 && status.held >= 1;
+      },
+      30_000,
+      'the receiver to hold past its limit',
+      100,
+      () => receiver.status<ReceiverStatus & { held: number; applyLimit: number }>(),
+    );
+
+    const held = await receiver.status<ReceiverStatus & { held: number; applyLimit: number }>();
+    expect(held.applyLimit).toBe(1);
+
+    const released = await receiver.request<{ applied: number; held: number }>('release', {}, 'released');
+    expect(released.applied).toBe(1);
+    expect(released.held).toBeGreaterThanOrEqual(1);
+
+    await waitUntil(
+      async () => (await receiver.status<ReceiverStatus>()).applied === 3,
+      30_000,
+      'the released frames to be applied',
+      100,
+      () => receiver.status<ReceiverStatus>(),
+    );
+
+    // A sender that lost its checkpoint replays the same frames: the receiver's dedup
+    // ring answers them as duplicates and confirms each one, so the sender stops
+    // retrying without a second apply.
+    await sender.request<unknown>('stop', {}, 'stopped');
+    await waitUntil(async () => sender.exited, 20_000, 'the first sender to stop');
+    const replayDir = makeTempDir('cdc-hold-replay');
+    dirs.push(replayDir);
+    const replay = track(
+      spawnCdcRelay(
+        {
+          role: 'sender',
+          nodeId: 'dc-hold-east',
+          transportNodeId: 1,
+          dir: replayDir,
+          logDir,
+          table: TABLE,
+          listen: { host: '127.0.0.1', port: eastPort },
+          peer: { nodeId: 'dc-hold-west', host: '127.0.0.1', port: westPort, transportNodeId: 2 },
+          tls: certs.nodes[0],
+          pollIntervalMs: 10,
+          pumpIntervalMs: 20,
+          ackTimeoutMs: 100,
+        },
+        'sender-replay',
+      ),
+    );
+    await replay.waitForType('ready', 40_000);
+
+    await waitUntil(
+      async () => (await receiver.status<ReceiverStatus>()).deduped >= 3,
+      30_000,
+      'the replayed frames to be deduplicated',
+      100,
+      () => receiver.status<ReceiverStatus>(),
+    );
+    expect((await receiver.status<ReceiverStatus>()).applied).toBe(3);
+  }, 120_000);
+
+  it('AC-C22: a sender without a sink counts refused frames, ignores IPC noise, stops, and SIGTERM exits 0', async () => {
+    const [eastPort, closedPort] = await getFreePorts(2);
+    const logDir = makeTempDir('cdc-ctl-log');
+    const eastDir = makeTempDir('cdc-ctl-east');
+    dirs.push(logDir, eastDir);
+    const writer = track(spawnChangeWriter({ dir: logDir, table: TABLE, nodeId: 'east-ctl' }, 'writer-ctl'));
+    await writer.waitForType('ready', 30_000);
+
+    const base = {
+      role: 'sender',
+      nodeId: 'dc-ctl-east',
+      transportNodeId: 1,
+      logDir,
+      table: TABLE,
+      peer: { nodeId: 'dc-ctl-west', host: '127.0.0.1', port: closedPort, transportNodeId: 2 },
+      tls: certs.nodes[0],
+      pollIntervalMs: 10,
+      pumpIntervalMs: 20,
+      ackTimeoutMs: 100,
+    };
+    const sender = track(
+      spawnCdcRelay(
+        {
+          ...base,
+          dir: eastDir,
+          listen: { host: '127.0.0.1', port: eastPort },
+        },
+        'sender-ctl',
+      ),
+    );
+    await sender.waitForType('ready', 40_000);
+    writer.send({ cmd: 'write', records: 1 });
+    await writer.waitForType('done', 30_000);
+
+    await waitUntil(
+      async () => (await sender.status<SenderStatus & { refusals: number }>()).refusals >= 1,
+      30_000,
+      'a refused outbox send',
+      100,
+      () => sender.status<SenderStatus & { refusals: number }>(),
+    );
+    const status = await sender.status<SenderStatus & { refusals: number }>();
+    expect(status.pump).toBeNull();
+    expect(status.pumpConservation).toBeNull();
+
+    sender.send({});
+    sender.send({ cmd: '' });
+    const again = await sender.request<SenderStatus>('status', {}, 'status');
+    expect(again.pump).toBeNull();
+
+    await sender.request<unknown>('stop', {}, 'stopped');
+    await waitUntil(async () => sender.exited, 20_000, 'the sender to stop on command');
+    expect(sender.process.exitCode).toBe(0);
+
+    // SIGTERM is the signal a container runtime sends: the relay tears its transport
+    // down and exits 0 rather than dying by signal.
+    const sigDir = makeTempDir('cdc-sigterm');
+    dirs.push(sigDir);
+    const sigSender = track(
+      spawnCdcRelay(
+        {
+          ...base,
+          dir: sigDir,
+          listen: { host: '127.0.0.1', port: 0 },
+        },
+        'sender-sigterm',
+      ),
+    );
+    await sigSender.waitForType('ready', 40_000);
+    sigSender.kill('SIGTERM');
+    await waitUntil(async () => sigSender.exited, 20_000, 'the sender to honour SIGTERM');
+    expect(sigSender.process.exitCode).toBe(0);
+  }, 120_000);
+
+  it('AC-C23: a relay that cannot open its log names a fatal error and exits 1', async () => {
+    const dir = makeTempDir('cdc-fatal');
+    dirs.push(dir);
+    const logFile = join(dir, 'log-is-a-file');
+    writeFileSync(logFile, 'not a directory', 'utf8');
+    const config = {
+      role: 'sender',
+      nodeId: 'dc-fatal',
+      transportNodeId: 1,
+      dir: join(dir, 'outbox'),
+      logDir: logFile,
+      table: TABLE,
+      listen: { host: '127.0.0.1', port: 0 },
+      peer: { nodeId: 'dc-fatal-peer', host: '127.0.0.1', port: 1, transportNodeId: 2 },
+      tls: certs.nodes[0],
+    };
+    const child = spawn(process.execPath, [join(import.meta.dirname, '..', 'harness', 'cdc-relay.mjs')], {
+      env: { ...process.env, CDC_RELAY_CONFIG: JSON.stringify(config) },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const stderr: string[] = [];
+    child.stderr?.on('data', (chunk: Buffer) => stderr.push(chunk.toString()));
+    const code = await new Promise<number | null>((resolve) => child.once('exit', (exitCode) => resolve(exitCode)));
+    expect(code).toBe(1);
+    expect(stderr.join('')).toContain('[relay sender] fatal');
   }, 60_000);
 });

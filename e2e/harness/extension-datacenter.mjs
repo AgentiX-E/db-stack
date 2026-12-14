@@ -282,6 +282,31 @@ const server = https.createServer(
         });
         return;
       }
+      case '/forget': {
+        const key = url.searchParams.get('key') ?? 'row:pool';
+        const removed = store.delete(key);
+        await store.flush();
+        answer(res, 200, {
+          dc: cfg.dc,
+          removed,
+          keys: store.keys(),
+          failures: store.failures.length,
+        });
+        return;
+      }
+      case '/prune': {
+        const wall = Number(url.searchParams.get('wall') ?? cfg.wall ?? 1_000);
+        const pruned = await store.prune(rowStamp(BigInt(wall), 0, cfg.dc));
+        answer(res, 200, { dc: cfg.dc, pruned, keys: store.keys() });
+        return;
+      }
+      case '/poison': {
+        const key = url.searchParams.get('key') ?? 'row:poison';
+        store.set(key, 1n);
+        await store.flush();
+        answer(res, 200, { dc: cfg.dc, keys: store.keys(), failures: store.failures.length });
+        return;
+      }
       case '/replay': {
         // A writer that was behind, re-putting the row it still holds. It goes through a
         // real store with an earlier clock, so the record on the volume is well formed and
@@ -309,7 +334,13 @@ const server = https.createServer(
         // rows by the same procedure `hydrate` uses and forwards the winners under the
         // sender's stamp; `hydrate` then finds the loser on the volume and repairs it.
         const from = Number(url.searchParams.get('from'));
-        const peer = await beliefOf(from);
+        let peer;
+        try {
+          peer = await beliefOf(from);
+        } catch (error) {
+          answer(res, 502, { dc: cfg.dc, error: error instanceof Error ? error.message : String(error) });
+          return;
+        }
         const conflictsBefore = store.conflicts.length;
         const adopted = store.adopt(peer.rows.map(rowFromWire));
         // Counted separately, because the two numbers answer two different questions:
@@ -341,7 +372,10 @@ const server = https.createServer(
   },
 );
 
-server.on('error', (error) => send({ type: 'error', data: { message: error.message } }));
+server.on('error', (error) => {
+  send({ type: 'error', data: { message: error.message } });
+  setTimeout(() => process.exit(1), 20);
+});
 
 server.listen(cfg.port ?? 0, cfg.host ?? '127.0.0.1', () => {
   send({

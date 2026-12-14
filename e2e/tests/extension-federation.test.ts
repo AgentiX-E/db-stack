@@ -25,6 +25,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import https from 'node:https';
 import { mkdirSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -85,10 +86,10 @@ let dir: string;
 let certs: ReturnType<typeof makeCertificates>;
 let app: string;
 
-/** Spawn one datacenter's host, wait for its `ready` line, and return it. */
-function startDatacenter(dc: string, wall: number, volume: string): Promise<Datacenter> {
-  const config = {
-    port: 0,
+/** The configuration one datacenter process receives. */
+function datacenterConfig(dc: string, wall: number, volume: string, port = 0) {
+  return {
+    port,
     dc,
     wall,
     volume,
@@ -98,10 +99,19 @@ function startDatacenter(dc: string, wall: number, volume: string): Promise<Data
     contract: HOST_CONTRACT,
     cert: { key: certs.nodes[0]!.key, cert: certs.nodes[0]!.cert, ca: certs.caPem },
   };
-  const child = spawn(process.execPath, [DATACENTER], {
+}
+
+/** Spawn one datacenter process from a configuration. */
+function spawnDatacenter(config: Record<string, unknown>): ChildProcess {
+  return spawn(process.execPath, [DATACENTER], {
     env: { ...process.env, EXTENSION_DC_CONFIG: JSON.stringify(config) },
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   });
+}
+
+/** Spawn one datacenter's host, wait for its `ready` line, and return it. */
+function startDatacenter(dc: string, wall: number, volume: string): Promise<Datacenter> {
+  const child = spawnDatacenter(datacenterConfig(dc, wall, volume));
 
   const tail: string[] = [];
   child.stderr?.on('data', (chunk: Buffer) => {
@@ -559,4 +569,87 @@ describe('Two datacenters, two backends, one belief', () => {
     expect(adopted.repairConflicts).toBe(0);
     expect(adopted.belief).toEqual(before.rows);
   });
+});
+
+/**
+ * The refusal surface of one datacenter process.
+ *
+ * Separate from the conflict cases because it ends with a row the backend can never
+ * encode: the poison key is how the settle reply is made to carry a write failure rather
+ * than an empty list, and a store holding that key cannot answer `/state`.
+ */
+describe('The datacenter refusal surface', () => {
+  let env: string;
+  let volume: string;
+  let dc: Datacenter;
+
+  beforeAll(async () => {
+    env = makeTempDir('ext-dc-surface');
+    certs = makeCertificates(2);
+    app = buildStoreFixtures(join(env, 'fixtures')).app;
+    volume = join(env, 'volume');
+    mkdirSync(volume, { recursive: true });
+    dc = await startDatacenter('dc-a', 1_000, volume);
+  }, 180_000);
+
+  afterAll(() => {
+    if (dc?.child.exitCode === null) dc.child.send?.({ cmd: 'stop' });
+    if (env) removeTempDir(env);
+  });
+
+  it('S30 — forget and prune cross the pull backend, and an unknown route is 404', async () => {
+    await call<Claim>(dc.port, '/claim?key=row:gc&value=gc');
+    const forgotten = await call<{ dc: string; removed: boolean; keys: string[]; failures: number }>(
+      dc.port,
+      '/forget?key=row:gc',
+    );
+    expect(forgotten.removed).toBe(true);
+    expect(forgotten.keys).toEqual([]);
+    expect(forgotten.failures).toBe(0);
+
+    const pruned = await call<{ dc: string; pruned: number; keys: string[] }>(dc.port, '/prune?wall=1000000');
+    expect(pruned.pruned).toBe(1);
+    expect(pruned.keys).toEqual([]);
+
+    const missing = await call<{ error: string }>(dc.port, '/no-such-route');
+    expect(missing).toEqual({ error: 'not found' });
+  });
+
+  it('S31 — a peer whose belief is not JSON is refused with 502, not a hang', async () => {
+    const rogue = https.createServer(
+      { key: certs.nodes[0]!.key, cert: certs.nodes[0]!.cert, ca: certs.caPem },
+      (_request, response) => {
+        response.writeHead(200, { 'content-type': 'text/plain' });
+        response.end('not a json belief');
+      },
+    );
+    await new Promise<void>((resolve) => rogue.listen(0, '127.0.0.1', () => resolve()));
+    const roguePort = (rogue.address() as AddressInfo).port;
+    try {
+      const refused = await call<{ dc: string; error: string }>(dc.port, `/adopt?from=${roguePort}`);
+      expect(refused.dc).toBe('dc-a');
+      expect(refused.error).toMatch(/JSON/i);
+    } finally {
+      await new Promise<void>((resolve) => rogue.close(() => resolve()));
+    }
+  });
+
+  it('S32 — a settle reports the backend write it refused', async () => {
+    const poisoned = await call<{ dc: string; keys: string[]; failures: number }>(dc.port, '/poison?key=row:poison');
+    expect(poisoned.failures).toBeGreaterThanOrEqual(1);
+
+    const settled = await call<Settled>(dc.port, '/settle?key=row:pool');
+    expect(settled.failures).toContainEqual({ operation: 'put', key: 'row:poison' });
+  });
+
+  it('S33 — a taken port reports EADDRINUSE and exits 1', async () => {
+    const clash = spawnDatacenter(datacenterConfig('dc-clash', 1_000, volume, dc.port));
+    const messages: Array<{ type?: string; data?: { message?: string } }> = [];
+    clash.on('message', (message) => messages.push(message as (typeof messages)[number]));
+    const code = await new Promise<number | null>((resolve) => clash.once('exit', (exitCode) => resolve(exitCode)));
+
+    expect(code).toBe(1);
+    const failure = messages.find((message) => message.type === 'error');
+    expect(failure?.data?.message).toMatch(/EADDRINUSE/);
+  }, 60_000);
 });

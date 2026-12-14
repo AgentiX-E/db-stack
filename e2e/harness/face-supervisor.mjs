@@ -136,7 +136,14 @@ async function main() {
     },
     drain: async (requested, options) => {
       if (requested !== faceId) return null;
-      return ask(current.child, { cmd: 'drain', timeoutMs: options.timeoutMs }, 'drained');
+      // The answer may wait out the requested drain window; the IPC deadline must sit
+      // above it rather than cutting a drain the operator asked to be patient with.
+      return ask(
+        current.child,
+        { cmd: 'drain', timeoutMs: options.timeoutMs },
+        'drained',
+        (options.timeoutMs ?? 5_000) + 1_000,
+      );
     },
     restart: async (requested) => {
       if (requested !== faceId) return null;
@@ -155,7 +162,13 @@ async function main() {
       if (requested !== faceId) return null;
       return ask(
         current.child,
-        { cmd: 'reload', options: { upstream: { host: '127.0.0.1', port: cfg.reloadTo } } },
+        {
+          cmd: 'reload',
+          options: {
+            upstream: { host: '127.0.0.1', port: cfg.reloadTo },
+            ...(cfg.reloadQueue === undefined ? {} : { queue: cfg.reloadQueue }),
+          },
+        },
         'reloaded',
       );
     },
@@ -176,7 +189,7 @@ async function main() {
   const addresses = { controlPort, facePort: first.port, facePid: first.pid };
 
   const stop = async () => {
-    await server.stop().catch(() => undefined);
+    await server.stop();
     current.child.removeAllListeners('message');
     current.child.kill('SIGKILL');
   };

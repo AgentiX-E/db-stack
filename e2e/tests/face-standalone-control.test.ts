@@ -32,6 +32,9 @@
  *   AC-E26 a supervisor started without a configuration refuses to run, naming it
  *   AC-E27 a face that cannot bind stops the supervisor with a named fatal, exit 1
  *   AC-E28 SIGTERM stops the supervisor and the face with it — no orphan on the port
+ *   AC-E31 the supervisor answers its addresses over IPC and stops on command
+ *   AC-E32 a face that stops answering is reported as a timeout, not waited on forever
+ *   AC-E33 a face that answers `error` is reported by the supervisor with its sentence
  *
  * Everything is a real OS process over real TCP: the upstreams are one-voter Raft groups with
  * their own frame hosts, the client speaks frames, and nothing is stubbed.
@@ -39,6 +42,7 @@
 
 import { afterAll, describe, expect, it } from 'vitest';
 import { spawn } from 'node:child_process';
+import { request } from 'node:http';
 import net from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -100,6 +104,40 @@ async function startUpstream(label: string): Promise<{ node: ChildNode; edgePort
     `${label} to elect itself`,
   );
   return { node, edgePort: edgePort! };
+}
+
+/** One HTTP exchange with a supervisor's control plane, parsed when it has a body. */
+function control(port: number, method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> {
+  return new Promise((resolve, reject) => {
+    const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body));
+    const req = request(
+      {
+        host: '127.0.0.1',
+        port,
+        method,
+        path,
+        headers:
+          payload === undefined ? {} : { 'content-type': 'application/json', 'content-length': String(payload.length) },
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          let parsed: unknown;
+          try {
+            parsed = text.length === 0 ? null : JSON.parse(text);
+          } catch {
+            parsed = text;
+          }
+          resolve({ status: res.statusCode ?? 0, body: parsed });
+        });
+      },
+    );
+    req.on('error', reject);
+    if (payload !== undefined) req.write(payload);
+    req.end();
+  });
 }
 
 /** A face on its own port in front of `upstreamPort`, ready to answer frames. */
@@ -392,6 +430,77 @@ describe('the supervisor that owns the face — its boot refusals and its signal
     // bound turns the next start into an `EADDRINUSE`.
     await waitUntil(async () => !running(facePid), 20_000, `face ${facePid} to be gone`);
   });
+
+  it('AC-E31: the supervisor answers its addresses over IPC, ignores noise, and stops on command', async () => {
+    const [listenPort, upstream] = await getFreePorts(2);
+    const supervisor = spawnFaceSupervisor({ listenPort: listenPort!, upstreamPort: upstream!, reloadTo: upstream! });
+    children.push(supervisor);
+    const ready = await supervisor.waitForType('ready', 60_000);
+    const readyData = ready.data as { controlPort: number; facePort: number; facePid: number };
+
+    // Messages without a command are framing noise and must not disturb the reply below.
+    supervisor.send({});
+    supervisor.send({ cmd: '' });
+    const addresses = await supervisor.request<{ controlPort: number; facePort: number; facePid: number }>(
+      'addresses',
+      {},
+      'addresses',
+    );
+    expect(addresses).toMatchObject({
+      controlPort: readyData.controlPort,
+      facePort: readyData.facePort,
+      facePid: readyData.facePid,
+    });
+
+    supervisor.send({ cmd: 'stop' });
+    await supervisor.waitForType('stopped', 20_000);
+    await waitUntil(async () => supervisor.exited, 20_000, 'the supervisor to stop on command');
+    expect(supervisor.process.exitCode).toBe(0);
+    await waitUntil(async () => !running(addresses.facePid), 20_000, `face ${addresses.facePid} to be gone`);
+  }, 60_000);
+
+  it('AC-E32: a face that stops answering is reported as a timeout, not waited on forever', async () => {
+    const [listenPort, upstream] = await getFreePorts(2);
+    const supervisor = spawnFaceSupervisor({ listenPort: listenPort!, upstreamPort: upstream!, reloadTo: upstream! });
+    children.push(supervisor);
+    const ready = await supervisor.waitForType('ready', 60_000);
+    const { controlPort, facePid } = ready.data as { controlPort: number; facePid: number };
+
+    // SIGSTOP makes the face stop reading its IPC channel without ending it: a hung
+    // face is the one shape a deadline exists for, and only the OS can produce it.
+    process.kill(facePid, 'SIGSTOP');
+    try {
+      const refused = await control(controlPort, 'POST', '/control/faces/edge-a/drain', { timeoutMs: 100 });
+      expect(refused.status).toBeGreaterThanOrEqual(400);
+      expect(JSON.stringify(refused.body)).toMatch(/did not answer a drain within 1100 ms/);
+    } finally {
+      process.kill(facePid, 'SIGCONT');
+      supervisor.send({ cmd: 'stop' });
+      await supervisor.waitForExit(30_000).catch(() => undefined);
+    }
+  }, 60_000);
+
+  it('AC-E33: a face that answers error is reported by the supervisor with its sentence', async () => {
+    const [listenPort, upstream] = await getFreePorts(2);
+    const supervisor = spawnFaceSupervisor({
+      listenPort: listenPort!,
+      upstreamPort: upstream!,
+      reloadTo: upstream!,
+      reloadQueue: { maxQueueDepth: -1 },
+    });
+    children.push(supervisor);
+    const ready = await supervisor.waitForType('ready', 60_000);
+    const { controlPort } = ready.data as { controlPort: number };
+
+    try {
+      const refused = await control(controlPort, 'POST', '/control/faces/edge-a/reload');
+      expect(refused.status).toBeGreaterThanOrEqual(400);
+      expect(JSON.stringify(refused.body)).toMatch(/queue\.maxQueueDepth must be a non-negative integer/);
+    } finally {
+      supervisor.send({ cmd: 'stop' });
+      await supervisor.waitForExit(30_000).catch(() => undefined);
+    }
+  }, 60_000);
 });
 
 /** Whether a pid exists, without signalling it. */

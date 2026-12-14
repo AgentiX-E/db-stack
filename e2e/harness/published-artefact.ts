@@ -55,7 +55,7 @@ export function probeProgram(probe: PublishedProbe): string {
       process.exit(1);
     }
     const assert = (await import('node:assert/strict')).default;
-    await probe.behaviour({ loaded, assert });
+    await probe.behaviour?.({ loaded, assert });
     console.log('ok (' + Object.keys(loaded).length + ' exports, behaviour verified)');
   `;
 }

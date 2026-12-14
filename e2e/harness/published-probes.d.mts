@@ -22,8 +22,11 @@ export interface PublishedProbe {
   specifier: string;
   /** Symbols the published artefact must export. */
   expect: string[];
-  /** The behaviour, called inside the child process. */
-  behaviour: (context: ProbeContext) => void | Promise<void>;
+  /**
+   * The behaviour, called inside the child process. A control that only withholds
+   * an export has nothing to run: the missing-export check rejects it before this.
+   */
+  behaviour?: (context: ProbeContext) => void | Promise<void>;
 }
 
 export const PROBES: PublishedProbe[];

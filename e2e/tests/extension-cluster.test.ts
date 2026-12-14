@@ -27,11 +27,12 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import https from 'node:https';
 import { mkdirSync } from 'node:fs';
+import net from 'node:net';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { HOST_CONTRACT, buildStoreFixtures } from '../harness/extension-fixtures.mjs';
-import { makeCertificates, makeTempDir, removeTempDir } from '../harness/support';
+import { getFreePorts, makeCertificates, makeTempDir, removeTempDir } from '../harness/support';
 
 const MEMBER = join(import.meta.dirname, '..', 'harness', 'extension-member.mjs');
 
@@ -66,6 +67,20 @@ interface MemberState {
   failures: number;
 }
 
+interface ForgetResult {
+  member: string;
+  removed: boolean;
+  held: unknown;
+  keys: string[];
+  failures: number;
+}
+
+interface PruneResult {
+  member: string;
+  pruned: number;
+  keys: string[];
+}
+
 /**
  * One environment per describe.
  *
@@ -80,16 +95,17 @@ async function prepare(label: string): Promise<Environment> {
   return { dir, app, certs };
 }
 
-/** Spawn one cluster member, wait for its `ready` line, and return it. */
-function startMember(
+/** The configuration every member process receives. */
+function memberConfig(
   env: Environment,
   member: string,
   wall: number,
   directory?: string,
   storePolicy?: 'warn' | 'require-shared',
-): Promise<Member> {
-  const config = {
-    port: 0,
+  port = 0,
+) {
+  return {
+    port,
     member,
     wall,
     directory,
@@ -102,10 +118,25 @@ function startMember(
     storePolicy,
     cert: { key: env.certs.nodes[0]!.key, cert: env.certs.nodes[0]!.cert, ca: env.certs.caPem },
   };
-  const child = spawn(process.execPath, [MEMBER], {
+}
+
+/** Spawn one member process from a configuration. */
+function spawnMember(config: Record<string, unknown>): ChildProcess {
+  return spawn(process.execPath, [MEMBER], {
     env: { ...process.env, EXTENSION_MEMBER_CONFIG: JSON.stringify(config) },
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   });
+}
+
+/** Spawn one cluster member, wait for its `ready` line, and return it. */
+function startMember(
+  env: Environment,
+  member: string,
+  wall: number,
+  directory?: string,
+  storePolicy?: 'warn' | 'require-shared',
+): Promise<Member> {
+  const child = spawnMember(memberConfig(env, member, wall, directory, storePolicy));
 
   const tail: string[] = [];
   child.stderr?.on('data', (chunk: Buffer) => {
@@ -152,22 +183,7 @@ function startRefused(
   member: string,
   directory?: string,
 ): Promise<{ code: string; message: string }> {
-  const config = {
-    port: 0,
-    member,
-    wall: 1_000,
-    directory,
-    app: env.app,
-    extension: 'ext-budget',
-    cluster: 'orders',
-    contract: HOST_CONTRACT,
-    storePolicy: 'require-shared',
-    cert: { key: env.certs.nodes[0]!.key, cert: env.certs.nodes[0]!.cert, ca: env.certs.caPem },
-  };
-  const child = spawn(process.execPath, [MEMBER], {
-    env: { ...process.env, EXTENSION_MEMBER_CONFIG: JSON.stringify(config) },
-    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-  });
+  const child = spawnMember(memberConfig(env, member, 1_000, directory, 'require-shared'));
 
   const tail: string[] = [];
   child.stderr?.on('data', (chunk: Buffer) => {
@@ -292,6 +308,24 @@ describe('Three members, one replicated store', () => {
     const granted = grants.filter((grant) => grant.granted).length;
     expect(granted * 60).toBe(60);
   });
+
+  it('S14e — forgetting a row writes a tombstone, pruning collects it, and an unknown route is 404', async () => {
+    const member = members[0]!;
+    const forgotten = await call<ForgetResult>(env, member.port, '/forget?key=budget');
+    expect(forgotten.removed).toBe(true);
+    expect(forgotten.held).toBeNull();
+    expect(forgotten.keys).toEqual([]);
+    expect(forgotten.failures).toBe(0);
+
+    // The tombstone is a row on the shared location; a prune past its stamp removes it
+    // through the pull backend's `remove`, which is the deletion path of the link.
+    const pruned = await call<PruneResult>(env, member.port, '/prune?wall=1000000');
+    expect(pruned.pruned).toBe(1);
+    expect(pruned.keys).toEqual([]);
+
+    const missing = await call<{ error: string }>(env, member.port, '/no-such-route');
+    expect(missing).toEqual({ error: 'not found' });
+  });
 });
 
 describe('Three members, no replicated store', () => {
@@ -388,4 +422,34 @@ describe('A member that will not run on a process-scoped store', () => {
       stopAll(members);
     }
   }, 120_000);
+});
+
+describe('A member whose port is already taken', () => {
+  let env: Environment;
+
+  beforeAll(async () => {
+    env = await prepare('ext-member-bind');
+  }, 120_000);
+
+  afterAll(() => {
+    if (env) removeTempDir(env.dir);
+  });
+
+  it('S25 — a taken port reports EADDRINUSE and exits 1', async () => {
+    const [port] = await getFreePorts(1);
+    const holder = net.createServer(() => {});
+    await new Promise<void>((resolve) => holder.listen(port!, '127.0.0.1', () => resolve()));
+    try {
+      const child = spawnMember(memberConfig(env, 'node-collision', 1_000, undefined, undefined, port!));
+      const messages: Array<{ type?: string; data?: { message?: string } }> = [];
+      child.on('message', (message) => messages.push(message as (typeof messages)[number]));
+      const code = await new Promise<number | null>((resolve) => child.once('exit', (exitCode) => resolve(exitCode)));
+
+      expect(code).toBe(1);
+      const failure = messages.find((message) => message.type === 'error');
+      expect(failure?.data?.message).toMatch(/EADDRINUSE/);
+    } finally {
+      await new Promise<void>((resolve) => holder.close(() => resolve()));
+    }
+  }, 60_000);
 });
