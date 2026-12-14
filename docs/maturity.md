@@ -6907,7 +6907,7 @@ on the same nine cases.
 
 | Command / suite | Result |
 | --------------- | ------ |
-| `harness/federation-gateway.mjs` | 88.27 / 86.75 / 84.61 → **100.00 / 100.00 / 100.00** over the seven suites that spawn it; entry deleted |
+| `harness/federation-gateway.mjs` | 88.27 / 86.75 / 84.61 → **98.62 / 98.67 / 100.00 on the runner** (100.00 / 100.00 / 100.00 over the seven suites that spawn it locally); entry deleted |
 | `test:gateway-process` | 6 green, 2.7 s — six processes, no cluster |
 | `test:gateway-inbound` | 3 green, 63.1 s — two DCs, one quorum removed, one cold restart |
 | `test:federation`, `-epoch`, `-recovery`, `-control-plane`, `-three-dc` | 19 green in 98 s, unchanged |
@@ -6915,12 +6915,19 @@ on the same nine cases.
 
 ### What this does not claim
 
-`branches` reads 80.24 % for this program and is still not judged, for the reason the ledger gives:
+The number worth reading twice is the gap between the two measurements. The seven suites that spawn
+this program read **100.00** on a workstation and the runner's full sweep read **98.62 / 98.67** for
+the same commit: two statements executed here were not executed there. That is the asymmetry the
+ledger documents — a record is a number about the environment the gate runs in — and it is why the
+table above quotes the runner's figure and the local one in brackets rather than the other way round.
+
+`branches` reads 77.77 % on the runner for this program and is still not judged, for the reason the
+ledger gives:
 the merged block count depends on which functions the measuring process had compiled when it wrote
-its dump, and two runs of one commit read different values. The 23 programs still in `BELOW_FLOOR`
-are unchanged by this iteration; the previous section says twenty-three and the ledger carried
-twenty-four at its HEAD, because that section's entry for `edge-node.mjs` was restored after CI read
-its runner numbers — this is the correction.
+its dump, and two runs of one commit read different values. Twenty-three programs remain in
+`BELOW_FLOOR` — twenty-four at this iteration's start, and the previous section says twenty-three,
+because that section's entry for `edge-node.mjs` was restored after CI read its runner numbers. This
+is the correction.
 
 Nine cases do not make the gateway's control plane covered. `sweep`, `beat`, `pause-beats`,
 `resume-beats`, a successful `replay-heartbeat` and `bootstrap` are all reached by the other
