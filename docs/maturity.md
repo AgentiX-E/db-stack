@@ -7636,3 +7636,51 @@ out of 35 harness programs.
 
 Branch coverage stays printed and not judged by design. The remaining 14 below-floor
 programs are outside the cluster adapter and node tenancy paths.
+
+## IT-316 — three more harness programs paid: the null configuration, the bare variable, the occupied port
+
+Three programs still sat on the harness ledger for paths that ordinary suites do not walk:
+`control-node.mjs` had never executed its fatal handler or the stop command's resource
+release, `edge-node.mjs` had never ignored an IPC message without a command or been started
+without its configuration variable, and `extension-host.mjs` had never answered an unknown
+route, a handover on a configuration without a hot slot, or a bind failure on an occupied port.
+
+### What the cases assert
+
+| Case | Claim |
+| ---- | ----- |
+| AC-C93 | `CONTROL_NODE_CONFIG=null` (valid JSON, not a configuration) reaches `main().catch`, writes `[control-node] fatal`, sends an error with `fatal: true` and exits 1 |
+| AC-C94 | `{ cmd: 'stop' }` closes the control server, face and upstream together, answers `stopped` and exits 0 |
+| AC-E29 | `{}` and `{ cmd: '' }` sent over IPC are ignored, and the same one-voter process still answers a status request as leader |
+| AC-E30 | a node started without `EDGE_NODE_CONFIG` names the variable on stderr and exits 2 |
+| S97 | an unknown path on the extension host answers `{ error: 'not found' }` and `/handover` without a configured hot slot answers `{ error: 'not configured for a handover' }` over mTLS |
+| S98 | a host whose port is already bound by a real socket reports `EADDRINUSE` in an error message, then stops cleanly with status 0 |
+| AC-C94 (shutdown) | `control-node.mjs` closes its three listeners with `Promise.allSettled`, so the convergence of one failure cannot leave another bound and no unreachable per-resource catch arm exists |
+
+### The ledger, after this payment
+
+| Program | Recorded | After | Ledger |
+| ------- | -------- | ----- | ------ |
+| `harness/control-node.mjs` | lines 93.18 / statements 88.46 / functions 78.94 | **100 / 100 / 100** | entry deleted |
+| `harness/edge-node.mjs` | lines 94.82 / statements 93.44 | **98.30 / 98.38 / 100** | entry deleted |
+| `harness/extension-host.mjs` | functions 94.11 | **99.14 / 99.23 / 100** | entry deleted |
+
+**11** programs remain in `BELOW_FLOOR`, plus 3 `UNMEASURED` — 14 across both debt lists out
+of 35 harness programs.
+
+### Acceptance
+
+| Criterion | Result |
+| --------- | ------ |
+| `node-control-state.test.ts` | 9 passed, including AC-C93 and AC-C94 |
+| `cluster-edge-face.test.ts` | 22 passed, including AC-E29 and AC-E30 |
+| `extension-shared-deps.test.ts` | 21 passed, including S97 and S98 |
+| judged coverage on the three programs | 100 / 100 / 100, 98.30 / 98.38 / 100, 99.14 / 99.23 / 100 |
+| `pnpm --filter @agentix-e/db-e2e run lint` / `typecheck` / `format:check` | green |
+
+### Residue
+
+The dispatcher's `catch` in `edge-node.mjs` and the cyclic-activation catch in
+`extension-host.mjs`'s `plain()` remain unexecuted by construction; both programs are above the
+95 % floor on every judged dimension and their entries are gone. Branch coverage stays printed
+and not judged by design.

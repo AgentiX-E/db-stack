@@ -200,50 +200,13 @@ export const BELOW_FLOOR: ReadonlyArray<{
     roadmap: 'IT-2026-12-12i',
   },
   {
-    // IT-2026-12-12i's first program. AC-C36 drives the whole frame set through the socket
-    // C-02 reports (health, role, apply, applyBatch, query, verdict, position, snapshot) and
-    // AC-C37 the two states no request can reach — a node started without its configuration
-    // and a supervisor's SIGTERM/SIGINT — which took functions from 36.84 % to 78.94 %.
-    // What is left is `main()`'s fatal handler, reached only by a process that fails while
-    // booting its face, and the harness has no way to make that happen honestly.
-    file: 'harness/control-node.mjs',
-    measured: { lines: 93.18, statements: 88.46, functions: 78.94 },
-    roadmap: 'IT-2026-12-12i',
-  },
-  {
     file: 'harness/differential-worker.mjs',
     measured: { lines: 88.37, statements: 87.5, functions: 87.5 },
     roadmap: 'IT-2026-12-12i',
   },
   {
-    // Recorded from the runner's full sweep at IT-303, not from the one suite that
-    // reaches this program: the same commit read 98.27 / 96.72 in a local run of
-    // `cluster-edge-face.test.ts` and 94.82 / 93.44 over the sweep, which is the band
-    // this file documents for `branches` appearing on the dimensions a subset run
-    // over-reports. The record is a number about the environment the gate runs in.
-    //
-    // Functions left the record when the outbox's three dead members were deleted with
-    // `IOutboxWriter`'s (IT-303): they were three of the four statements this program
-    // was short of, and all three unreached functions. What remains is the boot refusal
-    // (`EDGE_NODE_CONFIG` missing), the `!msg.cmd` guard and the dispatcher's `catch` —
-    // three arms no case in the tree sends, all three of them a message or a
-    // configuration the harness never produces.
-    file: 'harness/edge-node.mjs',
-    measured: { lines: 94.82, statements: 93.44 },
-    roadmap: 'IT-2026-12-12i',
-  },
-  {
     file: 'harness/extension-datacenter.mjs',
     measured: { lines: 91.3, statements: 90.81, functions: 88.0 },
-    roadmap: 'IT-2026-12-12i',
-  },
-  {
-    // IT-296 paid two of the three dimensions off. The three answers the copy probe can give
-    // are a boot-path branch, and S73–S76 are the first suites to make the host report the
-    // call `startExtensionHost` makes — the arm that answers "clean" included, which is
-    // `refused: false` on a pinned layout. What remains is one unreached function.
-    file: 'harness/extension-host.mjs',
-    measured: { functions: 94.11 },
     roadmap: 'IT-2026-12-12i',
   },
   {

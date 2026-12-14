@@ -18,6 +18,10 @@
  *           refuses one this host does not implement with a code rather than a hang
  *   AC-C37  a node started without its configuration names the variable and exits 2, and
  *           a supervisor's SIGTERM or SIGINT ends a running node with status 0
+ *   AC-C93  a configuration that parses to null dies naming its fatal error and exits 1,
+ *           instead of pretending to be a node with defaults
+ *   AC-C94  the stop command closes the control plane, face and upstream before the
+ *           process answers stopped and exits 0
  *
  * Why a process
  * -------------
@@ -342,4 +346,38 @@ describe('C-01 … C-05 against a running node', () => {
       expect(child.exitStatus).toBe(0);
     }
   }, 90_000);
+
+  it('AC-C93: a configuration that parses to null dies naming its fatal error and exits 1', async () => {
+    // `null` is valid JSON and not a configuration. A boot path that trusted the parse
+    // would throw inside a request or, worse, invent defaults; the fatal handler names
+    // the failure and the process exits 1 so a supervisor restarts it instead of
+    // leaving a half-wired node behind.
+    const child = new ChildNode(
+      'control-node-null-config',
+      spawn(process.execPath, [HARNESS_FILE], {
+        env: { ...process.env, CONTROL_NODE_CONFIG: 'null' },
+        stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+      }),
+    );
+    const failure = await child.waitForType('error', 20_000);
+    expect(failure.fatal).toBe(true);
+    expect(String(failure.data)).toMatch(/null|faceId/);
+    await child.waitForExit(15_000);
+    expect(child.exitStatus).toBe(1);
+    expect(child.stderrTail.join('\n')).toContain('[control-node] fatal');
+  }, 60_000);
+
+  it('AC-C94: the stop command closes the node and answers stopped before exiting 0', async () => {
+    // The IPC `stop` is how the harness and a parent supervisor end a node without a
+    // signal, and it is the only path that releases the control server, the face and
+    // the upstream frame host together. The answer precedes the exit so the caller can
+    // tell a graceful stop from a crash.
+    const child = spawnControlNode({ role: 'follower' }, 'control-node-stop');
+    await child.waitForType('ready', 30_000);
+    child.send({ cmd: 'stop' });
+    const stopped = await child.waitForType('stopped', 15_000);
+    expect(stopped.type).toBe('stopped');
+    await child.waitForExit(15_000);
+    expect(child.exitStatus).toBe(0);
+  }, 60_000);
 });

@@ -35,6 +35,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { spawn } from 'node:child_process';
 import net from 'node:net';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -49,7 +50,7 @@ import {
   spawnEdgeNode,
   spawnEdgeFace,
   waitUntil,
-  type ChildNode,
+  ChildNode,
   type EdgeNodeSpec,
 } from '../harness/support';
 
@@ -439,6 +440,18 @@ describe('a one-voter cluster behind its frame host', () => {
     recovered.close();
   });
 
+  it('AC-E29: an IPC message with no command is ignored, and the node keeps serving', async () => {
+    // The IPC channel carries both harness commands and the parent's own chatter. An
+    // empty object or an empty command string is not a stop and not a status: the
+    // guard drops it, and the next real status request is answered by the same process.
+    const node = cluster.nodes[0]!;
+    node.send({});
+    node.send({ cmd: '' });
+    const status = await statusOf(node);
+    expect(status.pid).toBe(node.process.pid);
+    expect(status.isLeader).toBe(true);
+  });
+
   it('AC-E16: a supervisor stops the node with SIGTERM, and it exits cleanly', async () => {
     // What a container runtime does at the end of every pod's life. A node that needs
     // SIGKILL to stop loses its verdict, its logs and — on a real filesystem — whatever the
@@ -476,6 +489,21 @@ describe('a one-voter cluster behind its frame host', () => {
     await waitUntil(async () => node.exited, 20_000, 'the node to give up');
     expect(node.process.exitCode).toBe(1);
   });
+
+  it('AC-E30: a node started without its configuration names the variable and exits 2', async () => {
+    // The unit file lost its environment line. A node that booted into defaults would
+    // claim ports and a data directory no operator configured; the boot refusal is the
+    // one thing that turns the misconfiguration into an immediate, named failure.
+    const environment = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'EDGE_NODE_CONFIG'));
+    const harness = join(import.meta.dirname, '..', 'harness', 'edge-node.mjs');
+    const bare = new ChildNode(
+      'edge-node-bare',
+      spawn(process.execPath, [harness], { env: environment, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] }),
+    );
+    await bare.waitForExit(15_000);
+    expect(bare.exitStatus).toBe(2);
+    expect(bare.stderrTail.join('\n')).toContain('EDGE_NODE_CONFIG');
+  }, 60_000);
 });
 
 describe('a three-process cluster behind its faces', () => {

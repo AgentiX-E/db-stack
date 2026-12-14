@@ -169,9 +169,11 @@ main().catch((error) => {
 
 process.on('message', async (msg) => {
   if (!msg || msg.cmd !== 'stop') return;
-  await server?.stop().catch(() => undefined);
-  await face?.close(2_000).catch(() => undefined);
-  await upstream?.close().catch(() => undefined);
+  // Every listener is released in parallel, and one that has already closed or
+  // fails to close must not leave the others bound while the process exits.
+  // `allSettled` states that once, without a per-resource catch arm that no
+  // shutdown path could ever reach.
+  await Promise.allSettled([server?.stop(), face?.close(2_000), upstream?.close()]);
   send({ type: 'stopped' });
   setTimeout(() => process.exit(0), 50);
 });

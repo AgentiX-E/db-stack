@@ -23,12 +23,13 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
+import net from 'node:net';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import https from 'node:https';
 
 import { HOST_CONTRACT, buildExtensionFixtures, copiesOf, declarationsOf } from '../harness/extension-fixtures.mjs';
-import { makeCertificates, makeTempDir, removeTempDir } from '../harness/support';
+import { makeCertificates, makeTempDir, removeTempDir, stopProcess } from '../harness/support';
 
 const HOST = join(import.meta.dirname, '..', 'harness', 'extension-host.mjs');
 
@@ -49,22 +50,23 @@ let dir: string;
 let certs: ReturnType<typeof makeCertificates>;
 let apps: ReturnType<typeof buildExtensionFixtures>;
 
-/** Spawn one host, wait for its `ready` line, and return both. */
-function startHost(
-  app: string,
-  options: {
-    rogues?: string[];
-    extensions?: string[];
-    store?: { kind: 'file'; path: string };
-    hot?: { slot: string; old: { name: string; version: string }; new: { name: string; version: string } };
-    /** Read the declaration from the installed copies' manifests instead of the config. */
-    declarationSource?: 'manifest';
-    /** State a contract to the loader, as a host that has declared one does. */
-    contract?: boolean;
-  } = {},
-): Promise<Host> {
-  const config = {
-    port: 0,
+interface HostOptions {
+  rogues?: string[];
+  extensions?: string[];
+  store?: { kind: 'file'; path: string };
+  hot?: { slot: string; old: { name: string; version: string }; new: { name: string; version: string } };
+  /** Read the declaration from the installed copies' manifests instead of the config. */
+  declarationSource?: 'manifest';
+  /** State a contract to the loader, as a host that has declared one does. */
+  contract?: boolean;
+  /** The port the host should bind; zero asks the OS for a free one. */
+  port?: number;
+}
+
+/** The configuration both the starting helper and the bind-failure case hand over. */
+function hostConfig(app: string, options: HostOptions = {}): Record<string, unknown> {
+  return {
+    port: options.port ?? 0,
     app,
     extensions: options.extensions ?? ['ext-writer', 'ext-reader'],
     rogues: options.rogues ?? [],
@@ -84,6 +86,11 @@ function startHost(
           },
         }),
   };
+}
+
+/** Spawn one host, wait for its `ready` line, and return both. */
+function startHost(app: string, options: HostOptions = {}): Promise<Host> {
+  const config = hostConfig(app, options);
   const child = spawn(process.execPath, [HOST], {
     env: { ...process.env, EXTENSION_HOST_CONFIG: JSON.stringify(config) },
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
@@ -501,5 +508,49 @@ describe('Shared dependencies across real installs and real processes', () => {
     // And the store says which scope it is: per process, so a budget kept in it is one
     // budget per process (S14's half that a single process can answer).
     expect(state.scope).toBe('process');
+  });
+
+  it('S97 — an unknown route answers 404, and a handover this host was not given answers 404 by name', async () => {
+    // Both are refusals on the host's HTTP surface, reached over mutual TLS like every
+    // other answer: a route the switch does not own and the handover route on a host
+    // whose configuration names no hot slot. Without the second arm the route would
+    // dereference an absent configuration inside the request instead of answering it.
+    expect(await call(pinned.ready.port, '/not-a-route')).toEqual({ error: 'not found' });
+    expect(await call(pinned.ready.port, '/handover')).toEqual({ error: 'not configured for a handover' });
+  });
+
+  it('S98 — a host whose port is already bound reports the bind failure and stops cleanly', async () => {
+    // A real port held by a real socket. The listener emits `error`, the program turns
+    // it into a named message instead of an unhandled exception, and the stop command
+    // still ends the process with status 0 so its verdict is not lost.
+    const blocker = net.createServer();
+    await new Promise<void>((resolve) => blocker.listen(0, '127.0.0.1', resolve));
+    const port = (blocker.address() as net.AddressInfo).port;
+    const child = spawn(process.execPath, [HOST], {
+      env: { ...process.env, EXTENSION_HOST_CONFIG: JSON.stringify(hostConfig(apps.pinned, { port })) },
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+    });
+    try {
+      const message = await new Promise<{ type?: string; data?: { message?: string } }>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('extension host reported neither ready nor error')), 30_000);
+        child.on('message', (raw) => {
+          const typed = raw as { type?: string; data?: { message?: string } };
+          if (typed.type !== 'error' && typed.type !== 'ready') return;
+          clearTimeout(timer);
+          resolve(typed);
+        });
+        child.once('exit', (code) => {
+          clearTimeout(timer);
+          reject(new Error(`extension host exited early with ${String(code)}`));
+        });
+      });
+      expect(message.type).toBe('error');
+      expect(message.data?.message).toContain('EADDRINUSE');
+      await stopProcess(child);
+      expect(child.exitCode).toBe(0);
+    } finally {
+      await stopProcess(child);
+      await new Promise<void>((resolve) => blocker.close(() => resolve()));
+    }
   });
 });
