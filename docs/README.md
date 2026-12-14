@@ -43,7 +43,7 @@ Pick the path that matches what you are doing.
 │                          @agentix-e/db-node                          │
 │  core · health · backup · metrics · security · auth · audit          │
 │  logger · observability · otel · maintenance · autoscaler · …        │
-│  twenty modules, every one about a single process                    │
+│  twenty-five modules, every one about a single process                    │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 

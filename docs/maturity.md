@@ -155,7 +155,7 @@ module that has to move, rather than one that quietly grows a dependency on a gr
 `core` is why the old shape could not hold. Forty-six of the former packages imported it, so a
 change to a base type was a change to a published dependency graph. The imports are relative now;
 the nine edges between former packages that disappeared took their version constraints with them.
-`node` publishes 405 exports across its twenty-two entry points, and every one is named somewhere
+`node` publishes 755 exports across its twenty-seven entry points, and every one is named somewhere
 under `packages/node/docs/`.
 
 | Module           | Capability                                                                       | Verification  |
@@ -199,7 +199,7 @@ ids before oldest. A partition emits both directions, because `isolate` on `n1` 
 transport cannot express is a refusal rather than an empty instruction list, since an empty list
 reads as "injected, no effect".
 
-Every one of the twenty modules ships a `docs/` tree — at `packages/node/docs/<module>/` — and since iteration 54 that is enforced rather than observed: ten of them shipped none and
+Every one of the twenty-five modules ships a `docs/` tree — at `packages/node/docs/<module>/` — and since iteration 54 that is enforced rather than observed: ten of them shipped none and
 were skipped by the documentation gate, because the loop read a package's documents to decide
 whether it had any. `pnpm check:docs-api` now reads 34 entry points across 3 packages, requires
 every published value to be named somewhere under its package's `docs/`, resolves every import in

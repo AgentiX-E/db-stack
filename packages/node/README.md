@@ -3,7 +3,7 @@
 **Everything a single database node needs — 25 modules, 4 605 test cases in 275 files, every
 coverage dimension at or above 95 %.**
 
-Twenty modules that operate on **one node**, in one package. A probe probes its own
+Twenty-five modules that operate on **one node**, in one package. A probe probes its own
 process, a breaker trips on its own call site, an audit store appends to its own
 directory, a PITR chain restores its own snapshot — none of them needs to know how
 many nodes exist, and that is the property that decides what lives here.
@@ -62,7 +62,7 @@ compiler.
 | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Coverage — lines / statements / functions / branches | 99.73 % / 99.73 % / 99.92 % / 98.96 %, every file gated at 95 %                                                                                          |
 | Mutation — 32 files in twelve modules, gate at 86    | each mutant read against the tests the report attributes to it; the score and the survivor arguments are in [`docs/maturity.md`](../../docs/maturity.md) |
-| Published surface                                    | 22 entry points, 405 exports, 69 documents, and `pnpm check:docs-api` fails if a documented symbol is not exported                                       |
+| Published surface                                    | 27 entry points, 755 exports, 79 documents, and `pnpm check:docs-api` fails if a documented symbol is not exported                                       |
 
 The 32 mutated files — in `backup`, `audit`, `security`, `maintenance`, `core`, `governance`,
 `experiment`, `control`, `contract`, `extension`, `health` and `auth` — are the ones that decide

@@ -1,6 +1,6 @@
 # Operations guide
 
-`@agentix-e/db-node` is an **engine-agnostic operations framework**: twenty modules that
+`@agentix-e/db-node` is an **engine-agnostic operations framework**: twenty-five modules that
 give every database the same operational surface — health, backup, metrics, security,
 maintenance, upgrades — without tying your application to one vendor's admin API. The
 cluster and federation packages build on it when a deployment has more than one node.
@@ -42,11 +42,11 @@ not editing call sites.
 Three packages, and the split is by a question rather than by domain: **does the code need
 to know how many nodes exist?**
 
-- `@agentix-e/db-node` — no. Twenty modules, one process each.
+- `@agentix-e/db-node` — no. Twenty-five modules, one process each.
 - `@agentix-e/db-cluster` — yes. A member set, a leader, a majority.
 - `@agentix-e/db-federation` — a set of _datacenters_.
 
-### 2.1 `@agentix-e/db-node` — twenty modules
+### 2.1 `@agentix-e/db-node` — twenty-five modules
 
 Import the module, not the package root: `@agentix-e/db-node/audit`.
 
