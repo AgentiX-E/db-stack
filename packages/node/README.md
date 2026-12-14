@@ -61,15 +61,18 @@ compiler.
 | Measure                                              | Result                                                                                                                                                   |
 | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Coverage — lines / statements / functions / branches | 99.73 % / 99.73 % / 99.92 % / 98.96 %, every file gated at 95 %                                                                                          |
-| Mutation — nineteen files in six modules, gate at 86 | each mutant read against the tests the report attributes to it; the score and the survivor arguments are in [`docs/maturity.md`](../../docs/maturity.md) |
+| Mutation — 32 files in twelve modules, gate at 86    | each mutant read against the tests the report attributes to it; the score and the survivor arguments are in [`docs/maturity.md`](../../docs/maturity.md) |
 | Published surface                                    | 22 entry points, 405 exports, 69 documents, and `pnpm check:docs-api` fails if a documented symbol is not exported                                       |
 
-The nineteen mutated files — in `backup`, `audit`, `security`, `maintenance`, `core` and `auth` —
-are the ones that decide what gets deleted, whether a backup can be restored, which key material
-survives at all, which key a blob was sealed with, whether a compliance window passed, whether
-evidence is tamper-evident, when a maintenance window runs, how every duration survives a backwards
-clock step, and whether a tenant operation, condition or binding mask is allowed. The other
-fourteen modules have unit, integration and coverage gates but no mutant measures their assertions — a selection rule, not an oversight, published in
+The 32 mutated files — in `backup`, `audit`, `security`, `maintenance`, `core`, `governance`,
+`experiment`, `control`, `contract`, `extension`, `health` and `auth` — are the ones that decide
+what gets deleted, whether a backup can be restored, which key material survives at all, which key
+a blob was sealed with, whether a compliance window passed, whether evidence is tamper-evident,
+when a maintenance window runs, how every duration survives a backwards clock step, whether a
+governance declaration is admitted, which implementation contract wins, whether an extension may
+load, what a diagnosis reports, and whether a tenant operation, condition or binding mask is
+allowed. The other thirteen modules have unit, integration and coverage gates but no mutant
+measures their assertions — a selection rule, not an oversight, published in
 [`docs/maturity.md`](../../docs/maturity.md) §5.
 
 ## What is not here

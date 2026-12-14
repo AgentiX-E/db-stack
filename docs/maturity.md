@@ -8004,7 +8004,7 @@ mask loop no longer fabricates an empty array default. The suite is now **33 cas
 | `IT322-standard-tenancy.test.ts`                      | 33 passed                                                      |
 | `StandardTenancy.ts` judged coverage                  | 100 / 100 / 100 / 100                                          |
 | targeted mutation (`--mutate .../StandardTenancy.ts`) | **99.78 %** — 461 killed, 0 timeouts, 1 equivalent survivor    |
-| node mutation target                                  | 19 files across six modules; gate still breaks at 86           |
+| node mutation target                                  | 32 files across twelve modules; gate still breaks at 86       |
 | node README                                           | 4 605 cases in 275 files, auth 161 cases, mutation row updated |
 
 The single survivor is the `?? ''` fallback for the operator of an empty condition in
