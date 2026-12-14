@@ -22,11 +22,12 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { compareFencingTokens, formatFencingToken, mintFencingToken, type FencingToken } from '@agentix-e/db-cluster';
 import {
-  type ChildNode,
+  ChildNode,
   type ClusterNodeSpec,
   getFreePorts,
   makeCertificates,
@@ -193,6 +194,10 @@ describe('Fencing tokens — the resource refuses the old primary', () => {
 
     const writer = spawnWriter(0, 'old-primary');
     await writer.waitForType('ready', 30_000);
+    // A message without a command is framing noise on the supervisor channel: the
+    // writer drops it and the next real write is still answered on the same socket.
+    writer.send({});
+    writer.send({ cmd: '' });
     const reply = await write(writer, oldToken, 'account/1', 'balance=100');
 
     expect(reply.admitted).toBe(true);
@@ -346,6 +351,41 @@ describe('Fencing tokens — the resource refuses the old primary', () => {
       { token: formatFencingToken(newToken), key: 'account/1', value: 'balance=250' },
     ]);
   }, 180_000);
+
+  it('AC-F22-14: a writer pointed at a closed port reports ECONNREFUSED and stops cleanly', async () => {
+    const [closedPort] = await getFreePorts(1);
+    const writer = spawnFenceWriter(
+      {
+        host: '127.0.0.1',
+        port: closedPort!,
+        servername: `raft-node-${NODE_COUNT + 1}`,
+        cert: certs.nodes[0]!,
+      },
+      'writer-closed-port',
+    );
+    writers.push(writer);
+    const error = await writer.waitForType('error', 30_000);
+    expect((error.data as { message: string }).message).toContain('ECONNREFUSED');
+    writer.send({ cmd: 'stop' });
+    await writer.waitForExit(15_000);
+    expect(writer.exitStatus).toBe(0);
+  });
+
+  it('AC-F22-15: a writer started without its configuration names the variable and exits 2', async () => {
+    const environment = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => key !== 'FENCE_WRITER_CONFIG'),
+    );
+    const child = new ChildNode(
+      'fence-writer-bare',
+      spawn(process.execPath, [join(import.meta.dirname, '..', 'harness', 'fence-writer.mjs')], {
+        env: environment,
+        stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+      }),
+    );
+    await child.waitForExit(15_000);
+    expect(child.exitStatus).toBe(2);
+    expect(child.stderrTail.join('\n')).toContain('FENCE_WRITER_CONFIG');
+  });
 
   it('AC-F22-4: the resource still refuses the old token after a restart', async () => {
     const before = await store.request<StoreState>('state', {}, 'state');

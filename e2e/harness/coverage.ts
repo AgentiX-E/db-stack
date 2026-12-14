@@ -200,11 +200,6 @@ export const BELOW_FLOOR: ReadonlyArray<{
     roadmap: 'IT-2026-12-12i',
   },
   {
-    file: 'harness/differential-worker.mjs',
-    measured: { lines: 88.37, statements: 87.5, functions: 87.5 },
-    roadmap: 'IT-2026-12-12i',
-  },
-  {
     file: 'harness/extension-datacenter.mjs',
     measured: { lines: 91.3, statements: 90.81, functions: 88.0 },
     roadmap: 'IT-2026-12-12i',
@@ -224,16 +219,6 @@ export const BELOW_FLOOR: ReadonlyArray<{
     // refuse, so neither can be produced through its endpoints.
     file: 'harness/face-supervisor.mjs',
     measured: { lines: 88.09, statements: 86.59, functions: 88.88 },
-    roadmap: 'IT-2026-12-12i',
-  },
-  {
-    file: 'harness/fence-writer.mjs',
-    measured: { lines: 89.28, statements: 87.09, functions: 83.33 },
-    roadmap: 'IT-2026-12-12i',
-  },
-  {
-    file: 'harness/jwks-provider.mjs',
-    measured: { lines: 89.47, statements: 87.8, functions: 87.5 },
     roadmap: 'IT-2026-12-12i',
   },
   // Re-recorded at IT-294: one of its two records is a transform (see `addressesFile`),

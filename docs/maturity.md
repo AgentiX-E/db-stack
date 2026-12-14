@@ -7719,3 +7719,50 @@ Coverage is a measurement of an environment: an early-exit arm omitted from a lo
 still a branch an operator can reach and a runner can count. Every harness program with a
 configuration guard is measured by spawning it bare, not by assuming the guard is already
 exercised because the happy path passed.
+
+## IT-318 — three more harness programs paid: the OIDC provider, the differential worker, the fence writer
+
+The ledger's next three programs each missed arms an ordinary run never produces: a route the
+provider does not serve and a bind failure, blank and malformed lines on the differential
+worker's TLS stream, and an IPC message without a command plus a writer pointed at a closed
+port. Each is now produced by a real process over its real socket, together with the bare
+start every configuration guard needs.
+
+### Cases
+
+| Case | Claim |
+| ---- | ----- |
+| AC-J4 (404) | the JWKS provider answers an unknown path with HTTP 404 over TLS |
+| AC-J4 (bare) | a provider started without `JWKS_PROVIDER_CONFIG` names it and exits 2 |
+| AC-J4 (busy) | a second provider on an occupied port reports `EADDRINUSE` over IPC and stops with status 0 |
+| AC-D5 (framing) | blank lines before a frame are skipped, a malformed line is answered with `{ id: 'error', error }` and the same TLS connection still answers a valid corpus digest |
+| AC-D5 (bare) | a worker started without `DIFFERENTIAL_WORKER_CONFIG` names it and exits 2 |
+| AC-D5 (busy) | a second worker on an occupied port reports `EADDRINUSE` and stops with status 0 |
+| AC-F22-1 (guard) | `{}` and `{ cmd: '' }` on the writer's IPC channel are ignored and the real write is still answered over mTLS |
+| AC-F22-14 | a writer pointed at a closed port reports `ECONNREFUSED` over IPC and stops with status 0 |
+| AC-F22-15 | a writer started without `FENCE_WRITER_CONFIG` names it and exits 2 |
+
+### The ledger, after this payment
+
+| Program | Recorded | After | Ledger |
+| ------- | -------- | ----- | ------ |
+| `harness/fence-writer.mjs` | lines 89.28 / statements 87.09 / functions 83.33 | **100 / 100 / 100** | entry deleted |
+| `harness/jwks-provider.mjs` | lines 89.47 / statements 87.80 / functions 87.50 | **100 / 100 / 100** | entry deleted |
+| `harness/differential-worker.mjs` | lines 88.37 / statements 87.50 / functions 87.50 | **100 / 100 / 100** | entry deleted |
+
+**8** programs remain in `BELOW_FLOOR`, plus 3 `UNMEASURED` — 11 across both debt lists out of
+35 harness programs.
+
+### Acceptance
+
+| Criterion | Result |
+| --------- | ------ |
+| `host-infrastructure.test.ts` | 10 passed, 1 skipped (PostgreSQL runner-only) |
+| `cluster-fencing.test.ts` | 8 passed |
+| judged coverage on the three programs | 100 / 100 / 100 each |
+| lint / typecheck / format (e2e) | green |
+
+### Residue
+
+Branch coverage stays printed and not judged by design. The remaining eight below-floor
+programs are the CDC, extension and supervisor families.

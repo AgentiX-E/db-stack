@@ -117,6 +117,67 @@ describe('OIDC/JWKS over a real HTTPS provider', () => {
     expect(result).toEqual({ valid: true });
   }, 30_000);
 
+  const statusOf = (path: string): Promise<number> =>
+    new Promise((resolveStatus, reject) => {
+      https
+        .get(
+          {
+            host: '127.0.0.1',
+            port,
+            path,
+            ca: certs.caPem,
+            servername: 'raft-node-1',
+            rejectUnauthorized: true,
+            minVersion: 'TLSv1.3',
+          },
+          (res) => {
+            res.resume();
+            res.on('end', () => resolveStatus(res.statusCode ?? 0));
+          },
+        )
+        .on('error', reject);
+    });
+
+  it('AC-J4: an unknown path answers 404 over TLS', async () => {
+    // The provider serves two routes and refuses every other path with a real HTTP
+    // status rather than leaving a client to time out on an unanswered request.
+    expect(await statusOf('/not-a-provider-route')).toBe(404);
+  });
+
+  it('AC-J4: a provider started without its configuration names the variable and exits 2', async () => {
+    const environment = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => key !== 'JWKS_PROVIDER_CONFIG'),
+    );
+    const child = new ChildNode(
+      'jwks-provider-bare',
+      spawn(process.execPath, [join(HARNESS, 'jwks-provider.mjs')], {
+        env: environment,
+        stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+      }),
+    );
+    await child.waitForExit(15_000);
+    expect(child.exitStatus).toBe(2);
+    expect(child.stderrTail.join('\n')).toContain('JWKS_PROVIDER_CONFIG');
+  });
+
+  it('AC-J4: a second provider on an occupied port reports EADDRINUSE and stops cleanly', async () => {
+    // The bind failure is reported as an error message over IPC, not an uncaught
+    // exception, and the stop command still ends the process with status 0.
+    const second = track(
+      spawnWith(
+        'JWKS_PROVIDER_CONFIG',
+        'jwks-provider.mjs',
+        { port, host: '127.0.0.1', cert: certs.nodes[0] },
+        'jwks-provider-busy',
+      ),
+    );
+    const error = await second.waitForType('error', 30_000);
+    expect((error.data as { message: string }).message).toContain('EADDRINUSE');
+    second.send({ cmd: 'stop' });
+    await second.waitForExit(15_000);
+    expect(second.exitStatus).toBe(0);
+  });
+
   it('AC-J4: a token from another key is refused against this provider JWKS', async () => {
     const jwks = JSON.parse(await get('/.well-known/jwks.json')) as { keys: Jwk[] };
     const token = await get('/token?sub=bob');
@@ -203,6 +264,86 @@ describe('Differential corpora over independent TLS processes', () => {
     // Cross-check against the in-process fold: the processes really replayed it.
     expect(a!.digest).toBe(stateDigest(applyCorpora(corpus)));
   }, 60_000);
+
+  it('AC-D5: blank lines are skipped, a malformed line is answered with an error, and the next request still works', async () => {
+    // The wire protocol is newline-delimited JSON. A blank line between frames is
+    // framing noise; a malformed line is answered with an error object rather than
+    // terminating the worker, and the same connection still serves a real corpus.
+    const target = workers[0]!;
+    const answers = await new Promise<Array<{ digest?: string; error?: string; id?: string | number }>>(
+      (resolveAnswers, reject) => {
+        const collected: Array<{ digest?: string; error?: string; id?: string | number }> = [];
+        const socket = tls.connect(
+          {
+            host: '127.0.0.1',
+            port: target.port,
+            servername: 'raft-node-1',
+            cert: certs.nodes[0]!.cert,
+            key: certs.nodes[0]!.key,
+            ca: certs.caPem,
+            rejectUnauthorized: true,
+            minVersion: 'TLSv1.3',
+          },
+          () => {
+            const valid = JSON.stringify({ id: 7, corpus, mutate: false });
+            socket.write(`\n\nnot-json\n${valid}\n`);
+          },
+        );
+        let buffer = '';
+        socket.setEncoding('utf8');
+        socket.on('data', (chunk) => {
+          buffer += chunk;
+          let newline = buffer.indexOf('\n');
+          while (newline >= 0) {
+            collected.push(JSON.parse(buffer.slice(0, newline)));
+            buffer = buffer.slice(newline + 1);
+            newline = buffer.indexOf('\n');
+          }
+          if (collected.length >= 2) {
+            socket.end();
+            resolveAnswers(collected);
+          }
+        });
+        socket.on('error', reject);
+      },
+    );
+    expect(answers).toHaveLength(2);
+    expect(answers[0]!.id).toBe('error');
+    expect(String(answers[0]!.error).length).toBeGreaterThan(0);
+    expect(answers[1]!.digest).toBe(stateDigest(applyCorpora(corpus)));
+  }, 60_000);
+
+  it('AC-D5: a worker started without its configuration names the variable and exits 2', async () => {
+    const environment = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => key !== 'DIFFERENTIAL_WORKER_CONFIG'),
+    );
+    const child = new ChildNode(
+      'diff-worker-bare',
+      spawn(process.execPath, [join(HARNESS, 'differential-worker.mjs')], {
+        env: environment,
+        stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+      }),
+    );
+    await child.waitForExit(15_000);
+    expect(child.exitStatus).toBe(2);
+    expect(child.stderrTail.join('\n')).toContain('DIFFERENTIAL_WORKER_CONFIG');
+  });
+
+  it('AC-D5: a second worker on an occupied port reports EADDRINUSE and stops cleanly', async () => {
+    const second = track(
+      spawnWith(
+        'DIFFERENTIAL_WORKER_CONFIG',
+        'differential-worker.mjs',
+        { port: workers[0]!.port, host: '127.0.0.1', cert: certs.nodes[0] },
+        'diff-worker-busy',
+      ),
+    );
+    const error = await second.waitForType('error', 30_000);
+    expect((error.data as { message: string }).message).toContain('EADDRINUSE');
+    second.send({ cmd: 'stop' });
+    await second.waitForExit(15_000);
+    expect(second.exitStatus).toBe(0);
+  });
 
   it('AC-D5: an injected mutant in a third process is detected', async () => {
     const [clean, mutant] = await Promise.all([replay(0, false), replay(2, true)]);
