@@ -339,7 +339,11 @@ describe('IT-328 · the tenant endpoints through a real mTLS listener', () => {
     while (servers.length > 0) await servers.pop()!.stop();
   });
 
-  function getTls(port: number, path: string): Promise<{ status: number; json: unknown; text: string }> {
+  function getTls(
+    port: number,
+    path: string,
+    tls: { ca: Buffer; cert: Buffer; key: Buffer; servername: string },
+  ): Promise<{ status: number; json: unknown; text: string }> {
     return new Promise((resolve, reject) => {
       const request = httpsRequest(
         {
@@ -347,10 +351,7 @@ describe('IT-328 · the tenant endpoints through a real mTLS listener', () => {
           port,
           method: 'GET',
           path,
-          ca: certificates.ca,
-          cert: certificates.clientCert,
-          key: certificates.clientKey,
-          servername: 'localhost',
+          ...tls,
         },
         (response) => {
           const chunks: Buffer[] = [];
@@ -367,6 +368,12 @@ describe('IT-328 · the tenant endpoints through a real mTLS listener', () => {
   }
 
   it('serves filtered resources, one resource detail and a 404 problem document over TLS', async () => {
+    const clientTls = {
+      ca: certificates.ca,
+      cert: certificates.clientCert,
+      key: certificates.clientKey,
+      servername: 'localhost',
+    };
     const server = new ControlServer({
       port: 0,
       tls: { key: certificates.serverKey, cert: certificates.serverCert, ca: certificates.ca },
@@ -376,15 +383,15 @@ describe('IT-328 · the tenant endpoints through a real mTLS listener', () => {
     await server.start();
     servers.push(server);
 
-    const filtered = await getTls(server.port!, '/control/tenants/acme/resources?status=ready');
+    const filtered = await getTls(server.port!, '/control/tenants/acme/resources?status=ready', clientTls);
     expect(filtered.status).toBe(200);
     expect(filtered.json).toEqual([ACME_RESOURCES[0]]);
 
-    const detail = await getTls(server.port!, '/control/tenants/acme/resources/llm.default');
+    const detail = await getTls(server.port!, '/control/tenants/acme/resources/llm.default', clientTls);
     expect(detail.status).toBe(200);
     expect(detail.json).toEqual(ACME_RESOURCES[1]);
 
-    const absent = await getTls(server.port!, '/control/tenants/nobody');
+    const absent = await getTls(server.port!, '/control/tenants/nobody', clientTls);
     expect(absent.status).toBe(404);
     expect(absent.json).toMatchObject({ code: 'E_NOT_FOUND', status: 404 });
   });
