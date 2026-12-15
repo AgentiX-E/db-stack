@@ -298,7 +298,7 @@ export class SnapshotBootstrap {
   async handle(msg: InboundMessage): Promise<boolean> {
     if (!isBootstrapFrame(msg.type)) return false;
 
-    const decoded = decodeBootstrapFrame(msg.type ?? '', msg.payload);
+    const decoded = decodeBootstrapFrame(msg.type, msg.payload);
     if (!decoded) {
       this.malformed += 1;
       this.lastError = `frame ${msg.messageId} is not a decodable ${String(msg.type)} frame`;

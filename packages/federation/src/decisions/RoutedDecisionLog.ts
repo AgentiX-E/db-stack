@@ -80,7 +80,10 @@ function describeCause(cause: unknown): string {
   // question — what does it say. `cause !== null` is load-bearing rather than defensive:
   // `typeof null` is `'object'`, and reading `message` from it throws inside an error
   // constructor, which turns a refusal into a `TypeError` at the moment it is reported.
-  if (typeof cause === 'object' && cause !== null && typeof (cause as { message?: unknown }).message === 'string') {
+  // The property read works on primitives too (it answers `undefined`), so a `typeof`
+  // guard in front of it would state a rule the `typeof message === 'string'` check
+  // already answers for every non-object.
+  if (cause !== null && typeof (cause as { message?: unknown }).message === 'string') {
     return `: ${(cause as { message: string }).message}`;
   }
   return `: ${String(cause)}`;

@@ -165,21 +165,18 @@ export function decodeDecisionCasReply(reply: unknown): DecisionCasReply {
   if (!record.valuePresent && hasValue(record)) {
     throw new DecisionWireError("cas reply says 'valuePresent: false' and carries a 'value'");
   }
-  // The `typeof` clause narrows `record.attempts` to a number; `Number.isInteger` alone
-  // cannot, because it takes `unknown`. It is also a second statement of a rule the integer
-  // check already makes for every non-number — a mutant that deletes it survives, and that
-  // survivor is a duplicate clause rather than a missing test.
-  if (
-    record.attempts !== undefined &&
-    (typeof record.attempts !== 'number' || !Number.isInteger(record.attempts) || record.attempts < 1)
-  ) {
+  // `Number.isInteger` answers false for every non-number, including the values JSON can
+  // carry, so a `typeof` clause in front of it would state the same rule twice — and a
+  // mutation run deletes the duplicate without changing an answer. The cast below is the
+  // narrowing the integer check already proves at runtime.
+  if (record.attempts !== undefined && (!Number.isInteger(record.attempts) || (record.attempts as number) < 1)) {
     throw new DecisionWireError(`cas reply has a non-positive integer 'attempts': ${JSON.stringify(record.attempts)}`);
   }
   return {
     applied: record.applied,
     valuePresent: record.valuePresent,
     ...(record.valuePresent ? { value: record.value } : {}),
-    ...(record.attempts === undefined ? {} : { attempts: record.attempts }),
+    ...(record.attempts === undefined ? {} : { attempts: record.attempts as number }),
   };
 }
 

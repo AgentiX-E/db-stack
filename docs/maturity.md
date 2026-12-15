@@ -8310,3 +8310,45 @@ The three remaining survivors are equivalent, not untested:
 | local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
 | external docs | `packages/cluster/docs/decisions.md` (guarantee boundaries), `packages/cluster/docs/api-reference.md` (idempotency semantics), `packages/cluster/README.md` (3 466 / 265) |
 | CI run | pending |
+
+## IT-330 — the cause clause, the bootstrap frame guard and the attempt count
+
+The federation mutation gate at run `49493910842` scored **98.99 %** and left 21 survivors, 2
+no-coverage mutants and 1 error across six files. Most were already argued in IT-262 and IT-265
+(`SnapshotBootstrap` five, `AntiEntropy` three, `DCSplitBrainDetector` ten, `AntiEntropyProtocol`
+error one). Four were new or still unclosed and three of them were code stating a rule twice:
+
+| File | Mutant | What changed |
+| ---- | ------ | ------------ |
+| `core/SnapshotBootstrap.ts` | `msg.type ?? ''` (`NoCoverage`) | `isBootstrapFrame` is now a type predicate (`type is string`), so `handle` passes `msg.type` directly; the fallback was unreachable once the guard passed |
+| `decisions/RoutedDecisionLog.ts` | `typeof cause === 'object'` → `true` | the clause is gone: property reads on primitives yield `undefined`, so `typeof message === 'string'` already decides; `cause !== null` remains because a null property read throws |
+| `decisions/RoutedDecisionLog.ts` | `typeof message === 'string'` → `true` | two cases added: a cause object with `message: 42` and one with no `message` print `String(cause)` (`[object Object]`), not `undefined` or `42` |
+| `decisions/RemoteDecisionLog.ts` | `typeof record.attempts !== 'number'` → `false` (duplicate clause) | `Number.isInteger` rejects every non-number, so the `typeof` clause stated the same rule twice; the cast is now the narrowing the integer check proves at runtime |
+
+### Cases added
+
+- `RoutedDecisionLog.test.ts`: an object cause whose `message` is not a string, and one without a
+  `message`, both fall back to `String(cause)`.
+
+### Results
+
+| File | Score | Killed | Timeout | Survived | No coverage |
+| ---- | ----- | ------ | ------- | -------- | ----------- |
+| `core/SnapshotBootstrap.ts` | **98.25 %** | 270 | 10 | 5 | 0 |
+| `decisions/RoutedDecisionLog.ts` | **100.00 %** | 59 | 0 | 0 | 0 |
+| `decisions/RemoteDecisionLog.ts` | **100.00 %** | 100 | 0 | 0 | 0 |
+
+The five `SnapshotBootstrap` survivors are the equivalents argued entry by entry in IT-262
+(`serial` delete conditional, the absent-path early return, the absent-peer write, the encoding
+argument, and the array/scalar cursor parse). The federation target's other survivors and its
+`AntiEntropyProtocol` error remain the equivalents argued in IT-265.
+
+### Acceptance
+
+| Criterion | Result |
+| --------- | ------ |
+| targeted mutation (three files) | **98.25 / 100.00 / 100.00 %** — 429 killed, 10 timeouts, 5 survived (IT-262 equivalents), 0 no coverage |
+| federation suite | 2 290 cases in 174 files |
+| local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
+| external docs | `packages/federation/docs/api-reference.md` (cause clause, attempts rule), `packages/federation/README.md` (2 290 / 174) |
+| CI run | pending |

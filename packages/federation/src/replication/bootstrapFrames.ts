@@ -62,7 +62,7 @@ export const BOOTSTRAP_FRAME_TYPES: readonly string[] = [
 ];
 
 /** True when this frame type belongs to the bootstrap family. */
-export function isBootstrapFrame(type: string | undefined): boolean {
+export function isBootstrapFrame(type: string | undefined): type is string {
   // `some` rather than `includes` for the type check: `includes(undefined)` is
   // `false` on its own, so the guard that used to stand in front of it was a
   // second statement of the same rule and a mutation run could delete it without

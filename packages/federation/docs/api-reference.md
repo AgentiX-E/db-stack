@@ -2023,7 +2023,10 @@ class DecisionNotOrderedAtSiteError extends Error {
 One class for "the site is down" and "the site refused", because the caller's answer is
 the same and the diagnosis is what `cause` is for. `site` is a field rather than prose
 inside the message. A nested router passes an inner refusal through unchanged instead of
-re-wrapping it.
+re-wrapping it. `cause` is reported in one clause: absent (`this member holds no route to
+it`), a string `message` printed verbatim (whether the cause is an `Error` or a frame
+object), or anything else — including `null` or an object whose `message` is not a string —
+printed with `String(cause)`.
 
 ### `DecisionTransport` and `RemoteDecisionLog`
 
@@ -2064,10 +2067,11 @@ carry the contract:
 valuePresent, value?, attempts? }`. `decodeDecisionReadReply` and
 `decodeDecisionCasReply` validate them and throw `DecisionWireError` (code
 `DECISION_WIRE_ERROR`) on anything that would otherwise become a silent `undefined` —
-including a reply that states presence and then contradicts itself. A malformed reply is a
-wire fault, not a refusal to order, and it gets its own code so a caller does not retry a
-bug forever. `NOT_ORDERED` is the refusal code (`'E_NOT_ORDERED'`), spelled once and
-exported so a deployment greps one string.
+including a reply that states presence and then contradicts itself. `attempts`, when
+present, must be a positive integer — a fractional or non-numeric count is refused rather
+than spread into an outcome. A malformed reply is a wire fault, not a refusal to order, and
+it gets its own code so a caller does not retry a bug forever. `NOT_ORDERED` is the refusal
+code (`'E_NOT_ORDERED'`), spelled once and exported so a deployment greps one string.
 
 A worked example — a store whose budget is decided where the key is owned:
 

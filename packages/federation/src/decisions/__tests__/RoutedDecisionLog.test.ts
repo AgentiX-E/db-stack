@@ -275,6 +275,18 @@ describe('RoutedDecisionLog', () => {
     await expect(routed.read('budget')).rejects.toThrow(/: Symbol\(refused\)$/);
   });
 
+  it('prints an object cause whose message is not a string as the object itself', () => {
+    // A thrown frame is an object with fields, not necessarily a `message` string. Reading
+    // `message` without checking its type prints `undefined` or a number in place of the
+    // cause the operator needs to see.
+    expect(new DecisionNotOrderedAtSiteError('k', 'dc-a', { cause: { message: 42 } }).message).toBe(
+      "not ordered: site 'dc-a' owns 'k' and did not answer: [object Object]",
+    );
+    expect(new DecisionNotOrderedAtSiteError('k', 'dc-a', { cause: {} }).message).toBe(
+      "not ordered: site 'dc-a' owns 'k' and did not answer: [object Object]",
+    );
+  });
+
   it('prints a null cause rather than dereferencing it', () => {
     // `typeof null` is `'object'`, so a guard without `cause !== null` reaches `.message` on
     // null and throws a `TypeError` from inside the error constructor — the refusal replaced
