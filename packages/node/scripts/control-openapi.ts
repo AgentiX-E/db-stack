@@ -7,6 +7,9 @@
  * instead of writing a document that omits part of the API.
  *
  * Usage: tsx scripts/control-openapi.ts [output.json]
+ *
+ * A lone `--` forwarded by a package manager (`pnpm run ... -- path`) is ignored
+ * rather than taken as the output file name.
  */
 
 import { writeFileSync } from 'node:fs';
@@ -34,6 +37,7 @@ if (missing.length > 0) {
   process.exit(1);
 }
 
-const output = resolve(process.argv[2] ?? 'control-openapi.json');
+const requested = process.argv.slice(2).find((argument) => argument !== '--');
+const output = resolve(requested ?? 'control-openapi.json');
 writeFileSync(output, `${JSON.stringify(document, null, 2)}\n`, 'utf8');
 console.log(`control-openapi: ${String(operations.length)} operations written to ${output}`);

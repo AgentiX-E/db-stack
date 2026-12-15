@@ -8245,4 +8245,4 @@ idempotent; missing callbacks refuse with `501 E_CAPABILITY_GAP` naming `tenants
 | coverage `control/tenancy.ts` | 100 % lines / branches / functions / statements |
 | external docs | `packages/node/docs/control/README.md` (46-route table, tenancy section, `tenancy` port row), `docs/architecture.md`, `docs/user-guide/operations.md` §3.8, `docs/glossary.md` |
 | local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
-| CI run | pending |
+| CI run | `49483079729` on `654ee35` — 55 of 55 jobs green; node mutation **98.27 %** (7 189 killed, 37 timeouts, 122 survived, 5 no coverage; `control/tenancy.ts` 100.00 %); control-plane 234 cases and 46 operations; coverage gate node 99.78 / 99.78 / 99.92 / 99.12 |

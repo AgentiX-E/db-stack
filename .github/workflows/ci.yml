@@ -149,13 +149,13 @@ jobs:
 
   # ── Control plane: the declared surface, its document, and its listener ──
   #
-  # The thirty-six endpoints are data (`CONTROL_ROUTES`); routing, the OpenAPI
+  # The forty-six endpoints are data (`CONTROL_ROUTES`); routing, the OpenAPI
   # document and the operator reference are generated from it. This job runs the
   # contract and mTLS cases, then emits the document and fails when its operation
   # count no longer matches the contract — a document that silently loses an
   # endpoint is the failure this job exists to catch.
   control-plane:
-    name: Control plane (36 endpoints, mTLS)
+    name: Control plane (46 endpoints, mTLS)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -1292,7 +1292,7 @@ jobs:
         run: pnpm --filter @agentix-e/db-e2e run test:contract-federation
 
   # Every job that asserts something is in `needs`, because a job the summary does
-  # not need cannot fail it: `control-plane` (36 endpoints over mTLS),
+  # not need cannot fail it: `control-plane` (46 endpoints over mTLS),
   # `projection-contract` (P1-P8) and `e2e-federation-control` (AC-F10..F12 across two
   # real datacenters) were each running and each invisible to the required check.
   ci-summary:
