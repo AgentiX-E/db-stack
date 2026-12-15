@@ -198,6 +198,14 @@ export default defineConfig({
       // path, a `..`, a second installation, the package admitting itself, and a sibling
       // directory that must not be mistaken for the extension beside it.
       'src/extension/__tests__/IT279-the-guard-decides-on-the-resolution.test.ts',
+      // IT-285: the ESM resolve hook — installed once, asked the same two questions, and
+      // released by turning into a pass-through. The suite is imported dynamically after a
+      // `registerHooks` substitution, which is why the import-graph derivation cannot see
+      // it and IT-326 named it here explicitly.
+      'src/extension/__tests__/IT285-the-esm-half-is-a-hook.test.ts',
+      // IT-326: the hook's remaining branches (a URL that is not a file, the package's own
+      // file under a registered root, the lifetime arithmetic and the manifest cache).
+      'src/extension/__tests__/IT326-the-guard-branches-and-lifetimes.test.ts',
       // IT-242: derived, not curated — every unit-level suite that imports a file in
       // `mutation/targets.mjs`, minus the four declared in
       // `mutation/exclusions.json` (two spawn a child process per case, two are a

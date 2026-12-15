@@ -27,8 +27,8 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import Module from 'node:module';
-import { tmpdir } from 'node:os';
-import { dirname, join, relative } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -50,8 +50,23 @@ const INSIDE = join(PACKAGE_ROOT, 'src', 'extension', 'core-name.ts');
 
 const roots: string[] = [];
 
+/**
+ * A scratch directory outside this package's own root. The guard admits a caller inside
+ * its own package; when the suite setup's `tmpdir()` fallback is `<package>/.tmp`, the
+ * fixtures belong beside the package instead.
+ */
+const SCRATCH_BASE: string = (() => {
+  const candidate = realpathSync(tmpdir());
+  const repositoryRoot = dirname(dirname(PACKAGE_ROOT));
+  if (!candidate.startsWith(`${repositoryRoot}${sep}`)) return candidate;
+  // Outside the repository as well as the package: a workspace manifest or the
+  // repository's own package.json above the fixture would become its extension root.
+  const fallback = process.platform === 'win32' ? join(homedir(), 'AppData', 'Local', 'Temp') : '/tmp';
+  return realpathSync(fallback);
+})();
+
 const workspace = (): string => {
-  const dir = mkdtempSync(join(tmpdir(), 'IT279-'));
+  const dir = mkdtempSync(join(SCRATCH_BASE, 'IT279-'));
   roots.push(dir);
   return dir;
 };

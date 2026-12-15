@@ -211,15 +211,6 @@ type ResolveHook = (
 let hookRegistered = false;
 
 /**
- * Whether the hook is asked to decide.
- *
- * A registration cannot be removed, so "released" means "the hook calls `nextResolve` and
- * asks nothing" — the same lifetime the resolver patch has, with the same safety argument:
- * the caller check, not the install, is what keeps the deployment's own code working.
- */
-let hookActive = false;
-
-/**
  * Install the ESM resolve hook, once per process.
  *
  * The hook asks exactly what `guardedBy` asks — who is resolving, and what the resolution
@@ -228,7 +219,6 @@ let hookActive = false;
  * that does not resolve stays the loader's error rather than becoming a reach.
  */
 function installEsModuleHook(): void {
-  hookActive = true;
   if (hookRegistered) return;
   const loader = Module as unknown as ModuleHooks;
   const register = loader.registerHooks;
@@ -244,7 +234,10 @@ function hookingResolve(
   nextResolve: (specifier: string, context: ResolveContext) => ResolveResult,
 ): ResolveResult {
   const resolved = nextResolve(specifier, context);
-  if (!hookActive) return resolved;
+  // No separate "active" flag: `roots` is the guard's state, and an empty map makes
+  // `insideExtension` answer `false` for every caller — a registration Node cannot remove
+  // stops deciding the moment the last root is released, with the same result and one
+  // fewer state variable that a mutant could invert into an equivalent.
   const from = fileOfUrl(context.parentURL);
   if (from === undefined || insideOwnPackage(from) || !insideExtension(from)) return resolved;
   const target = fileOfUrl(resolved.url);
@@ -260,9 +253,11 @@ function hookingResolve(
  * site, so the hook has one shape of question.
  */
 function fileOfUrl(url: string | undefined): string | undefined {
-  if (url === undefined || !url.startsWith('file:')) return undefined;
   try {
-    return fileURLToPath(url);
+    // `fileURLToPath` rejects no URL, a non-file scheme and a malformed file URL by
+    // throwing, so one catch is the single answer rather than a predicate beside a
+    // conversion that validates the same questions again.
+    return fileURLToPath(url as string);
   } catch {
     return undefined;
   }
@@ -317,10 +312,8 @@ export function releaseReachGuard(): void {
   (Module as unknown as ModuleResolver)._resolveFilename = saved;
   saved = null;
   roots.clear();
-  // The registration stays — Node cannot remove it — and stops deciding. That is the same
-  // arrangement the resolver patch has: what makes a permanent install safe is the caller
-  // check, and a released guard has no roots left to attribute a caller to.
-  hookActive = false;
+  // The registration stays — Node cannot remove it — and stops deciding, because the
+  // caller check consults `roots`, which is now empty.
 }
 
 /** The patch: resolve, then decide on the result and on the caller. */
@@ -344,8 +337,8 @@ function guardedBy(previous: ModuleResolver['_resolveFilename']): ModuleResolver
  * A prefix with the separator, and no equality case: this is asked about the file a resolution
  * was made from, which is never the directory itself.
  */
-function insideOwnPackage(file: string | undefined): boolean {
-  return file !== undefined && file.startsWith(`${OWN_ROOT}${sep}`);
+function insideOwnPackage(file: string): boolean {
+  return file.startsWith(`${OWN_ROOT}${sep}`);
 }
 
 /**
@@ -387,7 +380,7 @@ function packageNameOf(file: string): string | null {
  */
 function readManifest(path: string): string | undefined {
   try {
-    return readFileSync(path, 'utf8');
+    return readFileSync(path).toString('utf8');
   } catch {
     return undefined;
   }

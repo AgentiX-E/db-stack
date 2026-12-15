@@ -23,8 +23,8 @@
 
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import Module from 'node:module';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -51,8 +51,28 @@ let hook: Hook | undefined;
 let registered = 0;
 const original = (Module as unknown as HooksLoader).registerHooks;
 
+/**
+ * Where the temporary extension trees live.
+ *
+ * `tmpdir()` is routed by the suite setup to the fastest scratch filesystem; on a
+ * machine with a small `/dev/shm` that fallback is `<package>/.tmp`, which is inside
+ * this package's own root — and the guard admits every caller inside its own package,
+ * so a fixture there is not an extension as far as the guard is concerned. Move to a
+ * sibling of the package only when that happens, so the test keeps measuring the
+ * guard rather than the scratch filesystem.
+ */
+const SCRATCH_BASE: string = (() => {
+  const candidate = realpathSync(tmpdir());
+  const repositoryRoot = dirname(dirname(PACKAGE_ROOT));
+  if (!candidate.startsWith(`${repositoryRoot}${sep}`)) return candidate;
+  // Outside the repository as well as the package: a workspace manifest or the
+  // repository's own package.json above the fixture would become its extension root.
+  const fallback = process.platform === 'win32' ? join(homedir(), 'AppData', 'Local', 'Temp') : '/tmp';
+  return realpathSync(fallback);
+})();
+
 const workspace = (): string => {
-  const dir = mkdtempSync(join(tmpdir(), 'IT285-'));
+  const dir = mkdtempSync(join(SCRATCH_BASE, 'IT285-'));
   roots.push(dir);
   return dir;
 };

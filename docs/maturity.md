@@ -2236,7 +2236,7 @@ what that cost.) A graph past the bound is refused (`E_EXTENSION_GRAPH_TOO_LARGE
 the first version of the bound test made a 300-file chain, which is also 300 levels deep, so it proved the
 depth bound and claimed the file one — the wide version is 300 siblings.
 
-The same iteration closed the second shape. `import(\`@agentix-e/db-node/core\`)`is a static specifier
+The same iteration closed the second shape. `import(`@agentix-e/db-node/core`)`is a static specifier
 wearing backticks, and the scanner skipped every template literal: one character of syntax was the whole
 guard. A literal with no`${` is now read as a string literal; one that interpolates stays out of scope,
 because a specifier computed at runtime is out of scope for every scanner and saying otherwise would be a
@@ -8091,3 +8091,61 @@ IT-325 adds two suites, **14 cases**, both named in `packages/node/vitest.mutati
 Both files join the node target's fully-detected set: neither carries a survivor or a
 `NoCoverage` verdict. The four timeouts in `cron.ts` are detected aborts from the search loop,
 counted as detections by the gate's rule and recorded here rather than hidden.
+
+
+## IT-326 — the reach guard's hook half, its lifetimes and its manifest cache
+
+The node mutation run on `c1098b5` (run `49448271712`) reported **48 survivors and one
+`NoCoverage` mutant in `extension/reach-guard.ts`** — the largest single undetected block in the
+target. The cause was structural before it was logical: IT-285 drives the ESM hook through a
+`registerHooks` substitution and a dynamic import, so the static include derivation never saw
+it; `vitest.mutation.config.ts` did not name IT-285, and the whole hook half — registration,
+`hookingResolve`, `fileOfUrl` — ran with no suite in the mutation run at all. Naming IT-285 in
+the include list closed that half, and the survivors that remained were then read one at a time.
+
+Three of them were real gaps rather than equivalents: the host's self-admission when its own
+package is a registered extension root (the check `insideOwnPackage` exists for), the registration
+arithmetic when one root is held twice and a release closure is called a second time, and the
+manifest verdict cache being observed by editing the manifest after it was read. One pair of
+survivors was code the guard did not need: `hookActive` duplicated the invariant `roots.size > 0`,
+and the `fileOfUrl` predicate repeated validation `fileURLToPath` already performs before throwing.
+Both were removed rather than suppressed, and the mutants they carried disappeared with them
+(162 mutants before the refactor, 143 after).
+
+### Cases added against the survivors
+
+IT-326 adds `packages/node/src/extension/__tests__/IT326-the-guard-branches-and-lifetimes.test.ts`
+with **10 cases**, named in `packages/node/vitest.mutation.config.ts` together with IT-285. The
+reach-guard suites (IT-279, IT-285, IT-326) also now place their temporary extension trees
+outside the repository: the suite setup routes `tmpdir()` to `/dev/shm` when it has room, and on
+a machine whose 64 MB `/dev/shm` falls back to `<package>/.tmp`, the guard's own-package rule
+would admit every fixture before the case could ask its question. The helper checks the repo
+root, not just the package, so a Stryker sandbox with the same fallback behaves the same way.
+
+| Group | What the case pins |
+| --- | --- |
+| the error names itself | `CoreReachError.name` is `CoreReachError`, its `code` is `E_EXTENSION_REACH`, and its sentence carries both the request and target when they differ |
+| the host under its own root | a package file resolving another package file is admitted even when `PACKAGE_ROOT` is a registered extension root, on both the CommonJS resolver and the hook |
+| URLs that are not files | a remote-host `file:` caller URL is an unattributable caller (admitted), and a remote-host resolved URL is a non-file target (admitted) |
+| a manifest that is a directory | `readFileSync` on `ext/package.json/` throws EISDIR and the walk continues to the parent manifest, so `extensionRootOf` names the parent |
+| hold arithmetic | a root held twice survives the first release and disarms on the second; a stale release closure does not decrement a later registration of the same root; `releaseReachGuard()` forgets every root directly |
+| the manifest cache | resolving a directory once and then rewriting its manifest to the core package name does not change the answer the process already cached |
+| registration from inside a test | a fresh module imported after `vi.resetModules()` registers exactly one hook, reports it installed, captures a hook that refuses from the extension, and keeps the registration count at one on a second extension |
+
+### Acceptance
+
+| Criterion | Result |
+| --- | --- |
+| `IT326-the-guard-branches-and-lifetimes.test.ts` | 10 passed |
+| IT-285 named in the mutation include | 10 cases run under per-test coverage; the hook half now detects mutants instead of reporting NoCoverage |
+| targeted mutation (`--mutate .../extension/reach-guard.ts`) | **69.75 % → 96.50 %** — 136 killed, 2 timeouts, 5 survived, 0 no coverage (162 mutants before the refactor, 143 after; 2 timeouts counted as detections) |
+| node README | 4 647 cases in 279 files, extension 415 cases, mutation row unchanged |
+| local full suite | 4 646 / 4 647 passed; the single failure is the known overlayfs AC91 inode assertion, unrelated to this change and green on the runner |
+
+The five remaining survivors are documented equivalents: the three `catch {}` bodies whose
+implicit `return undefined` is the same answer as the removed explicit return (`fileOfUrl`,
+`readManifest`, `nameIn`); the optional chaining on a parsed manifest whose `TypeError` is caught
+by the surrounding handler and becomes the same `null`; and `typeof name === 'string' ? name :
+null` returning a non-string `name` that can never equal `CORE_PACKAGE` in the only comparison
+that reads it. They are recorded rather than suppressed; no `// Stryker disable` exists in the
+repository.
