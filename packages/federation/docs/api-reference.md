@@ -13,7 +13,11 @@ describing classes that were never written.
 
 Two subpaths are published beside the root. `./transport` exports
 `TcpSecureTransport` and its four types; `./testing` exports the fault injector
-described in [testing.md](./testing.md).
+and the conformance suite described in [testing.md](./testing.md):
+`runFederationConformance`, with the option and result types
+`FederationConformanceOptions`, `ConformanceFramework`, `CaptureConformance`,
+`ConformanceChange`, `OutboxConformance`, `TransportConformance` and
+`TransportPeer`.
 
 ## How the pieces fit
 

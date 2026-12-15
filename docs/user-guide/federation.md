@@ -645,7 +645,9 @@ deployment, and you can test them against your own sink instead of taking ours o
 
 `@agentix-e/db-federation/testing` publishes `CDCFailureInjector`, which wraps any `ICDCSink` and
 injects the faults you name — a dropped connection, a latency spike, a partial emit, a duplicate, a
-reordered batch:
+reordered batch — and `runFederationConformance`, the executable definition of the capture,
+outbox and transport seams an engine or cluster adapter implements (see
+[`packages/federation/docs/testing.md`](../../packages/federation/docs/testing.md)):
 
 ```ts
 import { CDCFailureInjector } from "@agentix-e/db-federation/testing";

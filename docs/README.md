@@ -83,9 +83,11 @@ The three are versioned independently: they ship on their own cadence, and a cha
 The cluster package publishes a **conformance suite** in its `/testing` entry point
 (`runEngineConformance`). It is the executable form of the storage-engine contract: an engine
 author runs it against a candidate adapter instead of inferring the requirements from the
-middleware's behaviour. Federation's capture, outbox and transport contracts are documented
-in [engine adapters](user-guide/engine-adapters.md) and exercised by the federation suites,
-but are not yet published as a reusable suite — that gap is tracked in the roadmap.
+middleware's behaviour. Federation publishes the matching **federation conformance suite** in its `/testing` entry point
+(`runFederationConformance`), covering the capture (`ICDCEngine`), outbox (`IOutboxStore`) and
+transport (`ITransport`) contracts documented in [engine adapters](user-guide/engine-adapters.md).
+It is framework-neutral and every section is optional, so an adapter author can check whichever
+seam they implement against the published contract.
 
 All packages are MIT licensed. The stack has no runtime dependency on any specific
 database engine: SQLite is the default _reference_ storage for the Raft log, and every

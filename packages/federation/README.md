@@ -125,6 +125,7 @@ solves three problems that a single consensus group cannot:
 | **CDCPublicationRegistry** | `src/replication/` | Publication and subscription catalogue (records destinations, delivers nothing)                                                                 |
 | **CDCSubscriptionPump**    | `src/replication/` | Resolves each subscription's DSN to an `ICDCSink` and delivers engine changes to it, in order, once each                                        |
 | **CDCFailureInjector**     | `src/testing/`     | Published from `@agentix-e/db-federation/testing`: wraps any sink and injects the faults you name, so you can check the delivery rules yourself |
+| **runFederationConformance** | `src/testing/`   | Published from `@agentix-e/db-federation/testing`: framework-neutral conformance suite for the capture, outbox and transport adapter seams |
 | **CDCSinkResolver**        | `src/replication/` | Retry, batch splitting and health around any `ICDCSink`                                                                                         |
 | **OutboxStore**            | `src/replication/` | LMDB-backed outbox with batch read/write                                                                                                        |
 | **DedupRing**              | `src/replication/` | In-memory deduplication ring with configurable TTL                                                                                              |
@@ -153,10 +154,10 @@ solves three problems that a single consensus group cannot:
 ## Testing
 
 ```bash
-npm test    # 2 290 tests, 174 test files
+npm test    # 2 303 tests, 175 test files
 ```
 
-- **174 test files, 2 290 tests** — unit, integration, batch, performance, chaos
+- **175 test files, 2 303 tests** — unit, integration, batch, performance, chaos
 - **CDC exactly-once chaos tests** — crash & restart resilience
 - **Cross-repo end-to-end** — db-node + db-cluster + db-federation integration
 - **Stage isolation chaos** — fault injection & latency validation

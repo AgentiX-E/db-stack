@@ -14,3 +14,13 @@
 
 export { CDCFailureInjector } from './CDCFailureInjector';
 export type { FailureConfig, FailureType, InjectionPoint } from './CDCFailureInjector';
+export { runFederationConformance } from './federation-conformance';
+export type {
+  CaptureConformance,
+  ConformanceChange,
+  ConformanceFramework,
+  FederationConformanceOptions,
+  OutboxConformance,
+  TransportConformance,
+  TransportPeer,
+} from './federation-conformance';

@@ -305,6 +305,11 @@ will do to you, and something it will not forgive.
 | 13 | No secrets in logs | Audit failure and credential leakage |
 
 Items 1–6 are executable: `runEngineConformance()` from `@agentix-e/db-cluster/testing`
-checks them against your engine, with no access to cluster internals. Items 7–13 are checked
-by the federation and operations suites in this repository; they exercise the adapters only
-through the interfaces and provider tokens listed above.
+checks them against your engine, with no access to cluster internals. Items 9–11 have an
+executable federation conformance suite for their in-process contract:
+`runFederationConformance()` from `@agentix-e/db-federation/testing` checks capture ordering
+and unsubscribe, outbox FIFO/assigned ids/idempotent delivery/batch/retry/dead-letter answers
+and transport send/broadcast/counters across adapters, through the interfaces only. Crash
+durability (items 7, 8 and 10 across a power loss), probe behaviour (12) and log hygiene (13)
+cannot be observed from an interface-only suite; they remain properties of each concrete
+adapter, checked by its own crash and log-capture tests and by the operations suites here.

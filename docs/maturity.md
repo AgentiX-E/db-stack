@@ -8831,3 +8831,44 @@ before the runner cap.
 | local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
 | external docs | `packages/node/README.md` (4 753 / 288, 36 mutated files) |
 | CI run | pending the push of this iteration |
+
+## IT-339 — the federation conformance suite published
+
+Federation's capture, outbox and transport contracts were documented in
+`docs/user-guide/engine-adapters.md` and exercised only by this repository's own suites, with
+the gap tracked in `docs/README.md` and the roadmap. IT-339 publishes their executable form:
+`runFederationConformance` from `@agentix-e/db-federation/testing`, framework-neutral and
+section-optional exactly like `runEngineConformance`.
+
+### What it checks
+
+| Section | Cases |
+| ------- | ----- |
+| **capture (`ICDCEngine`)** | 2 — watched-table set through duplicate/unknown watch and start/stop; three changes delivered through `onChange` in commit order with `lsn`, `txId`, timestamp shape and values; unsubscribe stops further callbacks |
+| **outbox (`IOutboxStore`)** | 6 — assigned id and zeroed attempt state; oldest-first fetch with count and limit; idempotent `markDelivered` and stats; optional `addBatch`; `markFailed`/dead-letter consistency and housekeeping shape; per-target lag; retention containment |
+| **transport (`ITransport`)** | 2 — connected peers, targeted send and absent-peer false, inbound fields, counters and optional epoch; broadcast fan-out, unsubscribe and counter growth |
+
+The suite is covered by `federation-conformance.test.ts` (13 cases): the reference adapters
+(`CDCEngine`, `OutboxStore`, `InProcessTransport`) pass all ten conformance cases; a silent
+capture adapter is proven to fail with the timeout sentence; and a zero-retry-window store
+without `addBatch` exercises the dead-letter and optional-batch shapes. The suite file measures
+**100 %** on lines, statements, functions and branches in the federation coverage run.
+
+### Changes
+
+| Area | Change | Files |
+| ---- | ------ | ----- |
+| Testing API | `runFederationConformance` plus option/result types exported from `./testing` | `packages/federation/src/testing/federation-conformance.ts`, `packages/federation/src/testing/index.ts` |
+| Tests | reference adapters, silent-adapter refusal, optional-shape self-checks (13 cases) | `packages/federation/src/testing/federation-conformance.test.ts` |
+| Docs | test harness page, adapter checklist and federation guide; public API reference names the new symbols; package README table and 2 303 / 175 counts | `packages/federation/docs/testing.md`, `packages/federation/docs/api-reference.md`, `docs/README.md`, `docs/user-guide/engine-adapters.md`, `docs/user-guide/federation.md`, `packages/federation/README.md` |
+
+### Acceptance
+
+| Criterion | Result |
+| --------- | ------ |
+| federation suite | 2 303 cases in 175 files (13 new) |
+| conformance suite coverage | 100 % lines / 100 % statements / 100 % functions / 100 % branches |
+| reference adapters | 10 conformance cases pass; silent adapter fails as expected |
+| `check:docs-api`, `check:english`, `check:gates`, federation lint/typecheck | pass |
+| local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
+| CI run | pending the push of this iteration |

@@ -136,3 +136,54 @@ pump retries; the change arrives at `sink` exactly once, in LSN order, and
 `pump.getStatus().delivered` is 1 while `injector.injectedBy('connection_drop')`
 is 1. That is the whole delivery contract in one assertion, and it is the shape
 the pump's own suite uses.
+
+## Federation conformance suite
+
+The three seams a database engine or cluster plugs into federation — capture (`ICDCEngine`),
+outbox (`IOutboxStore`) and transport (`ITransport`) — were documented in
+[`engine-adapters.md`](../../../docs/user-guide/engine-adapters.md) and exercised only by this
+repository's own suites. `runFederationConformance` is their executable form, published from
+`@agentix-e/db-federation/testing` with the same framework-neutral shape as
+`runEngineConformance` from `@agentix-e/db-cluster/testing`: it needs only `describe`/`it` and
+plain `node:assert`, so it runs unchanged under vitest, jest, mocha or `node:test`.
+
+```ts
+import { describe, it } from 'vitest';
+import { runFederationConformance } from '@agentix-e/db-federation/testing';
+
+runFederationConformance({
+  label: 'my-adapter',
+  framework: { describe, it },
+  capture: {
+    create: () => new MyCDCEngine(),
+    // Feed a change through your adapter's own ingestion path; do not call onChange directly.
+    produce: (engine, change) =>
+      (engine as unknown as { inject(value: typeof change): void }).inject(change),
+  },
+  outbox: {
+    create: () => new MyOutboxStore(),
+  },
+  transport: {
+    create: async (count) => {
+      const peers = await connectPeers(count);
+      return { peers, dispose: () => disconnectPeers(peers) };
+    },
+  },
+});
+```
+
+Each section is optional, so an adapter that implements only one seam asks for only that seam;
+each section may also supply a `dispose` callback for whatever the factory opened. The suite
+names the implementation in every title and fails with a message that says which contract was
+violated.
+
+| Section | Checks |
+| ------- | ------ |
+| **capture** | `watchTable`/`unwatchTable` including duplicate and unknown names; `start`/`stop`; three changes delivered through `onChange` in commit order with `lsn`, `txId`, timestamp shape, old/new values; the unsubscribe returned by `onChange` stops later callbacks |
+| **outbox** | `add` assigns an id, preserves fields, defaults `createdAt`, and zeroes attempt state; `fetchOldestPending` is oldest-first and obeys count and limit; `markDelivered` is idempotent and updates pending/delivered stats; `addBatch` when offered; `markFailed` agrees with dead-letter state and `housekeeping` reports numbers; `getPendingStats` per target; the reported retention windows contain each other and the delivery index |
+| **transport** | connected peers list each other; targeted `send` returns `true` and delivers an inbound message with fields and counters; an absent target returns `false`; `broadcast` returns the peer count and fans out; `onMessage` unsubscribe stops callbacks; the optional `getEpoch` stamps every frame |
+
+Two things the suite deliberately does not claim: it cannot prove that an outbox write survives a
+power loss without a crash-injection harness, and it cannot see a secret printed to a log. Those
+remain properties of a concrete adapter to prove with its own crash and log capture, as the
+checklist in `engine-adapters.md` says.
