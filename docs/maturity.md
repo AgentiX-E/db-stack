@@ -8661,3 +8661,57 @@ the named failure when that precondition is absent.
 | extension-fixtures judged coverage | lines 99.28 / statements 99.33 / functions 100.00 |
 | local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
 | CI run | pending the push of this iteration |
+
+## IT-336 — the object-store backend judged by its mutants
+
+`backup/impl/S3StorageBackend.ts` had full line and branch coverage and no place in the node
+mutation target. The suite stubbed `send`, which meant the values the backend hands to the SDK, the
+retry schedule, the exact multipart boundary, the empty-body refusal and the optional-peer edges
+were executed without ever being judged by a mutant. IT-336 adds the file to the target (34 files
+in twelve modules) and writes the cases against the survivors.
+
+### Cases added
+
+`IT336-s3-residuals.test.ts` (15 cases): captures the raw `S3Client` constructor argument so the
+region, explicit credentials, both timeout defaults and overrides, `forcePathStyle` and the absence
+of an `endpoint` key when none is configured are asserted before SDK normalisation; proves the peer
+SDK is loaded once per process and shared across backends; hashes the uploaded bytes into
+`ChecksumSHA256`; retries a non-`Error` rejection and a 500; fixes the backoff schedule at
+`[500, 1000]` over three attempts; places a file of exactly `multipartThreshold` bytes on the
+multipart path; refuses an exhausted empty response body with its named message; returns `[]` for a
+listing without `Contents`; checks the health probe's bucket and key; pages usage with key prefix
+and continuation token; sends no SSE-C parameters when only the customer key is configured; and
+destroys both a connected and an unconnected backend.
+
+### Results
+
+| File | Score | Killed | Timeout | Survived | No coverage |
+| ---- | ----- | ------ | ------- | -------- | ----------- |
+| `backup/impl/S3StorageBackend.ts` | **99.45 %** | 177 | 4 | 1 | 0 |
+
+### Timeout proofs
+
+The node proof table now carries **45 entries** (42 `stuck`, 3 `failed`). This iteration added the
+four targeted timeouts of the new file: line 145 `if (attempt >= MAX_RETRIES || !isRetryable(err))`
+→ `false` (two `ConditionalExpression` mutants) and `||` → `&&` (`LogicalOperator`), all of which
+turn `retry` into a loop that never settles — two replayed to `stuck`, one to `failed` when the
+retry-exhaustion case hit its 15 s timeout — and line 147 `attempt - 1` (`ArithmeticOperator`),
+replayed to `stuck` after the per-test hit limit.
+
+### Survivors, read
+
+| File | Line | Mutant | Verdict |
+| ---- | ---- | ------ | ------- |
+| `S3StorageBackend.ts` | 199 | `if (!this.sdk)` → `if (true)` | equivalent: `loadSdk()` returns the process-wide cached promise, so assigning `this.sdk = await loadSdk()` on every `connection()` stores the same object the field already holds; an awaiting call runs to completion before the next continuation resumes, so the client guard still sees the first client |
+
+### Acceptance
+
+| Criterion | Result |
+| --------- | ------ |
+| targeted mutation (`S3StorageBackend.ts`) | **99.45 %** — 177 killed, 4 timeout (proofs recorded), 1 survived (equivalent), 0 no coverage |
+| IT-336 case file | 15 passed |
+| node suite | 4 700 cases in 286 files |
+| node timeout proofs | 45 entries; `resolve-timeouts --check --target node --no-probe` reads all 4 timeouts of the targeted report and none is unread |
+| local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
+| external docs | `packages/node/README.md` (4 700 / 286) |
+| CI run | pending the push of this iteration |

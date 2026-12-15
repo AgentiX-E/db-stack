@@ -66,6 +66,11 @@ export const TARGETS = {
       // mutants are what keeps that from being a claim about a class name.
       "packages/node/src/backup/impl/inventory.ts",
       "packages/node/src/backup/impl/FileSystemStorageBackend.ts",
+      // IT-336: the object-store backend decides whether a backup artefact is written
+      // with the right checksum, retried on a transient refusal, refused on a permanent
+      // one, and read back across pages. Its tests stubbed `send`, so the defaults handed
+      // to the SDK and the edges of the response were judged by no mutant until now.
+      "packages/node/src/backup/impl/S3StorageBackend.ts",
       "packages/node/src/audit/impl/auditChain.ts",
       // The anchor: the one file that decides whether a deleted prefix is a finding or
       // a pruned trail. Its mutants are why "the head is anchored" is a measurement.

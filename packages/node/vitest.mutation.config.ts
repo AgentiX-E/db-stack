@@ -47,6 +47,12 @@ export default defineConfig({
       'src/backup/__tests__/backupArtifact.test.ts',
       'src/backup/__tests__/AC62-backup-store-surface.test.ts',
       'src/backup/__tests__/AC65-retention-order-independence.test.ts',
+      // IT-336: the S3 backend's retry, pagination, prefix and optional-peer decisions.
+      'src/backup/__tests__/S3StorageBackend.test.ts',
+      'src/backup/__tests__/S3StorageBackend.chaos.test.ts',
+      'src/backup/__tests__/S3StorageBackend.optional-peer.test.ts',
+      // IT-336: the configuration capture, checksum, backoff schedule, threshold and listing edges.
+      'src/backup/__tests__/IT336-s3-residuals.test.ts',
       'src/security/__tests__/i28-key-rotation.test.ts',
       'src/security/__tests__/i28-rotation-failure-modes.test.ts',
       'src/security/__tests__/InMemoryImpls.test.ts',

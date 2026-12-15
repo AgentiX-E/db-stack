@@ -342,6 +342,54 @@
           "tail": "^ ⏎ : expected { code: 13, signal: null } to match object { code: +0, signal: null } ⏎ ↓ AC 86 — two writers, one directory > TW.2: no segment holds lines from both processes"
         },
         {
+          "file": "packages/node/src/backup/impl/S3StorageBackend.ts",
+          "line": 145,
+          "mutator": "ConditionalExpression",
+          "replacement": "false",
+          "reason": "Hit limit reached (1601/1600)",
+          "id": "41",
+          "verdict": "stuck",
+          "detail": "no test reported anything before the cap",
+          "evidence": "18682ms",
+          "tail": "❯ MessagePort.<anonymous> node:internal/per_context/messageport:23:28 ⏎ ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯ ⏎ Serialized Error: { code: 'ERR_IPC_CHANNEL_CLOSED' }"
+        },
+        {
+          "file": "packages/node/src/backup/impl/S3StorageBackend.ts",
+          "line": 145,
+          "mutator": "ConditionalExpression",
+          "replacement": "false",
+          "reason": "Hit limit reached (1601/1600)",
+          "id": "43",
+          "verdict": "failed",
+          "detail": "a test exceeded 15000ms",
+          "evidence": "18014ms",
+          "tail": "❯ MessagePort.<anonymous> node:internal/per_context/messageport:23:28 ⏎ ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯ ⏎ Serialized Error: { code: 'ERR_IPC_CHANNEL_CLOSED' }"
+        },
+        {
+          "file": "packages/node/src/backup/impl/S3StorageBackend.ts",
+          "line": 145,
+          "mutator": "LogicalOperator",
+          "replacement": "attempt >= MAX_RETRIES && !isRetryable(err)",
+          "reason": "Hit limit reached (1601/1600)",
+          "id": "42",
+          "verdict": "stuck",
+          "detail": "no test reported anything before the cap",
+          "evidence": "20199ms",
+          "tail": "❯ MessagePort.<anonymous> node:internal/per_context/messageport:23:28 ⏎ ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯ ⏎ Serialized Error: { code: 'ERR_IPC_CHANNEL_CLOSED' }"
+        },
+        {
+          "file": "packages/node/src/backup/impl/S3StorageBackend.ts",
+          "line": 147,
+          "mutator": "ArithmeticOperator",
+          "replacement": "attempt - 1",
+          "reason": "Hit limit reached (1201/1200)",
+          "id": "51",
+          "verdict": "stuck",
+          "detail": "no test reported anything before the cap",
+          "evidence": "11940ms",
+          "tail": "❯ MessagePort.<anonymous> node:internal/per_context/messageport:23:28 ⏎ ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯ ⏎ Serialized Error: { code: 'ERR_IPC_CHANNEL_CLOSED' }"
+        },
+        {
           "file": "packages/node/src/contract/adjudicator.ts",
           "line": 267,
           "mutator": "AssignmentOperator",
