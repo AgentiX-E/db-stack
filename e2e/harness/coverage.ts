@@ -111,16 +111,6 @@ export const UNMEASURED: ReadonlyArray<{ file: string; reason: string; roadmap: 
       'The behaviour is one `listen(backlog)` call and one `Atomics.wait`; what varies is the client',
     roadmap: 'IT-2026-12-12i',
   },
-  {
-    file: 'harness/extension-fixtures.mjs',
-    reason:
-      'it is the one program in this directory that suites *import* rather than spawn, so V8 records the ' +
-      'text Vitest rewrote before Node ran it — five times the size of the file on disk when measured — and ' +
-      'every offset in that record addresses the rewritten module. Attributing it to the file is how a ' +
-      'function every suite calls (`buildExtensionFixtures`) reads as never called, so the record is not ' +
-      'used. A program is measured once a suite spawns it instead of importing it',
-    roadmap: 'IT-2026-12-12i',
-  },
 ];
 
 /**
@@ -275,13 +265,19 @@ export function scriptsUnder(dumps: readonly V8Dump[], harnessDir: string): Map<
  *
  * V8 reports byte offsets into the text the engine actually ran, and the conversion
  * attributes them to AST nodes parsed from the file. Those are the same text for a program
- * a suite *spawns* — every program in this directory but one — and different for a program a
- * runner *transforms* first: Vitest rewrites ESM into its own module shape before Node sees
- * it, and `extension-fixtures.mjs` is recorded at 157 313 bytes against 28 962 on disk. The
- * conversion then attributes each node to whatever sits at that offset in the *other* text,
- * which is how `buildExtensionFixtures` — called by every suite that imports this file —
- * came to be reported as never called, and how its branch count came to be the lowest in
- * the tree.
+ * a suite *spawns* and different for a program a runner *transforms* first: Vitest rewrites
+ * ESM into its own module shape before Node sees it, and `extension-fixtures.mjs` is
+ * recorded at 157 313 bytes against 28 962 on disk when imported that way. The conversion
+ * then attributes each node to whatever sits at that offset in the *other* text, which is
+ * how `buildExtensionFixtures` — called by every suite that imports this file — came to be
+ * reported as never called, and how its branch count came to be the lowest in the tree.
+ *
+ * IT-335 paid that entry: `fixtures-exercise.mjs` is spawned as its own process and imports
+ * the fixture module directly, so Node runs the file as it is on disk and that dump
+ * addresses the real offsets. The suites still import it in-process, and those rewritten
+ * occurrences are still refused and reported as drift; the untransformed occurrence is
+ * merged into the same row, so the file is measured honestly without changing how the
+ * suites use it.
  *
  * The test is one comparison rather than a tolerance: a faithful record cannot be *longer*
  * than the file it describes. A few bytes shorter is normal — V8's last range stops before a

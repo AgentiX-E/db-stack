@@ -36,7 +36,7 @@ afterAll(() => {
   // SIGKILL is the only signal that reaches this peer: `blackhole.mjs` freezes its own
   // event loop with `Atomics.wait` the moment it listens, which is precisely the
   // condition under test, so no stop handler and no exit hook can run. That is why it
-  // is one of the two entries in `UNMEASURED` rather than a coverage number.
+  // is the one entry in `UNMEASURED` rather than a coverage number.
   for (const child of children) {
     if (!child.exited) {
       try {

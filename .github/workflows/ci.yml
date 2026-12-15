@@ -821,7 +821,9 @@ jobs:
     # The coverage job is also the report that judges every harness program. Without
     # PostgreSQL the host-infrastructure suite skips its RLS case, which left
     # pg-rls-client.mjs unmeasured in the one report the gate reads; the service
-    # supplies the server the program asks for, so all 35 programs are measured here.
+    # supplies the server the program asks for, so pg-rls-client is measured here beside
+    # every other spawned program. IT-335 spawns the fixture module too, leaving only the
+    # frozen blackhole by construction.
     services:
       postgres:
         image: postgres:16-alpine
@@ -1143,6 +1145,11 @@ jobs:
       # broken directory resolved by three subjects is one unknown copy, not three.
       - name: The copy that refused to answer (S73–S76, S79)
         run: pnpm --filter @agentix-e/db-e2e run test:extension-copies
+      # IT-335: the fixture module is imported by suites through Vitest, which rewrites the
+      # ESM before Node runs it, so its V8 record addresses another text. A spawned probe
+      # imports it untransformed and exercises every export; the dump measures the real file.
+      - name: The fixture module, from a spawned process (IT-335)
+        run: pnpm --filter @agentix-e/db-e2e run test:extension-fixtures
 
   # ── E2E — the store across a datacenter boundary (issue #2, S13) ────
   #

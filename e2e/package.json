@@ -69,7 +69,8 @@
     "test:edge-face": "vitest run tests/cluster-edge-face.test.ts",
     "test:face-standalone-control": "vitest run tests/face-standalone-control.test.ts",
     "test:edge-timeout": "vitest run tests/edge-connect-timeout.test.ts",
-    "test:extension-copies": "vitest run tests/extension-copy-unreadable.test.ts"
+    "test:extension-copies": "vitest run tests/extension-copy-unreadable.test.ts",
+    "test:extension-fixtures": "vitest run tests/fixture-exercise.test.ts"
   },
   "dependencies": {
     "@agentix-e/db-cluster": "workspace:*",

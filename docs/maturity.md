@@ -408,7 +408,7 @@ rule that never fires.
 | **CDC delivery over a network** | Not covered | The pump hands events to an `ICDCSink` the deployment supplies; the sinks exercised in CI are in-process (a recording sink, `InMemoryCDCSink`, the resolver, the failure injector). A webhook or Kafka sink is application code, and no suite here drives one over a real socket. The ordering, retry and loss properties are measured against the sink contract; a sink that lies about accepting a batch is outside it, and the contract says so. |
 | **Coverage of the gates** | Covered | `pnpm test:scripts && pnpm check:script-coverage` runs the gate suite a second time under Node's own coverage and judges the result: every `scripts/*.mjs` must appear in the report, or be listed with a reason and a roadmap id; every measured gate must clear 95 % on lines, branches and functions; and a recorded debt that was paid — or that grew — fails the gate. It found why nobody could quote a number before: a coverage report lists the files that were **loaded**, so six of the fifteen gates were simply absent from it, and losing all coverage of a gate made the report _shorter_ rather than red — the same shape as the documentation gate that used to skip packages with no `docs/`. **Fifteen** scripts are measured, and **both** lists are now empty. `check-package` was the last entry in `UNMEASURED` (importing it _ran_ the check) and `package-targets.mjs` the last in `BELOW_FLOOR` (three `behaviour` closures that called the built artefact, in a job with no `dist/`). The first is a driver whose process, sinks and target table are parameters, judged by 21 cases that build throwaway packages with a real `dist/` — including the rule that a package ships its docs, which now has a case in which it fires. The second is gone: its closures became `e2e/harness/published-probes.mjs`, a child programme run in the E2E job where there is a build, so the table they lived in had no reason left to be a module of its own. Eight scripts are at 100 % on all three dimensions and every other one clears the floor. The floor is measured on a pinned engine (`22.13.1`) and the gate prints that engine in its header, because V8's branch accounting moved inside the 22.x line: the same commit read 95.45 % for `audit-policy` on one minor and 93.48 % on another. Writing the cases found three defects in gates that predate them, and one in the code they were written against: `check-public-types` reported a type declared inside an exported namespace as one a consumer cannot name, `check-gates` never read the root manifest, `check-docs-api` discovered packages from three hard-coded directory names, and `check-package`'s new summary printed four frames of `node:internal` as the whole diagnosis of a failed probe — the first fixture said so. |
 
-| **Harness `.mjs` child programs** | Gated, campaign complete (IT-321) | Each program is spawned by a suite and its V8 dump merged, so every one is either measured and above the floor or named in `UNMEASURED` with a reason a gate re-checks (`pnpm coverage:harness`). Twenty-three programs were still below 95 % on the judged dimensions at IT-303, nineteen at IT-306, seventeen after IT-312, and **zero** after IT-320: `BELOW_FLOOR` is empty. IT-321 supplied PostgreSQL to the coverage job so `pg-rls-client.mjs` is measured there too, leaving the two by-construction `UNMEASURED` entries (`blackhole.mjs`, `extension-fixtures.mjs`). `branches` is printed and not judged, because it is the one dimension that moves between two runs of one commit. |
+| **Harness `.mjs` child programs** | Gated, campaign complete (IT-321) | Each program is spawned by a suite and its V8 dump merged, so every one is either measured and above the floor or named in `UNMEASURED` with a reason a gate re-checks (`pnpm coverage:harness`). Twenty-three programs were still below 95 % on the judged dimensions at IT-303, nineteen at IT-306, seventeen after IT-312, and **zero** after IT-320: `BELOW_FLOOR` is empty. IT-321 supplied PostgreSQL to the coverage job so `pg-rls-client.mjs` is measured there too; IT-335 spawned a probe that imports `extension-fixtures.mjs` untransformed, so it is measured at 99.28 / 99.33 / 100 and only `blackhole.mjs` remains by construction — 36 programs, 35 measured, one unmeasured. `branches` is printed and not judged, because it is the one dimension that moves between two runs of one commit. |
 
 Each row is tracked in the roadmap in
 [`db-stack-docs`](https://github.com/AgentiX-E/db-stack-docs/blob/main/plan/ROADMAP.md) with
@@ -8619,3 +8619,45 @@ order, so the report is independent of encounter order.
 | local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
 | external docs | `packages/node/README.md` (4 685 / 285) |
 | CI run | `49567579954` on `e8bf0d2` — 55 of 55 jobs green; node mutation **98.57 %** (7 209 killed, 35 timeouts, 103 survived, 2 no coverage); node suite 4 685 cases in 285 files |
+
+## IT-335 — the last importable harness program, measured from a spawned process
+
+The harness ledger carried two `UNMEASURED` entries. `blackhole.mjs` freezes its own event
+loop before any exit hook can run, so no dump can exist; `extension-fixtures.mjs` was the one
+program suites *import* rather than spawn, and its recorded reason said the debt would be paid
+once a suite spawned it. IT-335 pays it: `fixture-exercise.mjs` is spawned as its own OS
+process, imports the fixture module directly (Node runs the file as it is on disk, so V8's
+byte offsets address the real text), and exercises every export on real `npm pack` /
+`npm install` trees. The suites keep importing the module through Vitest; those transformed
+occurrences are still refused as drift, and the untransformed occurrence merges into the same
+row.
+
+### Changes
+
+| Area | Change | Files |
+| ---- | ------ | ----- |
+| Probe | New spawned program exercises every export of the fixture module and prints its evidence as one JSON document; a missing root is a named refusal with exit 2 | `e2e/harness/fixture-exercise.mjs` |
+| Tests | Two cases: the missing-root refusal and the full exercise over real installs (two-copy split, pinned layout, declaration ranges, both `under` placements) | `e2e/tests/fixture-exercise.test.ts` |
+| Ledger | `extension-fixtures.mjs` entry deleted; `UNMEASURED` now holds only the frozen `blackhole.mjs` | `e2e/harness/coverage.ts` |
+| Wiring | New `test:extension-fixtures` script, root `e2e` sequence entry and an explicit `e2e-extension` CI step | `e2e/package.json`, `package.json`, `.github/workflows/ci.yml` |
+
+### Results
+
+| File | Lines | Statements | Functions | Branches |
+| ---- | ----- | ---------- | --------- | -------- |
+| `harness/extension-fixtures.mjs` | 99.28 % | 99.33 % | 100.00 % | 96.77 % |
+| `harness/fixture-exercise.mjs` | 100.00 % | 100.00 % | 100.00 % | 50.00 % (not judged) |
+
+The only unexecuted lines are `installCopy`'s missing-`dist` refusal: a build present in every
+suite that needs the copy is the precondition of building a fixture at all, and the throw is
+the named failure when that precondition is absent.
+
+### Acceptance
+
+| Criterion | Result |
+| --------- | ------ |
+| `fixture-exercise.test.ts` | 2 passed |
+| harness ledger | 36 programs, 35 measured, 0 below 95 %, 1 unmeasured (`blackhole.mjs`) |
+| extension-fixtures judged coverage | lines 99.28 / statements 99.33 / functions 100.00 |
+| local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
+| CI run | pending the push of this iteration |
