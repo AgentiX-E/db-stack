@@ -832,6 +832,30 @@
           "detail": "no test reported anything before the cap",
           "evidence": "30009ms",
           "tail": "RUN  v3.2.6 /workspace/repos/db-stack/packages/node"
+        },
+        {
+          "file": "packages/node/src/security/impl/RBACEngine.ts",
+          "line": 247,
+          "mutator": "ConditionalExpression",
+          "replacement": "false",
+          "reason": "Hit limit reached (5701/5700)",
+          "id": "163",
+          "verdict": "failed",
+          "detail": "src/security/__tests__/IT337-rbac-residuals.test.ts > IT-337 — hierarchy, cycles and statistics > walks ancestors once and terminates on a cycle",
+          "evidence": "558ms",
+          "tail": "Tests  1 failed | 19 passed | 114 skipped (134) ⏎ Start at  00:44:59 ⏎ Duration  305ms (transform 137ms, setup 61ms, collect 190ms, tests 45ms, environment 0ms, prepare 192ms)"
+        },
+        {
+          "file": "packages/node/src/security/impl/RBACEngine.ts",
+          "line": 248,
+          "mutator": "CallExpression",
+          "replacement": ";",
+          "reason": "Hit limit reached (5501/5500)",
+          "id": "164",
+          "verdict": "failed",
+          "detail": "src/security/__tests__/IT337-rbac-residuals.test.ts > IT-337 — hierarchy, cycles and statistics > walks ancestors once and terminates on a cycle",
+          "evidence": "555ms",
+          "tail": "Tests  1 failed | 19 passed | 114 skipped (134) ⏎ Start at  00:44:59 ⏎ Duration  302ms (transform 155ms, setup 65ms, collect 200ms, tests 41ms, environment 0ms, prepare 154ms)"
         }
       ]
     }

@@ -81,6 +81,13 @@ export default defineConfig({
       'src/security/__tests__/AC77-initialise-is-not-a-reset.test.ts',
       'src/security/__tests__/AC78-header-is-an-input.test.ts',
       'src/security/__tests__/SecurityMutationKillers.test.ts',
+      // IT-337: the RBAC engine's role, inheritance, constraint and cache decisions.
+      'src/security/__tests__/i30-rbac.test.ts',
+      'src/security/__tests__/IT174-rbac-constraint-state.test.ts',
+      'src/security/__tests__/RBACEngine.defensive.test.ts',
+      'src/security/__tests__/RBACEngineMutationKillers.test.ts',
+      // IT-337: the cases written against the engine's survivors.
+      'src/security/__tests__/IT337-rbac-residuals.test.ts',
       'src/audit/__tests__/AC76-audit-reads-through-a-port.test.ts',
       'src/audit/__tests__/AC80-durable-write.test.ts',
       'src/audit/__tests__/AC81-out-of-process-writes.test.ts',

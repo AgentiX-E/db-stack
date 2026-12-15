@@ -71,6 +71,9 @@ export const TARGETS = {
       // one, and read back across pages. Its tests stubbed `send`, so the defaults handed
       // to the SDK and the edges of the response were judged by no mutant until now.
       "packages/node/src/backup/impl/S3StorageBackend.ts",
+      // IT-337: the authorization engine decides who inherits what, which constraints
+      // deny, how directives compose and when a cached resolution is invalidated.
+      "packages/node/src/security/impl/RBACEngine.ts",
       "packages/node/src/audit/impl/auditChain.ts",
       // The anchor: the one file that decides whether a deleted prefix is a finding or
       // a pruned trail. Its mutants are why "the head is anchored" is a measurement.

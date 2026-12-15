@@ -8715,3 +8715,64 @@ replayed to `stuck` after the per-test hit limit.
 | local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
 | external docs | `packages/node/README.md` (4 700 / 286) |
 | CI run | pending the push of this iteration |
+
+## IT-337 — the authorization engine's decisions judged by mutants
+
+`security/impl/RBACEngine.ts` joins the node mutation target (35 files in twelve modules). Its
+existing suite exercised the happy paths, leaving 112 survivors and 6 no-coverage mutants across
+role copies, cache lifetime, deny-override, constraint composition, ABAC restrictions, role ordering,
+hierarchy cycles and IP arithmetic. IT-337 adds 44 cases; the file scores **97.83 %**, and every
+remaining survivor is an argued equivalent.
+
+### Cases added
+
+`IT337-rbac-residuals.test.ts` (44 cases): role listing, re-registration/update cache invalidation,
+immutable system roles, partial update preservation, missing-role removal without cache churn,
+self-parent refusal; explicit deny prefixes and empty-action wildcard grants; exact, wildcard and
+literal-glob scope matching; inherited granting-role names; per-resource/action `conditional` state
+including wildcard constraints; precise constraint removal; MFA denial; missing context skipping
+constraints; match-only applicable constraints; pass-through rate-limit/audit; IP range denial payload;
+time-window boundaries (8/9/17/18), partial windows and day-of-week; exact/CIDR matching across five
+prefix sizes, malformed CIDR ranges, overflow bit counts and over-long addresses; ABAC ownership,
+department and working-hour rules with missing timestamps; ancestor walks and cyclic hierarchies;
+unknown roles and missing parents; diamond DAG validation; deepest-chain statistics; direct-before-
+inherited duplicate handling; priority/name ordering including five-role permutations; cache keys by
+identity and sorted role set; cache reuse and per-identity/invalidation index consistency; oldest-key
+eviction at 500 entries including partial owner eviction; and no-op index drops.
+
+### Results
+
+| File | Score | Killed | Timeout | Survived | No coverage |
+| ---- | ----- | ------ | ------- | -------- | ----------- |
+| `security/impl/RBACEngine.ts` | **97.83 %** | 539 | 2 | 12 | 0 |
+
+### Survivors, read
+
+The node proof table now carries **47 entries** (42 `stuck`, 5 `failed`). The two timeouts are
+`getRoleAncestors`' cycle guards at line 247 (`if (visited.has(name))` → `false`) and line 248
+(`visited.add(name)` → no-op): the cycle case in the suite overflows the stack immediately and
+reports a failing test rather than hanging.
+
+| Mutant | Why it is equivalent |
+| ------ | -------------------- |
+| 158:9 `if (identity.attributes)` → true | `_evaluateABAC` returns `allowed: true` when attributes are absent, and its answer is only consulted on a rejection; the final decision is unchanged |
+| 270:11 `ancestors.length > maxDepth` → `>=` | at equality both branches assign the same length; the maximum is unchanged |
+| 354:11 `if (firstKey)` → true | reached only when `resolutionCache.size >= 500`, so `keys().next().value` always exists |
+| 372:9 `if (owner === undefined) return` → false | with no owner the lookup of `undefined` yields no key set and the next guard returns after `cacheKeyOwner` has been deleted either way; identical state |
+| 422:14, 423:9, 423:14 switch labels for `rate_limit`/`audit` | both arms are empty pass-throughs; an unmatched type falls out of the switch to the same allow return |
+| 548:11, 550:7 `visited` in `_hasCycle` | cycle detection is the `stack` set; `visited` only memoizes acyclic paths, so removing or bypassing it changes work, not verdict |
+| 605:9 `range === '0.0.0.0/0'` → false | falls through to CIDR parsing where `bits === 0` returns true |
+| 622:9 `if (bits === 0) return true` → false | `~(2 ** 32 - 1)` is `0` in 32-bit arithmetic, so both sides mask to zero and compare equal |
+| 631:31 `parts.some(isNaN)` → `every(isNaN)` | a mixed invalid address computes `NaN`, whose bitwise mask is 0, identical to the 0 the guard returns; an all-non-numeric address takes both |
+
+### Acceptance
+
+| Criterion | Result |
+| --------- | ------ |
+| targeted mutation (`RBACEngine.ts`) | **97.83 %** — 539 killed, 2 timeout (proofs recorded), 12 survived (equivalents), 0 no coverage |
+| IT-337 case file | 44 passed |
+| node suite | 4 744 cases in 287 files |
+| node timeout proofs | 47 entries; both timeouts of the targeted report read, none unread |
+| local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
+| external docs | `packages/node/README.md` (4 744 / 287, 35 mutated files) |
+| CI run | pending the push of this iteration |
