@@ -8427,7 +8427,7 @@ recorded as `failed`: send-order AC 73.10 and the IT-331 dedup case both object)
 | cluster suite | 3 490 cases in 266 files |
 | local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
 | external docs | `packages/cluster/README.md` (3 490 / 266) |
-| CI run | pending the push of this iteration |
+| CI run | `49567579954` on `e8bf0d2` — 55 of 55 jobs green; cluster mutation **98.73 %** (2 869 killed, 7 timeouts, 37 survived, 0 no coverage); coverage gate cluster 99.37 / 98.41 / 99.67 / 99.37 |
 
 ## IT-332 — the small cluster pockets, read together
 
@@ -8501,7 +8501,7 @@ reported anything before the 30 s cap, so all four are recorded `stuck` in
 | cluster suite | 3 503 cases in 267 files |
 | local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
 | external docs | `packages/cluster/README.md` (3 503 / 267) |
-| CI run | pending the push of this iteration |
+| CI run | `49567579954` on `e8bf0d2` — 55 of 55 jobs green; cluster mutation **98.73 %** (2 869 killed, 7 timeouts, 37 survived, 0 no coverage); cluster suite 3 503 cases in 267 files |
 
 ## IT-333 — the node residuals and the proof table caught up
 
@@ -8576,7 +8576,7 @@ families in the node table (`AuditLogManager` 8, `FileAuditStore` 17, `RotationA
 | node timeout proofs | 41 entries; `resolve-timeouts --check --target node --no-probe` reports 0 unread |
 | local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
 | external docs | `packages/node/README.md` (4 681 / 283) |
-| CI run | pending the push of this iteration |
+| CI run | `49567579954` on `e8bf0d2` — 55 of 55 jobs green; node mutation **98.57 %** (7 209 killed, 35 timeouts, 103 survived, 2 no coverage); node suite 4 685 cases in 285 files; coverage gate node 99.79 / 99.15 / 99.92 / 99.79 |
 
 ## IT-334 — the host's refusal sentences and the pairing order
 
@@ -8618,4 +8618,4 @@ order, so the report is independent of encounter order.
 | node suite | 4 685 cases in 285 files |
 | local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
 | external docs | `packages/node/README.md` (4 685 / 285) |
-| CI run | pending the push of this iteration |
+| CI run | `49567579954` on `e8bf0d2` — 55 of 55 jobs green; node mutation **98.57 %** (7 209 killed, 35 timeouts, 103 survived, 2 no coverage); node suite 4 685 cases in 285 files |
