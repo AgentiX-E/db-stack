@@ -223,6 +223,10 @@ export default defineConfig({
       // branch of `compareLsn`. The suite imports `BackupManager` directly and spawns
       // nothing, so `check:gates` expects it here.
       'src/backup/__tests__/IT324-backup-horizon-survivors.test.ts',
+      // IT-325: every filter, fallback and warning branch of the contract port and the
+      // ordering and boundary minutes of the cron search.
+      'src/control/__tests__/IT325-contract-port-survivors.test.ts',
+      'src/maintenance/__tests__/IT325-cron-next-occurrence-boundaries.test.ts',
     ],
     exclude: [],
     pool: 'forks',

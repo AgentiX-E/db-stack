@@ -8042,7 +8042,7 @@ graph satisfied. The cases are grouped by the decision they hold:
 | `IT324-backup-horizon-survivors.test.ts`            | 18 passed                                                                                                                                                     |
 | targeted mutation (`--mutate .../BackupManager.ts`) | **91.60 % → 97.40 %** — 638 killed, 0 timeouts, 17 survived, 0 no coverage                                                                                    |
 | `newest()` equal-depth tie                          | ordered by snapshot id, not listing order (mutant killed)                                                                                                     |
-| node mutation target                                | 32 files across twelve modules; gate still breaks at 86; projection 97.03 % once the next CI run replaces 55 non-detections with 38 kills and 14 `NoCoverage` |
+| node mutation target                                | 32 files across twelve modules; gate still breaks at 86; the aggregate moves from 96.52 % to 97.03 % when IT-324's 38 kills and 14 `NoCoverage` replacements are counted, and to 97.39 % with IT-325 |
 | node README                                         | 4 623 cases in 276 files, backup 373 cases, mutation row unchanged                                                                                            |
 
 The remaining **17** survivors are the equivalents the file's own `BackupManager.survivors.test.ts`
@@ -8056,3 +8056,38 @@ reproduce the same answer; the `?? []` early return and the `readFile(..., 'utf8
 the `snapshotIntervalMs === undefined` spread when the property is absent, which passes
 `{ snapshotIntervalMs: undefined }` to a derivation that omits it again. They are left recorded
 rather than suppressed; no `// Stryker disable` exists in the repository.
+
+
+## IT-325 — every branch of the contract port and the cron minute search
+
+The same node mutation run on `9c0b4c0` left 16 mutants in `control/adapters.ts` and 10 in
+`maintenance/impl/cron.ts`. Neither file had a defect: both had branches that no case put a
+constrained input through. The port's filters were only called unconstrained, its registry-less
+fallbacks were never reached, its warning default code had no row without `lastReason`, and its
+`pageOf()` empty-entries branch was shadowed by the port's no-trace fast path. The cron search's
+two sorts were handed sets that `parseCron` had already ordered ascending, and its inclusive first
+minute, deadline minute and deadline-day boundaries had no match standing exactly on them.
+
+### Cases added against the survivors
+
+IT-325 adds two suites, **14 cases**, both named in `packages/node/vitest.mutation.config.ts`:
+
+| Suite                                                          | Cases | What they pin                                                                                                                                                                                                                                                                                                                                                         |
+| -------------------------------------------------------------- | ----: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `control/__tests__/IT325-contract-port-survivors.test.ts`       |     8 | `contracts({ contractId })` filters and the unconstrained query returns all; `implementations` uses registry rows even when the catalog carries none, falls back to the catalog without a registry with and without a `token` filter; `usage()`/`warnings()` without a registry keep the catalog warnings; a usage row with `refusals > 0` and `lastReason: null` uses `E_DECISION_REFUSED` and the full refusal sentence; `decisions({ limit })` honours the limit and its cursor; an empty trace with a trace wired answers `nextCursor: null` |
+| `maintenance/__tests__/IT325-cron-next-occurrence-boundaries.test.ts` | 6 | a schedule whose hours set lists `[5, 2]` returns 02:00, whose minutes set lists `[5, 2]` returns minute 2; a match at the first minute strictly after `afterMs` is returned; a match exactly at the deadline minute is returned; a day whose start equals the deadline minute is searched; a same-day match after the deadline reports `null` |
+
+### Acceptance
+
+| Criterion                                   | Result                                                                                   |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `IT325-contract-port-survivors.test.ts`     | 8 passed                                                                                 |
+| `IT325-cron-next-occurrence-boundaries.test.ts` | 6 passed                                                                               |
+| targeted mutation (`control/adapters.ts`)   | **93.70 % → 100.00 %** — 254 killed, 0 survived, 0 no coverage (first pass 99.21 %, the two survivors being the equivalent registry/catalog fallback, closed by a registry with no catalog) |
+| targeted mutation (`maintenance/impl/cron.ts`) | **92.42 % → 100.00 %** — 128 killed, 4 timeouts, 0 survived, 0 no coverage              |
+| node mutation target                        | 32 files across twelve modules; aggregate **97.39 %** (7 158 detected of 7 350) on the combined IT-324 + IT-325 tree; gate still breaks at 86 |
+| node README                                 | 4 637 cases in 278 files, control 216, maintenance 407                                  |
+
+Both files join the node target's fully-detected set: neither carries a survivor or a
+`NoCoverage` verdict. The four timeouts in `cron.ts` are detected aborts from the search loop,
+counted as detections by the gate's rule and recorded here rather than hidden.
