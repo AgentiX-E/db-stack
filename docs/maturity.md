@@ -8830,7 +8830,7 @@ before the runner cap.
 | node timeout proofs | 51 entries; all 4 timeouts of the targeted report read, none unread |
 | local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
 | external docs | `packages/node/README.md` (4 753 / 288, 36 mutated files) |
-| CI run | pending the push of this iteration |
+| CI run | `49615182418` on `402579e` — 55 of 55 jobs green; node mutation **98.56 %** (8 100 killed, 44 timeouts, 117 survived, 2 no coverage); node suite 4 753 cases in 288 files; node coverage lines 99.80 / statements 99.80 / functions 100.00 / branches 99.26 |
 
 ## IT-339 — the federation conformance suite published
 
@@ -8871,4 +8871,4 @@ without `addBatch` exercises the dead-letter and optional-batch shapes. The suit
 | reference adapters | 10 conformance cases pass; silent adapter fails as expected |
 | `check:docs-api`, `check:english`, `check:gates`, federation lint/typecheck | pass |
 | local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
-| CI run | pending the push of this iteration |
+| CI run | `49623148082` on `ca03c67` — 55 of 55 jobs green; federation mutation **99.16 %** (2 211 killed, 25 timeouts, 18 survived, 1 no coverage, 1 runtime error); federation suite 2 303 cases in 175 files; federation coverage lines 99.56 / statements 99.56 / functions 100.00 / branches 98.77; node mutation 98.56 % (8 099 killed, 45 timeouts, 117 survived, 2 no coverage); node suite 4 753 cases in 288 files; node coverage lines 99.80 / statements 99.80 / functions 100.00 / branches 99.26 |
