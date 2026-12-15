@@ -8042,7 +8042,7 @@ graph satisfied. The cases are grouped by the decision they hold:
 | `IT324-backup-horizon-survivors.test.ts`            | 18 passed                                                                                                                                                     |
 | targeted mutation (`--mutate .../BackupManager.ts`) | **91.60 % → 97.40 %** — 638 killed, 0 timeouts, 17 survived, 0 no coverage                                                                                    |
 | `newest()` equal-depth tie                          | ordered by snapshot id, not listing order (mutant killed)                                                                                                     |
-| node mutation target                                | 32 files across twelve modules; gate still breaks at 86; the aggregate moves from 96.52 % to 97.03 % when IT-324's 38 kills and 14 `NoCoverage` replacements are counted, and to 97.39 % with IT-325 |
+| node mutation target                                | 32 files across twelve modules; gate still breaks at 86; the aggregate moves from 96.52 % to 97.03 % when IT-324's 38 kills and 14 `NoCoverage` replacements are counted, and the combined run is recorded in IT-325 |
 | node README                                         | 4 623 cases in 276 files, backup 373 cases, mutation row unchanged                                                                                            |
 
 The remaining **17** survivors are the equivalents the file's own `BackupManager.survivors.test.ts`
@@ -8085,7 +8085,7 @@ IT-325 adds two suites, **14 cases**, both named in `packages/node/vitest.mutati
 | `IT325-cron-next-occurrence-boundaries.test.ts` | 6 passed                                                                               |
 | targeted mutation (`control/adapters.ts`)   | **93.70 % → 100.00 %** — 254 killed, 0 survived, 0 no coverage (first pass 99.21 %, the two survivors being the equivalent registry/catalog fallback, closed by a registry with no catalog) |
 | targeted mutation (`maintenance/impl/cron.ts`) | **92.42 % → 100.00 %** — 128 killed, 4 timeouts, 0 survived, 0 no coverage              |
-| node mutation target                        | 32 files across twelve modules; aggregate **97.39 %** (7 158 detected of 7 350) on the combined IT-324 + IT-325 tree; gate still breaks at 86 |
+| node mutation target                        | 32 files across twelve modules; aggregate **97.40 %** on the combined IT-324 + IT-325 tree — 7 120 killed, 39 timeouts, 181 survived, 10 no coverage (CI run `49440722644` on `626ac7f`); gate still breaks at 86 |
 | node README                                 | 4 637 cases in 278 files, control 216, maintenance 407                                  |
 
 Both files join the node target's fully-detected set: neither carries a survivor or a
