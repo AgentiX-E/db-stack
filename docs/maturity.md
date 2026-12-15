@@ -8577,3 +8577,45 @@ families in the node table (`AuditLogManager` 8, `FileAuditStore` 17, `RotationA
 | local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
 | external docs | `packages/node/README.md` (4 681 / 283) |
 | CI run | pending the push of this iteration |
+
+## IT-334 — the host's refusal sentences and the pairing order
+
+Two node files still carried killable survivors outside the documented families: `host.ts`
+matched its two boot refusals by fragments and never read the error's `name`, and
+`verifyPairedTrails` sorted ops by id in the source but no case recorded an encounter order
+that differed from that order. Four new cases close both files to **100.00 %**; the three
+remaining `RetentionPolicyEvaluator` survivors are equivalents argued below.
+
+### Cases added
+
+`IT334-host-refusal-texts.test.ts` (2 cases): both refusal sentences are asserted whole — the
+error's `name` is `ExtensionHostError`, the code is unchanged, and the full detail names the
+store or policy the operator should choose. `IT334-pairing-order.test.ts` (2 cases): paired
+and unpaired ops are reported in op-id order when the first chain records them in reverse
+order, so the report is independent of encounter order.
+
+### Results
+
+| File | Score | Killed | Timeout | Survived | No coverage |
+| ---- | ----- | ------ | ------- | -------- | ----------- |
+| `extension/host.ts` | **100.00 %** | 79 | 0 | 0 | 0 |
+| `audit/impl/auditChain.ts` | **100.00 %** | 293 | 0 | 0 | 0 |
+
+### Survivors, read
+
+| File | Line | Mutant | Verdict |
+| ---- | ---- | ------ | ------- |
+| `RetentionPolicyEvaluator.ts` | 139 | `const discovered: BackupMetadata[] = []` → `['Stryker was here']` | equivalent: the stray string has no `snapshotId`, `children.get(undefined)` is absent because snapshots without an inventory parent become bases, so `flatMap` yields nothing and the next frontier is unchanged; `members` is filled before `discovered` is used as a frontier source |
+| `RetentionPolicyEvaluator.ts` | 141 | `if (visited.has(current.snapshotId)) continue` → `false` | equivalent for any inventory with unique snapshot ids: each snapshot has one parent, so a child appears in exactly one base's children list and is reached once; self-parent snapshots are made bases, not children, and a cycle has no base to start from |
+| `RetentionPolicyEvaluator.ts` | 224 | `this.snapshotIntervalMs === undefined ? {} : { snapshotIntervalMs }` → `false` | equivalent: spreading `{ snapshotIntervalMs: undefined }` is destructured to undefined by `deriveRetentionWindows`, whose own conditional omits the key from the returned windows |
+
+### Acceptance
+
+| Criterion | Result |
+| --------- | ------ |
+| targeted mutation (two files) | **100.00 %** — 372 killed, 0 timeout, 0 survived, 0 no coverage |
+| IT-334 case files | 4 passed |
+| node suite | 4 685 cases in 285 files |
+| local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
+| external docs | `packages/node/README.md` (4 685 / 285) |
+| CI run | pending the push of this iteration |

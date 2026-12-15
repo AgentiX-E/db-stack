@@ -112,6 +112,8 @@ export default defineConfig({
       // can invert without moving line coverage.
       'src/governance/__tests__/IT310-quota-admission-guard.test.ts',
       'src/audit/__tests__/IT310-writer-namespace-and-pairing.test.ts',
+      // IT-334: paired and unpaired ops reported in op-id order, not encounter order.
+      'src/audit/__tests__/IT334-pairing-order.test.ts',
       'src/experiment/__tests__/ExperimentRunner.test.ts',
       // The ports' refusals: which fault is the caller's and which is the node's,
       // and the one translation (GovernanceError → 400) that a widening mutant
@@ -190,6 +192,8 @@ export default defineConfig({
       'src/extension/__tests__/IT268-the-guard-reads-the-name.test.ts',
       // IT-269: the store policy — refused before `activate`, warned by default, and a
       // single node left alone.
+      // IT-334: the two host refusal sentences asserted whole and the error's own name.
+      'src/extension/__tests__/IT334-host-refusal-texts.test.ts',
       'src/extension/__tests__/IT269-a-member-may-refuse-a-process-store.test.ts',
       // IT-270: what a store believes — the snapshot a transport pushes.
       'src/extension/__tests__/IT270-what-the-store-believes.test.ts',
