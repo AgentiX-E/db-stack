@@ -213,6 +213,19 @@ it('FS.14: two objects with the same key keep the order they arrived in', () => 
   expect(orderedByKey(sameKey).map((object) => object.seq)).toEqual([1, 2, 3]);
 });
 
+it('FS.14b: repeated keys in a mixed list stay in arrival order', () => {
+  // A comparator that answers `-1` for an equal pair is not a total order either,
+  // and V8 exercises it as soon as equal keys sit around a lower one: the second
+  // `b` is placed before the first instead of after it.
+  const mixed = [
+    { key: 'b', seq: 1 },
+    { key: 'c', seq: 2 },
+    { key: 'a', seq: 3 },
+    { key: 'b', seq: 4 },
+  ];
+  expect(orderedByKey(mixed).map((object) => object.seq)).toEqual([3, 1, 4, 2]);
+});
+
 it('FS.15: a bucket that does not exist yet is empty, not an error', async () => {
   // A deployment configures the root before the mount is there. A `list` that threw
   // would be a manager that cannot even report that it has no backups.

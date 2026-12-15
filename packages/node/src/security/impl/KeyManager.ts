@@ -181,8 +181,7 @@ export class KeyManager {
       resolved.salt.length > MAX_SALT_BYTES
     ) {
       throw new Error(
-        `KeyManager: salt must be ${MIN_SALT_BYTES}–${MAX_SALT_BYTES} bytes ` +
-          `(got ${resolved.salt?.length ?? 'none'})`,
+        `KeyManager: salt must be ${MIN_SALT_BYTES}–${MAX_SALT_BYTES} bytes ` + `(got ${resolved.salt.length})`,
       );
     }
     // The ceiling is a construction-time contract, not just an unwrap-time

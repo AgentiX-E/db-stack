@@ -1086,7 +1086,7 @@ export class FileAuditStore implements IAuditStore {
    * can interrupt it (P3-18).
    */
   private claimNewSegmentPath(): string {
-    for (const attempt of Array.from({ length: CLAIM_ATTEMPTS }, (_, index) => index)) {
+    for (const _attempt of Array.from({ length: CLAIM_ATTEMPTS })) {
       const path = this.generateFilePath();
       if (claimSegment(path, this.claim)) return path;
     }

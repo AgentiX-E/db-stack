@@ -53,11 +53,17 @@ export default defineConfig({
       'src/audit/__tests__/FileAuditStore.test.ts',
       'src/audit/__tests__/FileAuditStore.chaos.test.ts',
       'src/audit/__tests__/FileAuditStore.degradation.test.ts',
+      // IT-333: the read guard's thrown-reader answer, the retention boundary,
+      // the compression set emptied by close, and the sweeps' listed candidates.
+      'src/audit/__tests__/IT333-file-audit-residuals.test.ts',
       'src/audit/__tests__/AC67-audit-facts-not-pages.test.ts',
       'src/security/__tests__/AC66-rotation-policy-contract.test.ts',
       'src/security/__tests__/AC68-retention-keeps-evidence.test.ts',
       'src/security/__tests__/AC69-rotation-audit-report-honesty.test.ts',
       'src/security/__tests__/AC70-audit-boundaries.test.ts',
+      // IT-333: the salt/iteration refusals state their numbers and the unknown
+      // severity sorts ahead of debug.
+      'src/security/__tests__/IT333-security-residuals.test.ts',
       'src/security/__tests__/AC71-key-material-survives.test.ts',
       'src/security/__tests__/AC72-envelope-key-ownership.test.ts',
       'src/security/__tests__/AC73-replayed-survivors.test.ts',

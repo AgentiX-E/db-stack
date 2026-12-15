@@ -8502,3 +8502,78 @@ reported anything before the 30 s cap, so all four are recorded `stuck` in
 | local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
 | external docs | `packages/cluster/README.md` (3 503 / 267) |
 | CI run | pending the push of this iteration |
+
+## IT-333 — the node residuals and the proof table caught up
+
+The node target's remaining survivors outside the files closed by IT-323 through IT-327 were
+re-read against the equivalence tables in this document; most were already argued. Four pockets
+had unargued survivors: the audit store's read guard, job set and sweep candidates; the key
+manager's salt refusal fallback; the audit logger's unknown-severity arm; and the storage
+backend's comparator. Nine new cases and two source simplifications close the unargued mutants in each touched file:
+`FileAuditStore.ts` 24 → 18 non-detections, `KeyManager.ts` 16 → 8 and `AuditLogManager.ts` 14 →
+9; `FileSystemStorageBackend.ts`'s two survivors are equivalent. The node timeout proofs were
+refreshed against the current line numbers.
+
+### Simplifications
+
+| File | What was removed | Why it was equivalent |
+| ---- | ---------------- | --------------------- |
+| `security/impl/KeyManager.ts` | `resolved.salt?.length ?? 'none'` in the salt-refusal message | `resolved.salt` is assigned `config.salt ?? crypto.randomBytes(...)` and is validated as a `Buffer`, so the optional chain and the `'none'` fallback were unreachable; the length is now read directly, removing four mutants with the expression |
+| `audit/impl/FileAuditStore.ts` | `(_, index) => index` identity callback in `Array.from({ length: CLAIM_ATTEMPTS }, ...)` | the loop binding was never read and the array's length alone drives the eight attempts; `Array.from({ length })` removes the callback and its mutant |
+
+### Cases added
+
+`IT333-file-audit-residuals.test.ts` (5 cases): `readView` with a throwing reader answers
+`{ exists: true, text: null }`; `pruneOlderThan(timestamp)` keeps a closed segment whose mtime
+equals the boundary; `close()` returns with `pendingCompressions` empty; and the explicit prune
+and rotation sweeps only read paths that came from the directory listing (no injected candidate).
+`IT333-security-residuals.test.ts` (3 cases): the salt refusal names the received length; the
+derivation ceiling itself is accepted and the refusal above it names both constants; an event
+with an unknown severity sorts ahead of `debug` at weight -1. `FileSystemStorageBackend.test.ts`
+gains `FS.14b` pinning repeated keys in a mixed list; its comparator is equivalent under the
+`===` guard, and the case records the contract rather than a new kill.
+
+### Results
+
+| File | Score | Killed | Timeout | Survived | No coverage |
+| ---- | ----- | ------ | ------- | -------- | ----------- |
+| `audit/impl/FileAuditStore.ts` | **97.72 %** | 770 | 1 | 18 | 0 |
+| `security/impl/KeyManager.ts` | **94.97 %** | 151 | 0 | 7 | 1 |
+| `security/impl/AuditLogManager.ts` | **97.26 %** | 319 | 0 | 9 | 0 |
+| `backup/impl/FileSystemStorageBackend.ts` | **96.61 %** | 57 | 0 | 2 | 0 |
+
+The node proof table now carries 41 entries: the 39 timeouts of the full report (37 `stuck`, two
+`failed` — `cron.ts:228` fails on the date assertion and `MaintenanceWindowScheduler.ts:83`
+exceeds the 15 s test timeout) plus two FileAuditStore targeted timeouts at line 938
+(`pendingCommits` array declaration) and line 941 (`flushScheduled = true`), both replayed to
+`stuck` before this iteration's commit. The proofs cover `cron.ts`,
+`MaintenanceWindowScheduler.ts`, `ExperimentRunner.ts`, `ExtensionContext.ts`, `reach-guard.ts`,
+`FileAuditStore.ts`, `trace.ts` and `adjudicator.ts`.
+
+### Survivors, read
+
+The remaining survivors are the documented families in the node equivalence table above plus
+three entries this round added:
+
+| File | Line | Mutant | Verdict |
+| ---- | ---- | ------ | ------- |
+| `FileAuditStore.ts` | 1795 | `mtime === null` → `false` in `pruneOlderThan` | equivalent: the null branch fires only for a name that vanished between listing and stat; `pruneSegments` reads `null` as unreadable and keeps the path either way |
+| `AuditLogManager.ts` | 236 | `if (!fs.existsSync(dir))` → `true` | equivalent: `mkdirSync(dir, { recursive: true })` on an existing directory is a no-op |
+| `FileSystemStorageBackend.ts` | 65 | `a.key === b.key` → `false`; `a.key < b.key` → `a.key <= b.key` | equivalent: the equality arm returns 0 before the `<` operand runs, so `<=` never sees an equal pair; returning 1 for an equal pair changes no order in `FS.14` or `FS.14b` |
+
+All other survivors are the previously argued `fill(0)`/zeroize family (`KeyManager` 7 + 1 no
+coverage, `EnvelopeEncryptionProvider`, `AES256GCMEncryptionProvider`), the log/encoding/no-op
+families in the node table (`AuditLogManager` 8, `FileAuditStore` 17, `RotationAuditor`,
+`ExperimentRunner`, `JsonFileStore`, `MaintenanceWindowScheduler`, `KeyRotationManager`,
+`StandardTenancy`, `reach-guard`, `copy-evidence`) and the documented `BackupManager` 17.
+
+### Acceptance
+
+| Criterion | Result |
+| --------- | ------ |
+| targeted mutation (four files) | **97.16 %** — 1 297 killed, 1 timeout (recorded `stuck`), 36 survived, 1 no coverage; FileAuditStore re-run alone **97.72 %** |
+| node suite | 4 681 cases in 283 files |
+| node timeout proofs | 41 entries; `resolve-timeouts --check --target node --no-probe` reports 0 unread |
+| local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
+| external docs | `packages/node/README.md` (4 681 / 283) |
+| CI run | pending the push of this iteration |
