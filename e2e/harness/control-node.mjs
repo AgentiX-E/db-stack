@@ -136,11 +136,88 @@ async function main() {
    */
   const status = statusControlPort({ faces: [{ faceId: cfg.faceId ?? 'edge-a', face }] });
 
+  /**
+   * C-43 … C-46: a tenant view assembled from live process state rather than
+   * from constants. The face resource reports the queue stats C-07 also reports
+   * and the configuration resource reports the tree the watcher holds, so a
+   * request through the face or a patch through C-04 moves the tenant view in
+   * the same process. `beta` is suspended and holds nothing, which is the empty
+   * list rather than a 404.
+   */
+  const tenantDetail = (tenantId) => {
+    if (tenantId === 'beta') {
+      return {
+        tenantId: 'beta',
+        status: 'suspended',
+        attributes: { tier: 'free' },
+        metrics: { served: 0 },
+        resources: [],
+      };
+    }
+    if (tenantId !== 'acme') return null;
+    const stats = face.stats();
+    const configTree = watcher.snapshot();
+    return {
+      tenantId: 'acme',
+      status: 'active',
+      attributes: { tier: 'gold', region: 'eu' },
+      metrics: { served: stats.served, rejected: stats.rejected },
+      resources: [
+        {
+          resourceId: `${cfg.faceId ?? 'edge-a'}.face`,
+          type: 'novadb.edge.face',
+          status: stats.draining ? 'draining' : 'ready',
+          attributes: { faceId: cfg.faceId ?? 'edge-a', codec: 'frame', pid: stats.pid },
+          metrics: {
+            port: stats.port,
+            served: stats.served,
+            rejected: stats.rejected,
+            queue_depth: stats.queueDepth,
+            in_flight: stats.inFlight,
+            max_in_flight: stats.maxObservedInFlight,
+            upstream_errors: stats.upstreamErrors,
+            redirects: stats.redirects,
+          },
+        },
+        {
+          resourceId: 'config.tree',
+          type: 'novadb.config',
+          status: 'ready',
+          attributes: { keys: Object.keys(configTree).sort(), logLevel: configTree['log.level'] },
+          metrics: { key_count: Object.keys(configTree).length },
+        },
+      ],
+    };
+  };
+  const tenants = {
+    list: () =>
+      ['acme', 'beta'].map((tenantId) => {
+        const detail = tenantDetail(tenantId);
+        return {
+          tenantId: detail.tenantId,
+          status: detail.status,
+          attributes: detail.attributes,
+          metrics: detail.metrics,
+          resourceCount: detail.resources.length,
+        };
+      }),
+    tenant: (tenantId) => tenantDetail(tenantId),
+    resources: (tenantId) => {
+      const detail = tenantDetail(tenantId);
+      return detail === null ? null : detail.resources;
+    },
+    resource: (tenantId, resourceId) => {
+      const detail = tenantDetail(tenantId);
+      if (detail === null) return null;
+      return detail.resources.find((row) => row.resourceId === resourceId) ?? null;
+    },
+  };
+
   server = new ControlServer({
     port: 0,
     host: '127.0.0.1',
     authorize: () => ['read', 'admin'],
-    capabilities: { faces, config, status },
+    capabilities: { faces, config, status, tenants },
     identity: {
       role: cfg.role ?? 'follower',
       pid: process.pid,

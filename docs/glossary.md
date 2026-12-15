@@ -150,6 +150,11 @@ the definition here is the narrower, operative one.
 : Replacing nodes one at a time, never losing quorum, with a health gate between steps.
   The `rollingupgrade` package owns the sequencing and the abort conditions.
 
+**Tenant observability**
+: A management-plane view of every tenant and every resource it holds — `status`, all
+  free-form `attributes`, all numeric `metrics` — exposed through `C-43`–`C-46` over the
+  optional `tenants` control port, without the middleware inventing or dropping a field.
+
 ---
 
 ## Testing vocabulary used by this project

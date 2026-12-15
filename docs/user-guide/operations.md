@@ -1094,6 +1094,51 @@ await scheduler.requestResume({
 The first rejecting callback aborts the rest and rejects the call, so a resource that
 refuses to come back is reported rather than skipped.
 
+### 3.8 Multi-tenant observability on the control plane
+
+The `tenants` control port makes every tenant and every resource it holds visible to an
+operator, with the tenant's lifecycle status, all of its attributes and all of its metrics:
+
+```ts
+import {
+  ControlServer,
+  tenantSummaryOf,
+  type TenancyPort,
+} from "@agentix-e/db-node/control";
+
+const tenants: TenancyPort = {
+  list: () => [tenantSummaryOf(acmeDetail)],
+  tenant: (tenantId) => (tenantId === "acme" ? acmeDetail : null),
+  resources: (tenantId) => (tenantId === "acme" ? acmeDetail.resources : null),
+  resource: (tenantId, resourceId) =>
+    tenantId === "acme"
+      ? (acmeDetail.resources.find((row) => row.resourceId === resourceId) ??
+        null)
+      : null,
+};
+
+const control = new ControlServer({
+  port: 9_441,
+  authorize: () => ["read"],
+  capabilities: { tenants },
+});
+```
+
+| Endpoint                                                 | What it answers                                                               |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `GET /control/tenants`                                   | Every tenant: `tenantId`, `status`, `attributes`, `metrics`, `resourceCount`. |
+| `GET /control/tenants/{tenantId}`                        | One tenant in full, including its `resources[]`.                              |
+| `GET /control/tenants/{tenantId}/resources`              | Every resource of one tenant; narrow with `?type=` and `?status=`.            |
+| `GET /control/tenants/{tenantId}/resources/{resourceId}` | One resource: `resourceId`, `type`, `status`, `attributes`, `metrics`.        |
+
+A resource's `attributes` is a free-form object — the host decides which fields a table, an
+extension or an engine's resource carries — and its `metrics` is a name-to-number map. The
+control plane forwards both verbatim: nested objects, arrays, `null`, zero, negative and
+fractional values all reach the caller unchanged. A tenant that holds no resources answers
+`200 []`; an unknown tenant or resource answers `404 E_NOT_FOUND` naming the identifier; a
+callback the host did not supply answers `501 E_CAPABILITY_GAP` naming the member
+(`tenants.resource`), never an empty success.
+
 ---
 
 ## 4. Operational checklist
@@ -1107,6 +1152,7 @@ refuses to come back is reported rather than skipped.
 | Is it secure?           | Certificate expiry, key age, RBAC denials | `security`           |
 | Is it within budget?    | SLO burn rate                             | `slacollector`       |
 | Can I upgrade it?       | Quorum-safe sequencing                    | `rollingupgrade`     |
+| Who holds what?         | Tenant status, attributes, metrics        | `control` C-43…C-46  |
 
 ---
 

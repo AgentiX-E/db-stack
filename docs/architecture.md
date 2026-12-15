@@ -150,6 +150,13 @@ their delegation lattice is checkable, not closed — a host names its non-deleg
 `E_TENANT_ADMIN_ONLY`. See the
 [tenancy seam design](https://github.com/AgentiX-E/db-stack-docs/blob/main/design/TENANCY-SEAM-DESIGN.md).
 
+Multi-tenant observability is a control-plane concern rather than an engine one: the optional
+`tenants` port answers four read endpoints (`C-43`–`C-46`) with a tenant's lifecycle `status`,
+its complete free-form `attributes` and numeric `metrics`, and every resource it holds — each
+with its own `status`, `attributes` and `metrics`. The control plane filters and projects those
+documents but never renames or drops a field, so any engine can expose what it knows through
+four callbacks without adopting this package's data model.
+
 ---
 
 ## 3. Data paths

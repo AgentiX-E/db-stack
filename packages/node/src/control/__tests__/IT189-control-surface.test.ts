@@ -31,6 +31,10 @@ import type {
   PartitionRequest,
   PersistenceOptions,
   QuotaLimits,
+  TenancyPort,
+  TenantDetail,
+  TenantResourceView,
+  TenantSummary,
   ViewPolicy,
 } from '../ports.js';
 
@@ -98,6 +102,8 @@ const PARAMS: Readonly<Record<string, string>> = {
   viewId: 'orders',
   scope: 'tenant-a',
   runId: 'run-1',
+  tenantId: 'acme',
+  resourceId: 'table.orders',
 };
 
 /** Substitute the template parameters of a route path. */
@@ -124,6 +130,52 @@ interface Observed {
 function fullHost(observed: Observed): ControlHostPorts {
   const quotas: Record<string, QuotaLimits> = { 'tenant-a': { concurrency: 8, rows: 1_000, bytes: 10_000 } };
   const views = new Map<string, ViewPolicy>();
+  const acmeResources: readonly TenantResourceView[] = [
+    {
+      resourceId: 'table.orders',
+      type: 'novadb.table',
+      status: 'ready',
+      attributes: { pii: true, owner: 'ops' },
+      metrics: { rows: 10, bytes: 100 },
+    },
+    {
+      resourceId: 'llm.default',
+      type: 'novadb.extension.llm',
+      status: 'degraded',
+      attributes: { provider: 'llm' },
+      metrics: { errors: 2 },
+    },
+  ];
+  const acmeDetail: TenantDetail = {
+    tenantId: 'acme',
+    status: 'active',
+    attributes: { tier: 'gold', region: 'eu' },
+    metrics: { queries: 12, storage_bytes: 2_048 },
+    resources: acmeResources,
+  };
+  const tenantSummaries: readonly TenantSummary[] = [
+    {
+      tenantId: 'acme',
+      status: 'active',
+      attributes: { tier: 'gold', region: 'eu' },
+      metrics: { queries: 12, storage_bytes: 2_048 },
+      resourceCount: 2,
+    },
+    {
+      tenantId: 'beta',
+      status: 'suspended',
+      attributes: { tier: 'free' },
+      metrics: { queries: 0 },
+      resourceCount: 0,
+    },
+  ];
+  const tenants: TenancyPort = {
+    list: () => tenantSummaries,
+    tenant: (tenantId) => (tenantId === 'acme' ? acmeDetail : null),
+    resources: (tenantId) => (tenantId === 'acme' ? acmeResources : null),
+    resource: (tenantId, resourceId) =>
+      tenantId === 'acme' && resourceId === 'table.orders' ? acmeResources[0]! : null,
+  };
   return {
     status: {
       read: () => ({
@@ -365,6 +417,7 @@ function fullHost(observed: Observed): ControlHostPorts {
             }
           : null,
     },
+    tenants,
     contracts: {
       contracts: (query) =>
         query.contractId === undefined || query.contractId === 'db-node.host'
@@ -572,6 +625,67 @@ const EXPECTED: Readonly<Record<string, unknown>> = {
   },
   'C-41': [expect.objectContaining({ token: 'health.probe', lookups: 3, refusals: 0 })],
   'C-42': [expect.objectContaining({ code: 'E_CONTRACT_DECLARATION_CONFLICT', subject: 'db-node.host' })],
+  'C-43': [
+    {
+      tenantId: 'acme',
+      status: 'active',
+      attributes: { tier: 'gold', region: 'eu' },
+      metrics: { queries: 12, storage_bytes: 2_048 },
+      resourceCount: 2,
+    },
+    {
+      tenantId: 'beta',
+      status: 'suspended',
+      attributes: { tier: 'free' },
+      metrics: { queries: 0 },
+      resourceCount: 0,
+    },
+  ],
+  'C-44': {
+    tenantId: 'acme',
+    status: 'active',
+    attributes: { tier: 'gold', region: 'eu' },
+    metrics: { queries: 12, storage_bytes: 2_048 },
+    resources: [
+      {
+        resourceId: 'table.orders',
+        type: 'novadb.table',
+        status: 'ready',
+        attributes: { pii: true, owner: 'ops' },
+        metrics: { rows: 10, bytes: 100 },
+      },
+      {
+        resourceId: 'llm.default',
+        type: 'novadb.extension.llm',
+        status: 'degraded',
+        attributes: { provider: 'llm' },
+        metrics: { errors: 2 },
+      },
+    ],
+  },
+  'C-45': [
+    {
+      resourceId: 'table.orders',
+      type: 'novadb.table',
+      status: 'ready',
+      attributes: { pii: true, owner: 'ops' },
+      metrics: { rows: 10, bytes: 100 },
+    },
+    {
+      resourceId: 'llm.default',
+      type: 'novadb.extension.llm',
+      status: 'degraded',
+      attributes: { provider: 'llm' },
+      metrics: { errors: 2 },
+    },
+  ],
+  'C-46': {
+    resourceId: 'table.orders',
+    type: 'novadb.table',
+    status: 'ready',
+    attributes: { pii: true, owner: 'ops' },
+    metrics: { rows: 10, bytes: 100 },
+  },
 };
 
 /** The request body each endpoint needs to reach its answer. */
@@ -590,15 +704,15 @@ const BODIES: Readonly<Record<string, unknown>> = {
 };
 
 describe('every endpoint, answered through the listener', () => {
-  it('covers the contract exactly: three listener built-ins and thirty-nine host ports', () => {
+  it('covers the contract exactly: three listener built-ins and forty-three host ports', () => {
     const ids = CONTROL_ROUTES.map((route) => route.id);
     expect(Object.keys(CONTROL_CAPABILITIES).sort()).toEqual(
       ids.filter((id) => !['C-01', 'C-28', 'C-36'].includes(id)).sort(),
     );
-    expect(ids).toHaveLength(42);
+    expect(ids).toHaveLength(46);
   });
 
-  it('answers all forty-two with the fields the contract promises', async () => {
+  it('answers all forty-six with the fields the contract promises', async () => {
     const observed: Observed = {};
     const server = await listening({
       port: 0,

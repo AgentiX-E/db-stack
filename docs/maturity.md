@@ -8188,3 +8188,61 @@ only possible in the race between resolution and the manifest read and still ret
 two key literals in `collectCopyEvidence`, which cannot collide across the `\u0000`-separated
 fields for any path; and the `read.has(copy.path)` cache guard, whose re-read of a duplicate path
 returns the same manifest in one synchronous pass. None is suppressed.
+
+## IT-328 — every tenant's resources, statuses, attributes and metrics on the control plane
+
+Multi-tenancy needs more than an authorization check: an operator has to be able to see what each
+tenant holds. The control plane exposed a tenant filter on `/control/audit/events` and nothing
+else about tenants, so the management plane could not answer "what is this tenant's status, what
+attributes and metrics does it carry, and what resources does it own — and in what state?".
+
+The iteration adds a tenant observability port to `ControlHostPorts` (`tenants?: TenancyPort`)
+and four read endpoints derived from the contract table:
+
+| Endpoint | Answers | Null / refusal |
+| -------- | ------- | -------------- |
+| `C-43 GET /control/tenants` | `TenantSummary[]`: `tenantId`, `status`, free-form `attributes`, numeric `metrics`, `resourceCount` | an empty array is a node with no tenants |
+| `C-44 GET /control/tenants/{tenantId}` | `TenantDetail`: tenant status, attributes, metrics and every `resourceId`, `type`, `status`, attributes, metrics it holds | `null` from the port is `404 E_NOT_FOUND` naming the tenant |
+| `C-45 GET /control/tenants/{tenantId}/resources` | every resource of one tenant; `?type=` and `?status=` narrow without rewriting rows | `null` is `404`; an empty filter value is `400 E_PROTOCOL` |
+| `C-46 GET /control/tenants/{tenantId}/resources/{resourceId}` | one resource in full | `null` is `404` naming both identifiers |
+
+The model is engine-agnostic: `type`, `status`, `attributes` and `metrics` are host-defined, the
+four callbacks are optional per member, and the control plane never renames, filters or drops a
+field — nested attributes, arrays, `null`, zero, negative and fractional metrics all reach the
+caller unchanged. `selectTenantResources` performs the `C-45` narrowing in the surface so two
+deployments answer the same query identically, and `tenantSummaryOf` projects a detail onto a
+summary so a host's count and detail cannot disagree. All four endpoints are `read` and
+idempotent; missing callbacks refuse with `501 E_CAPABILITY_GAP` naming `tenants.list`,
+`tenants.tenant`, `tenants.resources` or `tenants.resource`.
+
+### Cases added
+
+- `packages/node/src/control/__tests__/IT328-tenant-observability.test.ts` — **18 cases**: the
+  two pure projections; `C-43` verbatim summaries from an async port; `C-44` full detail with
+  every attribute and metric; `C-45` empty-tenant `[]`, all/type/status/combined filters, empty
+  filter refusals and unknown-tenant `404`; `C-46` resource detail, `404` naming both
+  identifiers and missing path parameters refused before the port; a capability-gap refusal per
+  member; and a real mTLS listener exercising filtered resources, resource detail and a
+  `404` problem document over a socket.
+- `IT189-control-surface.test.ts` gained the tenant port in its full host so every route still
+  answers through the listener; contract count assertions moved from 42 to 46 routes (41
+  idempotent, 5 not; 29 `read`, 16 `admin`, 1 `audit`).
+- `e2e/harness/control-node.mjs` wires a live tenant port over the face stats and the watcher's
+  configuration tree; `node-control-state.test.ts` adds **AC-C95** (tenant/resource views with
+  status, attributes, metrics and empty tenant list), **AC-C96** (type/status narrowing and
+  `404` for absent tenants and resources) and **AC-C97** (the view moves when a face command and
+  a configuration patch happen in the same process).
+
+### Acceptance
+
+| Criterion | Result |
+| --------- | ------ |
+| `IT328-tenant-observability.test.ts` | 18 passed |
+| `IT189-control-surface.test.ts` | 42 passed through the listener; all 46 routes covered |
+| node full suite | **4 672 cases in 281 files**; control 234; the only local failure is the known overlayfs AC91 inode assertion, green on the runner |
+| e2e `test:control-state` | 12 passed, including AC-C95, AC-C96 and AC-C97 against a separate OS process |
+| targeted mutation `control/tenancy.ts` | **100.00 %** — 20 killed, 0 survived, 0 no coverage; node target now 33 files in twelve modules |
+| coverage `control/tenancy.ts` | 100 % lines / branches / functions / statements |
+| external docs | `packages/node/docs/control/README.md` (46-route table, tenancy section, `tenancy` port row), `docs/architecture.md`, `docs/user-guide/operations.md` §3.8, `docs/glossary.md` |
+| local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
+| CI run | pending |

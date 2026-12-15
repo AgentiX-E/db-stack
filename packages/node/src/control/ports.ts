@@ -40,9 +40,18 @@ export type JsonRecord = Readonly<Record<string, unknown>>;
 // second subpath to name the argument it is passing.
 import type { QuotaLimits, ViewPolicy } from '../governance/interfaces/index.js';
 import type { ExperimentAssertion, ExperimentReport, ExperimentRequest } from '../experiment/interfaces/index.js';
+import type { TenancyPort } from './tenancy.js';
 
 export type { QuotaLimits, ViewPolicy };
 export type { ExperimentAssertion, ExperimentReport, ExperimentRequest };
+export type {
+  TenancyPort,
+  TenantDetail,
+  TenantMetrics,
+  TenantResourceQuery,
+  TenantResourceView,
+  TenantSummary,
+} from './tenancy.js';
 
 // ── Faces ──────────────────────────────────────────────────
 
@@ -852,4 +861,5 @@ export interface ControlHostPorts {
   readonly quotas?: QuotasPort;
   readonly experiments?: ExperimentsPort;
   readonly contracts?: ContractsPort;
+  readonly tenants?: TenancyPort;
 }

@@ -237,6 +237,8 @@ export default defineConfig({
       // IT-325: every filter, fallback and warning branch of the contract port and the
       // ordering and boundary minutes of the cron search.
       'src/control/__tests__/IT325-contract-port-survivors.test.ts',
+      // IT-328: the tenant observability projections and the four tenant endpoints.
+      'src/control/__tests__/IT328-tenant-observability.test.ts',
       'src/maintenance/__tests__/IT325-cron-next-occurrence-boundaries.test.ts',
     ],
     exclude: [],

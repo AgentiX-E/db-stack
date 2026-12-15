@@ -1,9 +1,9 @@
 /**
  * The handlers behind the contract.
  *
- * `controlApi.ts` says forty-two endpoints exist and what each promises.
+ * `controlApi.ts` says forty-six endpoints exist and what each promises.
  * `ControlServer` serves them over a socket. This module is the third piece: for
- * each of the thirty-nine endpoints that is not a listener built-in, one
+ * each of the forty-three endpoints that is not a listener built-in, one
  * function that turns a request into an answer through a host port.
  *
  * The rules every handler follows, without exception:
@@ -36,8 +36,10 @@ import type {
   LinearizabilityInput,
   PersistenceOptions,
   QuotaLimits,
+  TenantResourceQuery,
   ViewPolicy,
 } from './ports.js';
+import { selectTenantResources } from './tenancy.js';
 
 /** Either the value the port produced or the reply to send instead. */
 type Outcome<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly reply: ControlReply };
@@ -212,7 +214,7 @@ interface EndpointHandler {
 }
 
 /**
- * The thirty-three handlers, in identifier order.
+ * The forty-three handlers, in identifier order.
  *
  * The capability sits next to the code that uses it, so an endpoint whose port
  * is renamed fails to compile in the same place its refusal text would have
@@ -773,6 +775,75 @@ const ENDPOINTS: readonly EndpointHandler[] = [
       return { body: await list.value() };
     },
   },
+  {
+    id: 'C-43',
+    capability: 'tenants.list',
+    handle: async (context, ports) => {
+      const list = requireMember(ports.tenants?.list, 'tenants.list', instanceOf(context));
+      if (!list.ok) return list.reply;
+      return { body: await list.value() };
+    },
+  },
+  {
+    id: 'C-44',
+    capability: 'tenants.tenant',
+    handle: async (context, ports) => {
+      const describe = requireMember(ports.tenants?.tenant, 'tenants.tenant', instanceOf(context));
+      if (!describe.ok) return describe.reply;
+      const tenantId = pathParameter(context, 'tenantId');
+      if (!tenantId.ok) return tenantId.reply;
+      const detail = await describe.value(tenantId.value);
+      if (detail === null) return absent('tenant', tenantId.value, instanceOf(context));
+      return { body: detail };
+    },
+  },
+  {
+    id: 'C-45',
+    capability: 'tenants.resources',
+    handle: async (context, ports) => {
+      const list = requireMember(ports.tenants?.resources, 'tenants.resources', instanceOf(context));
+      if (!list.ok) return list.reply;
+      const tenantId = pathParameter(context, 'tenantId');
+      if (!tenantId.ok) return tenantId.reply;
+      const instance = instanceOf(context);
+      const query: { type?: string; status?: string } = {};
+      const type = context.query['type'];
+      if (type !== undefined) {
+        if (type.length === 0) return malformed('"type" must not be empty', instance);
+        query.type = type;
+      }
+      const status = context.query['status'];
+      if (status !== undefined) {
+        if (status.length === 0) return malformed('"status" must not be empty', instance);
+        query.status = status;
+      }
+      const resources = await list.value(tenantId.value);
+      if (resources === null) return absent('tenant', tenantId.value, instance);
+      return { body: selectTenantResources(resources, query satisfies TenantResourceQuery) };
+    },
+  },
+  {
+    id: 'C-46',
+    capability: 'tenants.resource',
+    handle: async (context, ports) => {
+      const describe = requireMember(ports.tenants?.resource, 'tenants.resource', instanceOf(context));
+      if (!describe.ok) return describe.reply;
+      const tenantId = pathParameter(context, 'tenantId');
+      if (!tenantId.ok) return tenantId.reply;
+      const resourceId = pathParameter(context, 'resourceId');
+      if (!resourceId.ok) return resourceId.reply;
+      const resource = await describe.value(tenantId.value, resourceId.value);
+      if (resource === null) {
+        return refuse(
+          'E_NOT_FOUND',
+          404,
+          `no resource named "${resourceId.value}" is known to tenant "${tenantId.value}"`,
+          instanceOf(context),
+        );
+      }
+      return { body: resource };
+    },
+  },
 ];
 
 /**
@@ -789,7 +860,7 @@ export const CONTROL_CAPABILITIES: Readonly<Record<string, string>> = Object.fre
  * Build the handler map for a host.
  *
  * The result is keyed by route id and is installed by `ControlServer` when the
- * host supplies ports. A host that supplies `{}` gets thirty-nine handlers
+ * host supplies ports. A host that supplies `{}` gets forty-three handlers
  * that all refuse by name, which is the honest answer: the endpoints exist, the
  * capabilities do not.
  */

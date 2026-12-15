@@ -131,6 +131,11 @@ export const TARGETS = {
       // unknown verb at role-definition time. Coverage executes the branches; the
       // mutants are what turns them into judged answers.
       "packages/node/src/auth/identity/StandardTenancy.ts",
+      // IT-328: the tenant observability projections the control plane answers
+      // from. A filter that drops a status case or a summary that miscounts is a
+      // management-plane answer that looks plausible and is wrong, which is what
+      // the mutant is here to notice.
+      "packages/node/src/control/tenancy.ts",
     ],
     testConfig: "packages/node/vitest.mutation.config.ts",
     concurrency: 4,

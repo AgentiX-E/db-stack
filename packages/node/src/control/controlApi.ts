@@ -1,7 +1,7 @@
 /**
  * The control-plane surface, as data.
  *
- * Forty-two privileged endpoints, each with a stable identifier, a method, a
+ * Forty-six privileged endpoints, each with a stable identifier, a method, a
  * path, an idempotency promise and a scope. This module holds no server and no
  * handler: it is the contract, and everything else — the router, the HTTP face,
  * the generated OpenAPI document, the operator reference — is derived from it.
@@ -28,7 +28,7 @@ export type ControlMethod = 'GET' | 'POST' | 'PUT' | 'DELETE';
 
 /** One endpoint of the control plane. */
 export interface ControlRoute {
-  /** Stable identifier, `C-01` … `C-42`. Never reused, never renumbered. */
+  /** Stable identifier, `C-01` … `C-46`. Never reused, never renumbered. */
   readonly id: string;
   readonly method: ControlMethod;
   readonly path: string;
@@ -426,6 +426,42 @@ export const CONTROL_ROUTES: readonly ControlRoute[] = [
     scope: 'read',
     summary: 'Everything about the contract plane an operator has to act on, each with a code.',
     response: 'code, subject, detail',
+  },
+  {
+    id: 'C-43',
+    method: 'GET',
+    path: '/control/tenants',
+    idempotent: true,
+    scope: 'read',
+    summary: 'Every tenant on this node: status, attributes, metrics and resource counts.',
+    response: 'tenantId, status, attributes, metrics, resourceCount',
+  },
+  {
+    id: 'C-44',
+    method: 'GET',
+    path: '/control/tenants/{tenantId}',
+    idempotent: true,
+    scope: 'read',
+    summary: 'One tenant in full: status, attributes, metrics and every resource it holds.',
+    response: 'tenantId, status, attributes, metrics, resources[] (resourceId, type, status, attributes, metrics)',
+  },
+  {
+    id: 'C-45',
+    method: 'GET',
+    path: '/control/tenants/{tenantId}/resources',
+    idempotent: true,
+    scope: 'read',
+    summary: 'Every resource of one tenant, filterable by type and status.',
+    response: 'resourceId, type, status, attributes, metrics',
+  },
+  {
+    id: 'C-46',
+    method: 'GET',
+    path: '/control/tenants/{tenantId}/resources/{resourceId}',
+    idempotent: true,
+    scope: 'read',
+    summary: 'One resource of one tenant in full: status, every attribute and every metric.',
+    response: 'resourceId, type, status, attributes, metrics',
   },
 ];
 

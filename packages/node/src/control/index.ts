@@ -123,9 +123,17 @@ export type {
   ReplicaProgress,
   SnapshotDrill,
   StatusPort,
+  TenancyPort,
+  TenantDetail,
+  TenantMetrics,
+  TenantResourceQuery,
+  TenantResourceView,
+  TenantSummary,
   UsageSummary,
   ViewPolicy,
 } from './ports.js';
+
+export { selectTenantResources, tenantSummaryOf } from './tenancy.js';
 
 export {
   CONTROL_ERROR_DOCUMENTS,

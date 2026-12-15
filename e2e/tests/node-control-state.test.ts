@@ -22,10 +22,16 @@
  *           instead of pretending to be a node with defaults
  *   AC-C94  the stop command closes the control plane, face and upstream before the
  *           process answers stopped and exits 0
+ *   AC-C95  C-43 and C-44 report every tenant and every resource with its status,
+ *           attributes and live metrics, and a tenant that holds none is a 200 []
+ *   AC-C96  C-45 narrows by type and status, and a null ports answer for an unknown
+ *           tenant or resource is a 404 naming the identifier
+ *   AC-C97  the tenant view moves with the process: a face request moves the served
+ *           metric and a configuration patch moves the config resource's attributes
  *
  * Why a process
  * -------------
- * `packages/node/src/control` already proves the surface: 36 routes, the problem
+ * `packages/node/src/control` already proves the surface: 46 routes, the problem
  * documents, the scope rules, mutual TLS. Every one of those cases holds the handler
  * table and the objects it reads in one hand, so none of them can see the failures
  * this suite exists for — a health answer derived from the wrong counter, a
@@ -346,6 +352,105 @@ describe('C-01 … C-05 against a running node', () => {
       expect(child.exitStatus).toBe(0);
     }
   }, 90_000);
+
+  it('AC-C95: every tenant and resource is observable with status, attributes and metrics', async () => {
+    const listed = await call('GET', '/control/tenants');
+    expect(listed.status).toBe(200);
+    const tenants = listed.body as Array<{
+      tenantId: string;
+      status: string;
+      attributes: Record<string, unknown>;
+      metrics: Record<string, number>;
+      resourceCount: number;
+    }>;
+    expect(tenants.map((row) => row.tenantId)).toEqual(['acme', 'beta']);
+    const acme = tenants[0]!;
+    expect(acme.status).toBe('active');
+    expect(acme.attributes).toEqual({ tier: 'gold', region: 'eu' });
+    expect(acme.resourceCount).toBe(2);
+    expect(acme.metrics.served).toBeGreaterThanOrEqual(0);
+    expect(tenants[1]).toMatchObject({
+      tenantId: 'beta',
+      status: 'suspended',
+      resourceCount: 0,
+    });
+
+    const detail = await call('GET', '/control/tenants/acme');
+    expect(detail.status).toBe(200);
+    const resources = detail.body.resources as Array<{
+      resourceId: string;
+      type: string;
+      status: string;
+      attributes: Record<string, unknown>;
+      metrics: Record<string, number>;
+    }>;
+    expect(resources.map((row) => row.resourceId)).toEqual([`${FACE_ID}.face`, 'config.tree']);
+    expect(resources[0]).toMatchObject({
+      type: 'novadb.edge.face',
+      status: 'ready',
+      attributes: { faceId: FACE_ID, codec: 'frame', pid: addresses.pid },
+    });
+    expect(resources[0]!.metrics.port).toBe(addresses.facePort);
+    expect(resources[1]).toMatchObject({ type: 'novadb.config', status: 'ready' });
+    expect(resources[1]!.attributes.keys).toEqual(['limits.maxConnections', 'log.level', 'storage.path']);
+
+    const empty = await call('GET', '/control/tenants/beta/resources');
+    expect(empty.status).toBe(200);
+    expect(empty.body).toEqual([]);
+  }, 60_000);
+
+  it('AC-C96: resources narrow by type and status, and absent tenants and resources are 404', async () => {
+    const byType = await call('GET', '/control/tenants/acme/resources?type=novadb.config');
+    expect(byType.status).toBe(200);
+    expect((byType.body as Array<{ resourceId: string }>).map((row) => row.resourceId)).toEqual(['config.tree']);
+
+    const byStatus = await call('GET', '/control/tenants/acme/resources?status=degraded');
+    expect(byStatus.status).toBe(200);
+    expect(byStatus.body).toEqual([]);
+
+    const one = await call('GET', '/control/tenants/acme/resources/config.tree');
+    expect(one.status).toBe(200);
+    expect(one.body).toMatchObject({ resourceId: 'config.tree', type: 'novadb.config', status: 'ready' });
+
+    const missingTenant = await call('GET', '/control/tenants/nobody');
+    expect(missingTenant.status).toBe(404);
+    expect(missingTenant.body).toMatchObject({ code: 'E_NOT_FOUND', detail: expect.stringContaining('nobody') });
+
+    const missingResource = await call('GET', '/control/tenants/acme/resources/missing');
+    expect(missingResource.status).toBe(404);
+    expect(missingResource.body).toMatchObject({
+      code: 'E_NOT_FOUND',
+      detail: expect.stringContaining('missing'),
+    });
+  }, 60_000);
+
+  it('AC-C97: the tenant view moves with the face and with configuration patches', async () => {
+    const before = (await call('GET', '/control/tenants/acme/resources/' + `${FACE_ID}.face`)).body as {
+      metrics: { served: number };
+    };
+
+    const client = new FramedClient({ port: addresses.facePort, requestTimeoutMs: 5_000 });
+    try {
+      await client.request('apply', { key: 'tenant-probe' });
+    } finally {
+      client.close();
+    }
+
+    const after = (await call('GET', `/control/tenants/acme/resources/${FACE_ID}.face`)).body as {
+      metrics: { served: number };
+    };
+    expect(after.metrics.served).toBeGreaterThan(before.metrics.served);
+
+    const patched = await call('PUT', '/control/config', { patch: { 'log.level': 'warn' } });
+    expect((patched.body as ConfigApply).applied).toBe(true);
+
+    const configResource = (await call('GET', '/control/tenants/acme/resources/config.tree')).body as {
+      attributes: { logLevel: string };
+      metrics: { key_count: number };
+    };
+    expect(configResource.attributes.logLevel).toBe('warn');
+    expect(configResource.metrics.key_count).toBe(3);
+  }, 60_000);
 
   it('AC-C93: a configuration that parses to null dies naming its fatal error and exits 1', async () => {
     // `null` is valid JSON and not a configuration. A boot path that trusted the parse

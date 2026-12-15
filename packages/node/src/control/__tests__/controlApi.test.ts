@@ -19,10 +19,10 @@ import {
 } from '../controlApi.js';
 
 describe('the control surface', () => {
-  it('has exactly forty-two endpoints, numbered C-01 … C-42 without gaps', () => {
-    expect(CONTROL_ROUTES).toHaveLength(42);
+  it('has exactly forty-six endpoints, numbered C-01 … C-46 without gaps', () => {
+    expect(CONTROL_ROUTES).toHaveLength(46);
     const ids = CONTROL_ROUTES.map((route) => route.id);
-    expect(ids).toEqual(Array.from({ length: 42 }, (_, i) => `C-${String(i + 1).padStart(2, '0')}`));
+    expect(ids).toEqual(Array.from({ length: 46 }, (_, i) => `C-${String(i + 1).padStart(2, '0')}`));
   });
 
   it('gives every endpoint one method and one path, and no two endpoints share them', () => {
@@ -32,7 +32,7 @@ describe('the control surface', () => {
       expect(seen.has(key), `${route.id} duplicates ${key}`).toBe(false);
       seen.add(key);
     }
-    expect(seen.size).toBe(42);
+    expect(seen.size).toBe(46);
   });
 
   it('roots every path at /control', () => {
@@ -41,17 +41,17 @@ describe('the control surface', () => {
     }
   });
 
-  it('declares thirty-seven idempotent endpoints and exactly five that are not', () => {
+  it('declares forty-one idempotent endpoints and exactly five that are not', () => {
     // C-25 joined the list: a sweep is an action, and running it twice performs
     // two rounds. The endpoint used to be a "checkpoint" that wrote a position,
     // which was idempotent because it wrote the same nothing every time.
-    expect(countControlRoutes('idempotent')).toEqual({ idempotent: 37, 'non-idempotent': 5 });
+    expect(countControlRoutes('idempotent')).toEqual({ idempotent: 41, 'non-idempotent': 5 });
     const nonIdempotent = CONTROL_ROUTES.filter((route) => !route.idempotent).map((route) => route.id);
     expect(nonIdempotent).toEqual(['C-09', 'C-21', 'C-22', 'C-25', 'C-34']);
   });
 
-  it('splits scopes twenty-five read, sixteen admin, one audit', () => {
-    expect(countControlRoutes('scope')).toEqual({ read: 25, admin: 16, audit: 1 });
+  it('splits scopes twenty-nine read, sixteen admin, one audit', () => {
+    expect(countControlRoutes('scope')).toEqual({ read: 29, admin: 16, audit: 1 });
     // Every mutating method needs an administrative scope; a write reachable
     // with `read` would make the scope column decorative.
     for (const route of CONTROL_ROUTES) {
@@ -100,7 +100,7 @@ describe('the generated OpenAPI document', () => {
     for (const path of Object.values(document.paths)) {
       for (const operation of Object.values(path)) operations.push({ id: String(operation.operationId), operation });
     }
-    expect(operations).toHaveLength(42);
+    expect(operations).toHaveLength(46);
     expect(operations.map((o) => o.id).sort()).toEqual(CONTROL_ROUTES.map((r) => r.id).sort());
   });
 
@@ -153,7 +153,7 @@ describe('the generated reference table', () => {
   it('has a header and one row per endpoint', () => {
     const rows = markdown.split('\n');
     expect(rows[0]).toContain('| # | Method | Path |');
-    expect(rows).toHaveLength(44);
+    expect(rows).toHaveLength(48);
   });
 
   it('names every identifier, and marks the four non-idempotent ones', () => {

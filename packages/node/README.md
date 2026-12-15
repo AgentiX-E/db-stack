@@ -1,6 +1,6 @@
 # @agentix-e/db-node
 
-**Everything a single database node needs — 25 modules, 4 654 test cases in 280 files, every
+**Everything a single database node needs — 25 modules, 4 672 test cases in 281 files, every
 coverage dimension at or above 95 %.**
 
 Twenty-five modules that operate on **one node**, in one package. A probe probes its own
@@ -34,7 +34,7 @@ node.health.HealthOrchestrator;
 | [`circuitbreaker`](./src/circuitbreaker/) | Breaker state per call site.                                                                                                                                                                                                                                                                     | 23    |
 | [`configwatcher`](./src/configwatcher/)   | Configuration watching and change notification.                                                                                                                                                                                                                                                  | 132   |
 | [`contract`](./src/contract/)             | One owner for implementation choice: six ordered keys, a refused tie, a replayable decision id.                                                                                                                                                                                                  | 92    |
-| [`control`](./src/control/)               | Thirty-six declared endpoints, thirty-three host-port handlers, a derived OpenAPI document, and an mTLS listener.                                                                                                                                                                                | 216   |
+| [`control`](./src/control/)               | Forty-six declared endpoints, forty-three host-port handlers, a derived OpenAPI document, and an mTLS listener.                                                                                                                                                                                  | 234   |
 | [`extension`](./src/extension/)           | Engine-agnostic extension registry: slot resolution, two-version lease, hot reload via callback ports.                                                                                                                                                                                           | 415   |
 | [`experiment`](./src/experiment/)         | Verification suites: start a run, bound it, poll it, read what it asserted.                                                                                                                                                                                                                      | 43    |
 | [`governance`](./src/governance/)         | Operator declarations: view policies and quota scopes, durable through one atomic file write.                                                                                                                                                                                                    | 102   |
@@ -50,8 +50,8 @@ node.health.HealthOrchestrator;
 | [`security`](./src/security/)             | TLS, RBAC and encryption at rest — the implementation of `auth`.                                                                                                                                                                                                                                 | 656   |
 | [`slacollector`](./src/slacollector/)     | SLA event collection.                                                                                                                                                                                                                                                                            | 13    |
 
-**Total: `pnpm coverage` reports 280 files and 4 654 tests, 0 failures** (`test:unit`: 261 files /
-4 322; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
+**Total: `pnpm coverage` reports 281 files and 4 672 tests, 0 failures** (`test:unit`: 262 files /
+4 340; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
 column adds up to the total. `pnpm check:test-counts` reads the runner's JSON report and fails when
 any of these numbers disagrees with it — a number in prose has no compiler, so this gate is that
 compiler.
@@ -60,11 +60,11 @@ compiler.
 
 | Measure                                              | Result                                                                                                                                                   |
 | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Coverage — lines / statements / functions / branches | 99.73 % / 99.73 % / 99.92 % / 98.96 %, every file gated at 95 %                                                                                          |
-| Mutation — 32 files in twelve modules, gate at 86    | each mutant read against the tests the report attributes to it; the score and the survivor arguments are in [`docs/maturity.md`](../../docs/maturity.md) |
+| Coverage — lines / statements / functions / branches | 99.78 % / 99.78 % / 99.92 % / 99.12 %, every file gated at 95 %                                                                                          |
+| Mutation — 33 files in twelve modules, gate at 86    | each mutant read against the tests the report attributes to it; the score and the survivor arguments are in [`docs/maturity.md`](../../docs/maturity.md) |
 | Published surface                                    | 27 entry points, 755 exports, 79 documents, and `pnpm check:docs-api` fails if a documented symbol is not exported                                       |
 
-The 32 mutated files — in `backup`, `audit`, `security`, `maintenance`, `core`, `governance`,
+The 33 mutated files — in `backup`, `audit`, `security`, `maintenance`, `core`, `governance`,
 `experiment`, `control`, `contract`, `extension`, `health` and `auth` — are the ones that decide
 what gets deleted, whether a backup can be restored, which key material survives at all, which key
 a blob was sealed with, whether a compliance window passed, whether evidence is tamper-evident,
@@ -106,7 +106,7 @@ the one to read first: it states what the module decides and what it deliberatel
 does not.
 
 ```bash
-npm test              # 280 files, 4 654 tests
+npm test              # 281 files, 4 672 tests
 npm run coverage      # writes coverage/test-report.json, the file check:test-counts reads
 ```
 
