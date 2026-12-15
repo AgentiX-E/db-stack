@@ -8352,3 +8352,79 @@ argument, and the array/scalar cursor parse). The federation target's other surv
 | local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
 | external docs | `packages/federation/docs/api-reference.md` (cause clause, attempts rule), `packages/federation/README.md` (2 290 / 174) |
 | CI run | `49526224778` on `8db1a7f` — 55 of 55 jobs green; federation mutation **99.16 %** (2 210 killed, 26 timeouts, 18 survived, 1 no coverage, 1 error); coverage gate federation 99.54 / 99.54 / 100 / 98.75 |
+
+## IT-331 — the transport's survivors, read one at a time
+
+The cluster mutation report from run `49526224778` showed `RaftTcpTransport.ts` with 76
+survivors and 3 timeouts across 657 mutants: the largest open pocket left in the target after
+the decision and idempotency rounds. Reading them split the pocket in three: guards and
+logging that only shaped a log line, bookkeeping that a partition or a stop must release and
+no test asked about, and code stating a rule twice. Ten places stated something the compiler
+or a neighbouring line already stated, so they were simplified out of existence; twenty-four
+new cases ask the remaining contractual questions.
+
+### Simplifications
+
+| Line | What was removed | Why it was equivalent |
+| ---- | ---------------- | --------------------- |
+| constructor | default `algorithm: 'zstd'` and the `?? 'zstd'` fallback | the selector is a single opt-out: `compConfig.algorithm !== 'none'` treats an omitted field as compressing, the same as `'zstd'`; the fallback string was never observed |
+| `awaitPeerConnection` | `if (!this.pool) return false;` | `_awaitConnection` opens with `if (!pool || this._stopped) return false;`, so the outer check re-asked the same question |
+| `stop` | `if (this._healthCheckTimer) { clearInterval(...) }` | `clearInterval(null)` is a no-op, and the field is cleared beside the call either way |
+| `send` | `if (targetId === fromId) continue;` | the peer map excludes the local node, so a self-addressed message groups and is skipped by the peer lookup one line below |
+| `_bufferFrame` | `if (evicted)` | at the cap the queue is non-empty by construction, so `shift()` always returns the frame being evicted |
+| `_writeBatch` | `settled += 1` in the rejection handler | `failed` is set before the counter could matter, and `onWritten` never clears the budget once `failed` is true |
+| `_compressAndWrite` | `compressedPayload = payload` in the catch | the assignment below the `await` is the only place the payload could have been replaced, so a throw left the original in place |
+| `_writeFrame` | `if (!this.pool) { _drainPending; return; }` | `_doSendFrame` opens with the same pool check and the same drain |
+| `waitForConnections` | `if (peerList.length === 0) return;` | `Promise.allSettled([])` resolves in the same turn |
+
+### Cases added
+
+`IT331-raft-transport-survivors.test.ts` (24 cases): the compression level and threshold a
+caller configures; Buffer PEM material; a bound address that is null or a pipe path; the
+partition cut clearing pending frames, failure counters and the receive buffer and closing the
+socket, with and without a pool; the wait budget's zero-timeout single attempt and its
+100 ms/remaining-time sleep schedule; the health check returning against a vanished pool,
+not dialling a live connection, and releasing its interval and scheduled-flush marks on stop;
+heartbeat classification after the queue drains and `sendToPeer` buffering; the peer map
+without self; `_flushPending` with nothing queued; one scheduled flush per peer; the failure
+budget surviving a successful frame inside a failing batch; dial dedup and its release;
+re-buffering on a failed write; `_initiateConnection` after stop; a regex-character CN prefix
+and an empty CN list; a chunk joining its stored partial frame; a compressed frame refused
+when compression is off; and the receive queue staying registered behind a waiting chunk.
+
+### Results
+
+| File | Score | Killed | Timeout | Survived | No coverage |
+| ---- | ----- | ------ | ------- | -------- | ----------- |
+| `consensus/transport/RaftTcpTransport.ts` | **95.69 %** | 599 | 1 | 27 | 0 |
+
+The three timeouts of the earlier report are gone: two `awaitPeerConnection` aborts are now
+plain failures because the fake-timer case settles its wait with a bound, and the timed-out
+`_scheduleFlush` call-removal abort was the known hit-limit abort already recorded in
+`mutation/timeouts.json` (its line moved from 898 to 901 with the simplifications above, and is
+recorded as `failed`: send-order AC 73.10 and the IT-331 dedup case both object).
+
+### Survivors, read
+
+| Line(s) | Count | Survivor | Verdict |
+| ------- | ----: | -------- | ------- |
+| 242 | 3 | `if (known) logger.info(...)` conditional and template | log-only: decides and formats a pino line; the peer is forgotten by the surrounding deletes and `getStatus()` proves it |
+| 281 | 10 | `if (dropped.length > 0 \|\| rearmed.length > 0)` condition, comparisons, block | log-only: only decides whether the info line below is written; the returned `{ dropped, rearmed }` and the state transitions are tested |
+| 283 | 3 | partition log template | log-only text |
+| 480 | 1 | `':'` separator in the health-check warning | log-only; the prefix is asserted in `buffering.test.ts` |
+| 497, 498 | 3 | `waitForConnections` catch block and warning | log-only: the catch still swallows the rejection (returned as fulfilled promise) and the body is only `console.warn` |
+| 788 | 1 | `_dropFrames` warning template | log-only; `frames-dropped` event and counters are the tested contract |
+| 862, 863 | 2 | flush-failure warning templates | log-only |
+| 1024, 1030 | 2 | compression catch block and warning | log-only: payload fallback is the initial value of the variable |
+| 1166 | 1 | `onIncoming` error template | log-only; the socket destroy is asserted |
+| 1284 | 1 | `buffer.length / 4` → `* 4` | equivalent: extra `Array.from` slots hit `offset + 4 > buffer.length` and return; the frames and rest are identical |
+
+### Acceptance
+
+| Criterion | Result |
+| --------- | ------ |
+| targeted mutation (`RaftTcpTransport.ts`) | **95.69 %** — 599 killed, 1 timeout (recorded in `mutation/timeouts.json`), 27 survived (26 log-only, 1 equivalent), 0 no coverage |
+| cluster suite | 3 490 cases in 266 files |
+| local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
+| external docs | `packages/cluster/README.md` (3 490 / 266) |
+| CI run | pending the push of this iteration |

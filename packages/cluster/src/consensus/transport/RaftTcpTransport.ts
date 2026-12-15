@@ -185,14 +185,14 @@ export class RaftTcpTransport extends EventEmitter {
     // selector that bypasses compression entirely (mirroring RocksDB's
     // kNoCompression and Kafka's `uncompressed`), not a zstd level — a caller
     // that opts out must never see a ZSTC frame on the wire. Omitting the
-    // algorithm keeps zstd as the backward-compatible default.
-    const compConfig: CompressionConfig = config.compression ?? {
+    // algorithm keeps zstd as the backward-compatible default: every value other
+    // than `'none'` compresses, so the fallback is the negated selector itself.
+    const compConfig: Partial<CompressionConfig> & { enabled: boolean } = config.compression ?? {
       enabled: true,
-      algorithm: 'zstd',
       threshold: 1024,
       level: 3,
     };
-    this._compressionEnabled = compConfig.enabled && (compConfig.algorithm ?? 'zstd') !== 'none';
+    this._compressionEnabled = compConfig.enabled && compConfig.algorithm !== 'none';
     this._compressor = new MessageCompressor({
       threshold: compConfig.threshold ?? 1024,
       level: compConfig.level ?? 3,
@@ -299,7 +299,6 @@ export class RaftTcpTransport extends EventEmitter {
    * still be binding its listener when the leader is told to add it.
    */
   async awaitPeerConnection(peerId: number, timeoutMs: number): Promise<boolean> {
-    if (!this.pool) return false;
     return this._awaitConnection(peerId, Date.now() + Math.max(0, timeoutMs));
   }
 
@@ -492,7 +491,6 @@ export class RaftTcpTransport extends EventEmitter {
    */
   async waitForConnections(): Promise<void> {
     const peerList = this._getPeerList();
-    if (peerList.length === 0) return;
     await Promise.allSettled(
       peerList.map((peer) => {
         if (!this.pool) return Promise.resolve();
@@ -518,10 +516,10 @@ export class RaftTcpTransport extends EventEmitter {
     this._sendChains.clear();
     this._processChains.clear();
 
-    if (this._healthCheckTimer) {
-      clearInterval(this._healthCheckTimer);
-      this._healthCheckTimer = null;
-    }
+    // `clearInterval(null)` is a no-op, so the timer needs no guard: the field
+    // is set to `null` beside the call either way.
+    clearInterval(this._healthCheckTimer ?? undefined);
+    this._healthCheckTimer = null;
 
     if (this.pool) {
       await this.pool.stop();
@@ -549,11 +547,12 @@ export class RaftTcpTransport extends EventEmitter {
 
     const peerMap = this._getPeerMap();
 
-    // Group messages by target peer
+    // Group messages by target peer. The peer map excludes this node, so a
+    // message addressed to `fromId` groups and is then skipped by the lookup
+    // below: routing self needs no separate test.
     const byPeer = new Map<number, RaftMessage[]>();
     for (const msg of msgs) {
       const targetId = parseInt(msg.to, 10);
-      if (targetId === fromId) continue; // Skip self
 
       // Map @maboke123/raft-core node IDs to connection peer IDs
       // Node IDs in @maboke123/raft-core are the same as our peer IDs
@@ -755,8 +754,10 @@ export class RaftTcpTransport extends EventEmitter {
       this._pendingMessages.set(peerId, queue);
     }
     if (queue.length >= MAX_PENDING_FRAMES_PER_PEER) {
-      const evicted = queue.shift();
-      if (evicted) this._dropFrames(peerId, [evicted], 'buffer-full');
+      // At the cap the queue is non-empty by construction, so the oldest frame
+      // exists and is the one that pays for the newest.
+      const evicted = queue.shift()!;
+      this._dropFrames(peerId, [evicted], 'buffer-full');
     }
     queue.push(frame);
   }
@@ -849,8 +850,10 @@ export class RaftTcpTransport extends EventEmitter {
     };
     batch.forEach((frame, index) => {
       void conn.write(frame).then(onWritten, (err: unknown) => {
-        settled += 1;
-        if (failed) return; // One verdict per batch.
+        // One verdict per batch: the counter only moves for the first
+        // rejection, and `failed` already prevents `onWritten` from clearing
+        // the budget, so the rejection itself has no completion to count.
+        if (failed) return;
         failed = true;
         const attempts = (this._flushAttempts.get(peerId) ?? 0) + 1;
         this._flushAttempts.set(peerId, attempts);
@@ -1021,9 +1024,10 @@ export class RaftTcpTransport extends EventEmitter {
       } catch (err: unknown) {
         // The frame still has to go out: the peer decides whether it is compressed
         // from the magic bytes rather than from a flag the two sides have to agree
-        // on, so an uncompressed frame is a frame the peer understands.
+        // on, so an uncompressed frame is a frame the peer understands. The
+        // payload was never replaced, because the assignment below the await is
+        // the only place it would have been.
         console.warn('[RaftTcpTransport] Compression failed, sending uncompressed:', err);
-        compressedPayload = payload;
       }
     }
     this._writeFrame(peerId, compressedPayload, isHeartbeat);
@@ -1031,12 +1035,10 @@ export class RaftTcpTransport extends EventEmitter {
 
   /** Prefix the four-byte length header and hand the frame to the write path. */
   private _writeFrame(peerId: number, payload: Buffer, isHeartbeat: boolean): void {
-    if (!this.pool) {
-      this._drainPending(peerId);
-      return; // Transport stopped during async compression
-    }
     const newHeader = Buffer.alloc(4);
     newHeader.writeUInt32BE(payload.length, 0);
+    // A transport stopped during an async compression is answered by
+    // `_doSendFrame`'s own pool check, which drains the peer's buffer.
     this._doSendFrame(peerId, Buffer.concat([newHeader, payload]), isHeartbeat);
   }
 

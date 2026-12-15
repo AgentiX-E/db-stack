@@ -31,10 +31,10 @@
         },
         {
           "file": "packages/cluster/src/consensus/transport/RaftTcpTransport.ts",
-          "line": 898,
+          "line": 901,
           "mutator": "CallExpression",
           "replacement": ";",
-          "reason": "Hit limit reached (1701/1700)",
+          "reason": "Hit limit reached (1902/1900)",
           "id": "2364",
           "verdict": "failed",
           "detail": "expected false to be true // Object.is equality",

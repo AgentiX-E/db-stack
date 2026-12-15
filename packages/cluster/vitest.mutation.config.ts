@@ -93,6 +93,11 @@ export default defineConfig({
       // idempotency coordinator left alive — replay returns, index zero, shape envelopes,
       // timer cleanup, watermark boundaries, canonical text and guard ordering.
       'src/__tests__/unit/IT329-decision-and-idempotency-survivors.test.ts',
+      // IT-331: what the transport's 76 survivors asked for — Buffer PEM material,
+      // the wait budget's two clocks, the health check without a pool, heartbeat
+      // classification after its queue drains, dial dedup and cleanup, the flush
+      // schedule, the peer receive queue, the buffer key and the compression bit.
+      'src/__tests__/unit/IT331-raft-transport-survivors.test.ts',
       'src/__tests__/unit/IT281-the-lease-expires-before-the-election.test.ts',
       // IT-284: the resolver and the three absences it names. One suite, because the
       // file has one job: answer "which dialect does this shard speak" the same way for
