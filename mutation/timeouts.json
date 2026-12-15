@@ -3,8 +3,56 @@
   "targets": {
     "cluster": {
       "capMs": 30000,
-      "resolvedOn": "2026-12-09",
+      "resolvedOn": "2026-12-15",
       "entries": [
+        {
+          "file": "packages/cluster/src/consensus/decisions/RaftDecisionLog.ts",
+          "line": 260,
+          "mutator": "BlockStatement",
+          "replacement": "{}",
+          "reason": "Hit limit reached (2801/2800)",
+          "id": "801",
+          "verdict": "stuck",
+          "detail": "no test reported anything before the cap",
+          "evidence": "30009ms",
+          "tail": "RUN  v3.2.6 /workspace/repos/db-stack/packages/cluster"
+        },
+        {
+          "file": "packages/cluster/src/consensus/decisions/RaftDecisionLog.ts",
+          "line": 262,
+          "mutator": "BlockStatement",
+          "replacement": "{}",
+          "reason": "Hit limit reached (301/300)",
+          "id": "810",
+          "verdict": "stuck",
+          "detail": "no test reported anything before the cap",
+          "evidence": "30014ms",
+          "tail": "↓ IT-332 — storage residuals > checkpoints the WAL in PASSIVE mode when closing ⏎ ↓ IT-332 — storage residuals > answers stats on a closed storage with the not-open error even when the term reader is stubbed ⏎ ↓ IT-332 — storage residuals > arms one unreffed group-commit timer for consecutive fsync requests"
+        },
+        {
+          "file": "packages/cluster/src/consensus/decisions/RaftDecisionLog.ts",
+          "line": 262,
+          "mutator": "ConditionalExpression",
+          "replacement": "false",
+          "reason": "Hit limit reached (2701/2700)",
+          "id": "807",
+          "verdict": "stuck",
+          "detail": "no test reported anything before the cap",
+          "evidence": "30018ms",
+          "tail": "↓ IT-332 — storage residuals > checkpoints the WAL in PASSIVE mode when closing ⏎ ↓ IT-332 — storage residuals > answers stats on a closed storage with the not-open error even when the term reader is stubbed ⏎ ↓ IT-332 — storage residuals > arms one unreffed group-commit timer for consecutive fsync requests"
+        },
+        {
+          "file": "packages/cluster/src/consensus/storage/SqliteStorage.ts",
+          "line": 201,
+          "mutator": "BooleanLiteral",
+          "replacement": "this.db",
+          "reason": "",
+          "id": "1055",
+          "verdict": "stuck",
+          "detail": "no test reported anything before the cap",
+          "evidence": "30039ms",
+          "tail": "RUN  v3.2.6 /workspace/repos/db-stack/packages/cluster"
+        },
         {
           "file": "packages/cluster/src/consensus/transport/RaftTcpTransport.ts",
           "line": 326,

@@ -134,6 +134,8 @@ export function formatFencingToken(token: FencingToken): string {
  * spelling.
  */
 export function parseFencingToken(raw: string): FencingToken {
+  // Canonical unsigned decimal: no sign, no fraction, no redundant leading zeros.
+  const UNSIGNED_DECIMAL = /^(0|[1-9][0-9]*)$/;
   if (typeof raw !== 'string') {
     throw new TypeError(`a fencing token must be a string, received ${typeof raw}`);
   }
@@ -190,9 +192,6 @@ export function stampFencingTokenOnEntry<T extends object>(
   }
   return entry as T & { fencingToken: string };
 }
-
-/** Canonical unsigned decimal: no sign, no fraction, no redundant leading zeros. */
-const UNSIGNED_DECIMAL = /^(0|[1-9][0-9]*)$/;
 
 function assertCoordinate(value: number, name: string): void {
   if (!Number.isSafeInteger(value) || value < 0) {

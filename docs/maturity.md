@@ -8428,3 +8428,77 @@ recorded as `failed`: send-order AC 73.10 and the IT-331 dedup case both object)
 | local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
 | external docs | `packages/cluster/README.md` (3 490 / 266) |
 | CI run | pending the push of this iteration |
+
+## IT-332 — the small cluster pockets, read together
+
+After IT-331 the cluster target's open pockets outside `RaftTcpTransport.ts` were ten files with
+27 survivors and four unread timeouts. Two lines stated a rule twice, one module-level regex
+made two killable mutants unreachable to the runner, and the rest were contractual gaps in
+small files: an adapter budget, the fault translator's refusal text, canonical control-plane
+names, the percentage fallback, an out-of-order closed-timestamp sample, fencing-token
+spellings, leader-id matching, health-probe options and three storage behaviours.
+
+### Simplifications
+
+| File | What was removed | Why it was equivalent |
+| ---- | ---------------- | --------------------- |
+| `assemblers/chaos/RaftFaultTranslator.ts` | the de-duplicating spread into `allUnknown` | `translate()` rejects every target the member lists do not know before the unknown list is built, so each array already holds only unknown ids, in the same order |
+| `assemblers/control/FacesControlPort.ts` | `options.timeoutMs === undefined ? undefined : options.timeoutMs` | both arms evaluate to the optional parameter itself; `drain` already accepts `undefined` |
+| `consensus/fencing/FencingToken.ts` | the module-level `UNSIGNED_DECIMAL` constant | the literal was only evaluated at module load, so both regex mutants were static: the runner attributed them to the twelve `RaftGroup.propose-fencing` cases, which never pass a malformed token, while the cases that object live in `FencingToken.test.ts` and IT-332. Reading the literal inside `parseFencingToken` makes the mutants ordinary, and those same cases kill both (145 killed, 0 survived) |
+
+### Cases added
+
+`IT332-cluster-residual-survivors.test.ts` (13 cases): the bare-adapter decision port's
+configured applied budget expiring before the default; the fault translator naming every
+unknown group id in order; the control port refusing non-canonical names (`"01"`, `"1e0"`)
+without asking the manager; a non-number `batchSize` falling back to 20 % under `percentage`;
+a newer index winning in `ClosedTimestampTracker.observe` with an older delivery time; the
+fencing-token parser's inner reason and its refusal of leading zeros and trailing characters;
+a string leader id not aliasing `node-2`; an absent resolution reporting `changed: false`;
+health-probe timeout and timer pass-through; and three storage behaviours: `close()` running a
+PASSIVE WAL checkpoint, `stats()` reporting the not-open error on closed storage even when the
+term reader is stubbed, and consecutive `requestFsync()` calls sharing one unreffed timer.
+
+### Results
+
+| File | Score | Killed | Timeout | Survived | No coverage |
+| ---- | ----- | ------ | ------- | -------- | ----------- |
+| `consensus/decisions/RaftDecisionLog.ts` | **100.00 %** | 61 | 3 | 0 | 0 |
+| `assemblers/chaos/RaftFaultTranslator.ts` | **100.00 %** | 259 | 0 | 0 | 0 |
+| `assemblers/control/ClusterControlPort.ts` | **99.60 %** | 247 | 0 | 1 | 0 |
+| `assemblers/control/FacesControlPort.ts` | **100.00 %** | 50 | 0 | 0 | 0 |
+| `assemblers/rollout/ClusterRolloutPlanner.ts` | **98.41 %** | 124 | 0 | 2 | 0 |
+| `core/ClosedTimestamp.ts` | **100.00 %** | 58 | 0 | 0 | 0 |
+| `consensus/fencing/FencingToken.ts` | **100.00 %** | 145 | 0 | 0 | 0 |
+| `routing/LogicalPrimaryResolver.ts` | **100.00 %** | 72 | 0 | 0 | 0 |
+| `consensus/storage/SqliteStorage.ts` | **99.22 %** | 506 | 1 | 4 | 0 |
+| `observability/ClusterHealth.ts` | **100.00 %** | 6 | 0 | 0 | 0 |
+| **total** | **99.55 %** | **1 528** | **4** | **7** | **0** |
+
+The three `RaftDecisionLog` timeouts are hit-limit aborts on the adapter's wait loop
+(`BlockStatement → {}` drops the sleep and leaves `for (;;)`, `ConditionalExpression → false`
+drops the deadline check); the `SqliteStorage` line 201 abort makes `runAtomically` throw on
+every call. Each was replayed against its attributed cases with `resolve-timeouts.mjs`: none
+reported anything before the 30 s cap, so all four are recorded `stuck` in
+`mutation/timeouts.json`, and `--check --target cluster` answers every timeout from the file.
+
+### Survivors, read
+
+| File | Line | Mutant | Verdict |
+| ---- | ---- | ------ | ------- |
+| `ClusterControlPort.ts` | 361 | `id < reported` → `id <= reported` | equivalent: `localGroups()` yields each shard once, so the tie on `held === boundary` can never carry `id === reported` |
+| `ClusterRolloutPlanner.ts` | 83 | `[]` → `["Stryker was here"]` | equivalent: the stray string has no `role`, so `leaderOf` ignores it and the learner/follower filters of `order()` drop it |
+| `ClusterRolloutPlanner.ts` | 202 | `input.batchSize > 1` → `>= 1` | equivalent: at `batchSize === 1`, `Math.floor(1)` equals the fallback `1` |
+| `SqliteStorage.ts` | 973 | `target > 0` → `true`, → `target >= 0` | equivalent at `target === 0`, the untargeted default: a snapshot index never exceeds the last log index in reachable states, so `Math.min(snapshotIndex, lastIndex - 0)` is `snapshotIndex` and both arms truncate at the same boundary |
+| `SqliteStorage.ts` | 1053 | `if (!buf) return undefined` → `if (false)` | equivalent: `buf.toString()` runs inside the same `try`, so the `TypeError` from an absent row is caught and answered with `undefined` |
+| `SqliteStorage.ts` | 1056 | `catch` body → `{}` | equivalent: falling off the end of the function returns `undefined`, the value the catch returned |
+
+### Acceptance
+
+| Criterion | Result |
+| --------- | ------ |
+| targeted mutation (ten files) | **99.55 %** — 1 528 killed, 4 timeouts (all recorded in `mutation/timeouts.json` as `stuck`), 7 survived (equivalents), 0 no coverage |
+| cluster suite | 3 503 cases in 267 files |
+| local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
+| external docs | `packages/cluster/README.md` (3 503 / 267) |
+| CI run | pending the push of this iteration |

@@ -135,8 +135,7 @@ export function frameFacePort(registration: FrameFaceRegistration): FacesPort {
         upstreamErrors: stats.upstreamErrors,
       };
     },
-    drain: async (requested, options) =>
-      requested === faceId ? face.drain(options.timeoutMs === undefined ? undefined : options.timeoutMs) : null,
+    drain: async (requested, options) => (requested === faceId ? face.drain(options.timeoutMs) : null),
     ...(next === undefined
       ? {}
       : {

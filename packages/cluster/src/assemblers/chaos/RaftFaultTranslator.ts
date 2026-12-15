@@ -148,7 +148,10 @@ export class RaftFaultTranslator {
     // and reports it as injected until apply() fails later.
     const known = new Set(members.map((member) => member.id));
     const groupUnknown = [...left, ...right].filter((id) => !known.has(id));
-    const allUnknown = [...unknownTargets, ...groupUnknown.filter((id) => !unknownTargets.includes(id))];
+    // `translate()` refuses unknown `fault.targets` before it reaches this method,
+    // so every unknown id here came from `config.groups`; the union with
+    // `unknownTargets` and its duplicate filter could never add or remove a name.
+    const allUnknown = groupUnknown;
     if (allUnknown.length > 0) {
       return {
         fault,
