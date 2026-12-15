@@ -8011,3 +8011,48 @@ The single survivor is the `?? ''` fallback for the operator of an empty conditi
 `evaluateCondition`: every unknown operator, including the fallback, takes the `default: return false`
 branch, so no input distinguishes the replacement from the original. It is left recorded rather than
 suppressed; no `// Stryker disable` exists in the repository.
+
+## IT-324 — the rehearsal, the horizon and the decimal log position
+
+The node mutation run on `9c0b4c0` (run `49412241142`) reported 228 survivors and 28 `NoCoverage`
+mutants across the target. `BackupManager.ts` alone carried 55 of the 256 non-detections — 41
+survived and 14 with no coverage — and reading them one at a time produced three groups rather than
+55 separate guesses. A further three survivors in the same file sat in the decimal branch of
+`compareLsn`, the chosen-snapshot boundary of `pitr(targetTime)` and the tie-break of `newest()`.
+
+### Cases added against the survivors
+
+IT-324 adds `packages/node/src/backup/__tests__/IT324-backup-horizon-survivors.test.ts` with **18
+cases**, and names it in `packages/node/vitest.mutation.config.ts` so `check:gates` sees the import
+graph satisfied. The cases are grouped by the decision they hold:
+
+| Group                                               | What the case pins                                                                                                                                                                                                                                                                                                                                                                                                    |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| the rehearsal chooses the oldest completed snapshot | two records seeded newest-first and with conflicting id order: the drill must receive the older artefact; a timestamp tie picks the lexicographically smaller id; a non-completed older record is ignored                                                                                                                                                                                                             |
+| every rehearsal verdict states all five fields      | a mismatch carries both numbers in its sentence; a source with a drill but no declared horizon is never consistent; a source without a drill and an empty bucket state `consistent: false`, `declaredMs: null` and `actualMs: null`; a tampered artefact is refused before the drill runs; a drill that throws becomes an unchecked verdict; staged `.horizon.artifact` files are removed on both success and failure |
+| `retentionWindows()` carries the declared interval  | a policy built with `snapshotIntervalMs` reports keepRecent, interval, horizon and replay window together                                                                                                                                                                                                                                                                                                             |
+| a checksum-less record remains restorable           | an artefact whose record states no checksum skips the digest and is still handed to the engine                                                                                                                                                                                                                                                                                                                        |
+| `pitr(targetTime)` at the log horizon               | a target exactly at `now - horizon`, and a chosen snapshot exactly at the horizon, are reachable; one millisecond earlier is refused with the horizon sentence; a retained snapshot older than the horizon is refused with the replay sentence; a pre-epoch target is not refused against an invented zero horizon when the source keeps no log                                                                       |
+| `compareLsn` decimal boundaries                     | plain decimals order by value with bigint exactness; four strings that merely start or end in digits stay lexical and never make `BigInt` throw                                                                                                                                                                                                                                                                       |
+
+### Acceptance
+
+| Criterion                                           | Result                                                                                                                                                        |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `IT324-backup-horizon-survivors.test.ts`            | 18 passed                                                                                                                                                     |
+| targeted mutation (`--mutate .../BackupManager.ts`) | **91.60 % → 97.40 %** — 638 killed, 0 timeouts, 17 survived, 0 no coverage                                                                                    |
+| `newest()` equal-depth tie                          | ordered by snapshot id, not listing order (mutant killed)                                                                                                     |
+| node mutation target                                | 32 files across twelve modules; gate still breaks at 86; projection 97.03 % once the next CI run replaces 55 non-detections with 38 kills and 14 `NoCoverage` |
+| node README                                         | 4 623 cases in 276 files, backup 373 cases, mutation row unchanged                                                                                            |
+
+The remaining **17** survivors are the equivalents the file's own `BackupManager.survivors.test.ts`
+already argued, plus one object-spread equivalent the run confirmed: `left[0] <= right[0]` inside
+the guarded segment comparison; the four `removeQuietly` option shapes on a path that is a file;
+the early skip in `expandDeletions` whose final filter drops the same name; the `scratchDir` guard
+once a configured work dir exists; the `stamps` and `damaged` bookkeeping lines whose re-reads
+reproduce the same answer; the `?? []` early return and the `readFile(..., 'utf8')` encoding; the
+`namedIds` null guards; the `undefined` deadline whose arithmetic is `NaN`; the unobserved
+`in-progress` interim state; the two `discard()` map deletions that the next `sync()` repeats; and
+the `snapshotIntervalMs === undefined` spread when the property is absent, which passes
+`{ snapshotIntervalMs: undefined }` to a derivation that omits it again. They are left recorded
+rather than suppressed; no `// Stryker disable` exists in the repository.

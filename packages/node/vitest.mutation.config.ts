@@ -219,6 +219,10 @@ export default defineConfig({
       // joined the node target. This is the one unit-level suite that imports the
       // mutated module, so `check:gates`' import derivation names it here.
       'src/auth/__tests__/IT322-standard-tenancy.test.ts',
+      // IT-324: the rehearsal order, the horizon's inclusive boundary and the decimal
+      // branch of `compareLsn`. The suite imports `BackupManager` directly and spawns
+      // nothing, so `check:gates` expects it here.
+      'src/backup/__tests__/IT324-backup-horizon-survivors.test.ts',
     ],
     exclude: [],
     pool: 'forks',
