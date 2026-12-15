@@ -8660,7 +8660,7 @@ the named failure when that precondition is absent.
 | harness ledger | 36 programs, 35 measured, 0 below 95 %, 1 unmeasured (`blackhole.mjs`) |
 | extension-fixtures judged coverage | lines 99.28 / statements 99.33 / functions 100.00 |
 | local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
-| CI run | pending the push of this iteration |
+| CI run | `49595199015` on `73d88ec` — 55 of 55 jobs green; harness ledger 36 programs, 35 measured, 0 below 95 %, 1 unmeasured (`blackhole.mjs`); e2e harness coverage 99.40 / 99.40 / 100.00 / 97.49 |
 
 ## IT-336 — the object-store backend judged by its mutants
 
@@ -8714,7 +8714,7 @@ replayed to `stuck` after the per-test hit limit.
 | node timeout proofs | 45 entries; `resolve-timeouts --check --target node --no-probe` reads all 4 timeouts of the targeted report and none is unread |
 | local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
 | external docs | `packages/node/README.md` (4 700 / 286) |
-| CI run | pending the push of this iteration |
+| CI run | `49595199015` on `73d88ec` — 55 of 55 jobs green; node mutation **98.54 %** (7 928 killed, 38 timeouts, 116 survived, 2 no coverage); node suite 4 744 cases in 287 files; node coverage lines 99.80 / statements 99.80 / functions 100.00 / branches 99.24 |
 
 ## IT-337 — the authorization engine's decisions judged by mutants
 
@@ -8775,4 +8775,4 @@ reports a failing test rather than hanging.
 | node timeout proofs | 47 entries; both timeouts of the targeted report read, none unread |
 | local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
 | external docs | `packages/node/README.md` (4 744 / 287, 35 mutated files) |
-| CI run | pending the push of this iteration |
+| CI run | `49595199015` on `73d88ec` — 55 of 55 jobs green; node mutation **98.54 %** (7 928 killed, 38 timeouts, 116 survived, 2 no coverage); node suite 4 744 cases in 287 files; node coverage lines 99.80 / statements 99.80 / functions 100.00 / branches 99.24 |
