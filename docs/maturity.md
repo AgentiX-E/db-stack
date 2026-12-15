@@ -8149,3 +8149,42 @@ by the surrounding handler and becomes the same `null`; and `typeof name === 'st
 null` returning a non-string `name` that can never equal `CORE_PACKAGE` in the only comparison
 that reads it. They are recorded rather than suppressed; no `// Stryker disable` exists in the
 repository.
+
+
+## IT-327 — the copy probe's non-coded refusals and the locator's walked bound
+
+The same node mutation run on `c1098b5` (run `49448271712`) reported **13 survivors and two
+`NoCoverage` mutants in `health/copy-evidence.ts`**. Three groups came out of reading them one at
+a time. The unreadable answer's discriminant (`unreadable: true`) was never asserted by value; the
+locator's root-walk branch had no case standing on it; and an error without a string `code` had no
+case asking for the `Error: ...` reason — every resolver error the suite reached carried a code.
+`readCopyDeclarations` was also never given evidence that already carries `manifestError`, so its
+skip-and-name branch was reached only through the other (broken-manifest) path.
+
+### Cases added against the survivors
+
+IT-327 adds `packages/node/src/health/__tests__/IT327-copy-evidence-survivors.test.ts` with **7
+cases**, named in `packages/node/vitest.mutation.config.ts`:
+
+| Group | What the case pins |
+| --- | --- |
+| the unreadable answer | `answer.unreadable` is `true`; resolving a subpath of a broken package whose subpath directory does not exist walks to the filesystem root and returns `path: ''` without inventing one |
+| non-coded thrown values | a package name whose conversion throws an `Error` without a code and one that throws `null` both return `unreadable: true` with `Error: ...` as the reason instead of escaping the refusal arm |
+| declarations skip | evidence that already carries `manifestError` is reported in `unknown` and its on-disk manifest (which would declare `singleton` and state) is not read into `declarations` |
+| the locator walks up | a broken copy several directories above the subject is named; at 32 levels the locator stops at the bound (`path: ''`), where a `<=` bound would name it; a same-named subdirectory without its own `package.json` is not called a manifest |
+
+### Acceptance
+
+| Criterion | Result |
+| --- | --- |
+| `IT327-copy-evidence-survivors.test.ts` | 7 passed |
+| targeted mutation (`--mutate .../health/copy-evidence.ts`) | **91.89 % → 96.76 %** — 179 killed, 0 timeouts, 6 survived, 0 no coverage (185 mutants; 142 ignored static) |
+| node README | 4 654 cases in 280 files, health 184 cases, mutation row unchanged |
+
+The six remaining survivors are documented equivalents: the two loop guards (`nearestManifest`'s
+root return and `locateCopy`'s root return) whose bound returns the same `null`/`''` at the same
+call once the walk reaches a root; the optional chaining in `versionOf`, whose `null` manifest is
+only possible in the race between resolution and the manifest read and still returns `''`; the
+two key literals in `collectCopyEvidence`, which cannot collide across the `\u0000`-separated
+fields for any path; and the `read.has(copy.path)` cache guard, whose re-read of a duplicate path
+returns the same manifest in one synchronous pass. None is suppressed.
