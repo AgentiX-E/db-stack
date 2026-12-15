@@ -22,6 +22,7 @@
  * ------------------------------------------------------
  *   POST /read   { key }                       -> { value }
  *   POST /cas    { key, expect, next }         -> { applied, value, attempts }
+ *   POST /barrier { count }                    -> { armed }
  *   GET  /state                                -> { rows: { key: value }, comparisons }
  */
 
@@ -39,6 +40,13 @@ const send = (message) => process.send?.(message);
 const rows = new Map();
 /** Every comparison, so a suite can assert contention rather than infer it. */
 const comparisons = [];
+/**
+ * A read gate a suite can arm so contention is a fact rather than a race: while armed,
+ * `/read` answers wait until `count` of them have arrived, each carrying the value it
+ * saw when it arrived. Nothing has written yet because every caller is still waiting for
+ * its read, so all of them compare against the same value and the retries are certain.
+ */
+let readGate = { count: 0, waiting: [] };
 
 const read = (key) => (rows.has(key) ? JSON.parse(rows.get(key)) : undefined);
 
@@ -100,7 +108,23 @@ const server = https.createServer(
       if (url.pathname === '/read' && req.method === 'POST') {
         const { key } = await body(req);
         const value = read(key);
-        answer(res, 200, { value: value === undefined ? null : value });
+        const payload = { value: value === undefined ? null : value };
+        if (readGate.count > 0) {
+          readGate.waiting.push({ res, payload });
+          if (readGate.waiting.length === readGate.count) {
+            const flushed = readGate.waiting;
+            readGate = { count: 0, waiting: [] };
+            for (const entry of flushed) answer(entry.res, 200, entry.payload);
+          }
+          return;
+        }
+        answer(res, 200, payload);
+        return;
+      }
+      if (url.pathname === '/barrier' && req.method === 'POST') {
+        const { count } = await body(req);
+        readGate = { count, waiting: [] };
+        answer(res, 200, { armed: count });
         return;
       }
       if (url.pathname === '/cas' && req.method === 'POST') {

@@ -314,6 +314,40 @@ async function stopChild(child: ChildProcess): Promise<void> {
 
 const stop = (running: Running): Promise<void> => stopChild(running.child);
 
+/** Arm the log's read gate, so the next `count` reads all answer from the same value. */
+function armReadGate(count: number, port = log.port): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const text = JSON.stringify({ count });
+    const request = https.request(
+      {
+        host: '127.0.0.1',
+        port,
+        path: '/barrier',
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text) },
+        ca: certs.caPem,
+        cert: certs.nodes[1]!.cert,
+        key: certs.nodes[1]!.key,
+        minVersion: 'TLSv1.3',
+        servername: 'localhost',
+      },
+      (response) => {
+        const chunks: Buffer[] = [];
+        response.on('data', (chunk: Buffer) => chunks.push(chunk));
+        response.on('end', () => {
+          try {
+            resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+          } catch (error) {
+            reject(error);
+          }
+        });
+      },
+    );
+    request.on('error', reject);
+    request.end(text);
+  });
+}
+
 /** The ledger, as the log holds it: the one number that is the deployment's, not a replica's. */
 async function ledger(port = log.port): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -363,11 +397,16 @@ afterAll(async () => {
 
 describe('S25 — three members, one instant, one budget', () => {
   it('authorises the cap once and not three times, and the log is where that is true', async () => {
+    // Arm the log's read gate for the three members: their reads all wait for each other and
+    // answer from the same empty ledger, so the contention below is arranged rather than
+    // hoped for — a scheduler that serialised the three requests would otherwise pass with
+    // three first-attempt grants and no retry to show for it.
+    await armReadGate(members.length);
     const answers = await Promise.all(members.map((member) => call(member.port, '/grant?amount=60')));
 
-    // Every member was asked at the same instant, so every one of them read the log before
-    // any of them had written to it. One comparison ordered a grant of 60; the others lost,
-    // re-read the winner and computed a grant of 0 — which is the decision standing.
+    // Every member read the log before any of them had written to it. One comparison ordered
+    // a grant of 60; the others lost, re-read the winner and computed a grant of 0 — which
+    // is the decision standing.
     const issued = answers.reduce((total, answer) => total + answer.granted, 0);
     expect(issued).toBe(60);
     expect(await ledger()).toBe(60);
