@@ -8309,7 +8309,7 @@ The three remaining survivors are equivalent, not untested:
 | cluster suite | 3 466 cases in 265 files (CI runner; local overlayfs cannot meet the boundary wall-clock budget) |
 | local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
 | external docs | `packages/cluster/docs/decisions.md` (guarantee boundaries), `packages/cluster/docs/api-reference.md` (idempotency semantics), `packages/cluster/README.md` (3 466 / 265) |
-| CI run | pending |
+| CI run | `49523524733` on `b99df08` — 55 of 55 jobs green; cluster mutation **96.50 %** (2 832 killed, 9 timeouts, 103 survived, 0 no coverage; the four closed files at 100.00 / 99.17 / 96.67 / 100.00); coverage gate cluster 99.37 / 98.41 / 99.67 / 99.37 |
 
 ## IT-330 — the cause clause, the bootstrap frame guard and the attempt count
 
@@ -8351,4 +8351,4 @@ argument, and the array/scalar cursor parse). The federation target's other surv
 | federation suite | 2 290 cases in 174 files |
 | local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
 | external docs | `packages/federation/docs/api-reference.md` (cause clause, attempts rule), `packages/federation/README.md` (2 290 / 174) |
-| CI run | pending |
+| CI run | `49526224778` on `8db1a7f` — 55 of 55 jobs green; federation mutation **99.16 %** (2 210 killed, 26 timeouts, 18 survived, 1 no coverage, 1 error); coverage gate federation 99.54 / 99.54 / 100 / 98.75 |
