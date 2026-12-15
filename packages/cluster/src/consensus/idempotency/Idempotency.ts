@@ -99,11 +99,9 @@ export class IdempotencyTable<Result> {
   put(msgId: string, result: Result, position: number): IdempotencyRecord<Result> {
     this.assertMsgId(msgId);
     if (!this.entries.has(msgId) && this.entries.size >= this.maxEntries) {
-      const oldest = this.entries.keys().next().value;
-      if (oldest !== undefined) {
-        this.entries.delete(oldest);
-        this.evictedCount += 1;
-      }
+      // `entries.size >= maxEntries` and `maxEntries >= 1` guarantee a first key.
+      this.entries.delete(this.entries.keys().next().value as string);
+      this.evictedCount += 1;
     }
     const record: IdempotencyRecord<Result> = { msgId, result, position, recordedAt: this.now() };
     this.entries.set(msgId, record);

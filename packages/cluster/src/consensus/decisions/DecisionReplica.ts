@@ -51,7 +51,7 @@ export interface DecisionSnapshot {
  * an empty register.
  */
 export function frameDecisions(decisions: string, engine: Buffer): Buffer {
-  const body = Buffer.from(decisions, 'utf8');
+  const body = Buffer.from(decisions);
   const header = Buffer.alloc(HEADER_SIZE);
   MAGIC.copy(header, 0);
   header.writeUInt32BE(VERSION, 4);
@@ -143,7 +143,7 @@ export class DecisionReplica implements IShardReplica {
   }
 
   async dataSize(): Promise<number> {
-    return (await this.#inner.dataSize()) + Buffer.byteLength(this.#register.encode(), 'utf8');
+    return (await this.#inner.dataSize()) + Buffer.byteLength(this.#register.encode());
   }
 }
 

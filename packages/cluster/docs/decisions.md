@@ -133,6 +133,35 @@ the applied-index check the adapter performs at startup must report the higher o
 `register.state().appliedIndex` — a decision consumes an index the engine never sees, and a node that reports
 only the engine's would refuse itself at boot.
 
+## Boundaries the implementation guarantees
+
+The decision layer is judged by mutation as well as by happy paths, and the guarantees below are
+the ones a mutant can otherwise hide:
+
+- `absorb()` answers `true` for a replayed index as well as a fresh decision — the caller's
+  integration skips the engine on `true`, so a replay that answered `false` would hand a decision
+  envelope to SQL. A replay above the registered watermark never re-decides the position, even when
+  the second command would succeed.
+- An entry at index `0` is still applied (no replay guard reads it as a watermark), and the reported
+  `appliedIndex` stays `0`. A version or shape envelope is consumed, counted once across replays,
+  and never reaches `settle()`.
+- `DecisionTimeoutError` carries `E_DECISION_TIMEOUT`, its class name, the decision id and the
+  timeout in a message that names both. The wait timer is `unref`'d and is cleared when the decision
+  settles or the waiter abandons; a settled or abandoned wait leaves `state().waiting` at zero.
+- The replica decorator reports the higher of the engine's watermark and its own, advances that
+  watermark on an engine entry even when the engine under-reports it, and never lowers it for an
+  older entry or an older decision (an equal index assigns the same value).
+- A snapshot shorter than its twelve-byte header — even one that starts with the magic — reads as
+  unframed, not as corruption. A header whose register length exceeds the bytes present states
+  exactly how many bytes remained.
+- `IdempotencyTable` refuses non-string and blank ids with one message, and `sweep()` removes only
+  entries whose window elapsed rather than every entry. The coordinator checks the id before
+  invoking the caller's write callback, so a malformed id costs no side effect; FIFO eviction
+  relies on the guaranteed non-empty map rather than a dead guard.
+
+`canonical()` is exact text, not only equal to itself: arrays render as `[...]`, objects sort keys at
+every depth and join with commas, and `null`/`undefined`/primitives have fixed forms.
+
 ## Types
 
 | Export                                                                                                        | What it is                                                                                          |

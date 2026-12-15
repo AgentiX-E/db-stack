@@ -904,6 +904,11 @@ share a single execution; a failed execution is not remembered, so a later
 retry may try once more. Entries expire at `recordedAt + windowMs` (`0` never
 remembers, `Infinity` never forgets) and are evicted FIFO at `maxEntries`.
 
+A non-string or blank `msgId` is refused with `msgId must be a non-empty string`
+before the write callback runs — the coordinator's guard is not left to the
+table's. `sweep()` removes only entries whose window elapsed (a live entry next
+to an expired one survives), and capacity eviction takes the oldest live key.
+
 ### `SessionManager`
 
 Consensus sessions with a TTL, sliding expiry and an expiry callback — the

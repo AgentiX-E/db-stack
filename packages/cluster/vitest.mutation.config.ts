@@ -89,6 +89,10 @@ export default defineConfig({
       // rests on. Judged here rather than in a separate run because a mutant in the read
       // path and a mutant in the register are the same question: does the suite object?
       'src/__tests__/unit/IT280-the-read-that-proved-itself.test.ts',
+      // IT-329: the cases that kill what the first runs of the decision layer and the
+      // idempotency coordinator left alive — replay returns, index zero, shape envelopes,
+      // timer cleanup, watermark boundaries, canonical text and guard ordering.
+      'src/__tests__/unit/IT329-decision-and-idempotency-survivors.test.ts',
       'src/__tests__/unit/IT281-the-lease-expires-before-the-election.test.ts',
       // IT-284: the resolver and the three absences it names. One suite, because the
       // file has one job: answer "which dialect does this shard speak" the same way for

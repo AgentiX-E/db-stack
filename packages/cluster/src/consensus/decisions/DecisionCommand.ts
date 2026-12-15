@@ -83,7 +83,8 @@ export function encodeDecision(command: DecisionCommand): string {
     key: command.key,
     expectPresent: command.expectPresent,
     ...(command.expectPresent ? { expect: command.expect } : {}),
-    ...(command.next === undefined ? {} : { next: command.next }),
+    // JSON.stringify omits an undefined value, which is exactly the shape a read has.
+    next: command.next,
   });
 }
 
@@ -104,7 +105,9 @@ export function decisionPayload(proposed: string): string | null {
   } catch {
     return null;
   }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  // JSON yields objects, arrays, strings, numbers, booleans or null. Arrays and null
+  // are not envelopes; reading a property from any remaining primitive yields undefined.
+  if (parsed === null || Array.isArray(parsed)) return null;
   const record = parsed as Record<string, unknown>;
   if (record.command !== DECISION_ENTRY_TYPE && record.type !== DECISION_ENTRY_TYPE) return null;
   return typeof record.data === 'string' ? record.data : null;
@@ -130,7 +133,7 @@ export function decodeDecision(data: string): DecisionCommand | DecisionDecodeFa
   } catch {
     return 'marker';
   }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return 'marker';
+  if (parsed === null || Array.isArray(parsed)) return 'marker';
   const record = parsed as Record<string, unknown>;
   const marker = record[DECISION_MARKER];
   if (marker === undefined) return 'marker';

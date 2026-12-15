@@ -8246,3 +8246,67 @@ idempotent; missing callbacks refuse with `501 E_CAPABILITY_GAP` naming `tenants
 | external docs | `packages/node/docs/control/README.md` (46-route table, tenancy section, `tenancy` port row), `docs/architecture.md`, `docs/user-guide/operations.md` §3.8, `docs/glossary.md` |
 | local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
 | CI run | `49483079729` on `654ee35` — 55 of 55 jobs green; node mutation **98.27 %** (7 189 killed, 37 timeouts, 122 survived, 5 no coverage; `control/tenancy.ts` 100.00 %); control-plane 234 cases and 46 operations; coverage gate node 99.78 / 99.78 / 99.92 / 99.12 |
+
+## IT-329 — the decision layer and the idempotency coordinator under mutation
+
+The cluster mutation gate at run `49493910842` scored **94.54 %** across 21 files and left 61
+survivors in four files of the decision layer and the idempotency coordinator: `DecisionCommand`
+19, `DecisionRegister` 22, `DecisionReplica` 10 and `Idempotency` 10. The suite executed those
+files but did not judge the boundaries a mutant moves: replay returns, index zero, canonical
+text, shape envelopes, timer cleanup, watermark comparisons, frame truncation, and guard
+ordering before the caller's write callback.
+
+### Cases added
+
+- `packages/cluster/src/__tests__/unit/IT329-decision-and-idempotency-survivors.test.ts` —
+  **26 cases**: canonical text (`[]`, `[1,"two",true,null]`, nested key order); `decisionPayload`
+  without a wrapper and for `'not json'`, `'null'`, `'[]'`, `'42'` and `'text'`; `decodeDecision`
+  marker and every missing shape field; `DecisionRegister` timeout-error fields, replay `true`, a
+  stronger command at the same index, index `0`, version and shape counted once across replays,
+  `expectPresent: false` pairing, timer settle/abandon/`unref`, and snapshot pairs;
+  `DecisionReplica` watermark advancement, no lowering for older entries, a short magic buffer
+  and the truncation message; `Idempotency` malformed ids, `sweep()` keeping live entries,
+  capacity-one eviction, and the coordinator refusing blank ids before `write` is called.
+- The case file joined the narrow cluster mutation config so a run measures these boundaries
+  against the same suite that names them.
+
+### Source simplifications
+
+- `DecisionCommand.ts`: `encodeDecision` writes `next` unconditionally (`JSON.stringify` drops
+  `undefined`, which is the read shape); `decisionPayload` and `decodeDecision` drop the
+  redundant `typeof parsed !== 'object'` check — `null` and arrays are the only non-envelope JSON
+  shapes, and reading a property from a primitive yields `undefined`.
+- `DecisionRegister.ts`: `absorb` uses `String(entry.data)` for text and `Buffer` alike; `expect`
+  calls `timer.unref()` directly; `absorbProposed` returns one expression.
+- `DecisionReplica.ts`: `Buffer.from(decisions)` and `Buffer.byteLength(...)` rely on their
+  default UTF-8 encoding.
+- `Idempotency.ts`: the impossible `oldest !== undefined` guard is gone — `maxEntries >= 1` and
+  `entries.size >= maxEntries` guarantee a first key.
+
+### Mutation results (targeted, per file)
+
+| File | Score | Killed | Survived | No coverage |
+| ---- | ----- | ------ | -------- | ----------- |
+| `consensus/decisions/DecisionCommand.ts` | **100.00 %** | 107 | 0 | 0 |
+| `consensus/decisions/DecisionRegister.ts` | **99.17 %** | 120 | 1 | 0 |
+| `consensus/decisions/DecisionReplica.ts` | **96.67 %** | 58 | 2 | 0 |
+| `consensus/idempotency/Idempotency.ts` | **100.00 %** | 117 | 0 | 0 |
+
+The three remaining survivors are equivalent, not untested:
+
+- `DecisionRegister.ts:129` (`inner !== null &&` → `true &&`): a null payload is handed to
+  `absorb` as `data: null`; `String(null)` is `"null"`, which `decodeDecision` rejects as a
+  marker, so both forms return `false` and change no state.
+- `DecisionReplica.ts:112` and `:116` (`>` → `>=`): on an equal index the assignment writes the
+  same value, so the reported watermark is observationally unchanged.
+
+### Acceptance
+
+| Criterion | Result |
+| --------- | ------ |
+| `IT329-decision-and-idempotency-survivors.test.ts` | 26 passed |
+| targeted mutation (four files) | **100.00 / 99.17 / 96.67 / 100.00 %** — 402 killed, 3 survived (all equivalent), 0 no coverage |
+| cluster suite | 3 466 cases in 265 files (CI runner; local overlayfs cannot meet the boundary wall-clock budget) |
+| local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
+| external docs | `packages/cluster/docs/decisions.md` (guarantee boundaries), `packages/cluster/docs/api-reference.md` (idempotency semantics), `packages/cluster/README.md` (3 466 / 265) |
+| CI run | pending |

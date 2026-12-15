@@ -90,7 +90,8 @@ export class DecisionRegister {
    * no I/O — so the answer is the same everywhere without being agreed on separately.
    */
   absorb(entry: DecisionEntryView): boolean {
-    const data = typeof entry.data === 'string' ? entry.data : entry.data.toString('utf8');
+    // `String` gives a Buffer its text and a string itself: one path, two input types.
+    const data = String(entry.data);
     const decoded = decodeDecision(data);
     if (decoded === 'marker') return false;
 
@@ -125,8 +126,7 @@ export class DecisionRegister {
    */
   absorbProposed(proposed: string, index: number): boolean {
     const inner = decisionPayload(proposed);
-    if (inner === null) return false;
-    return this.absorb({ index, data: inner });
+    return inner !== null && this.absorb({ index, data: inner });
   }
 
   /** Wait for the outcome of a decision this member is about to propose. */
@@ -145,7 +145,7 @@ export class DecisionRegister {
     }, timeoutMs);
     // A pending decision must not hold the process open: the timer ends a wait, it does
     // not keep a node alive.
-    timer.unref?.();
+    timer.unref();
     const release = (): void => clearTimeout(timer);
     this.#waiters.set(id, {
       settle: (settled) => {
