@@ -8776,3 +8776,58 @@ reports a failing test rather than hanging.
 | local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
 | external docs | `packages/node/README.md` (4 744 / 287, 35 mutated files) |
 | CI run | `49595199015` on `73d88ec` — 55 of 55 jobs green; node mutation **98.54 %** (7 928 killed, 38 timeouts, 116 survived, 2 no coverage); node suite 4 744 cases in 287 files; node coverage lines 99.80 / statements 99.80 / functions 100.00 / branches 99.24 |
+
+## IT-338 — the directory artefact judged by its mutants, and two path bugs fixed
+
+`backup/impl/backupArtifact.ts` joins the node mutation target (36 files in twelve modules). The
+file is the boundary between a backup and a directory: it decides ordering, path spelling,
+manifest ceilings, handle release, and which of several overlapping restores owns a destination.
+Its suite proved the round-trip and the named refusals, but the mutation run found 20 survivors
+and one no-coverage across exactly those decisions. IT-338 adds 9 cases, fixes two real path
+bugs the survivors exposed, and reaches **100.00 %** with all four timeouts proven.
+
+### Bugs found and fixed
+
+- `relative(root, full).split('\\').join('/')` was meant to normalise Windows separators on a
+  POSIX host, but a POSIX file name may contain a literal backslash: the split rewrote
+  `back\slash.txt` into `back/slash.txt`, so a restore wrote a different tree than it captured.
+  It now splits on the imported platform `sep`; the case pins the literal name round-trip.
+- `oneAtATime`'s queue map could retain an entry after every extraction settled unless the
+  cleanup ran. The depth is now observable through an internal `restoreQueueDepth()` (not
+  re-exported from the package index) and every success and refusal asserts the map returns to 0.
+
+### Cases added
+
+`IT338-artifact-residuals.test.ts` (9 cases): reversed `readdir` entries sorted into a stable
+manifest; a literal backslash file name round-trip; every opened handle closed in both
+directions; an empty first line refused as bad magic rather than truncated; a manifest line
+refused at the exact size boundary; a mismatching magic truncated to sixteen characters in the
+error; a destination created through missing parents; nested manifest directories created when
+the manifest omits their parents; and a third restore queued behind a paused second while the
+queue depth and final snapshot remain correct.
+
+### Results
+
+| File | Score | Killed | Timeout | Survived | No coverage |
+| ---- | ----- | ------ | ------- | -------- | ----------- |
+| `backup/impl/backupArtifact.ts` | **100.00 %** | 175 | 4 | 0 | 0 |
+
+### Timeouts, read
+
+The node proof table now carries **51 entries** (44 `stuck`, 7 `failed`). The four replayed
+edits are the infinite-loop arms `readLine`'s body (line 233), the restore read loop body
+(line 351), and the read-eof guard's condition and throw (line 355). Two were classified
+`failed` because the test budget expired on a test that never returned, and two reported nothing
+before the runner cap.
+
+### Acceptance
+
+| Criterion | Result |
+| --------- | ------ |
+| targeted mutation (`backupArtifact.ts`) | **100.00 %** — 175 killed, 4 timeout (proofs recorded), 0 survived, 0 no coverage |
+| IT-338 case file | 9 passed |
+| node suite | 4 753 cases in 288 files |
+| node timeout proofs | 51 entries; all 4 timeouts of the targeted report read, none unread |
+| local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
+| external docs | `packages/node/README.md` (4 753 / 288, 36 mutated files) |
+| CI run | pending the push of this iteration |

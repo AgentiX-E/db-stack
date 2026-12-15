@@ -390,6 +390,54 @@
           "tail": "❯ MessagePort.<anonymous> node:internal/per_context/messageport:23:28 ⏎ ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯ ⏎ Serialized Error: { code: 'ERR_IPC_CHANNEL_CLOSED' }"
         },
         {
+          "file": "packages/node/src/backup/impl/backupArtifact.ts",
+          "line": 233,
+          "mutator": "BlockStatement",
+          "replacement": "{}",
+          "reason": "Hit limit reached (8601/8600)",
+          "id": "95",
+          "verdict": "stuck",
+          "detail": "no test reported anything before the cap",
+          "evidence": "30018ms",
+          "tail": "RUN  v3.2.6 /workspace/repos/db-stack/packages/node"
+        },
+        {
+          "file": "packages/node/src/backup/impl/backupArtifact.ts",
+          "line": 351,
+          "mutator": "BlockStatement",
+          "replacement": "{}",
+          "reason": "Hit limit reached (40601/40600)",
+          "id": "164",
+          "verdict": "stuck",
+          "detail": "no test reported anything before the cap",
+          "evidence": "30013ms",
+          "tail": "RUN  v3.2.6 /workspace/repos/db-stack/packages/node"
+        },
+        {
+          "file": "packages/node/src/backup/impl/backupArtifact.ts",
+          "line": 355,
+          "mutator": "BlockStatement",
+          "replacement": "{}",
+          "reason": "Hit limit reached (101/100)",
+          "id": "170",
+          "verdict": "failed",
+          "detail": "a test exceeded 15000ms",
+          "evidence": "15523ms",
+          "tail": "Tests  1 failed | 17 skipped (18) ⏎ Start at  02:19:00 ⏎ Duration  15.26s (transform 55ms, setup 26ms, collect 50ms, tests 15.01s, environment 0ms, prepare 41ms)"
+        },
+        {
+          "file": "packages/node/src/backup/impl/backupArtifact.ts",
+          "line": 355,
+          "mutator": "ConditionalExpression",
+          "replacement": "false",
+          "reason": "Hit limit reached (40776/40600)",
+          "id": "168",
+          "verdict": "failed",
+          "detail": "a test exceeded 15000ms",
+          "evidence": "15683ms",
+          "tail": "Tests  2 failed | 23 passed | 117 skipped (142) ⏎ Start at  02:19:15 ⏎ Duration  15.42s (transform 336ms, setup 161ms, collect 507ms, tests 15.49s, environment 2ms, prepare 513ms)"
+        },
+        {
           "file": "packages/node/src/contract/adjudicator.ts",
           "line": 267,
           "mutator": "AssignmentOperator",

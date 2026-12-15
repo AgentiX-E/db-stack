@@ -31,7 +31,7 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, open, readdir, rm, stat, type FileHandle } from 'node:fs/promises';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 
 /** First line of every artefact. Bumped only when the layout changes. */
 export const ARTIFACT_MAGIC = 'DBDIR1';
@@ -161,7 +161,7 @@ async function walk(
       );
     }
     if (entry.isDirectory()) {
-      dirs.push(relative(root, full).split('\\').join('/'));
+      dirs.push(relative(root, full).split(sep).join('/'));
       await walk(root, full, dirs, files);
       continue;
     }
@@ -170,7 +170,7 @@ async function walk(
       // data directory, and reading a FIFO would block the backup forever.
       throw new Error(`backup: ${relative(root, full)} is not a regular file`);
     }
-    files.push(relative(root, full).split('\\').join('/'));
+    files.push(relative(root, full).split(sep).join('/'));
   }
   return { dirs, files };
 }
@@ -289,6 +289,19 @@ export async function readDirectoryArtifact(
  * inheriting its rejection.
  */
 const extracting = new Map<string, Promise<unknown>>();
+
+/**
+ * How many destinations currently hold a queue entry.
+ *
+ * Exported for the cleanup contract's own test and not re-exported from the
+ * package index: a settled extraction must leave no entry behind, and that
+ * invariant is not visible through the restore API once a destination is quiet.
+ *
+ * @internal
+ */
+export function restoreQueueDepth(): number {
+  return extracting.size;
+}
 
 async function oneAtATime<T>(destination: string, work: () => Promise<T>): Promise<T> {
   const previous = extracting.get(destination) ?? Promise.resolve();

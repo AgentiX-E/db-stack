@@ -45,6 +45,10 @@ export default defineConfig({
       'src/backup/__tests__/AC101-what-no-record-names.test.ts',
       'src/backup/__tests__/AC102-a-chain-is-replayed.test.ts',
       'src/backup/__tests__/backupArtifact.test.ts',
+      // IT-338: the directory artefact's format, refusals and one-restore-at-a-time guard.
+      'src/backup/__tests__/IT264-one-restore-at-a-time.test.ts',
+      // IT-338: the artefacts' survivor cases and the pause-gated three-restore queue.
+      'src/backup/__tests__/IT338-artifact-residuals.test.ts',
       'src/backup/__tests__/AC62-backup-store-surface.test.ts',
       'src/backup/__tests__/AC65-retention-order-independence.test.ts',
       // IT-336: the S3 backend's retry, pagination, prefix and optional-peer decisions.

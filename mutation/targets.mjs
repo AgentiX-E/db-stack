@@ -71,6 +71,10 @@ export const TARGETS = {
       // one, and read back across pages. Its tests stubbed `send`, so the defaults handed
       // to the SDK and the edges of the response were judged by no mutant until now.
       "packages/node/src/backup/impl/S3StorageBackend.ts",
+      // IT-338: the directory artefact decides what a backup contains, refuses changed files
+      // and escapes, and serializes restores into one directory. Its writer and reader were
+      // exercised by round-trips; the failure arms and orderings are its real contract.
+      "packages/node/src/backup/impl/backupArtifact.ts",
       // IT-337: the authorization engine decides who inherits what, which constraints
       // deny, how directives compose and when a cached resolution is invalidated.
       "packages/node/src/security/impl/RBACEngine.ts",
