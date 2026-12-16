@@ -103,6 +103,12 @@ export default defineConfig({
       // closed timestamp tie, fencing spellings, leader-id strictness, health
       // options and the storage checkpoint/guard/group-commit timer.
       'src/__tests__/unit/IT332-cluster-residual-survivors.test.ts',
+      // IT-341: the replicated artifact registry, judged by the two suites that import
+      // its four modules: the wire/register/replica round-trips and the store over a real
+      // replication loop port with its refusals. Without them every mutant in those files
+      // reported NoCoverage — a verdict that is "no test was asked", not "no test objected".
+      'src/__tests__/unit/IT341-artifact-replication.test.ts',
+      'src/__tests__/unit/IT341-cluster-artifact-store.test.ts',
       'src/__tests__/unit/IT281-the-lease-expires-before-the-election.test.ts',
       // IT-284: the resolver and the three absences it names. One suite, because the
       // file has one job: answer "which dialect does this shard speak" the same way for
