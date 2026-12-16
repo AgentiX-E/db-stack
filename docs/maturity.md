@@ -8918,3 +8918,4 @@ script, so the two together close both halves: file → script → workflow.
 | `check:e2e-inventory` coverage | lines 96.77 / branches 97.30 / functions 100.00 |
 | `check:gates`, `check:hooks`, `check:english` | pass |
 | local preflight | 19 / 19 steps on the clean commit (see ROADMAP) |
+| CI run | 55 / 55 jobs green — run [49833679034](https://github.com/AgentiX-E/db-stack/actions/runs/49833679034) on `6497836` (`508260c` local tree) |
