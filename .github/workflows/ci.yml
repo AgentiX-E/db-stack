@@ -99,6 +99,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Structural gate check (no orphan configs, no scripts pointing at air)
         run: pnpm check:gates
+      - name: E2E inventory check (every suite wired to a script, the root chain and CI)
+        run: pnpm check:e2e-inventory
       - name: The pre-push hook exists, is executable, and runs the gate
         run: pnpm check:hooks
       - name: Gate self-tests (a gate that is not tested is a script that prints "passed")
@@ -401,6 +403,11 @@ jobs:
       # unmeasured, and the coverage job downstream would be judging a lie.
       - name: Harness coverage — the reader, the merge and the ratchet (IT-286)
         run: pnpm --filter @agentix-e/db-e2e run test:harness-coverage
+      # The reply relay turns a failed second hop into an HTTP answer. Its refusal
+      # cases are pure enough to run before any cluster claims the machine, and the
+      # root e2e chain runs them too so the local surface matches CI.
+      - name: The reply relay's unreachable-owner contract (AC-RV1..RV4)
+        run: pnpm --filter @agentix-e/db-e2e run test:reply-void
       - name: Raft cluster over mTLS (AC-C1..C6)
         run: pnpm --filter @agentix-e/db-e2e run test:cluster
       # S31 … S35: the product's own decision log on three processes. The unit suite
@@ -643,6 +650,12 @@ jobs:
         run: pnpm build
       - name: Cross-cluster sync over mTLS (AC-F1..F5)
         run: pnpm --filter @agentix-e/db-e2e run test:federation
+      # A datacenter restored from an older backup, restarted as a lower
+      # incarnation: the peer must refuse its past by name and accept the change
+      # once the current incarnation returns. Its own invocation because it stops
+      # and restarts a whole datacenter around the rollback (AC-F8, AC-F9).
+      - name: A rolled-back datacenter refused by name, then delivered (AC-F8..F9)
+        run: pnpm --filter @agentix-e/db-e2e run test:federation-epoch
       # An edge replica driven by a real TLS socket in a second process: a
       # custom resolver changes the outcome of a genuine two-writer conflict,
       # and the case fails if the resolver is never consulted (AC-F13, P3-82).
@@ -928,6 +941,16 @@ jobs:
         run: pnpm build
       - name: Host-infrastructure evidence (AC-J4, AC-D5, AC-R4)
         run: pnpm --filter @agentix-e/db-e2e run test:host-infra
+      # The pure halves of the three host-infrastructure capabilities. They run in
+      # the same job so the Runner's real PostgreSQL service and TLS sockets are
+      # available, and each file keeps the refusal cases the combined evidence
+      # suite does not repeat.
+      - name: OIDC/JWKS signature claims and refusal classes (AC-J1..J3)
+        run: pnpm --filter @agentix-e/db-e2e run test:host-oidc
+      - name: PostgreSQL row-level security policy and visibility (AC-R1..R3)
+        run: pnpm --filter @agentix-e/db-e2e run test:host-rls
+      - name: Differential corpora determinism and divergence detection (AC-D1..D4)
+        run: pnpm --filter @agentix-e/db-e2e run test:host-differential
       - name: Upload E2E logs
         if: failure()
         uses: actions/upload-artifact@v4
@@ -983,6 +1006,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Cluster performance budgets
         run: pnpm --filter @agentix-e/db-cluster run test:perf
+      # The reporting helpers the YCSB runner and the nightly benchmark workflow
+      # both consume: failed-op latency never contaminates the success bucket, and
+      # workload E carries its degraded-scan marker.
+      - name: YCSB failure ledger and degradation labelling (IT-182, IT-183)
+        run: |
+          pnpm --filter @agentix-e/db-e2e run test:ycsb-report
+          pnpm --filter @agentix-e/db-e2e run test:ycsb-ledger
 
   # ── Mutation testing ──────────────────────────────────────────────
   #

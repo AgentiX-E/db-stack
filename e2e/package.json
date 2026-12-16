@@ -70,7 +70,14 @@
     "test:face-standalone-control": "vitest run tests/face-standalone-control.test.ts",
     "test:edge-timeout": "vitest run tests/edge-connect-timeout.test.ts",
     "test:extension-copies": "vitest run tests/extension-copy-unreadable.test.ts",
-    "test:extension-fixtures": "vitest run tests/fixture-exercise.test.ts"
+    "test:extension-fixtures": "vitest run tests/fixture-exercise.test.ts",
+    "test:host-oidc": "vitest run tests/oidc-jwks.test.ts",
+    "test:host-rls": "vitest run tests/postgres-rls.test.ts",
+    "test:host-differential": "vitest run tests/differential-corpora.test.ts",
+    "test:federation-epoch": "vitest run tests/federation-epoch.test.ts",
+    "test:reply-void": "vitest run tests/reply-void-unreachable-owner.test.ts",
+    "test:ycsb-report": "vitest run tests/ycsb-report.test.ts",
+    "test:ycsb-ledger": "vitest run tests/IT183-ycsb-failure-ledger.test.ts"
   },
   "dependencies": {
     "@agentix-e/db-cluster": "workspace:*",

@@ -70,6 +70,10 @@ export const STEPS = [
   },
   { script: "check:gates", why: "no orphan config, no script pointing at air" },
   {
+    script: "check:e2e-inventory",
+    why: "every e2e suite is wired to a script, the root chain and CI",
+  },
+  {
     script: "check:hooks",
     why: "the hook this command exists for is installed",
   },

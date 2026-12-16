@@ -421,6 +421,7 @@ an owner and an exit criterion; none of them is hidden behind a passing badge.
 ```bash
 pnpm install --frozen-lockfile && pnpm build
 pnpm check:gates                                     # no orphan configs, no dangling scripts
+pnpm check:e2e-inventory                             # every acceptance suite wired to a script, the root chain and CI
 pnpm check:docs-api                                  # every API heading resolves to a real export
 pnpm check:doc-examples                              # every fenced example type-checks
 pnpm check:public-types                              # every type a public signature names is exported
@@ -3482,13 +3483,16 @@ The hook chain itself is five files and the rule that binds them:
   refuses a tree with no hooks rather than configuring an empty directory.
   `--check` answers "is this clone configured" for a machine; CI cannot answer it
   and does not pretend to.
-- `scripts/preflight.mjs` — the fast end of `verify`: eighteen steps, ordered to
+- `scripts/preflight.mjs` — the fast end of `verify`: nineteen steps, ordered to
   fail fastest, stopping at the first failure so the message read is the cause
   rather than the cascade. It also writes `<git-dir>/preflight-receipt.json`: which
   commit, which tree, whether the worktree was clean, and each step with its
   verdict. The eighteenth is `lint:root`, added after iteration 97 found that
   `pnpm lint` is `turbo run lint` — four packages linting their own directories —
-  and the root `scripts/` sat outside all four.
+  and the root `scripts/` sat outside all four. The nineteenth is
+  `check:e2e-inventory`, added in IT-340 so every suite under `e2e/tests/` is named
+  by a `test:*` script and every one of those scripts runs from the root `e2e`
+  chain.
 - `scripts/check-push-receipt.mjs` — the gate that reads the receipt back and
   refuses a tree the receipt does not name. It is a command rather than a hook, so
   the Git Data API path can run it too.
@@ -8872,3 +8876,45 @@ without `addBatch` exercises the dead-letter and optional-batch shapes. The suit
 | `check:docs-api`, `check:english`, `check:gates`, federation lint/typecheck | pass |
 | local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
 | CI run | `49623148082` on `ca03c67` — 55 of 55 jobs green; federation mutation **99.16 %** (2 211 killed, 25 timeouts, 18 survived, 1 no coverage, 1 runtime error); federation suite 2 303 cases in 175 files; federation coverage lines 99.56 / statements 99.56 / functions 100.00 / branches 98.77; node mutation 98.56 % (8 099 killed, 45 timeouts, 117 survived, 2 no coverage); node suite 4 753 cases in 288 files; node coverage lines 99.80 / statements 99.80 / functions 100.00 / branches 99.26 |
+
+## IT-340 — the acceptance surface wired end to end
+
+Every acceptance suite now has a `test:*` script, every one of those scripts has a
+CI step and the root `pnpm e2e` chain, and a new gate fails the build when that
+wiring drifts. The audit found seven test files named by no script at all —
+`federation-epoch`, `reply-void-unreachable-owner`, `oidc-jwks`, `postgres-rls`,
+`differential-corpora`, `ycsb-report` and `IT183-ycsb-failure-ledger` — and fourteen
+`test:*` scripts missing from the root `e2e` chain. All twenty-one are wired now.
+
+### What the gate enforces
+
+| Rule | Failure |
+| ---- | ------- |
+| every `e2e/tests/**/*.test.ts` is named by a `test:*` script | `named by no test:* script` |
+| every path a script names exists | `names '...', which does not exist` |
+| every `test:*` script names at least one suite | `names no test file` |
+| every `test:*` script runs from the root `e2e` chain | `root package.json 'e2e' script does not run` |
+
+`check-e2e-inventory` joins `check:gates`, `preflight` (19 steps) and the CI quality
+job. `check-gates` rule 11 continues to prove that a workflow names each `test:*`
+script, so the two together close both halves: file → script → workflow.
+
+### Changes
+
+| Area | Change | Files |
+| ---- | ------ | ----- |
+| Gate | `check-e2e-inventory` with four structural rules and 12 cases | `scripts/check-e2e-inventory.mjs`, `scripts/check-e2e-inventory.test.mjs` |
+| E2E wiring | seven new scripts: `test:federation-epoch`, `test:reply-void`, `test:host-oidc`, `test:host-rls`, `test:host-differential`, `test:ycsb-report`, `test:ycsb-ledger` | `e2e/package.json` |
+| Root chain | `pnpm e2e` runs all 63 `test:*` scripts; `verify` and `preflight` include the inventory gate | `package.json`, `scripts/preflight.mjs` |
+| CI | dedicated steps for the rolled-back-datacenter epoch suite, the reply relay, the three host-infrastructure suites and the YCSB ledger/label helpers; the inventory gate runs in the quality job | `.github/workflows/ci.yml` |
+| Docs | this section; reproduction command list | `docs/maturity.md` |
+
+### Acceptance
+
+| Criterion | Result |
+| --------- | ------ |
+| `check-e2e-inventory` | pass — 66 test files, 63 `test:*` scripts, 63 in the root `e2e` chain |
+| new script self-tests | 12 passed |
+| `check:e2e-inventory` coverage | lines 96.77 / branches 97.30 / functions 100.00 |
+| `check:gates`, `check:hooks`, `check:english` | pass |
+| local preflight | 19 / 19 steps on the clean commit (see ROADMAP) |
