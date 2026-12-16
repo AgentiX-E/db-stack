@@ -115,6 +115,14 @@ export interface NodeMessage {
     // a caller catches, which is where issue #5 measured `leaderId` going missing.
     | 'decision:grant'
     | 'decision:grant:refused'
+    // The replicated artifact store's answers: a committed put, the bytes read back by
+    // digest, the verdict of a verification, the listing, and the registry a replica holds.
+    | 'artifact:put'
+    | 'artifact:get'
+    | 'artifact:verify'
+    | 'artifact:list'
+    | 'artifact:state'
+    | 'artifact:refused'
     // The stand-alone face's answers to its supervisor: a drain's verdict, and a reload
     // that was applied. Both are the face's own words, so the harness has to know them.
     | 'drained'

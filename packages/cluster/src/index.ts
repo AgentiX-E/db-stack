@@ -388,3 +388,49 @@ export type {
   ReadIndexObservation,
   ReadMode,
 } from './multiraft/FollowerReadBarrier';
+
+// ── Replicated content-addressed artifacts ────────────────
+// The artifact registry that survives a failover: a manifest is committed together with
+// its bytes as an ordinary log entry, so every replica computes `stored` from the same
+// position and a node that never held the artifact answers for its digest after a restart.
+export { ArtifactStore, computeDigest } from './tiering/ArtifactStore';
+export type {
+  ArtifactDigest,
+  ArtifactManifest,
+  ArtifactResult,
+  IArtifactByteSource,
+  ArtifactVerificationResult,
+} from './tiering/ArtifactStore';
+export {
+  ARTIFACT_ENTRY_TYPE,
+  ARTIFACT_MARKER,
+  ARTIFACT_VERSION,
+  artifactPayload,
+  decodeArtifact,
+  encodeArtifact,
+} from './tiering/ArtifactCommand';
+export type { ArtifactCommand, ArtifactDecodeFailure } from './tiering/ArtifactCommand';
+export { ArtifactRegister, ArtifactTimeoutError } from './tiering/ArtifactRegister';
+export type {
+  ArtifactEntryView,
+  ArtifactRegisterState,
+  ArtifactWriteAnswer,
+  PendingArtifact,
+} from './tiering/ArtifactRegister';
+export { ArtifactReplica, frameArtifacts, unframeArtifacts, withArtifacts } from './tiering/ArtifactReplica';
+export type { ArtifactSnapshot } from './tiering/ArtifactReplica';
+export {
+  ARTIFACT_NOT_ORDERED,
+  ArtifactDigestMismatchError,
+  ArtifactMalformedError,
+  ArtifactNotOrderedByMemberError,
+  ClusterArtifactStore,
+  DEFAULT_ARTIFACT_TIMEOUT_MS,
+  raftAdapterArtifactPort,
+  raftGroupArtifactPort,
+} from './tiering/ClusterArtifactStore';
+export type {
+  ArtifactProposal,
+  ArtifactReplicationPort,
+  ClusterArtifactStoreOptions,
+} from './tiering/ClusterArtifactStore';

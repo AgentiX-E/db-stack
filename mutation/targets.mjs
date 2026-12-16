@@ -210,6 +210,15 @@ export const TARGETS = {
       "packages/cluster/src/consensus/decisions/DecisionRegister.ts",
       "packages/cluster/src/consensus/decisions/DecisionReplica.ts",
       "packages/cluster/src/consensus/decisions/RaftDecisionLog.ts",
+      // IT-341: the replicated artifact registry. A mutant here is a manifest that
+      // disagrees with its bytes (a base64 decoder that drops characters instead of
+      // refusing them, a size check that accepts a mismatch, a `stored` computed from the
+      // proposer instead of the register), a snapshot that loses the registry after the
+      // log is compacted, or a store that lets a follower order a write.
+      "packages/cluster/src/tiering/ArtifactCommand.ts",
+      "packages/cluster/src/tiering/ArtifactRegister.ts",
+      "packages/cluster/src/tiering/ArtifactReplica.ts",
+      "packages/cluster/src/tiering/ClusterArtifactStore.ts",
       // IT-281: the record a leader lease is argued from. `quorumWithin` is the same
       // arithmetic as `hasQuorum` with the window as an argument, and the argument is the
       // whole safety property: a `>=` that becomes `>` counts an answer at exactly the

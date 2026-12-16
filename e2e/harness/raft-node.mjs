@@ -28,13 +28,18 @@ import {
   BatchedRaftTransport,
   MemoryStorageEngine,
   EngineBackedReplica,
+  ArtifactRegister,
+  ClusterArtifactStore,
   DecisionRegister,
   RaftDecisionLog,
+  frameArtifacts,
   frameDecisions,
+  raftAdapterArtifactPort,
   parseFencingToken,
   formatFencingToken,
   raftAdapterPort,
   stampFencingTokenOnEntry,
+  unframeArtifacts,
   unframeDecisions,
 } from '@agentix-e/db-cluster';
 
@@ -78,6 +83,12 @@ const replica = new EngineBackedReplica({ shardId: 0, engine });
  * only thing between them is the Raft log and a TLS link.
  */
 const register = new DecisionRegister();
+
+/**
+ * The replicated artifact registry. A put is an ordinary log entry carrying the digest,
+ * the size and the bytes; every replica's register computes `stored` from the same position.
+ */
+const artifacts = new ArtifactRegister();
 
 /**
  * Translate this node's command format into the engine's.
@@ -178,6 +189,11 @@ async function main() {
     ...(opaqueTransport ? { transport: opaqueTransport } : {}),
   });
 
+  const artifactStore = new ClusterArtifactStore({
+    port: raftAdapterArtifactPort(adapter),
+    register: artifacts,
+  });
+
   // The engine's applied state, not the log, is what has to survive a restart.
   adapter.setApplicationSnapshotHandlers({
     // The boundary is Raft's log position, not the engine's watermark: the two
@@ -193,12 +209,18 @@ async function main() {
       // build) that carries no decision envelope. The receiver must still be
       // able to restore the engine state through the unframed compatibility
       // branch, which is what the acceptance case exercises across processes.
-      return cfg.unframedSnapshots === true ? engineBytes : frameDecisions(register.encode(), engineBytes);
+      const base = cfg.unframedSnapshots === true ? engineBytes : frameDecisions(register.encode(), engineBytes);
+      // Artifacts are framed only when one has been stored, so a snapshot from a
+      // deployment that never used them stays byte-identical to the earlier format.
+      return artifacts.state().artifacts === 0 ? base : frameArtifacts(artifacts.encode(), base);
     },
     installSnapshot: async (data) => {
-      const framed = unframeDecisions(data);
+      const artifactFrame = unframeArtifacts(data);
+      const inner = artifactFrame === null ? data : artifactFrame.inner;
+      if (artifactFrame !== null) artifacts.decode(artifactFrame.artifacts);
+      const framed = unframeDecisions(inner);
       if (framed === null) {
-        await replica.restore(data);
+        await replica.restore(inner);
         return;
       }
       register.decode(framed.decisions);
@@ -208,11 +230,18 @@ async function main() {
     // adapter compares it with Raft's at startup and refuses the node when it is behind
     // the log: those entries are already compacted away, so a node that starts anyway
     // answers reads out of a hole.
-    appliedIndex: () => Math.max(replica.lastAppliedIndex(), register.state().appliedIndex),
+    appliedIndex: () =>
+      Math.max(replica.lastAppliedIndex(), register.state().appliedIndex, artifacts.state().appliedIndex),
   });
 
   await adapter.init(
     async (data, index, term) => {
+      // An artifact entry is consumed here and never reaches the engine below: the
+      // engine's state is the database, and a content-addressed manifest is middleware.
+      if (artifacts.absorbProposed(data, index ?? 0)) {
+        send({ type: 'applied', nodeId: cfg.id, data });
+        return;
+      }
       // A decision is consumed here and never reaches the engine below: the engine's
       // state is the database, and a decision about a budget is not a row in it.
       if (register.absorbProposed(data, index ?? 0)) {
@@ -444,6 +473,74 @@ async function main() {
           type: 'decision:state',
           nodeId: cfg.id,
           data: { value: register.value(msg.key) ?? null, request: msg.request, ...register.state() },
+        });
+      } else if (msg.cmd === 'artifact:put') {
+        try {
+          const result = await artifactStore.put(Buffer.from(msg.content ?? '', 'base64'));
+          send({ type: 'artifact:put', nodeId: cfg.id, data: { ...result, request: msg.request } });
+        } catch (error) {
+          send({
+            type: 'artifact:refused',
+            nodeId: cfg.id,
+            data: {
+              code: error?.code ?? null,
+              leaderId: error?.leaderId ?? null,
+              message: String(error?.message ?? error),
+              request: msg.request,
+            },
+          });
+        }
+      } else if (msg.cmd === 'artifact:get') {
+        try {
+          const bytes = await artifactStore.get(msg.digest);
+          send({
+            type: 'artifact:get',
+            nodeId: cfg.id,
+            data: { bytes: bytes === undefined ? null : Buffer.from(bytes).toString('base64'), request: msg.request },
+          });
+        } catch (error) {
+          send({
+            type: 'artifact:refused',
+            nodeId: cfg.id,
+            data: {
+              code: error?.code ?? null,
+              leaderId: error?.leaderId ?? null,
+              message: String(error?.message ?? error),
+              request: msg.request,
+            },
+          });
+        }
+      } else if (msg.cmd === 'artifact:verify') {
+        try {
+          const result = await artifactStore.verify(msg.digest, Buffer.from(msg.content ?? '', 'base64'));
+          send({ type: 'artifact:verify', nodeId: cfg.id, data: { ...result, request: msg.request } });
+        } catch (error) {
+          send({
+            type: 'artifact:refused',
+            nodeId: cfg.id,
+            data: {
+              code: error?.code ?? null,
+              leaderId: error?.leaderId ?? null,
+              message: String(error?.message ?? error),
+              request: msg.request,
+            },
+          });
+        }
+      } else if (msg.cmd === 'artifact:list') {
+        send({
+          type: 'artifact:list',
+          nodeId: cfg.id,
+          data: { manifests: await artifactStore.list(), request: msg.request },
+        });
+      } else if (msg.cmd === 'artifact:state') {
+        send({
+          type: 'artifact:state',
+          nodeId: cfg.id,
+          data: {
+            ...artifacts.state(),
+            digests: artifacts.list().map((manifest) => manifest.digest),
+            request: msg.request,
+          },
         });
       } else if (msg.cmd === 'status') {
         // `getStatus` refreshes the snapshot view along the way; `getSnapshotMeta`

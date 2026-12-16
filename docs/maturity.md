@@ -8919,3 +8919,59 @@ script, so the two together close both halves: file → script → workflow.
 | `check:gates`, `check:hooks`, `check:english` | pass |
 | local preflight | 19 / 19 steps on the clean commit (see ROADMAP) |
 | CI run | 55 / 55 jobs green — run [49833679034](https://github.com/AgentiX-E/db-stack/actions/runs/49833679034) on `6497836` (`508260c` local tree) |
+
+## IT-341 — replicated content-addressed artifacts
+
+`ArtifactStore` kept its manifest table in a process-local `Map` and read bytes from a
+host-owned port: a manifest did not survive a leader change, a restart, or a second node.
+`ClusterArtifactStore` closes that gap by committing the manifest and the bytes together as
+an ordinary Raft log entry, so every replica computes the same `stored` answer from the same
+position and a node that never held the artifact answers for its digest after a failover.
+
+### What is replicated
+
+| Piece | Contract |
+| ----- | -------- |
+| Wire form | `ARTIFACT_ENTRY_TYPE = 'cluster-artifact'`; envelope `{ id, op: 'put', digest, sizeBytes, content }` with canonical base64 and strict shape checks (`decodeArtifact` answers `marker` / `version` / `shape`) |
+| Identity | `computeDigest` — the same SHA-256 the node-side `ArtifactStore` uses; no second content addressing |
+| Register | `ArtifactRegister`: deterministic `absorb`, `store` once per digest, defensive copies, `verify`, sorted `list`, snapshot `encode`/`decode` that re-verifies every entry |
+| Client | `ClusterArtifactStore`: leader-only `put` resolved from this replica's apply, barrier-aware `get`, `verify`, `list`, `state` |
+| Snapshot | `ArtifactReplica` decorator frames the register in front of the inner snapshot (`frameArtifacts` / `unframeArtifacts`, magic `DBAR`); an unframed snapshot passes through |
+| Ports | `ArtifactReplicationPort` (`proposeAt`, `waitForApplied`, `isLeader`, `leaderId`, optional `readBarrier`) with `raftGroupArtifactPort` and `raftAdapterArtifactPort` |
+
+### Failure semantics
+
+| Event | Answer |
+| ----- | ------ |
+| duplicate `put` of identical bytes | `stored: false` with the same manifest, on every replica |
+| `put` on a follower | `ArtifactNotOrderedByMemberError`, `code: 'E_NOT_ORDERED'`, `leaderId` in a field |
+| committed entry whose bytes do not match its digest | `E_DIGEST_MISMATCH` (`ArtifactDigestMismatchError`); state unchanged |
+| committed entry whose size does not match its bytes | `E_ARTIFACT_MALFORMED` (`ArtifactMalformedError`); state unchanged |
+| no answer within the apply deadline | `ArtifactTimeoutError`, `code: 'E_ARTIFACT_TIMEOUT'`; waiter removed |
+| leader killed | every survivor that applied the entry reads the bytes and verifies them |
+| whole cluster restart | the registry is rebuilt from the durable Raft log; `get`/`verify` answer again |
+| artifact entry on apply | consumed by the register and never reaches the engine |
+
+### Changes
+
+| Area | Change | Files |
+| ---- | ------ | ----- |
+| Wire and register | `ArtifactCommand`, `ArtifactRegister`, snapshot-verified encode/decode | `packages/cluster/src/tiering/ArtifactCommand.ts`, `ArtifactRegister.ts` |
+| Replica and client | `ArtifactReplica` decorator, `ClusterArtifactStore`, ports and refusals | `packages/cluster/src/tiering/ArtifactReplica.ts`, `ClusterArtifactStore.ts` |
+| Public surface | tiering exports from the package root; `VerificationResult` renamed `ArtifactVerificationResult` to avoid the snapshot type's name | `packages/cluster/src/index.ts`, `ArtifactStore.ts` |
+| Tests | 46 unit cases (100 % lines / branches / functions on the four new files); 7 real-process e2e cases | `packages/cluster/src/__tests__/unit/IT341-*.test.ts`, `e2e/tests/artifact-replication.test.ts` |
+| E2E wiring | harness commands `artifact:put|get|verify|list|state`, apply-path consumption, snapshot framing, `test:artifact-store` in the root chain and CI | `e2e/harness/raft-node.mjs`, `e2e/harness/support.ts`, `e2e/package.json`, `package.json`, `.github/workflows/ci.yml` |
+| Docs and gates | cluster docs page; mutation target includes the four new files; test counts refreshed | `packages/cluster/docs/artifacts.md`, `packages/cluster/docs/README.md`, `packages/cluster/README.md`, `mutation/targets.mjs` |
+
+### Acceptance
+
+| Criterion | Result |
+| --------- | ------ |
+| new unit suites | 46 passed (28 wire/register/replica + 18 store/ports) |
+| new-file coverage | lines 100 / branches 100 / functions 100 |
+| e2e ART1..ART7 (real 3-node Raft over mTLS, leader kill, whole-cluster restart) | 7 passed locally (3.6 s) |
+| cluster suite | 3 549 tests in 269 files (one pre-existing `/nonexistent` environment case differs in the sandbox; CI is the verdict) |
+| mutation targets | the four new files are added to the cluster target; thresholds unchanged (92 / 88 / 86) |
+| `check:gates`, `check:e2e-inventory`, `check:docs-api`, `check:public-types`, `check:doc-examples`, `check:english` | pass |
+| local preflight | pending on the clean commit (see ROADMAP) |
+| CI run | pending on the clean commit |

@@ -35,7 +35,7 @@ export interface ArtifactResult {
 }
 
 /** Outcome of verifying content against a digest and the backing bytes. */
-export interface VerificationResult {
+export interface ArtifactVerificationResult {
   valid: boolean;
   reason?: 'E_DIGEST_MISMATCH' | 'E_NO_SOURCE';
 }
@@ -63,7 +63,7 @@ export class ArtifactStore {
   }
 
   /** Verify content identity and, when possible, the bytes behind the digest. */
-  verify(digest: ArtifactDigest, content: Uint8Array): VerificationResult {
+  verify(digest: ArtifactDigest, content: Uint8Array): ArtifactVerificationResult {
     if (computeDigest(content) !== digest) {
       return { valid: false, reason: 'E_DIGEST_MISMATCH' };
     }

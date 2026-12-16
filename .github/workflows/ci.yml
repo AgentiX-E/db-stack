@@ -419,6 +419,13 @@ jobs:
       - name: One budget across three processes (S31..S35)
         run: pnpm --filter @agentix-e/db-e2e run test:cluster-decision
 
+      # ART1..ART7: a content-addressed artifact on three processes. The store commits the
+      # manifest and its bytes as one log entry, so the same bytes answer stored:false on
+      # every replica, a survivor reads them after the leader is killed, and a whole-cluster
+      # restart rebuilds the registry from the durable log.
+      - name: Content-addressed artifacts across a real cluster (ART1..ART7)
+        run: pnpm --filter @agentix-e/db-e2e run test:artifact-store
+
       # S50/S51: the read path. A lease read that commits nothing, and a leader whose
       # majority is gone refusing to answer from its own register. The second case kills two
       # processes, so it owns an invocation: a sibling cluster competing for the same two

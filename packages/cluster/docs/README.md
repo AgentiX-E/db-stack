@@ -1,6 +1,7 @@
 # Cluster package documentation
 
 - [API reference](api-reference.md) — public types and entry points, with signatures.
+- [Replicated artifacts](artifacts.md) — content-addressed manifests and bytes committed as one log entry, idempotent `put`, snapshots that carry the registry past log truncation.
 - [Ordered decisions](decisions.md) — a budget is a decision, not a row: the register, the log,
   the refusal, and the snapshot that keeps both.
 - [Access layer](edge.md) — the protocol face, its client and its host: frame wire, named
