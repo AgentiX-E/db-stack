@@ -8971,7 +8971,7 @@ position and a node that never held the artifact answers for its digest after a 
 | new-file coverage | lines 100 / branches 100 / functions 100 |
 | e2e ART1..ART7 (real 3-node Raft over mTLS, leader kill, whole-cluster restart) | 7 passed locally (3.6 s) |
 | cluster suite | 3 549 tests in 269 files (one pre-existing `/nonexistent` environment case differs in the sandbox; CI is the verdict) |
-| mutation targets | the four new files are added to the cluster target; thresholds unchanged (92 / 88 / 86) |
+| mutation targets | the four new files are added to the cluster target; thresholds unchanged (92 / 88 / 86); cluster mutation score 97.64 (new files: `ArtifactCommand` 92.71, `ArtifactRegister` 90.91, `ArtifactReplica` 90.00, `ClusterArtifactStore` 88.30) |
 | `check:gates`, `check:e2e-inventory`, `check:docs-api`, `check:public-types`, `check:doc-examples`, `check:english` | pass |
-| local preflight | pending on the clean commit (see ROADMAP) |
-| CI run | pending on the clean commit |
+| local preflight | 19 / 19 steps on clean commit `e65af9e` (and on `ca40ebf`, the mutation config fix) |
+| CI run | 55 / 55 jobs green — run [49854148315](https://github.com/AgentiX-E/db-stack/actions/runs/49854148315) on `e7097e4`; cluster mutation requires the artifact suites in `vitest.mutation.config.ts`, which the first run caught as four files at 0 % NoCoverage |
