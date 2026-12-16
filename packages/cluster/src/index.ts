@@ -434,3 +434,54 @@ export type {
   ArtifactReplicationPort,
   ClusterArtifactStoreOptions,
 } from './tiering/ClusterArtifactStore';
+
+// ── Replicated audit trail ────────────────────────────────
+// The audit chain over Raft: the entry's bytes and its 13-element pre-image stay exactly
+// what the node-side stores seal, while LSN, epoch, idempotency key and causal parent
+// travel in the envelope around it. Every replica computes the same global order and the
+// same writer heads from the same log.
+export {
+  AUDIT_ENTRY_TYPE,
+  AUDIT_MARKER,
+  AUDIT_VERSION,
+  auditPayload,
+  decodeAudit,
+  encodeAudit,
+} from './audit/AuditCommand';
+export type { AuditCommand, AuditDecodeFailure, AuditEntryDraft } from './audit/AuditCommand';
+export { AuditRegister, AuditTimeoutError, verifyAuditEnvelopes } from './audit/AuditRegister';
+export type {
+  AuditAnchorMismatch,
+  AuditAppendAnswer,
+  AuditCarrierVerification,
+  AuditEnvelope,
+  AuditEntryView,
+  AuditExternalVerification,
+  AuditRegisterState,
+  AuditVerifyOptions,
+  PendingAudit,
+} from './audit/AuditRegister';
+export { AuditReplica, frameAudits, unframeAudits, withAudits } from './audit/AuditReplica';
+export type { AuditSnapshot } from './audit/AuditReplica';
+export {
+  AUDIT_CAUSAL_MISSING,
+  AUDIT_EPOCH_STALE,
+  AUDIT_KEY_CONFLICT,
+  AUDIT_NOT_ORDERED,
+  AuditCausalParentError,
+  AuditEpochStaleError,
+  AuditKeyConflictError,
+  AuditNotOrderedByMemberError,
+  ClusterAuditTrail,
+  DEFAULT_AUDIT_TIMEOUT_MS,
+  raftAdapterAuditPort,
+  raftGroupAuditPort,
+} from './audit/ClusterAuditTrail';
+export type {
+  AuditAppendInput,
+  AuditAppendResult,
+  AuditProposal,
+  AuditReplicationPort,
+  ClusterAuditTrailOptions,
+  IAuditCarrier,
+} from './audit/ClusterAuditTrail';

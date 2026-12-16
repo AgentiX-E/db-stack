@@ -77,6 +77,8 @@ export default defineConfig({
       '@agentix-e/db-node/chaosengine': path.resolve(root, '../node/src/chaosengine/index.ts'),
       '@agentix-e/db-node/core': path.resolve(root, '../node/src/core/index.ts'),
       '@agentix-e/db-node/extension': path.resolve(root, '../node/src/extension/index.ts'),
+      '@agentix-e/db-node/audit': path.resolve(root, '../node/src/audit/index.ts'),
+      '@agentix-e/db-node/core/types': path.resolve(root, '../node/src/core/types.ts'),
     },
   },
 });

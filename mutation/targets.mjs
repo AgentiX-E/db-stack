@@ -219,6 +219,15 @@ export const TARGETS = {
       "packages/cluster/src/tiering/ArtifactRegister.ts",
       "packages/cluster/src/tiering/ArtifactReplica.ts",
       "packages/cluster/src/tiering/ClusterArtifactStore.ts",
+      // IT-342: the replicated audit register. A mutant here is a chain sealed over the
+      // wrong previous link, an LSN assigned out of order, a duplicate key that appends a
+      // second event, a stale epoch accepted, a causal parent that was never committed,
+      // a snapshot that restores a trail it cannot verify, or a verifier that reports ok
+      // over a damaged trail.
+      "packages/cluster/src/audit/AuditCommand.ts",
+      "packages/cluster/src/audit/AuditRegister.ts",
+      "packages/cluster/src/audit/AuditReplica.ts",
+      "packages/cluster/src/audit/ClusterAuditTrail.ts",
       // IT-281: the record a leader lease is argued from. `quorumWithin` is the same
       // arithmetic as `hasQuorum` with the window as an argument, and the argument is the
       // whole safety property: a `>=` that becomes `>` counts an answer at exactly the

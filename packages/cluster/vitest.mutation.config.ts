@@ -109,6 +109,9 @@ export default defineConfig({
       // reported NoCoverage — a verdict that is "no test was asked", not "no test objected".
       'src/__tests__/unit/IT341-artifact-replication.test.ts',
       'src/__tests__/unit/IT341-cluster-artifact-store.test.ts',
+      // IT-342: the audit carrier, judged by its wire/register/replica and client/port suites.
+      'src/__tests__/unit/IT342-audit-register.test.ts',
+      'src/__tests__/unit/IT342-cluster-audit-trail.test.ts',
       'src/__tests__/unit/IT281-the-lease-expires-before-the-election.test.ts',
       // IT-284: the resolver and the three absences it names. One suite, because the
       // file has one job: answer "which dialect does this shard speak" the same way for

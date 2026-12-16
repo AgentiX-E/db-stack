@@ -29,17 +29,22 @@ import {
   MemoryStorageEngine,
   EngineBackedReplica,
   ArtifactRegister,
+  AuditRegister,
   ClusterArtifactStore,
+  ClusterAuditTrail,
   DecisionRegister,
   RaftDecisionLog,
   frameArtifacts,
+  frameAudits,
   frameDecisions,
   raftAdapterArtifactPort,
+  raftAdapterAuditPort,
   parseFencingToken,
   formatFencingToken,
   raftAdapterPort,
   stampFencingTokenOnEntry,
   unframeArtifacts,
+  unframeAudits,
   unframeDecisions,
 } from '@agentix-e/db-cluster';
 
@@ -89,6 +94,13 @@ const register = new DecisionRegister();
  * the size and the bytes; every replica's register computes `stored` from the same position.
  */
 const artifacts = new ArtifactRegister();
+
+/**
+ * The replicated audit register. An append is an ordinary log entry: every replica seals
+ * the same writer chain at the same LSN, and retries with the same idempotency key resolve
+ * to the original position.
+ */
+const audits = new AuditRegister();
 
 /**
  * Translate this node's command format into the engine's.
@@ -194,6 +206,11 @@ async function main() {
     register: artifacts,
   });
 
+  const auditTrail = new ClusterAuditTrail({
+    port: raftAdapterAuditPort(adapter),
+    register: audits,
+  });
+
   // The engine's applied state, not the log, is what has to survive a restart.
   adapter.setApplicationSnapshotHandlers({
     // The boundary is Raft's log position, not the engine's watermark: the two
@@ -212,11 +229,15 @@ async function main() {
       const base = cfg.unframedSnapshots === true ? engineBytes : frameDecisions(register.encode(), engineBytes);
       // Artifacts are framed only when one has been stored, so a snapshot from a
       // deployment that never used them stays byte-identical to the earlier format.
-      return artifacts.state().artifacts === 0 ? base : frameArtifacts(artifacts.encode(), base);
+      const wrapped = artifacts.state().artifacts === 0 ? base : frameArtifacts(artifacts.encode(), base);
+      return audits.state().entries === 0 ? wrapped : frameAudits(audits.encode(), wrapped);
     },
     installSnapshot: async (data) => {
-      const artifactFrame = unframeArtifacts(data);
-      const inner = artifactFrame === null ? data : artifactFrame.inner;
+      const auditFrame = unframeAudits(data);
+      const afterAudit = auditFrame === null ? data : auditFrame.inner;
+      if (auditFrame !== null) audits.decode(auditFrame.audits);
+      const artifactFrame = unframeArtifacts(afterAudit);
+      const inner = artifactFrame === null ? afterAudit : artifactFrame.inner;
       if (artifactFrame !== null) artifacts.decode(artifactFrame.artifacts);
       const framed = unframeDecisions(inner);
       if (framed === null) {
@@ -231,11 +252,22 @@ async function main() {
     // the log: those entries are already compacted away, so a node that starts anyway
     // answers reads out of a hole.
     appliedIndex: () =>
-      Math.max(replica.lastAppliedIndex(), register.state().appliedIndex, artifacts.state().appliedIndex),
+      Math.max(
+        replica.lastAppliedIndex(),
+        register.state().appliedIndex,
+        artifacts.state().appliedIndex,
+        audits.state().appliedIndex,
+      ),
   });
 
   await adapter.init(
     async (data, index, term) => {
+      // An audit entry is consumed here and never reaches the engine below: the trail is
+      // middleware state, not a row of the database behind it.
+      if (audits.absorbProposed(data, index ?? 0)) {
+        send({ type: 'applied', nodeId: cfg.id, data });
+        return;
+      }
       // An artifact entry is consumed here and never reaches the engine below: the
       // engine's state is the database, and a content-addressed manifest is middleware.
       if (artifacts.absorbProposed(data, index ?? 0)) {
@@ -473,6 +505,61 @@ async function main() {
           type: 'decision:state',
           nodeId: cfg.id,
           data: { value: register.value(msg.key) ?? null, request: msg.request, ...register.state() },
+        });
+      } else if (msg.cmd === 'audit:append') {
+        try {
+          const result = await auditTrail.append({
+            writer: msg.writer,
+            idempotencyKey: msg.idempotencyKey,
+            entry: msg.entry,
+            causalParentHash: msg.causalParentHash ?? null,
+            epoch: msg.epoch ?? 0,
+          });
+          send({ type: 'audit:append', nodeId: cfg.id, data: { ...result, request: msg.request } });
+        } catch (error) {
+          send({
+            type: 'audit:refused',
+            nodeId: cfg.id,
+            data: {
+              code: error?.code ?? null,
+              leaderId: error?.leaderId ?? null,
+              currentEpoch: error?.currentEpoch ?? null,
+              message: String(error?.message ?? error),
+              request: msg.request,
+            },
+          });
+        }
+      } else if (msg.cmd === 'audit:read') {
+        send({
+          type: 'audit:read',
+          nodeId: cfg.id,
+          data: { envelope: (await auditTrail.entry(msg.lsn)) ?? null, request: msg.request },
+        });
+      } else if (msg.cmd === 'audit:range') {
+        send({
+          type: 'audit:range',
+          nodeId: cfg.id,
+          data: { envelopes: await auditTrail.range(msg.from, msg.to), request: msg.request },
+        });
+      } else if (msg.cmd === 'audit:heads') {
+        send({
+          type: 'audit:heads',
+          nodeId: cfg.id,
+          data: { heads: await auditTrail.heads(), request: msg.request },
+        });
+      } else if (msg.cmd === 'audit:verify') {
+        const anchor = Array.isArray(msg.anchor) ? new Map(msg.anchor.map((head) => [head.writer, head])) : undefined;
+        const report = await auditTrail.verify({
+          ...(anchor === undefined ? {} : { anchor }),
+          ...(Array.isArray(msg.anchors) ? { anchors: msg.anchors } : {}),
+          ...(msg.requireAnchors === true ? { requireAnchors: true } : {}),
+        });
+        send({ type: 'audit:verify', nodeId: cfg.id, data: { report, request: msg.request } });
+      } else if (msg.cmd === 'audit:state') {
+        send({
+          type: 'audit:state',
+          nodeId: cfg.id,
+          data: { ...audits.state(), heads: audits.heads(), request: msg.request },
         });
       } else if (msg.cmd === 'artifact:put') {
         try {

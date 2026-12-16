@@ -1,6 +1,7 @@
 # Cluster package documentation
 
 - [API reference](api-reference.md) — public types and entry points, with signatures.
+- [Replicated audit trail](audit-carrier.md) — the node-side audit chain sealed and ordered over Raft, with LSN, epoch, idempotency, causal parents and anchors.
 - [Replicated artifacts](artifacts.md) — content-addressed manifests and bytes committed as one log entry, idempotent `put`, snapshots that carry the registry past log truncation.
 - [Ordered decisions](decisions.md) — a budget is a decision, not a row: the register, the log,
   the refusal, and the snapshot that keeps both.

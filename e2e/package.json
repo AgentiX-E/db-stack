@@ -78,7 +78,8 @@
     "test:reply-void": "vitest run tests/reply-void-unreachable-owner.test.ts",
     "test:ycsb-report": "vitest run tests/ycsb-report.test.ts",
     "test:ycsb-ledger": "vitest run tests/IT183-ycsb-failure-ledger.test.ts",
-    "test:artifact-store": "vitest run tests/artifact-replication.test.ts"
+    "test:artifact-store": "vitest run tests/artifact-replication.test.ts",
+    "test:audit-carrier": "vitest run tests/audit-carrier.test.ts"
   },
   "dependencies": {
     "@agentix-e/db-cluster": "workspace:*",

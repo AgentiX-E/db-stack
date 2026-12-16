@@ -123,6 +123,15 @@ export interface NodeMessage {
     | 'artifact:list'
     | 'artifact:state'
     | 'artifact:refused'
+    // The replicated audit trail's answers: a committed append, envelopes by LSN, heads,
+    // the verification report, the register state, and a named refusal.
+    | 'audit:append'
+    | 'audit:read'
+    | 'audit:range'
+    | 'audit:heads'
+    | 'audit:verify'
+    | 'audit:state'
+    | 'audit:refused'
     // The stand-alone face's answers to its supervisor: a drain's verdict, and a reload
     // that was applied. Both are the face's own words, so the harness has to know them.
     | 'drained'

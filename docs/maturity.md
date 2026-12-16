@@ -8975,3 +8975,59 @@ position and a node that never held the artifact answers for its digest after a 
 | `check:gates`, `check:e2e-inventory`, `check:docs-api`, `check:public-types`, `check:doc-examples`, `check:english` | pass |
 | local preflight | 19 / 19 steps on clean commit `e65af9e` (and on `ca40ebf`, the mutation config fix) |
 | CI run | 55 / 55 jobs green — run [49854148315](https://github.com/AgentiX-E/db-stack/actions/runs/49854148315) on `e7097e4`; cluster mutation requires the artifact suites in `vitest.mutation.config.ts`, which the first run caught as four files at 0 % NoCoverage |
+
+## IT-342 — replicated audit trail over Raft
+
+The node-side audit chain verified one writer's local file; nothing in the cluster layer
+carried an `AuditEntry` over Raft. `ClusterAuditTrail` closes that gap without touching
+the entry's bytes or its 13-element pre-image: LSN, epoch, idempotency key and causal
+parent live in the envelope around the entry, the register seals `entry.chain` with the
+same `sealEntry` the node stores use, and an exported trail verifies byte for byte with
+`verifyTrail`.
+
+### What is replicated
+
+| Piece     | Contract                                                                                                                                                                                                                                                                   |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Wire form | `AUDIT_MARKER = '__dbAudit'`, `AUDIT_VERSION = 1`, `AUDIT_ENTRY_TYPE = 'cluster-audit'`; envelope `{ id, op: 'append', writer, idempotencyKey, causalParentHash, epoch, entry }` with strict draft/shape validation (`decodeAudit` answers `marker` / `version` / `shape`) |
+| Register  | `AuditRegister`: deterministic apply assigning `lsn`, sealing the writer chain (`seq`/`prev`/`hash`), idempotency table, epoch watermark, committed-hash set for causal parents, defensive copies, sorted heads, snapshot `encode`/`decode` re-verifying every link        |
+| Verifier  | `verifyAuditEnvelopes(envelopes, options)`: `verifyTrail` over LSN-ordered entries plus LSN continuity, key uniqueness, epoch monotonicity, causal-parent existence, anchor floor and external anchor records                                                              |
+| Replica   | `AuditReplica`: consumes audit entries before the engine, reports the higher watermark, frames the register with `DBAU` (`frameAudits` / `unframeAudits`)                                                                                                                  |
+| Client    | `ClusterAuditTrail` / `IAuditCarrier`: leader-only `append` resolved from this replica's apply, barrier-aware reads (`entry`, `range`, `entries`, `head`, `heads`, `verify`), ports over `RaftGroup` and `RaftAdapter`                                                     |
+
+### Failure semantics
+
+| Event                                       | Answer                                                                        |
+| ------------------------------------------- | ----------------------------------------------------------------------------- |
+| duplicate key, identical draft              | original envelope, `duplicate: true`, no second entry                         |
+| duplicate key, different draft              | `E_AUDIT_KEY_CONFLICT` (`AuditKeyConflictError`), state unchanged             |
+| command epoch below watermark               | `E_AUDIT_EPOCH_STALE` (`AuditEpochStaleError`), state unchanged               |
+| causal parent not an earlier committed hash | `E_AUDIT_CAUSAL_MISSING` (`AuditCausalParentError`)                           |
+| `append` on a follower                      | `E_AUDIT_NOT_ORDERED` (`AuditNotOrderedByMemberError`), `leaderId` in a field |
+| no answer within deadline                   | `E_AUDIT_TIMEOUT` (`AuditTimeoutError`), waiter removed                       |
+| audit entry on apply                        | consumed by the register, never reaches the engine                            |
+| leader killed / whole-cluster restart       | all entries readable, heads equal, idempotency answers rebuilt from the log   |
+
+### Changes
+
+| Area               | Change                                                                                                          | Files                                                                                                                                                                           |
+| ------------------ | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Wire and register  | `AuditCommand`, `AuditRegister`, `verifyAuditEnvelopes`                                                         | `packages/cluster/src/audit/AuditCommand.ts`, `AuditRegister.ts`                                                                                                                |
+| Replica and client | `AuditReplica`, `ClusterAuditTrail`, `IAuditCarrier`, refusals, Raft ports                                      | `packages/cluster/src/audit/AuditReplica.ts`, `ClusterAuditTrail.ts`                                                                                                            |
+| Public surface     | audit layer exported from the package root; node audit chain reused for byte-identical sealing                  | `packages/cluster/src/index.ts`, `packages/cluster/tsconfig.json`, `packages/cluster/vitest.config.ts`                                                                          |
+| Tests              | 37 unit cases at 100 % lines / branches / functions on the four new files; 9 real-process e2e cases             | `packages/cluster/src/__tests__/unit/IT342-*.test.ts`, `e2e/tests/audit-carrier.test.ts`                                                                                        |
+| E2E wiring         | harness audit commands, apply-path consumption, snapshot framing, `test:audit-carrier` in the root chain and CI | `e2e/harness/raft-node.mjs`, `e2e/harness/support.ts`, `e2e/package.json`, `package.json`, `.github/workflows/ci.yml`                                                           |
+| Docs and gates     | cluster audit trail page; mutation target includes the four new files and both suites; test counts refreshed    | `packages/cluster/docs/audit-carrier.md`, `packages/cluster/docs/README.md`, `packages/cluster/README.md`, `mutation/targets.mjs`, `packages/cluster/vitest.mutation.config.ts` |
+
+### Acceptance
+
+| Criterion                                                                                                                                                                                         | Result                                                                                                                |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| new unit suites                                                                                                                                                                                   | 37 passed (25 register/wire/replica/verifier + 12 client/ports)                                                       |
+| new-file coverage                                                                                                                                                                                 | lines 100 / branches 100 / functions 100                                                                              |
+| e2e AUD1..AUD9 (real 3-node Raft over mTLS: three writers, retry, anchors, conflict, stale epoch, missing parent, follower refusal, leader kill with `verifyTrail` export, whole-cluster restart) | 9 passed locally (6.0 s)                                                                                              |
+| cluster suite                                                                                                                                                                                     | 3 586 tests in 271 files (one pre-existing `/nonexistent` environment case differs in the sandbox; CI is the verdict) |
+| mutation targets                                                                                                                                                                                  | the four new files and both suites are added; thresholds unchanged (92 / 88 / 86)                                     |
+| `check:gates`, `check:e2e-inventory` (68 / 65 / 65), `check:docs-api`, `check:public-types`, `check:doc-examples`, `check:english`                                                                | pass                                                                                                                  |
+| local preflight                                                                                                                                                                                   | pending on the clean commit                                                                                           |
+| CI run                                                                                                                                                                                            | pending on the clean commit                                                                                           |

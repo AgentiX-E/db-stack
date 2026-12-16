@@ -426,6 +426,13 @@ jobs:
       - name: Content-addressed artifacts across a real cluster (ART1..ART7)
         run: pnpm --filter @agentix-e/db-e2e run test:artifact-store
 
+      # AUD1..AUD9: the audit trail over Raft. Three writers append through the leader,
+      # a retry resolves to its original LSN, conflicts, stale epochs and unknown causal
+      # parents are refused by name, and the survivors of a leader kill and a whole-cluster
+      # restart agree on the LSN order, the writer heads and the exported verifyTrail result.
+      - name: Replicated audit trail across a real cluster (AUD1..AUD9)
+        run: pnpm --filter @agentix-e/db-e2e run test:audit-carrier
+
       # S50/S51: the read path. A lease read that commits nothing, and a leader whose
       # majority is gone refusing to answer from its own register. The second case kills two
       # processes, so it owns an invocation: a sibling cluster competing for the same two
