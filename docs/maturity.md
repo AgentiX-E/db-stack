@@ -9492,3 +9492,44 @@ carriage while tampering is detected at every carrier.
 The new SSO files are not yet in `mutation/targets.mjs`; adding them with killer cases
 against the first run's survivors is the next step. No authorization-code/PKCE browser
 flow is implemented in the product; that remains the host IdP's responsibility.
+
+## IT-354..IT-357 — Host-neutral contracts, host-supplied vocabulary and the storage boundary
+
+The public contracts had accumulated host vocabulary: the audit projection folded
+unrecognised operation and result names against one deployment's enums, policy rules
+could not express subject-attribute conditions, the tenancy primitive carried a fixed
+resource-type table, and `@agentix-e/db-node` shipped an S3 backend together with its
+AWS SDK dependency tree. IT-354..IT-357 make each contract host-neutral without
+changing any frozen wire format or decision outcome for existing inputs.
+
+### Changes
+
+| Area | Change | Files |
+| ---- | ------ | ----- |
+| Audit projection v2 | `AUDIT_PROJECTION_VERSION=2` with a host-supplied vocabulary port (`id`, `operations`, `results`, `numericFields`), `other` folding, `E_AUDIT_PROJECTION_VOCABULARY` checked before range/order validation, vocabulary digest domain, default vocabulary without domain labels, layout unchanged | `packages/cluster/src/audit/AuditProjection.ts` |
+| Condition language | shared 13-operator condition language (node budget 64, depth 8, `all`/`any` 1–16, `in`/`nin` 1–64), JSON structural `eq`/`ne`, total evaluation on malformed nodes, missing/type-mismatch false | `packages/node/src/auth/identity/ConditionLanguage.ts` |
+| Policy rules | `DecisionEngine.subjectCondition` over `subject.<claim>`, `subject.groups`, `subject.roles`, `subject.tenant` and `context.<key>`; five named compile-time refusal codes; `requestDigest` covers condition results | `packages/node/src/auth/identity/DecisionEngine.ts` |
+| Tenancy primitive | `defineTenancyVocabulary({resourceTypes})` validates, freezes and derives `type:verb` operations; NovaDB's eleven rows move to `LegacyHostVocabulary.ts`; `StandardTenancy.ts` keeps a compatibility surface | `packages/node/src/auth/identity/TenancyVocabulary.ts`, `LegacyHostVocabulary.ts`, `StandardTenancy.ts` |
+| Manifest | `stack` is the primary tenancy block, `novadb` remains a byte-identical legacy alias; disagreement is rejected by `check-gates` | `@agentix-e/db-specs` manifest types, `scripts/check-gates.mjs` |
+| Storage boundary | `@agentix-e/db-node` keeps only `IStorageBackend` (six methods), `FileSystemStorageBackend`, `InMemoryStorageBackend` and `runStorageBackendConformance` (eight named checks); cloud SDK imports and manifest entries are zero | `packages/node/src/backup/`, package manifests |
+| Gates | `check:neutrality` and `check:dependency-closure` wired into `verify`, `preflight` (21 steps) and CI `quality` | `scripts/check-neutrality.mjs`, `scripts/check-dependency-closure.mjs`, `scripts/preflight.mjs`, `.github/workflows/ci.yml` |
+| Docs | public contract pages updated; internal design records in `db-stack-docs` | `packages/node/docs/`, `db-stack-docs/design/`, `db-stack-docs/reports/PROGRESS-2026-12-17l-neutral-contracts-and-host-boundaries.md` |
+
+### Acceptance
+
+| Criterion | Result |
+| --------- | ------ |
+| node suite | 4 861 cases in 291 files, coverage run exit 0 |
+| cluster suite | 3 633 cases in 275 files, coverage run exit 0 |
+| new-file coverage | `ConditionLanguage.ts` 100 / 100 / 100 / 100; `TenancyVocabulary.ts` 99.33 / 99.46 / 100 / 99.33; `StorageBackendConformance.ts` 100 / 97.14 / 100 / 100; `LegacyHostVocabulary.ts` 100 all |
+| mutation (node) | 96.37 % package score; new targets `TenancyVocabulary.ts` 95.30 %, `DecisionEngine.ts` 85.11 %, `StorageBackendConformance.ts` 81.51 %, `ConditionLanguage.ts` 83.61 %, `LegacyHostVocabulary.ts` n/a (0 mutants), all with 0 uncovered |
+| mutation (cluster) | 97.02 %; `Mutation (federation)` 96.48 % |
+| gates | `check:neutrality` 0 hits; `check:dependency-closure` 0 hits; `check:gates`, `check:docs-api`, `check:doc-examples`, `check:english`, `check:script-coverage` (27 scripts ≥95 %) green |
+| local preflight | 21 / 21 steps on clean commit `31e6fcd` |
+| CI run | 56 / 56 jobs green — run [50051823210](https://github.com/AgentiX-E/db-stack/actions/runs/50051823210) on `30c0bd8` (`31e6fcd` local tree) |
+
+### Residue
+
+Cloud storage backends live in host extensions rather than the base packages; hosts
+implement `IStorageBackend` and run the conformance suite. Cross-version upgrade E2E,
+compressed soak/chaos in PR gates and reference adapters remain on the roadmap.
