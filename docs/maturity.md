@@ -9084,10 +9084,10 @@ forking either mirror.
 | new-file coverage | lines 100 / branches 100 / functions 100 |
 | e2e CAR1..CAR5 (two real 3-node Raft clusters over TLS 1.3 mTLS) | 5 passed locally (3.4 s) |
 | federation suite | 2 325 tests in 177 files (exit 0 on the full coverage run; 22 new cases) |
-| mutation targets | the four carriage files and both unit suites are added; thresholds unchanged (85 / 75 / 70); federation mutation score pending |
+| federation mutation | 96.48 % overall (thresholds unchanged: 85 / 75 / 70); new carriage files 83.24 (CarriedRecord) / 83.02 (CarriageFence) / 85.83 (CarriageInbox) / 85.52 (CarriageRelay), no NoCoverage; timeout ledger passed |
 | `check:gates`, `check:e2e-inventory` (69 / 66 / 66), `check:docs-api`, `check:public-types`, `check:doc-examples`, `check:english` | pass |
-| local preflight | pending |
-| CI run | pending |
+| local preflight | 19 / 19 steps on clean commit `b2a8039` |
+| CI run | 55 / 55 jobs green — run [49953495970](https://github.com/AgentiX-E/db-stack/actions/runs/49953495970) on `66feb69` (`b2a8039` local tree) |
 
 ### Residue
 
@@ -9146,10 +9146,10 @@ witness and feed those records back to `verify()` as first-class anchors.
 | new-file coverage | lines 100 / branches 100 / functions 100 |
 | e2e AUD1..AUD11 (three real Raft processes over mTLS) | 11 passed locally (4.4 s); AUD10 and AUD11 new |
 | cluster suite | 3 601 passed, 1 pre-existing `/nonexistent` environment case failed as root; 3 602 tests in 273 files |
-| mutation targets | `AuditProjection.ts` and `AuditAnchors.ts` added with both unit suites; thresholds unchanged (85 / 75 / 70); cluster mutation score pending |
-| public gates | pending |
-| local preflight | pending |
-| CI run | pending |
+| cluster mutation | 95.43 % overall (thresholds unchanged: 92 / 88 / 86); new files `AuditAnchors.ts` 90.61, `AuditProjection.ts` 91.79, no NoCoverage |
+| public gates | pass (`check:gates`, `check:e2e-inventory` 69 / 66 / 66, `check:docs-api`, `check:public-types`, `check:doc-examples`, `check:english`) |
+| local preflight | 19 / 19 steps on clean commit `d12a985` |
+| CI run | 55 / 55 jobs green — run [49956798543](https://github.com/AgentiX-E/db-stack/actions/runs/49956798543) on `99408bb` (`d12a985` local tree) |
 
 ### Residue
 
@@ -9182,8 +9182,8 @@ same heads and `verify()` ok, and a follower serves the artifact bytes and verif
 | e2e AUD1..AUD12 (three real Raft processes over mTLS) | 12 passed locally (6.8 s); AUD12 new |
 | log compaction observed | each node's `wal` reports a snapshot at index ≥ 4 and a retained floor above 1 |
 | post-restart reads | every member returns the same audit heads and `verify().ok`, follower serves and verifies artifact bytes |
-| local preflight | pending |
-| CI run | pending |
+| local preflight | 19 / 19 steps on clean commit `f64e782` |
+| CI run | 55 / 55 jobs green — run [49962560858](https://github.com/AgentiX-E/db-stack/actions/runs/49962560858) on `426a6ad` (`f64e782` local tree) |
 
 ### Residue
 
