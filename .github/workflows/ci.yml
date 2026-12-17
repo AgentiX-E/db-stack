@@ -130,6 +130,24 @@ jobs:
       - name: Prettier on the files no package owns (scripts, workflows, root pages)
         run: pnpm format:check:repo
 
+  # ── Formal verification ────────────────────────────────────────────
+  # The TLA+ specifications were checked by hand, which is how a model whose
+  # state graph never closed (RequestVote had no term cap) kept the status
+  # "manual" for years. TLC now runs the two bounded models on every push: the
+  # JointConsensus safety model and the election safety model.
+  tla-model-check:
+    name: TLA+ model checking (bounded TLC)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Bounded TLC over JointConsensus and JointConsensusElection
+        run: bash packages/cluster/tla/tla-check.sh
+
   # ── Unit tests (fast, isolated) ────────────────────────────────────
   unit:
     name: Unit (${{ matrix.package }})
@@ -1359,6 +1377,7 @@ jobs:
       [
         typecheck,
         quality,
+        tla-model-check,
         unit,
         control-plane,
         projection-contract,
@@ -1395,6 +1414,7 @@ jobs:
           echo "|-----|--------|" >> $GITHUB_STEP_SUMMARY
           echo "| typecheck | ${{ needs.typecheck.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| quality | ${{ needs.quality.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| tla-model-check | ${{ needs.tla-model-check.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| unit | ${{ needs.unit.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| control-plane | ${{ needs.control-plane.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| projection-contract | ${{ needs.projection-contract.result }} |" >> $GITHUB_STEP_SUMMARY
@@ -1421,7 +1441,8 @@ jobs:
           echo "| benchmark | ${{ needs.benchmark.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| mutation | ${{ needs.mutation.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| security | ${{ needs.security.result }} |" >> $GITHUB_STEP_SUMMARY
-          for r in "${{ needs.typecheck.result }}" "${{ needs.quality.result }}" "${{ needs.unit.result }}" \
+          for r in "${{ needs.typecheck.result }}" "${{ needs.quality.result }}" \
+                   "${{ needs.tla-model-check.result }}" "${{ needs.unit.result }}" \
                    "${{ needs.control-plane.result }}" "${{ needs.projection-contract.result }}" \
                    "${{ needs.audit-acceptance.result }}" \
                    "${{ needs.engine-conformance.result }}" "${{ needs.integration.result }}" \

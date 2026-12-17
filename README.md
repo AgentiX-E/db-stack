@@ -117,7 +117,7 @@ packages/cluster/
   src/assemblers/     membership, scaling, rollout, chaos translation
   src/testing/        published test harness
   src/__tests__/      unit · integration · chaos · boundary · linearizability · soak
-  tla/                TLA+ specs (JointConsensus, LogReplication)
+  tla/                TLA+ specs (JointConsensus, JointConsensusElection), checked by TLC in CI
   bench/              YCSB harnesses
 
 packages/federation/
@@ -165,7 +165,7 @@ the packages needs.
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | Throughput / latency percentiles        | **YCSB** core workloads A, B, C, D, F against a real 3-node cluster (E is scan-as-read, a degraded measure — the engine-agnostic node protocol has no range-scan command) | `e2e/bench/real-ycsb.ts`, nightly workflow                                        |
 | Linearizability of concurrent histories | Wing & Gong / Knossos-style checker (`LinearizabilityChecker`)                                                                                                            | `packages/cluster/src/testing`, chaos suites                                      |
-| Consensus safety                        | **TLA+** specs for joint consensus and log replication                                                                                                                    | `packages/cluster/tla/`                                                           |
+| Consensus safety                        | **TLA+** safety models for joint consensus and leader election, bounded TLC run in CI                                                                                     | `packages/cluster/tla/`                                                           |
 | Crash/partition behaviour               | Jepsen-style chaos harness (partitions, drops, leader kills)                                                                                                              | `packages/cluster/src/__tests__/chaos`, `packages/federation/src/__tests__/chaos` |
 | Package consumability                   | import every published entry point from `dist` in plain Node                                                                                                              | `scripts/check-package.mjs`                                                       |
 
@@ -173,9 +173,11 @@ the packages needs.
 
 `.github/workflows/ci.yml` runs, on every push and pull request:
 
-typecheck (per package) → unit (per package) → integration (per package) →
-coverage (per package, 95% per dimension) → coverage gate (all packages) →
-E2E (real TLS clusters) → packaging check → security (SCA + secret scan).
+typecheck (per package) → quality (lint, format, structural gates) → TLA+ model
+checking (bounded TLC over the Raft safety specs) → unit (per package) →
+integration (per package) → coverage (per package, 95% per dimension) →
+coverage gate (all packages) → E2E (real TLS clusters) → packaging check →
+security (SCA + secret scan).
 
 `.github/workflows/benchmark.yml` runs nightly: YCSB against a real cluster and the
 long-term stability soak.

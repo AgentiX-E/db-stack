@@ -75,6 +75,8 @@ RequestVote ==
     \* candidate in the current term (vote is already committed).
     /\ serverState[n] \in {"follower", "candidate"}
     /\ (votedFor[n] = None \/ votedFor[n] = n)
+    \* Term cap: without it currentTerm is unbounded and the state graph never closes.
+    /\ currentTerm[n] < MaxTerm
     /\ serverState' = [n2 \in Nodes |-> IF n2 = n THEN "candidate" ELSE serverState[n2]]
     /\ currentTerm' = [n2 \in Nodes |-> IF n2 = n THEN currentTerm[n] + 1 ELSE currentTerm[n2]]
     /\ votedFor' = [n2 \in Nodes |-> IF n2 = n THEN n ELSE votedFor[n2]]

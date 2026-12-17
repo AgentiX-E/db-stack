@@ -1,74 +1,105 @@
-#!/bin/bash
-# tla-check.sh — Download tla2tools.jar and run TLC model checker on JointConsensus
-# Usage: bash tla/tla-check.sh [model_path]
-# Will auto-download tla2tools.jar if not present.
+#!/usr/bin/env bash
+# tla-check.sh — run TLC over every bounded Raft specification.
+#
+# The specifications are bounded by MaxTerm so their state graphs are finite.
+# `-deadlock` is required: a bounded run always ends in a state where no term
+# can be incremented further, and that terminal state is the boundary of the
+# explored space rather than a failure. A run passes only when TLC reports
+# "Model checking completed. No error has been found." for every model.
+#
+# Usage: bash tla/tla-check.sh [model.tla ...]
+#
+# tla2tools.jar is downloaded on first use from the pinned release and verified
+# against its SHA-256 digest; set TLA_JAR to point at a pre-fetched copy.
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-MODEL="${1:-$SCRIPT_DIR/JointConsensus.tla}"
-MODEL_NAME="$(basename "$MODEL" .tla)"
-TLA_JAR="$SCRIPT_DIR/tla2tools.jar"
+TLA_VERSION="1.8.0"
+TLA_SHA256="b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7"
+TLA_URL="https://github.com/tlaplus/tlaplus/releases/download/v${TLA_VERSION}/tla2tools.jar"
+TLA_JAR="${TLA_JAR:-${SCRIPT_DIR}/tla2tools.jar}"
 
-# ── Download tla2tools.jar if missing ──
+checksum() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
+
 if [ ! -f "$TLA_JAR" ]; then
-  echo "⏳ Downloading tla2tools.jar..."
-  
-  # Try multiple sources
-  for URL in \
-    "https://github.com/tlaplus/tla2tools/releases/download/v1.6.1/tla2tools.jar" \
-    "https://github.com/tlaplus/tla2tools/releases/download/1.6.1/tla2tools.jar" \
-    "https://tla.msr-inria.inria.fr/tlatoolbox/update-site/tla2tools.jar" \
-    "https://nightly.tlaplus.org/tla2tools.jar"; do
-    if curl -sLf --connect-timeout 10 -o "$TLA_JAR" "$URL" 2>/dev/null; then
-      JAR_SIZE=$(stat -c%s "$TLA_JAR" 2>/dev/null || stat -f%z "$TLA_JAR" 2>/dev/null)
-      if [ "${JAR_SIZE:-0}" -gt 100000 ]; then
-        echo "✅ Downloaded from: $URL ($(numfmt --to=iec $JAR_SIZE))"
-        break
-      fi
-    fi
-    rm -f "$TLA_JAR"
-  done
-
-  if [ ! -f "$TLA_JAR" ]; then
-    echo "ERROR: Could not download tla2tools.jar. Run manually:"
-    echo "  wget -O $TLA_JAR https://github.com/tlaplus/tla2tools/releases/download/v1.6.1/tla2tools.jar"
-    echo "Or place the jar at: $TLA_JAR"
+  echo "Fetching tla2tools ${TLA_VERSION}..."
+  if ! curl -sLf --connect-timeout 15 --max-time 120 -o "$TLA_JAR" "$TLA_URL"; then
+    echo "ERROR: could not download tla2tools.jar from ${TLA_URL}"
     exit 1
   fi
 fi
 
-# ── Find config ──
-CFG="${MODEL%.tla}MC.cfg"
-if [ ! -f "$CFG" ]; then
-  echo "WARN: No config file found at $CFG, running without it."
-  CFG=""
+actual="$(checksum "$TLA_JAR")"
+if [ "$actual" != "$TLA_SHA256" ]; then
+  echo "ERROR: tla2tools.jar checksum ${actual} does not match pinned ${TLA_SHA256}"
+  exit 1
 fi
 
-# ── Run TLC ──
-echo "🚀 Running TLC model checker on $MODEL_NAME..."
-echo "   Config: ${CFG:-none}"
-echo ""
-
-WORKDIR="$SCRIPT_DIR"
-cd "$WORKDIR"
-
-if [ -n "$CFG" ]; then
-  java -cp "$TLA_JAR" tlc2.TLC -modelcheck -config "$CFG" "$MODEL" 2>&1
-else
-  java -cp "$TLA_JAR" tlc2.TLC -modelcheck "$MODEL" 2>&1
+if ! command -v java >/dev/null 2>&1; then
+  echo "ERROR: java is required to run TLC"
+  exit 1
 fi
 
-# ── Parse result ──
-EXIT_CODE=$?
-if [ $EXIT_CODE -eq 0 ]; then
-  echo ""
-  echo "✅ TLC completed — all invariants checked."
-  echo "   States generated (approx): check output above."
-else
-  echo ""
-  echo "❌ TLC failed with exit code $EXIT_CODE"
-  echo "   Check the error trace above for invariant violation."
+# Distinct-state floors: a model that collapses to a handful of states still exits 0
+# with "No error found", so the gate also refuses a vacuous exploration. Raise a floor
+# only together with the model change that justifies it. Models passed on the command
+# line without a floor are checked for errors only.
+min_states_for() {
+  case "$(basename "$1" .tla)" in
+    JointConsensus) echo 700 ;;
+    JointConsensusElection) echo 230 ;;
+    *) echo 0 ;;
+  esac
+}
+
+MODELS=("$@")
+if [ "${#MODELS[@]}" -eq 0 ]; then
+  MODELS=("$SCRIPT_DIR/JointConsensus.tla" "$SCRIPT_DIR/JointConsensusElection.tla")
 fi
 
-exit $EXIT_CODE
+WORKDIR="$(mktemp -d)"
+trap 'rm -rf "$WORKDIR"' EXIT
+
+failed=0
+for model in "${MODELS[@]}"; do
+  name="$(basename "$model" .tla)"
+  cfg="${model%.tla}MC.cfg"
+  log="$WORKDIR/${name}.log"
+  echo "Model checking ${name} (config $(basename "$cfg"))..."
+  if [ -f "$cfg" ]; then
+    rc=0
+    java -XX:+UseParallelGC -cp "$TLA_JAR" tlc2.TLC -modelcheck -deadlock \
+      -workers 1 -metadir "$WORKDIR/states-${name}" -config "$cfg" "$model" >"$log" 2>&1 || rc=$?
+  else
+    rc=0
+    java -XX:+UseParallelGC -cp "$TLA_JAR" tlc2.TLC -modelcheck -deadlock \
+      -workers 1 -metadir "$WORKDIR/states-${name}" "$model" >"$log" 2>&1 || rc=$?
+  fi
+  if [ "$rc" -ne 0 ] || ! grep -q "Model checking completed. No error has been found." "$log"; then
+    echo "FAIL: ${name} (exit ${rc})"
+    tail -40 "$log"
+    failed=1
+    continue
+  fi
+  summary="$(grep -E "states generated" "$log" | tail -1 | sed 's/^[[:space:]]*//')"
+  distinct="$(printf '%s\n' "$summary" | sed -n 's/.* \([0-9][0-9]*\) distinct states found.*/\1/p')"
+  floor="$(min_states_for "$model")"
+  if [ -z "$distinct" ] || [ "$distinct" -lt "$floor" ]; then
+    echo "FAIL: ${name} explored ${distinct:-no} distinct states, below the floor of ${floor}"
+    failed=1
+    continue
+  fi
+  echo "PASS: ${name} — ${summary}"
+done
+
+if [ "$failed" -ne 0 ]; then
+  exit 1
+fi
+echo "TLC passed for ${#MODELS[@]} model(s)."

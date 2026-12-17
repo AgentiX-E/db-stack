@@ -5,7 +5,9 @@
 \* nextIndex, matchIndex, config, transitional) that cause exponential
 \* state explosion but don't affect election-safety invariants.
 \*
-\* Goal: exhaustive state-space coverage for NoTwoLeaders + liveness.
+\* Goal: exhaustive state-space coverage for NoTwoLeaders, OneLeaderPerTerm and
+\* LeadershipStable. Liveness is not asserted by the bounded configuration; see
+\* JointConsensusElectionMC.cfg.
 \*
 \* Bugs discovered in full model and fixed here:
 \*   1. RequestVote: (votedFor[n]=None \/ votedFor[n]=n) guard
@@ -119,8 +121,8 @@ SafetyInvariant ==
   /\ LeadershipStable
 
 \* Liveness: every election-eligible node eventually has a leader.
-\* This checks that the system doesn't get stuck with no leader
-\* when a term is active (one node should eventually win).
+\* Not part of the bounded check: the term cap forces terminal deadlock states and
+\* the specification has no fairness constraint over stuttering steps.
 
 \* TLC temporal properties: <>[]HasLeader
 HasLeader == \E n \in Nodes : serverState[n] = "leader"

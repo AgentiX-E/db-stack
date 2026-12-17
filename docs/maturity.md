@@ -158,29 +158,29 @@ the nine edges between former packages that disappeared took their version const
 `node` publishes 755 exports across its twenty-seven entry points, and every one is named somewhere
 under `packages/node/docs/`.
 
-| Module           | Capability                                                                       | Verification  |
-| ---------------- | -------------------------------------------------------------------------------- | ------------- |
-| `core`           | Base types, provider registry, error hierarchy                                   | U · I         |
-| `health`         | Awaited liveness/readiness/startup probes, dependency graph                      | U · I         |
-| `logger`         | Structured logging, levels, child loggers, backends                              | U · I         |
-| `metrics`        | Counters, gauges, histograms, sink fan-out                                       | U · I         |
-| `monitor`        | Alert rules, thresholds, de-duplication                                          | U · I         |
-| `backup`         | Capture, digests, bucket confirmation, durable inventory, PITR                   | U · I · M · P |
-| `maintenance`    | Maintenance windows, occurrence projection                                       | U · I · M     |
+| Module           | Capability                                                                                                    | Verification  |
+| ---------------- | ------------------------------------------------------------------------------------------------------------- | ------------- |
+| `core`           | Base types, provider registry, error hierarchy                                                                | U · I         |
+| `health`         | Awaited liveness/readiness/startup probes, dependency graph                                                   | U · I         |
+| `logger`         | Structured logging, levels, child loggers, backends                                                           | U · I         |
+| `metrics`        | Counters, gauges, histograms, sink fan-out                                                                    | U · I         |
+| `monitor`        | Alert rules, thresholds, de-duplication                                                                       | U · I         |
+| `backup`         | Capture, digests, bucket confirmation, durable inventory, PITR                                                | U · I · M · P |
+| `maintenance`    | Maintenance windows, occurrence projection                                                                    | U · I · M     |
 | `auth`           | Authentication interfaces and opt-in identity decision primitives, including the standard resource-type table | U · I · M     |
-| `security`       | Key rotation, envelope encryption, tamper-evident audit chain                    | U · I · M     |
-| `audit`          | Append-only storage, per-writer hash chain, verify, read/write ports             | U · I · M · P |
-| `observability`  | W3C trace context, OpenTelemetry export                                          | U · I         |
-| `otel`           | OpenTelemetry bridge for metrics and traces                                      | U · I         |
-| `autotuner`      | Parameter tuning from workload analysis                                          | U · I         |
-| `autoscaler`     | Scaling recommendations from multi-dimensional metrics                           | U · I         |
-| `chaosengine`    | Fault definitions and the experiment runner                                      | U · I         |
-| `circuitbreaker` | Per-dependency breakers                                                          | U · I · B     |
-| `configwatcher`  | Config watching, hot reload, validation                                          | U · I         |
-| `contract`       | One owner for implementation choice: ordered keys, refused ties, a replayable id | U · I · E · M |
-| `memoryguard`    | Heap pressure, eviction, OOM avoidance                                           | U · I         |
-| `rollingupgrade` | Upgrade plans, batching and health gating                                        | U · I         |
-| `slacollector`   | SLA recording, compliance, violation log, uptime                                 | U · I         |
+| `security`       | Key rotation, envelope encryption, tamper-evident audit chain                                                 | U · I · M     |
+| `audit`          | Append-only storage, per-writer hash chain, verify, read/write ports                                          | U · I · M · P |
+| `observability`  | W3C trace context, OpenTelemetry export                                                                       | U · I         |
+| `otel`           | OpenTelemetry bridge for metrics and traces                                                                   | U · I         |
+| `autotuner`      | Parameter tuning from workload analysis                                                                       | U · I         |
+| `autoscaler`     | Scaling recommendations from multi-dimensional metrics                                                        | U · I         |
+| `chaosengine`    | Fault definitions and the experiment runner                                                                   | U · I         |
+| `circuitbreaker` | Per-dependency breakers                                                                                       | U · I · B     |
+| `configwatcher`  | Config watching, hot reload, validation                                                                       | U · I         |
+| `contract`       | One owner for implementation choice: ordered keys, refused ties, a replayable id                              | U · I · E · M |
+| `memoryguard`    | Heap pressure, eviction, OOM avoidance                                                                        | U · I         |
+| `rollingupgrade` | Upgrade plans, batching and health gating                                                                     | U · I         |
+| `slacollector`   | SLA recording, compliance, violation log, uptime                                                              | U · I         |
 
 `autoscaler` and `rollingupgrade` are the cases that show where the line was drawn: both returned
 a `string[]` of node ids and did no IO at all, so both stayed in `node`. Turning
@@ -398,7 +398,7 @@ rule that never fires.
 | **Federation cross-DC fault injection at the TLS layer** | Covered (iteration 24)           | `chaos/tls-fault-injection.test.ts` drives a real listener with real certificates: an untrusted CA is refused, a peer that stops is noticed within a bounded time, a peer that resets is reported, a peer that accepts but never reads cannot hang `send()`, and twenty reconnects leave no timer behind (AC 43.1–43.11). **Not** covered: an active proxy in the middle of an established stream.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | **Node process-level acceptance**                        | Partially covered (iteration 35) | The audit write path is now killed for real: `AC81` starts a second process, waits for 120 acknowledgements, sends `SIGKILL`, and every acknowledged entry is readable afterwards; two processes appending to one trail lose nothing (`OS.1`). **Not** covered: a **power cut** — `SIGKILL` leaves the page cache intact, so it proves the line is in the file and cannot prove it reached the medium. The `fsync` half is asserted by order and by failure propagation in-process (`AC80`), and that limit is stated in the user guide rather than implied. Batching did not widen that gap: a burst of concurrent writes is acknowledged by **one** sync, and `GC.8` pins the case with one caller at a time to the same one-sync-per-write it always paid, so the throughput gain is concurrency and not a weaker promise. No other node module has an out-of-process case yet.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | **Mutation testing over the rest of node**               | Partially covered                | All three packages are gated by Stryker in CI — `node` **97.40 %**, `cluster` **93.76 %**, `federation` **79.78 %** — with the break thresholds at 86, 86 and 70; `node` is CI run 45656067766's figure (4 004 killed, 89 survived, 4 timeouts, 18 with no coverage) and `federation` is the local run of the tree iteration 90b ships (1 535 killed, 378 survived, 25 timeouts, 9 with no coverage, 1 error — **80.12 %**, where iteration 90 measured 79.78 % on 1 515 killed and 380 survived). The gain is small and it is the only honest one: the eleven cases iteration 90b wrote were about five defects that live in two files, and those two files moved — `SnapshotBootstrap.ts` 72.54 % → **74.19 %**, `AntiEntropy.ts` 79.62 % → **80.71 %** — while `DCSplitBrainDetector.ts` stayed at 48.29 % because no case in that iteration touched a detector decision. The federation percentage fell from 94.96 % without a single mutant changing verdict: the population grew from three files to eleven, and the three that were there before **still score 94.96 % exactly** (339 killed, 18 survived). The eight that joined it score **79.18 %** (was 76.32 % before iteration 90b), which is the honest measurement of the control plane's assertions rather than of their absence — `DCSplitBrainDetector.ts` **48.29 %** (102 survived) is the one to read first, because three quarters of the divergence arithmetic this package is named after is not pinned by any named case, `cluster` is the same run's, and `cluster` is iteration 77's local run of the tree it ships (1 691 judged: 1 575 killed, **3 timeout**, 101 survived, 4 with no coverage). The `node` figure is also iteration 76's local run of the same tree (4 152 judged: 3 994 killed, 1 timeout, 79 survived, 4 with no coverage), which agrees to the second decimal because the score is decided by mutants and only the abort set moves between machines — CI reports 2 timeouts there where this machine reports 1, and a timeout counts as detected. The `cluster` figure is 2 points below the 95.78 % this table carried from 44962687038, and the difference is the instrument rather than the code twice over: iteration 75 changed which cluster tests run — which changes what each mutant is judged against — and iteration 77 stopped counting seventeen abandoned runs as detections (P3-75). Its timeouts fell 17 → 3 for a score that rose 0.38 points, because the twelve verdicts that left the abort column arrived in the kill column. The percentage is lower than the 98.15 % this table carried for three iterations, and that is the finding rather than a regression: forty-one of the verdicts behind the old number were abandoned runs, and iteration 76 removed the loops that produced them instead of counting them (see _An edit that cannot be interrupted is not a detection_). The population has moved twice without the percentage moving with it: 3 753 judged at 98.03 %, 4 060 at 98.15 % after iteration 66 added two audit files and a prune, 4 113 at 98.15 % after iteration 67 added a chain walk — so the figure is only a comparison when the denominator travels beside it. What the flat score hides is where the mutants went: `backupChain.ts` measured 100.00 % over 76 mutants after iteration 67, and measures **97.18 %** over 71 now, because `resolveChain`'s `for (;;)` became a walk bounded by the inventory and the bound's own refusal is a line no correct walk reaches — the one `NoCoverage` in that file is that line, and it is the answer a stopped walk deserves. In `node` eighteen files across five of the twenty _modules_ are mutated — `backup`, `audit`, `security`, `maintenance` and `core` — chosen by the selection rule _mutate what decides deletion, durability, or when work runs, or how a duration survives a backwards clock step_; the other fifteen modules have unit, integration and coverage gates but no mutant measures their assertions. The fifth module, `core`, joined the set in iteration 119: the `MonotonicClock` clamp is shared by every duration decision, so a survivor in the primitive would invalidate its consumers by inference rather than measurement. The `cluster` package contributes four more — `quorum.ts`, `ClusterScalingExecutor`, `ClusterRolloutPlanner`, `RaftFaultTranslator` — because a scale-down that removes one node too many and a partition that emits one direction are failures a green suite can be green about. In the `cluster` and `federation` _engines_ one module each is mutated — the SQLite log and the TLS wire, plus the incarnation ledger since iteration 89 — because those are the two places a green suite can be green for the wrong reason. The rule is published in the roadmap (P2-14), so the next module is a decision rather than a preference. Iteration 52 hand-checked `CDCSubscriptionPump` against five mutations — the queue cap, the retry budget, the operation filter, the table filter, and the post-close accounting — and every one of them failed at least one named case, so it is the next entry in that queue. Iteration 53 did the same to `CDCFailureInjector`: a global instead of a per-entry budget (two cases), no duplicate-entry check, no injection-point filter, a swallowed disconnect, and a budget spent by a fault that could not fire — five edits, five named failures. |
-| **TLA+ model checking**                                  | Manual                           | The specs exist and run locally; they are not part of CI.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| **TLA+ model checking**                                  | Gated (IT-347)                   | Bounded TLC runs the JointConsensus and JointConsensusElection safety models on every push (`tla-model-check` job), with pinned `tla2tools.jar` and state-count floors; liveness is not asserted by the bounded models and the log/config rewrite (P3-50) is still open.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | **Dependency advisories**                                | Covered                          | `pnpm audit:policy` holds the _production_ tree to zero high and critical advisories with no allowlist that can reach it, and requires a named, dated entry for anything in the dev tree — the test toolchain, which cannot always be fixed on the day an advisory lands because a transitive dependency may have no patched release. An entry that matches no advisory fails the gate, so the list cannot rot into an exemption nobody re-read; the two failure modes were checked by removing the entry and by adding a bogus one.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
 | **Cross-version upgrade path** | Partially covered | `AC 38.7` opens a database written before the `checksum` column existed, lets `open()` run the migration, and appends and verifies an entry afterwards — the schema half of an N-1 → N upgrade, with real bytes on disk. **Not** covered: a full N-1 → N upgrade crossing the wire and snapshot **formats**, which are versioned but never exercised across versions. |
@@ -2571,7 +2571,7 @@ wins can have it, in a place a reader can find, and the trace says which rule pr
 set with a duplicate `implId`, which broke the common case: two registrations of one token, never named,
 ranked by priority. An id that is not needed to decide is a reporting weakness, not an ambiguity, so the
 refusal is now `E_DUPLICATE_IMPL_ID` only when the tied group at the top shares an id — or when the opt-out
-would have broken the tie by a name two rows answer to. `get()` follows the selected *candidate object*
+would have broken the tie by a name two rows answer to. `get()` follows the selected _candidate object_
 back to its registration rather than searching by id, because searching by id is exactly what returns the
 wrong row in that case.
 
@@ -2612,12 +2612,12 @@ unnoticed. The twenty-one were not one defect. They were five, and each needed a
 
 **Two conditions no test could distinguish.** `if (reason === 'E_TIE_BROKEN' && duplicated.length > 0)`
 and `if (reason === 'implId' && duplicated.includes(winner.implId))` each drew a survivor, and the reason
-is structural: `duplicated` is computed over the **tied** group, so a non-empty list *is* the tie. The
+is structural: `duplicated` is computed over the **tied** group, so a non-empty list _is_ the tie. The
 conjunction read as two independent conditions when there is only ever one, and the second guard asked
 whether the id decided when a numeric key leaves the tied group with one row. The tail is now the tie
 branch with the duplicate as its reason, and one guard that can only be reached under `implId`. Both
 survivors disappeared with the conditions that produced them — the honest repair for a mutant that is
-unreachable *is to stop writing the unreachable thing*, and the behavioural tests that used to exercise
+unreachable _is to stop writing the unreachable thing_, and the behavioural tests that used to exercise
 the conjunction (`IT249`) went from 47 cases to 60 without any of them changing shape.
 
 **A guard that made every boundary mutant equivalent.** `compareIdentifier` returned `0` for two equal
@@ -2626,10 +2626,10 @@ fallback could never be observed. The guard is removed and the fallback is three
 equality cases distinguishable — and the distinguishing input is one the table did not have: two
 prereleases whose identifier lists share a prefix and differ in length (`2.0.0-alpha.1` against
 `2.0.0-alpha`, in **both** directions). A comparator that answered `-1` for equality accepts an extension
-built against a *newer* prerelease, which is the one direction `backward` exists to refuse.
+built against a _newer_ prerelease, which is the one direction `backward` exists to refuse.
 
 **An engine fact that a sort cannot test.** Five survivors were the body of the id comparator. They survived
-because `Array.prototype.sort` never asks whether a later element is *greater*: V8's binary insertion keeps
+because `Array.prototype.sort` never asks whether a later element is _greater_: V8's binary insertion keeps
 the new element where it is when the comparator answers `0`, so `return left > right ? 1 : 0` is
 observationally `return 0` through every arrangement these suites contain. That was measured rather than
 argued — a descending 20-element list and all 24 permutations of four ids sort correctly under a comparator
@@ -2678,40 +2678,40 @@ detected, and the only cost is the runner's budget. `IT249` 60 cases, `IT250` 59
 
 `IT-252` closed the adjudicator and left a note: the rest of the contract surface — `provider.ts`,
 `catalog.ts`, `trace.ts`, `host.ts`, `ExtensionContext.ts`, `copy-evidence.ts` — was next. The note was
-honest about why it had not happened: those six files are where a decision becomes a *resolution*, and the
+honest about why it had not happened: those six files are where a decision becomes a _resolution_, and the
 suites behind them were written to prove the resolution works, not to argue with it. Put them in the
 target and the number says what that is worth: **85.54 %** — 1 169 mutants, 975 killed, 25 timeouts, 165
 survived, 4 `NoCoverage`. Four of those files had never been measured at all.
 
 **What the survivors were.** Not one defect ten times. Four families, and each needed a different answer.
 
-*Strings that nobody read back.* Forty of the 165 were the text of a refusal — `E_TIE_BROKEN`, its two ways
+_Strings that nobody read back._ Forty of the 165 were the text of a refusal — `E_TIE_BROKEN`, its two ways
 out and the sentence explaining why registration order is not one; `E_DUPLICATE_IMPL_ID` with the shared id
 in brackets; `E_CONTRACT_MISMATCH` naming both contracts; the epoch sentence in `get()`. A test asserted the
-*class*, which is the part a caller branches on, and none asserted the sentence, which is the part the
+_class_, which is the part a caller branches on, and none asserted the sentence, which is the part the
 operator acts on. They are asserted now, whole, with `toBe` where the sentence is the contract and
 `toContain` where it is one clause of a longer one — `IT256` alone reads nine of them.
 
-*Conditions whose replacement is the same condition.* Five in `host.ts` were `x === undefined ? {} : { x }`:
+_Conditions whose replacement is the same condition._ Five in `host.ts` were `x === undefined ? {} : { x }`:
 the mutant takes the else branch, which yields `{ x: undefined }`, and the constructor it feeds uses `??`.
 The answer is not a test — no test can distinguish those two objects — it is to stop writing a branch whose
 only effect is to omit a property. The options are passed through. The same reading applies to
 `if (winner === undefined)` in `get()`: documented as unreachable, reported as `NoCoverage`, removed by
 asking one question instead of two (`refusalFor`).
 
-*Bounds nobody pushed against.* The copy walk's depth bound was `i < 32`, and a mutant that reads `<=`, or
+_Bounds nobody pushed against._ The copy walk's depth bound was `i < 32`, and a mutant that reads `<=`, or
 that decrements the counter, still reached the same answer on every tree the suites had — because the walk
-also stops at the filesystem root. The case that separates them is a manifest sitting *exactly* one level
+also stops at the filesystem root. The case that separates them is a manifest sitting _exactly_ one level
 past the bound with no manifest above it: `IT255` builds thirty-two directories and asserts the walk answers
 nothing. `ExtensionContext`'s root walk and graph depth got the same treatment, as did the manifest shapes
 a package can be wrong in.
 
-*A scanner with thirteen rules and one test.* `scanModuleSpecifiers` skips comments, reads a string only
+_A scanner with thirteen rules and one test._ `scanModuleSpecifiers` skips comments, reads a string only
 after `from`/`import`/`(`, treats a template literal as static only when it does not interpolate, and
 records which token came before which. Twenty-two of the 165 survivors were its branches, all reachable,
 none observed: a specifier spelled inside a block comment, an interpolating template, a `require (` with a
 space. `IT257` is that table — thirteen sources and what each must return — and it is the case where a
-mutation report is worth more than a coverage number, because every one of those sources was *executed* by
+mutation report is worth more than a coverage number, because every one of those sources was _executed_ by
 the old suite's happy path.
 
 **What is left, and why.** `provider.ts` 92.42 % (30 survivors), `ExtensionContext.ts` 90.53 % (38), and
@@ -4133,7 +4133,7 @@ no `NoCoverage`. This iteration is those seventeen.
 `rowClock.test.ts` with `expected 1796905780183n to be 1796905780182n`, and the cause was a test
 asserting a property of the machine: `HLC.now()` takes `max(wall, last)`, so a clock pinned at 5 000 ms
 hands out `Date.now()`'s wall rather than its own, and two consecutive ticks share a wall only while both
-land in the same millisecond. The helper's own comment promised a wall *past* `Date.now()`; it was pinned
+land in the same millisecond. The helper's own comment promised a wall _past_ `Date.now()`; it was pinned
 at 1970. Pinned beyond `Date.now()` — which is the case the adapter exists for, and the case where a stamp
 stops being an integer a JSON number can carry — the same two ticks share a wall because the logical
 counter orders them. Preflight and `pnpm run test:mutation:federation` both passed on that tree; only a
@@ -4142,16 +4142,16 @@ in a `--retry` flag.
 
 **The seventeen, by family.**
 
-| Family | Count | What made it equivalent | The answer |
-| ------ | ----: | ----------------------- | ---------- |
-| Timer bookkeeping | 3 | `if (existing) { clearTimeout(existing); delete }` — with `clearTimeout(undefined)` a no-op, the branch can only ever be taken one way; the delete inside the retry callback is what the *next* call does anyway | clear unconditionally, delete in one place, and assert the map is empty after a peer comes back |
-| Reachability | 4 | `reachable` was computed always and used only when `canReach` exists; `status` was computed only when it does not, and its `?? true` fallback was therefore dead on the path that used it | one method, two questions: `peerReachable()` |
-| Fan-out | 2 | `if (peers.length === 0) return 0` is what `Promise.allSettled([])` returns; `r.status === 'fulfilled'` is what `r.value` already implies for a `Promise<boolean>` that cannot reject | `Promise.all` over sends that answer with a boolean, then count the answers |
-| Id mapping | 2 | `/^\d+$/` (and its two mutants) existed to stop `Number('5.0')` from naming peer 5 | key the receive-side table by the decimal string the wire carries; no regex, no coercion |
-| Teardown | 1 | `messageHandlers.clear()` is unobservable while `offMessage` exists — and `offMessage` is optional on the seam | a double that keeps the bridge, which is a cluster build that predates the field |
-| Incarnation | 1 | `typeof epoch === 'number' ? epoch : undefined` — `true ?` gives the same answer when the field is absent | a frame whose epoch is a *string*: `sourceEpoch` is a number, and `'9' > 10` is true |
-| Dead guards | 2 | `if (digits.length === 0) return null` — `parseInt('')` is `NaN`; `host && host.length > 0` — `''` is falsy | one question each |
-| Address parsing | 2 | `parseInt` reads a prefix and stops, so `':7001west'` became 7001; `?? ''` fed it `NaN` either way | `Number` of the whole segment, an integer in 1–65 535, else the default |
+| Family            | Count | What made it equivalent                                                                                                                                                                                          | The answer                                                                                      |
+| ----------------- | ----: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Timer bookkeeping |     3 | `if (existing) { clearTimeout(existing); delete }` — with `clearTimeout(undefined)` a no-op, the branch can only ever be taken one way; the delete inside the retry callback is what the _next_ call does anyway | clear unconditionally, delete in one place, and assert the map is empty after a peer comes back |
+| Reachability      |     4 | `reachable` was computed always and used only when `canReach` exists; `status` was computed only when it does not, and its `?? true` fallback was therefore dead on the path that used it                        | one method, two questions: `peerReachable()`                                                    |
+| Fan-out           |     2 | `if (peers.length === 0) return 0` is what `Promise.allSettled([])` returns; `r.status === 'fulfilled'` is what `r.value` already implies for a `Promise<boolean>` that cannot reject                            | `Promise.all` over sends that answer with a boolean, then count the answers                     |
+| Id mapping        |     2 | `/^\d+$/` (and its two mutants) existed to stop `Number('5.0')` from naming peer 5                                                                                                                               | key the receive-side table by the decimal string the wire carries; no regex, no coercion        |
+| Teardown          |     1 | `messageHandlers.clear()` is unobservable while `offMessage` exists — and `offMessage` is optional on the seam                                                                                                   | a double that keeps the bridge, which is a cluster build that predates the field                |
+| Incarnation       |     1 | `typeof epoch === 'number' ? epoch : undefined` — `true ?` gives the same answer when the field is absent                                                                                                        | a frame whose epoch is a _string_: `sourceEpoch` is a number, and `'9' > 10` is true            |
+| Dead guards       |     2 | `if (digits.length === 0) return null` — `parseInt('')` is `NaN`; `host && host.length > 0` — `''` is falsy                                                                                                      | one question each                                                                               |
+| Address parsing   |     2 | `parseInt` reads a prefix and stops, so `':7001west'` became 7001; `?? ''` fed it `NaN` either way                                                                                                               | `Number` of the whole segment, an integer in 1–65 535, else the default                         |
 
 Two boundaries had to be pushed against rather than argued about. The port range's upper end is reached
 only at `65 536` — a mutant that widened `<` to `<=` survived a table of `0`, `70001` and `7001west`
@@ -4171,8 +4171,8 @@ and the survivors left are named rather than rounded: `antientropyFrames.ts` 27,
 31 Timeout verdicts came back this run; 27 of the 31 match no entry, because the files those records were
 written against have since moved. `--check` answers a known abort from the record and replays the rest, so
 the gate stays green while replaying twenty-seven half-minute mutants on every CI run, and `--prune`
-(which CI does not run) would delete all of them — the pruning asks whether a proof's mutant is *still in
-the report* by key, and a key that never matches is indistinguishable from a mutant that left. The 24 node
+(which CI does not run) would delete all of them — the pruning asks whether a proof's mutant is _still in
+the report_ by key, and a key that never matches is indistinguishable from a mutant that left. The 24 node
 proofs recorded this iteration are the shape the federation section should be re-recorded into; that work
 is a `--record` run and is listed as such rather than described as done.
 
@@ -4187,10 +4187,10 @@ of the sixty-eight survivors were not missing cases at all, they were **second s
 code had already said**.
 
 **The registry.** `resolveToken` built the candidates, built a map from candidate to registration, and then
-answered `get()` by *searching the sorted candidates for the id the decision named*. The search looked
+answered `get()` by _searching the sorted candidates for the id the decision named_. The search looked
 harmless because the winner is the head of the sorted order — which is exactly why the mutation gate could
 not tell it apart from `find(() => true)`: both return the first row. But the id search is also wrong, and
-`IT251` has a case that says so: *"selects on priority even when two rows share a name"*. A token with two
+`IT251` has a case that says so: _"selects on priority even when two rows share a name"_. A token with two
 rows under one id is refused only when the id was the thing left to decide, so a set separated by priority
 is a set where two rows answer to one name — and the id search then returns whichever of them was
 registered first. The pairing is now built once (`rows`), the answer is read from it by identity, and the
@@ -4209,13 +4209,13 @@ started by the phase and never stoppable by name.
 
 **The scanner.** Five rules, each stated twice:
 
-| Rule | The second statement | Why it could not decide anything |
-| ---- | -------------------- | -------------------------------- |
-| A string is a specifier only when the token before it names one | `push('#string')` after every literal | the marker is compared against `from`, `import` and `require`; a token that cannot be one of those cannot change the next comparison |
-| A template is static unless it interpolates | `` char !== '`' \|\| !interpolated `` | `interpolated` is only ever set where the character is a backtick, so the first conjunct is true wherever the second is not |
-| The token history starts empty | `let prev = ''` | `''` is not a token the scanner can emit, so every edit to it was a sentinel nobody could observe |
-| The store key's prefix | `SHARED_STORE_KEY.description ?? 'db-node/shared-store'` | the description of a symbol built from that literal *is* the literal |
-| A path above the root | `inside === '..'` beside `inside.startsWith('..' + sep)` | one of the two spellings was the other one, for every path either could name |
+| Rule                                                            | The second statement                                     | Why it could not decide anything                                                                                                     |
+| --------------------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| A string is a specifier only when the token before it names one | `push('#string')` after every literal                    | the marker is compared against `from`, `import` and `require`; a token that cannot be one of those cannot change the next comparison |
+| A template is static unless it interpolates                     | ``char !== '`' \|\| !interpolated``                      | `interpolated` is only ever set where the character is a backtick, so the first conjunct is true wherever the second is not          |
+| The token history starts empty                                  | `let prev = ''`                                          | `''` is not a token the scanner can emit, so every edit to it was a sentinel nobody could observe                                    |
+| The store key's prefix                                          | `SHARED_STORE_KEY.description ?? 'db-node/shared-store'` | the description of a symbol built from that literal _is_ the literal                                                                 |
+| A path above the root                                           | `inside === '..'` beside `inside.startsWith('..' + sep)` | one of the two spellings was the other one, for every path either could name                                                         |
 
 Thirty of the remaining survivors were real gaps, and the tests are named for the gap rather than for the
 mutant: a comment between `import` and its literal (`import// why` then a newline then the literal), a
@@ -4226,9 +4226,9 @@ reader that must never be asked for the package root itself, and a `novadb: null
 declaring nothing rather than an object whose fields are read.
 
 **Two boundaries turned out to be reachable only by making the walk do work it says it does not do.**
-`extensionRoot` terminates on the bound *or* on the root, and at the root the parent is the directory
+`extensionRoot` terminates on the bound _or_ on the root, and at the root the parent is the directory
 itself — with the `break` removed the loop runs its eight iterations asking for `/package.json` eight
-times, which is the same answer at eight times the cost. The assertion is on what the reader *was asked*,
+times, which is the same answer at eight times the cost. The assertion is on what the reader _was asked_,
 because that is the only place the difference can be seen; the same shape answers the resolver question
 ("does it ever ask for the package root"), where a reader that answers `null` for a directory would
 otherwise hide the walk's mistake.
@@ -4240,12 +4240,12 @@ and `slice(index, length + 1)` is `slice(index, length)`; and `isAbsolute(inside
 where `relative()` never returns an absolute path, so both its mutants are unobservable on the platform
 this repository is tested on and load-bearing only on Windows.
 
-| File | Before | After |
-| ---- | -----: | ----: |
-| `core/provider.ts` | 92.42 % (30 survived) | **100.00 %** — 382 mutants, 0 survived, 0 timeout, 0 `NoCoverage` |
-| `extension/ExtensionContext.ts` | 90.53 % (38 survived) | **99.01 %** — 379 mutants, 20 recorded aborts, 4 survived (the equivalents above) |
-| node, the two files' coverage | — | 100 / 100 / 100 / 100 |
-| node, the suite | 4 349 cases in 256 files | **4 389 cases in 258 files**, 99.73 / 98.96 / 99.92 / 99.73 |
+| File                            |                   Before |                                                                             After |
+| ------------------------------- | -----------------------: | --------------------------------------------------------------------------------: |
+| `core/provider.ts`              |    92.42 % (30 survived) |                 **100.00 %** — 382 mutants, 0 survived, 0 timeout, 0 `NoCoverage` |
+| `extension/ExtensionContext.ts` |    90.53 % (38 survived) | **99.01 %** — 379 mutants, 20 recorded aborts, 4 survived (the equivalents above) |
+| node, the two files' coverage   |                        — |                                                             100 / 100 / 100 / 100 |
+| node, the suite                 | 4 349 cases in 256 files |                       **4 389 cases in 258 files**, 99.73 / 98.96 / 99.92 / 99.73 |
 
 ## IT-260 — The wire, stated once instead of three times
 
@@ -4253,19 +4253,19 @@ this repository is tested on and load-bearing only on Windows.
 copy of "an object, a count, a clock, an entry". Fifty-two of the federation target's 101 survivors were
 in those copies, and reading them by kind produced two findings rather than fifty-two:
 
-| The second statement | Where it stood | Why it could not decide anything |
-| -------------------- | -------------- | -------------------------------- |
-| `typeof x === 'number'` before `Number.isInteger(x)` | every count in every codec | `Number.isInteger` answers `false` for every non-number, so the `typeof` clause was the half a mutant could delete without changing an answer |
-| `typeof x === 'number'` before `Number.isFinite(x)` | every duration in every codec | `Number.isFinite` is `false` for `"5"`, `null` and `NaN`; the clause in front of it was a restatement |
-| `Array.isArray(parsed)` in three `parse` helpers | all three | a JSON array has no `kind`, no `shardId` and no `entries`, so every caller refused one field by field |
-| `x === null \|\| typeof x !== 'object'` | clock, entry, digest, leaf | the same two-clause predicate, four times, each copy scored separately |
-| `nextAfterKey !== null && typeof nextAfterKey !== 'string'` | the fetch page | both comparisons that followed it already refused anything that was neither the page's last key nor `null` |
+| The second statement                                        | Where it stood                | Why it could not decide anything                                                                                                              |
+| ----------------------------------------------------------- | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `typeof x === 'number'` before `Number.isInteger(x)`        | every count in every codec    | `Number.isInteger` answers `false` for every non-number, so the `typeof` clause was the half a mutant could delete without changing an answer |
+| `typeof x === 'number'` before `Number.isFinite(x)`         | every duration in every codec | `Number.isFinite` is `false` for `"5"`, `null` and `NaN`; the clause in front of it was a restatement                                         |
+| `Array.isArray(parsed)` in three `parse` helpers            | all three                     | a JSON array has no `kind`, no `shardId` and no `entries`, so every caller refused one field by field                                         |
+| `x === null \|\| typeof x !== 'object'`                     | clock, entry, digest, leaf    | the same two-clause predicate, four times, each copy scored separately                                                                        |
+| `nextAfterKey !== null && typeof nextAfterKey !== 'string'` | the fetch page                | both comparisons that followed it already refused anything that was neither the page's last key nor `null`                                    |
 
 **What was done about it.** The rule is now `wire.ts`: `isRecord`, `isInteger`, `isIntegerAtLeast`,
 `isFiniteNumber`, `isCursor`, `readClock`, `readEntry`, `readObject`. The duplicates are gone, so the
 denominator shrank as well — 442 mutants became 391 for the three codecs — and every one of the 391 is
-killed. A rule stated once is asked once, and the question is now put with a value of the wrong *type*
-rather than only of the wrong *shape*: `"5"` for a sequence number, `1e999` for a send time, `0` for a
+killed. A rule stated once is asked once, and the question is now put with a value of the wrong _type_
+rather than only of the wrong _shape_: `"5"` for a sequence number, `1e999` for a send time, `0` for a
 depth whose leaf count then matches, a `kind` from another family carrying this one's fields.
 
 ## IT-261 — The control port, and the third group
@@ -4275,16 +4275,16 @@ that deleted one changed nothing: `getGroup(null)` reads the same map with a key
 resolution is one function now (`liveGroupOf`), and the two survivors it still carries are argued below.
 
 **The tie-break needed a third group.** `held < boundary || (held === boundary && id < reported)` was
-asked only with two groups that tie, and with a mutant that drops the *second* half of the conjunction
+asked only with two groups that tie, and with a mutant that drops the _second_ half of the conjunction
 the answer of a two-group case is still the lower boundary. Three groups separated the rules; a case
-where a later group is *higher* but sorts *first* separated the conjunction's first half.
+where a later group is _higher_ but sorts _first_ separated the conjunction's first half.
 
 **Two equivalents, and they are the whole remaining list.**
 
-| Mutant | Why it cannot be observed |
-| ------ | ------------------------- |
+| Mutant                                                               | Why it cannot be observed                                                                                                                                                          |
+| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `shardId === null ? undefined : manager.getGroup(shardId)` → `false` | the guarded call reads the same map with a key no group has, and answers `undefined`; making the difference visible would mean making `getGroup` throw on a value its type forbids |
-| `id < reported` → `id <= reported` | a map yields each id once, so the two comparisons select the same group on every input |
+| `id < reported` → `id <= reported`                                   | a map yields each id once, so the two comparisons select the same group on every input                                                                                             |
 
 ## IT-262 — The snapshot cursor, and a phase nobody could read
 
@@ -4302,13 +4302,13 @@ answers `{}` for a cursor it cannot parse, and the six guards are asked outside 
 **Five survivors remain in `SnapshotBootstrap.ts` (97.92 %, one `NoCoverage` removed by dropping the
 unreachable `?? ''` at the call site):**
 
-| Mutant | Why it is equivalent or unreachable |
-| ------ | ----------------------------------- |
-| `this.serial.get(id) === chained` → `true` | the second enqueue for the same transfer has already replaced the entry, so the delete removes a promise that is not the one that settled; observable only if two chains for one transfer overlap, which the frame handler's claiming order rules out |
-| `if (!path) return null` → `false` | `readAllResume` answers `{}` for a path that cannot be read, and `{}[peerId]` is not a record |
-| `if (!(peerId in state)) return` → `true` | the write is idempotent and the file's content is unchanged; only the mtime moves, and asserting on an mtime is asserting on the filesystem |
-| `readFileSync(path, 'utf8')` → `''` | an empty encoding throws, the `catch` answers `{}`, and every caller reads a cursor it cannot see as "start from zero" — which is the same answer the mutant produces |
-| `parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)` → `true` | an array spread produces `{'0': …}`, which names no peer; every read of it answers `null` |
+| Mutant                                                                             | Why it is equivalent or unreachable                                                                                                                                                                                                                   |
+| ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `this.serial.get(id) === chained` → `true`                                         | the second enqueue for the same transfer has already replaced the entry, so the delete removes a promise that is not the one that settled; observable only if two chains for one transfer overlap, which the frame handler's claiming order rules out |
+| `if (!path) return null` → `false`                                                 | `readAllResume` answers `{}` for a path that cannot be read, and `{}[peerId]` is not a record                                                                                                                                                         |
+| `if (!(peerId in state)) return` → `true`                                          | the write is idempotent and the file's content is unchanged; only the mtime moves, and asserting on an mtime is asserting on the filesystem                                                                                                           |
+| `readFileSync(path, 'utf8')` → `''`                                                | an empty encoding throws, the `catch` answers `{}`, and every caller reads a cursor it cannot see as "start from zero" — which is the same answer the mutant produces                                                                                 |
+| `parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)` → `true` | an array spread produces `{'0': …}`, which names no peer; every read of it answers `null`                                                                                                                                                             |
 
 ## IT-263 — A name the code did not choose
 
@@ -4316,12 +4316,12 @@ The second CodeQL suite (`security-extended`) opened 25 findings on the tree, an
 they were four classes. Three of them were the same mistake: **a path or a property name that came from
 outside**, used where the code had assumed it chose the name itself.
 
-| Class | Count | What it was | What it is now |
-| ----- | ----- | ----------- | -------------- |
-| `js/insecure-temporary-file` | 16 | fourteen test roots and directories named from a label, a pid or a timestamp under `/tmp`, plus `BackupManager`'s default of `os.tmpdir()` itself | `mkdtemp` where the directory is made; the backup default is a `db-stack-backup-` directory the manager creates on first use, mode 0700 |
-| `js/remote-property-injection` | 3 | the control listener's query map was `{}`, so `__proto__=x` reached the prototype chain; the differential worker replayed a corpus into `state[op.key]` | `Object.create(null)` for the query map, a `Map` for the replay state |
-| `js/file-system-race` | 5 | `fsyncWAL` and `InstallSnapshotHandler` each asked two or three questions about one path and used the answers as if the file could not change; `replaceFile`'s restore asked before unlinking | open-then-answer (one descriptor, `fstat` on it), `rmSync(..., { force: true })` |
-| `js/file-access-to-http` | 1 | `push-commit.mjs` sends the commit message it was given to the API | unchanged; the file is the developer's own |
+| Class                          | Count | What it was                                                                                                                                                                                   | What it is now                                                                                                                          |
+| ------------------------------ | ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `js/insecure-temporary-file`   | 16    | fourteen test roots and directories named from a label, a pid or a timestamp under `/tmp`, plus `BackupManager`'s default of `os.tmpdir()` itself                                             | `mkdtemp` where the directory is made; the backup default is a `db-stack-backup-` directory the manager creates on first use, mode 0700 |
+| `js/remote-property-injection` | 3     | the control listener's query map was `{}`, so `__proto__=x` reached the prototype chain; the differential worker replayed a corpus into `state[op.key]`                                       | `Object.create(null)` for the query map, a `Map` for the replay state                                                                   |
+| `js/file-system-race`          | 5     | `fsyncWAL` and `InstallSnapshotHandler` each asked two or three questions about one path and used the answers as if the file could not change; `replaceFile`'s restore asked before unlinking | open-then-answer (one descriptor, `fstat` on it), `rmSync(..., { force: true })`                                                        |
+| `js/file-access-to-http`       | 1     | `push-commit.mjs` sends the commit message it was given to the API                                                                                                                            | unchanged; the file is the developer's own                                                                                              |
 
 **The one that was a product defect.** `BackupManager` had `this.workDir = options.workDir ?? tmpdir()`,
 and every artefact is staged as `<snapshotId>.artifact` — a name derived from the snapshot id, inside a
@@ -4337,7 +4337,7 @@ write into a shared prototype, or read a built-in function where a filter value 
 `Object.create(null)` now, and the case asserts three things at once — the parameter arrives as an own
 key, the map's prototype is `null`, and no object gained the key.
 
-**A case that asserted the mechanism.** `AC 38.5` said of a missing WAL: *nothing is opened*. That was
+**A case that asserted the mechanism.** `AC 38.5` said of a missing WAL: _nothing is opened_. That was
 true of `existsSync` followed by `openSync`, and false of the fix, which opens and treats `ENOENT` as the
 ordinary state after a truncating checkpoint. The assertion now states the property — one attempt, no
 sync, no close, no error line — and a new case makes a permission failure loud, because only `ENOENT`
@@ -4348,22 +4348,22 @@ means "there is no WAL".
 `download` to show the refusal happens before any file is touched, and that path was the taint the suite
 traced into the write. A relative name says the same thing and has no directory to pre-create.
 
-| Alert | Why the code is what it should be |
-| ----- | -------------------------------- |
-| `ControlServer.ts:169` (remote property injection) | the map has no prototype, so there is nothing above it for a name to reach; the case above is the evidence. The query map must be keyed by the caller's names — that is what a query string is — so no rewrite removes the pattern, only the exposure |
-| `test-utils.ts:58` (insecure temporary file) | the lease is written with `flag: 'wx'`, which fails when the path exists — and a symlink exists — so a pre-created name makes the *claim* fail and the allocator tries the next port. The directory is keyed by pid on purpose: worker threads of one process must see each other's leases |
-| `push-commit.mjs:170` (file access to HTTP) | the request body is the commit message the developer passed to the command |
-| `mutant-edit.mjs:86` (file-system race) | re-applying a mutant rewrites the file the report names and restores it afterwards; the read and the write are the operation |
-| `FileAuditStore.test.ts:564`, `AC80-durable-write.test.ts:195`, `replay-mutant.test.mjs:229` (file-system race) | assertions after a removal the test itself performed, and in `AC80` a local `RecordingFileSystem` whose method name the query read as `fs` |
+| Alert                                                                                                           | Why the code is what it should be                                                                                                                                                                                                                                                          |
+| --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ControlServer.ts:169` (remote property injection)                                                              | the map has no prototype, so there is nothing above it for a name to reach; the case above is the evidence. The query map must be keyed by the caller's names — that is what a query string is — so no rewrite removes the pattern, only the exposure                                      |
+| `test-utils.ts:58` (insecure temporary file)                                                                    | the lease is written with `flag: 'wx'`, which fails when the path exists — and a symlink exists — so a pre-created name makes the _claim_ fail and the allocator tries the next port. The directory is keyed by pid on purpose: worker threads of one process must see each other's leases |
+| `push-commit.mjs:170` (file access to HTTP)                                                                     | the request body is the commit message the developer passed to the command                                                                                                                                                                                                                 |
+| `mutant-edit.mjs:86` (file-system race)                                                                         | re-applying a mutant rewrites the file the report names and restores it afterwards; the read and the write are the operation                                                                                                                                                               |
+| `FileAuditStore.test.ts:564`, `AC80-durable-write.test.ts:195`, `replay-mutant.test.mjs:229` (file-system race) | assertions after a removal the test itself performed, and in `AC80` a local `RecordingFileSystem` whose method name the query read as `fs`                                                                                                                                                 |
 
 **The four federation files, re-measured.**
 
-| File | Score | Killed | Timeout | Survived | Uncovered | Error |
-| ---- | ----- | ------ | ------- | -------- | --------- | ----- |
-| `AntiEntropy.ts` | 95.21 % | 288 | 10 | 12 | 3 | 0 |
-| `DCSplitBrainDetector.ts` | 94.79 % | 199 | 1 | 11 | 0 | 0 |
-| `AntiEntropyProtocol.ts` | 99.12 % | 332 | 6 | 3 | 0 | 1 |
-| `cdcAck.ts` | 97.67 % | 42 | 0 | 1 | 0 | 0 |
+| File                      | Score   | Killed | Timeout | Survived | Uncovered | Error |
+| ------------------------- | ------- | ------ | ------- | -------- | --------- | ----- |
+| `AntiEntropy.ts`          | 95.21 % | 288    | 10      | 12       | 3         | 0     |
+| `DCSplitBrainDetector.ts` | 94.79 % | 199    | 1       | 11       | 0         | 0     |
+| `AntiEntropyProtocol.ts`  | 99.12 % | 332    | 6       | 3        | 0         | 1     |
+| `cdcAck.ts`               | 97.67 % | 42     | 0       | 1        | 0         | 0     |
 
 The survivor count is the number `2026-10d` recorded, which is the finding: the list did not move. The
 seventeen timeouts are the class the node and cluster targets were cleaned of — a counted loop whose
@@ -4390,24 +4390,24 @@ as a single object, and the gateway process read `cfg.peer`. None of that was a 
 shape of the first suite — and the fix was not a second class for a third peer: it was to ask the
 general question everywhere.
 
-| Where | Before | Now |
-| ----- | ------ | --- |
-| `spawnGateway` | passed the configuration through, one `peer` or nothing | `withGatewayPeers()` folds `peer` into `peers`, refuses both, refuses an empty list, and refuses a repeated node id or address — each of which would make "the other DC" name two datacenters at once |
-| `federation-gateway.mjs` | `peers: [ {…cfg.peer} ]`, `targets: [ {…cfg.peer} ]` | `cfg.peers.map(…)` in both places: one peer is a list of one, and the process has one shape to read |
-| `federation-dcs.ts` | `TwoDatacenters`, `east`/`west` fields, `certs = makeCertificates(5)` | `Datacenters`: sides named by the caller, certificates and ports derived from the ring (`makeCertificates(3 + sides.length)`), and `late: ['north']` builds a datacenter without starting it |
-| `waitForConvergence` | both sides, both views | every side, both views — a convergence check that stopped at two would pass while the third was behind, which is the failure a ring exists to expose |
+| Where                    | Before                                                                | Now                                                                                                                                                                                                   |
+| ------------------------ | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `spawnGateway`           | passed the configuration through, one `peer` or nothing               | `withGatewayPeers()` folds `peer` into `peers`, refuses both, refuses an empty list, and refuses a repeated node id or address — each of which would make "the other DC" name two datacenters at once |
+| `federation-gateway.mjs` | `peers: [ {…cfg.peer} ]`, `targets: [ {…cfg.peer} ]`                  | `cfg.peers.map(…)` in both places: one peer is a list of one, and the process has one shape to read                                                                                                   |
+| `federation-dcs.ts`      | `TwoDatacenters`, `east`/`west` fields, `certs = makeCertificates(5)` | `Datacenters`: sides named by the caller, certificates and ports derived from the ring (`makeCertificates(3 + sides.length)`), and `late: ['north']` builds a datacenter without starting it          |
+| `waitForConvergence`     | both sides, both views                                                | every side, both views — a convergence check that stopped at two would pass while the third was behind, which is the failure a ring exists to expose                                                  |
 
 **The ring, measured.** Five cases in `e2e/tests/federation-three-dc.test.ts`, over three real 3-node
 Raft groups and three gateways: twelve processes, nine sockets, mTLS with mutual certificate
 verification.
 
-| Case | What it asserts |
-| ---- | --------------- |
-| boot | three independent 3-node clusters, each gateway leading its own group, both followers alive in each |
-| AC-F13 | a write in DC-East is committed state in DC-West **and** DC-North — in each local cluster's applied state and in each federation store |
+| Case   | What it asserts                                                                                                                                                                                                                                                                                      |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| boot   | three independent 3-node clusters, each gateway leading its own group, both followers alive in each                                                                                                                                                                                                  |
+| AC-F13 | a write in DC-East is committed state in DC-West **and** DC-North — in each local cluster's applied state and in each federation store                                                                                                                                                               |
 | AC-F14 | with DC-North stopped, East↔West keep trading; East's queue for North is the only one holding (`pending['dc-north-gw'] > 0`, `pending['dc-west-gw'] === 0`, no dead letters); when North returns it converges **without anything else being restarted**, including the key written before the outage |
-| AC-F15 | each gateway holds a link to both of its peers (`peersConnected === 2`, `connectedPeers` naming both) — the structural difference from a pair |
-| AC-F16 | three concurrent writes to one key, one per datacenter, converge to a single value in all three clusters and all three federation stores; the assertion is agreement, not which clock won |
+| AC-F15 | each gateway holds a link to both of its peers (`peersConnected === 2`, `connectedPeers` naming both) — the structural difference from a pair                                                                                                                                                        |
+| AC-F16 | three concurrent writes to one key, one per datacenter, converge to a single value in all three clusters and all three federation stores; the assertion is agreement, not which clock won                                                                                                            |
 
 The job is its own CI entry (`e2e-federation-three-dc`), and `check-gates` would have refused the
 iteration if it were not: the previous iteration's rule reads every `test:*` script of
@@ -4421,53 +4421,53 @@ one at a time, the survivors were not twenty-seven questions: they were **seven 
 made twice**, and the second copy could not be falsified. Deleting the copy is not a test; it is the
 fix — the same finding this project has made three times now, one level further in.
 
-| Where | What it said twice | Why the copy could not fire |
-| ----- | ------------------ | --------------------------- |
-| `AntiEntropy.highest()` | two guards for the empty string, copied from `lowest()` | `''` sorts before every key, so `'' <= b` and the comparison already answers `b`. Only `lowest()` needs them — there the empty side would win |
-| `DCSplitBrainDetector.stop()` | `expiredDcs.clear()` beside `remoteHeartbeats.clear()` | the set is read only for a datacenter in `remoteHeartbeats`, and the arrival path deletes the id before recording a chain |
-| `cdcAck.parseAck()` | `typeof body === 'object'` beside `body.ok === false` | `"done".ok`, `(7).ok` and `false.ok` are all `undefined`, so a primitive answers the same question; `null` is the only value that has to be named, because reading a property of it throws |
-| `AntiEntropyProtocol.sendPushTo()` | a guard for an empty bucket beside `sendPush(…, [])` | an empty list runs no iteration and sends no frame, so the guard and the call answer identically |
-| `AntiEntropy.bucketPrefix()` | `?? '0'` for a nibble `MAX_DEPTH` already bounds | `charAt` past the end answers the empty string, which parses to `NaN` and shifts to a zero bit |
-| `reasonOf` ×4 | one `err instanceof Error ? … : String(err)` in three modules and once inline | the inline copy ran on a timer, where its non-`Error` branch was reachable by nothing a suite could drive. It is one module now, with one case that pins both shapes |
+| Where                              | What it said twice                                                            | Why the copy could not fire                                                                                                                                                                |
+| ---------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `AntiEntropy.highest()`            | two guards for the empty string, copied from `lowest()`                       | `''` sorts before every key, so `'' <= b` and the comparison already answers `b`. Only `lowest()` needs them — there the empty side would win                                              |
+| `DCSplitBrainDetector.stop()`      | `expiredDcs.clear()` beside `remoteHeartbeats.clear()`                        | the set is read only for a datacenter in `remoteHeartbeats`, and the arrival path deletes the id before recording a chain                                                                  |
+| `cdcAck.parseAck()`                | `typeof body === 'object'` beside `body.ok === false`                         | `"done".ok`, `(7).ok` and `false.ok` are all `undefined`, so a primitive answers the same question; `null` is the only value that has to be named, because reading a property of it throws |
+| `AntiEntropyProtocol.sendPushTo()` | a guard for an empty bucket beside `sendPush(…, [])`                          | an empty list runs no iteration and sends no frame, so the guard and the call answer identically                                                                                           |
+| `AntiEntropy.bucketPrefix()`       | `?? '0'` for a nibble `MAX_DEPTH` already bounds                              | `charAt` past the end answers the empty string, which parses to `NaN` and shifts to a zero bit                                                                                             |
+| `reasonOf` ×4                      | one `err instanceof Error ? … : String(err)` in three modules and once inline | the inline copy ran on a timer, where its non-`Error` branch was reachable by nothing a suite could drive. It is one module now, with one case that pins both shapes                       |
 
 **What the tests were missing.** Fifteen mutants were reachable and nothing asked about them. They are
 asked now in the three places the answers belong, rather than in a new file about mutation testing:
 
-| Case | The question | File |
-| ---- | ------------ | ---- |
-| `parseAck` on `null`, `"done"`, `7`, `{"ok":false}`, `{"ok":false,"error":{…}}` | what a confirmation may say, and what a refusal without a reason says | `IT264-the-edges-of-a-bucket` |
-| `findDiffRanges` on a node with one child | the walk follows the child that exists instead of calling the parent a leaf; every node `buildTree` makes has two children or none, so only a caller could ask | same |
-| the sweep timer's `unref()`, and `stop()` before `start()` | a background sweep must not hold the process open, and a stop with no timer must not clear one | same |
-| the `'lww'` strategy, by name | the resolver is told which policy the caller wanted rather than assumed to know | same |
-| a summary answered for a bucket that emptied in between | the inbound repair path, where the sweep's own guard had been asked but this one had not | `IT220-antientropy-protocol-mutants` |
-| two peers diverged while this datacenter never spoke | the winner loop visits its own id with no chain, and the guard is what keeps it from reading one | `DCSplitBrainDetector.divergence` |
+| Case                                                                            | The question                                                                                                                                                   | File                                 |
+| ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| `parseAck` on `null`, `"done"`, `7`, `{"ok":false}`, `{"ok":false,"error":{…}}` | what a confirmation may say, and what a refusal without a reason says                                                                                          | `IT264-the-edges-of-a-bucket`        |
+| `findDiffRanges` on a node with one child                                       | the walk follows the child that exists instead of calling the parent a leaf; every node `buildTree` makes has two children or none, so only a caller could ask | same                                 |
+| the sweep timer's `unref()`, and `stop()` before `start()`                      | a background sweep must not hold the process open, and a stop with no timer must not clear one                                                                 | same                                 |
+| the `'lww'` strategy, by name                                                   | the resolver is told which policy the caller wanted rather than assumed to know                                                                                | same                                 |
+| a summary answered for a bucket that emptied in between                         | the inbound repair path, where the sweep's own guard had been asked but this one had not                                                                       | `IT220-antientropy-protocol-mutants` |
+| two peers diverged while this datacenter never spoke                            | the winner loop visits its own id with no chain, and the guard is what keeps it from reading one                                                               | `DCSplitBrainDetector.divergence`    |
 
 **Measured twice on the same commit** (the second run to confirm the first was not a scheduling
 artefact — identical numbers).
 
-| File | Before | After | Killed | Timeout | Survived | No coverage | Error |
-| ---- | ------ | ----- | ------ | ------- | -------- | ----------- | ----- |
-| `AntiEntropy.ts` | 95.21 % | **98.68 %** | 290 | 8 | 3 | 1 | 0 |
-| `DCSplitBrainDetector.ts` | 94.79 % | **95.24 %** | 199 | 1 | 10 | 0 | 0 |
-| `AntiEntropyProtocol.ts` | 99.12 % | **100 %** | 328 | 7 | 0 | 0 | 1 |
-| `cdcAck.ts` | 97.67 % | **100 %** | 38 | 0 | 0 | 0 | 0 |
-| **four files** | **96.70 %** | **98.42 %** | **855** | **16** | **13** | **1** | **1** |
+| File                      | Before      | After       | Killed  | Timeout | Survived | No coverage | Error |
+| ------------------------- | ----------- | ----------- | ------- | ------- | -------- | ----------- | ----- |
+| `AntiEntropy.ts`          | 95.21 %     | **98.68 %** | 290     | 8       | 3        | 1           | 0     |
+| `DCSplitBrainDetector.ts` | 94.79 %     | **95.24 %** | 199     | 1       | 10       | 0           | 0     |
+| `AntiEntropyProtocol.ts`  | 99.12 %     | **100 %**   | 328     | 7       | 0        | 0           | 1     |
+| `cdcAck.ts`               | 97.67 %     | **100 %**   | 38      | 0       | 0        | 0           | 0     |
+| **four files**            | **96.70 %** | **98.42 %** | **855** | **16**  | **13**   | **1**       | **1** |
 
 **The thirteen that remain are argued, not deferred.**
 
-| Mutant | Why it is equivalent |
-| ------ | -------------------- |
-| `lowest` / `highest`: `<=` → `<`, `>=` → `>` | the two keys are equal in the only case the operators differ, and then both branches return the same string |
-| `hashEntries`: `hasher.update(prefix)` deleted | no digest `buildDigest` produces can tell the two apart — a key's bucket is a function of the key, so two buckets cannot hold the same entry set. Kept because removing it changes every root a peer compares against, and the comment above it now says that rather than the stronger claim it used to make |
-| `DCSplitBrainDetector` 184: the chain starts as `['Stryker was here']` | the junk entry is pushed out of the last-three window before the heuristic is asked, and inside it reads as `undefined` — "not advancing", the same verdict as a chain too short to judge |
-| 192 ×2: the trim runs at the boundary | `splice(0, chain.length - max)` with `length === max` removes nothing, and with `length < max` the count is negative and also removes nothing |
-| 317: `dcIds.length < 2` → `false` | with one chain the pair loop has no pairs to visit, and the `divergedDcs.size >= 2` check downstream is the same answer |
-| 322: `i < dcIds.length` → `i <=` | the extra iteration reads `dcIds[len]` → `undefined` → no chain → no pair comparison; the verdict is the one the loop already had |
-| 350 ×2: `chain.length > 0` → `true`, and `>= 0` | the chain is never empty here (a chain is created with its first heartbeat) and a length is never negative, so both clauses reduce to the `chain` check |
-| 354: `compareHLC(…) > 0` → `>= 0` | `compareHLC` breaks a `wallTime`/`logical` tie by `nodeId`, and the two sides carry their own `dcId` — deliberately, per the comment above it — so it cannot return zero for two different datacenters |
-| 376 ×2: the losing-set filter dropped | the winner's key is written twice with the same event, and a map has one value for a key |
-| `AntiEntropy` 251: the timer's `catch` body emptied | `syncAll` catches per peer and does not reject, so the outer catch guards an unhandled rejection rather than a path an input reaches |
-| `AntiEntropyProtocol` 733: `settle()` without its waiter guard | both call sites check the waiter first and `stop()` iterates the keys it is settling; the guard is what a third caller would need |
+| Mutant                                                                 | Why it is equivalent                                                                                                                                                                                                                                                                                         |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `lowest` / `highest`: `<=` → `<`, `>=` → `>`                           | the two keys are equal in the only case the operators differ, and then both branches return the same string                                                                                                                                                                                                  |
+| `hashEntries`: `hasher.update(prefix)` deleted                         | no digest `buildDigest` produces can tell the two apart — a key's bucket is a function of the key, so two buckets cannot hold the same entry set. Kept because removing it changes every root a peer compares against, and the comment above it now says that rather than the stronger claim it used to make |
+| `DCSplitBrainDetector` 184: the chain starts as `['Stryker was here']` | the junk entry is pushed out of the last-three window before the heuristic is asked, and inside it reads as `undefined` — "not advancing", the same verdict as a chain too short to judge                                                                                                                    |
+| 192 ×2: the trim runs at the boundary                                  | `splice(0, chain.length - max)` with `length === max` removes nothing, and with `length < max` the count is negative and also removes nothing                                                                                                                                                                |
+| 317: `dcIds.length < 2` → `false`                                      | with one chain the pair loop has no pairs to visit, and the `divergedDcs.size >= 2` check downstream is the same answer                                                                                                                                                                                      |
+| 322: `i < dcIds.length` → `i <=`                                       | the extra iteration reads `dcIds[len]` → `undefined` → no chain → no pair comparison; the verdict is the one the loop already had                                                                                                                                                                            |
+| 350 ×2: `chain.length > 0` → `true`, and `>= 0`                        | the chain is never empty here (a chain is created with its first heartbeat) and a length is never negative, so both clauses reduce to the `chain` check                                                                                                                                                      |
+| 354: `compareHLC(…) > 0` → `>= 0`                                      | `compareHLC` breaks a `wallTime`/`logical` tie by `nodeId`, and the two sides carry their own `dcId` — deliberately, per the comment above it — so it cannot return zero for two different datacenters                                                                                                       |
+| 376 ×2: the losing-set filter dropped                                  | the winner's key is written twice with the same event, and a map has one value for a key                                                                                                                                                                                                                     |
+| `AntiEntropy` 251: the timer's `catch` body emptied                    | `syncAll` catches per peer and does not reject, so the outer catch guards an unhandled rejection rather than a path an input reaches                                                                                                                                                                         |
+| `AntiEntropyProtocol` 733: `settle()` without its waiter guard         | both call sites check the waiter first and `stop()` iterates the keys it is settling; the guard is what a third caller would need                                                                                                                                                                            |
 
 **Sixteen timeouts and one error, and neither is a survivor.** A timeout is an edit that stopped a loop
 counter advancing or deleted the resolution of a wait — the runner abandoned it rather than judging
@@ -4495,7 +4495,7 @@ not have it.
 **The fix** is one queue, keyed by the destination as the caller named it — `oneAtATime` in
 `backupArtifact.ts`. The key is the destination string on purpose: two managers restoring into one
 directory are making the same mistake as one manager calling twice, and they meet in the same place.
-The map holds the *settled* promise, so an extraction that arrives while another is failing chains
+The map holds the _settled_ promise, so an extraction that arrives while another is failing chains
 onto a rejected promise it does not inherit — a destination lock that stored the live promise would
 turn one corrupt artefact into a directory that can never be restored again, and a failure that
 outlives its cause is worse than the failure. The entry is cleared by the last caller only, so a
@@ -4512,7 +4512,7 @@ refused, and the next extraction into that destination succeeds.
 
 **What this says about the gate.** The stress suite that caught it asserts five properties at once
 and had been green for months; nothing in it was wrong. What was missing was a case whose window is
-wide enough to fail on a slow machine *and* a product guarantee that the window cannot be entered.
+wide enough to fail on a slow machine _and_ a product guarantee that the window cannot be entered.
 Both exist now, and `backupArtifact.ts` is a candidate for the mutation target list — it is the
 artefact codec, and its refusals are currently judged only by the four suites that happen to import
 it.
@@ -4580,23 +4580,23 @@ was `load('@agentix-e/db-node/core')` started, built its own `ProviderRegistry`,
 `findCoreImport` decided by the two tokens before the literal, `require(` or `import(`, and `load(` is
 neither.
 
-| Shape                              | Before | Why the scanner missed it                       |
-| ---------------------------------- | ------ | ----------------------------------------------- |
-| `createRequire(__filename)`        | loaded | the token before `(` was `load`                 |
-| `const req = require; req('…')`     | loaded | the token before `(` was `req`                  |
-| `require.resolve('…')`              | loaded | the token before `(` was `resolve`              |
-| a direct import, a bridge, backticks | refused | the only three shapes the scanner was taught   |
+| Shape                                | Before  | Why the scanner missed it                    |
+| ------------------------------------ | ------- | -------------------------------------------- |
+| `createRequire(__filename)`          | loaded  | the token before `(` was `load`              |
+| `const req = require; req('…')`      | loaded  | the token before `(` was `req`               |
+| `require.resolve('…')`               | loaded  | the token before `(` was `resolve`           |
+| a direct import, a bridge, backticks | refused | the only three shapes the scanner was taught |
 
-**The rule that replaces it is about reach, not spelling**: a literal whose *whole value* is the core package
+**The rule that replaces it is about reach, not spelling**: a literal whose _whole value_ is the core package
 or a subpath of it is a finding wherever it stands, because the module holding it can hand it to anything.
 Import position still decides one thing — whether the graph walk follows the literal — which is why
 `scanModule` returns both lists from one pass instead of two functions that could disagree.
 
 The narrowing matters as much as the widening. `logger.warn('extensions must not import @agentix-e/db-node')`
-is prose: a sentence *containing* the name is not a literal equal to it, so it loads. `@agentix-e/db-node-compat`
+is prose: a sentence _containing_ the name is not a literal equal to it, so it loads. `@agentix-e/db-node-compat`
 is a different package. A mention in a comment is skipped. What is refused is a string the module could pass
 to a loader, and the boundary is stated where it is drawn: a specifier computed at runtime
-(`` load(`@agentix-e/db-node/${part}`) ``) is out of scope for every scanner, and the guard runs before
+(``load(`@agentix-e/db-node/${part}`)``) is out of scope for every scanner, and the guard runs before
 evaluation so the module never gets to compute it.
 
 `CoreImport.via` exists so the refusal can say which repair applies — `imports '…'` is removed, `names '…' as
@@ -4610,10 +4610,10 @@ package rebuilt, the same suite reports **3 failed / 18 passed** — the three s
 **Two capabilities the same measurement asked for.** Issue #3 also asked for a deployment that can refuse a
 store it cannot share, and for a transport that can push what a store believes:
 
-| Addition                                  | Claim it makes                                                                                          | Measured by |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------- | ----------- |
-| `storePolicy: 'require-shared'`           | a member whose store is process-scoped is refused before the first `activate`, with its own error code   | S16a, S16b  |
-| `MirroredStore.snapshot()`                | one row per key, with the stamp that decided it; a tombstone is a row                                    | S17a, S17b  |
+| Addition                        | Claim it makes                                                                                         | Measured by |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------ | ----------- |
+| `storePolicy: 'require-shared'` | a member whose store is process-scoped is refused before the first `activate`, with its own error code | S16a, S16b  |
+| `MirroredStore.snapshot()`      | one row per key, with the stamp that decided it; a tombstone is a row                                  | S17a, S17b  |
 
 S16 runs three real processes over mutual TLS, each booting through `startExtensionHost` with the same
 `memberOf` declaration S14 uses, and every one of them is refused with `E_SHARED_STORE_PROCESS_LOCAL` naming
@@ -4743,6 +4743,7 @@ reproduce is a plan that spends its next iteration on nothing.
 after, `shared-store.ts` **100 / 100 / 100 / 100** both times — the fix moves where a row is built, not whether
 a line runs. e2e `extension-federation` **7 → 12 cases**; the job that runs it is now named for the whole file
 (S13, S17, S24).
+
 ## IT-273 — A decision is not a row
 
 IT-271 and IT-272 made the store agree about **values**: a snapshot carries a belief, `adopt` decides it by the
@@ -4908,6 +4909,7 @@ port — `IDecisionLog` names no transport. A consensus-backed implementation be
 product's answer to "where does ordering happen" is "wherever the deployment already has a replicated log". The
 gate that keeps this honest is rule 15: a harness that implements an ordering or adoption port and no suite
 spawns is a failure, so the cases above cannot quietly stop running.
+
 ## IT-276 — The log that was missing, and the three processes it now answers for
 
 IT-275 ended by naming what it could not claim: the decision log in its cases was supplied by the harness,
@@ -5019,6 +5021,7 @@ log's ordering authority is measured in `cluster-decision-log.test.ts` against t
 federation suite measures the routing above it. Ownership _migration_ — a site added or retired while a grant
 is in flight — is not implemented, and the module documentation says so rather than leaving it to be discovered:
 change the ring after draining.
+
 ## IT-278 — The owner that leaves, and the sixty that did not repeat
 
 IT-277 ended with a sentence that was honest and not good enough: ownership migration was "a
@@ -5158,14 +5161,14 @@ argue from: no lease configured, no majority inside the lease, or not the leader
 (`RaftConfig.readLeaseMs`, off by default) and clamped to `electionTimeoutMin − tickInterval`, with the clamp
 reported by `getIgnoredSettings()` rather than swallowed.
 
-| Case | Where | Ask | Answer |
-| --- | --- | --- | --- |
-| `IT281` A1–A8 | `QuorumWatchdog` on an injected clock | a window other than the record's own | the order statistic, with the boundary at exactly `windowMs` |
-| `IT281` B1–B6 | adapter, watchdog, fake node | the six states | `null` for five of them, the commit index for the sixth |
-| `IT281` C1–C5 | adapter, configured lease | absent / 0 / inside / above / no room | `0`, `0`, unchanged, clamped with a reason, refused with a reason |
-| `IT280` 1–9 | `RaftDecisionLog` on a port with a barrier | a read, with and without proof | no entry at a proven index; an entry or a refusal without one |
-| `S50` | three OS processes over TLS | ten reads on the leader | the commit index does not move, and every read answers the ordered value |
-| `S51` | same, two followers killed | one read after the lease expires | `E_NOT_ORDERED` — not a value from the register |
+| Case          | Where                                      | Ask                                   | Answer                                                                   |
+| ------------- | ------------------------------------------ | ------------------------------------- | ------------------------------------------------------------------------ |
+| `IT281` A1–A8 | `QuorumWatchdog` on an injected clock      | a window other than the record's own  | the order statistic, with the boundary at exactly `windowMs`             |
+| `IT281` B1–B6 | adapter, watchdog, fake node               | the six states                        | `null` for five of them, the commit index for the sixth                  |
+| `IT281` C1–C5 | adapter, configured lease                  | absent / 0 / inside / above / no room | `0`, `0`, unchanged, clamped with a reason, refused with a reason        |
+| `IT280` 1–9   | `RaftDecisionLog` on a port with a barrier | a read, with and without proof        | no entry at a proven index; an entry or a refusal without one            |
+| `S50`         | three OS processes over TLS                | ten reads on the leader               | the commit index does not move, and every read answers the ordered value |
+| `S51`         | same, two followers killed                 | one read after the lease expires      | `E_NOT_ORDERED` — not a value from the register                          |
 
 **The consumer, not just the producer.** The barrier exists for a reader, and the reader in this package is the
 decision log: its `read` was documented as "a write too, because the adapter exposes no ReadIndex round trip".
@@ -5198,7 +5201,15 @@ The shape is now a union, and every site spells it the same way:
 ```ts
 type ReadProof =
   | { proven: true; index: number }
-  | { proven: false; reason: 'no-lease' | 'forced-leader' | 'no-members' | 'not-leader' | 'no-quorum' };
+  | {
+      proven: false;
+      reason:
+        | "no-lease"
+        | "forced-leader"
+        | "no-members"
+        | "not-leader"
+        | "no-quorum";
+    };
 ```
 
 This is the third time in this sequence that an optional field or a `null` was the defect: `CoreImport.target`
@@ -5215,22 +5226,22 @@ the ceiling is, because a setting the node cannot keep must not be silently drop
 "linearizable reads with commitQuorum" in one sentence and, for a while, as "answered from applied state" in
 another. It now asks for the proof:
 
-| State | Answer | Why |
-| --- | --- | --- |
-| `proven` | wait for the index, then read | a leader commits an entry before applying it; reading at proof time answers state older than the proof allows |
-| `no-lease` | read locally, unchanged | every deployment that never configured a lease gets byte-for-byte the previous behaviour |
-| `forced-leader` | read locally | the operator replaced the argument with a decision; refusing would make a drill unable to read what it just forced |
+| State                                   | Answer                                           | Why                                                                                                                   |
+| --------------------------------------- | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| `proven`                                | wait for the index, then read                    | a leader commits an entry before applying it; reading at proof time answers state older than the proof allows         |
+| `no-lease`                              | read locally, unchanged                          | every deployment that never configured a lease gets byte-for-byte the previous behaviour                              |
+| `forced-leader`                         | read locally                                     | the operator replaced the argument with a decision; refusing would make a drill unable to read what it just forced    |
 | `not-leader`, `no-quorum`, `no-members` | throw `ReadNotProvenError` (`E_READ_NOT_PROVEN`) | a lease was in force and could not be honoured; serving locally is the stale read the lease was configured to exclude |
 
 The follower branch is untouched, and that is a decision rather than an omission: `readQuorum` is the read
 policy and the lease is the leader's argument, so one knob keeps one meaning. A follower with `readQuorum <= 1`
 serves a stale read because that is what it was asked for.
 
-| Case | Where | Ask | Answer |
-| --- | --- | --- | --- |
-| `IT281` B1–B7, C6 | adapter on an injected clock | the five absences, and a lease with nothing to count | the reason, verbatim; `readLeaseMs` 0 with a recorded setting |
-| `IT282.1`–`IT282.6` | manager, fake group | a proven read, a failed wait, no lease, forced, no quorum, a role change | wait then read; propagate; read; read; `E_READ_NOT_PROVEN`; `E_READ_NOT_PROVEN` |
-| `S50` / `S51` | three OS processes over TLS | ten reads; then two followers killed | unchanged commit index; `E_NOT_ORDERED` |
+| Case                | Where                        | Ask                                                                      | Answer                                                                          |
+| ------------------- | ---------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| `IT281` B1–B7, C6   | adapter on an injected clock | the five absences, and a lease with nothing to count                     | the reason, verbatim; `readLeaseMs` 0 with a recorded setting                   |
+| `IT282.1`–`IT282.6` | manager, fake group          | a proven read, a failed wait, no lease, forced, no quorum, a role change | wait then read; propagate; read; read; `E_READ_NOT_PROVEN`; `E_READ_NOT_PROVEN` |
+| `S50` / `S51`       | three OS processes over TLS  | ten reads; then two followers killed                                     | unchanged commit index; `E_NOT_ORDERED`                                         |
 
 **What this still does not claim.** `proposeRead` has no e2e of its own: the harnesses that serve a manager
 either install an engine read hook (which makes the SQL path refuse by design) or drive the adapter directly.
@@ -5241,7 +5252,7 @@ by the unit suite.
 ## IT-283 — The reply that never came, and the budget it did not cost twice
 
 Every federation suite before this one measured a link that was either working or gone. `S36` asked the owner
-and got an answer; `S37` and `S48` killed the owner and measured the refusal. A datacenter that is *down* is the
+and got an answer; `S37` and `S48` killed the owner and measured the refusal. A datacenter that is _down_ is the
 easy half of the problem, because a connection that cannot be established is unambiguous. The hard half is the
 one an incident actually produces: the request arrives, the owner applies the decision and journals it, and the
 answer is lost on the way back. The caller holds neither the value nor the knowledge that anything happened.
@@ -5254,13 +5265,13 @@ first. Nothing about the code made that impossible; it was simply never measured
 each request to the owner as a client, waits for the owner's answer, and then destroys the caller's socket
 instead of writing it. The site is untouched, because the site is not the thing under test: it applied what it
 was asked to apply, exactly as it would in production. Arming is by request kind — `{ cmd: 'arm', match: 'cas' }`
-— so the ordered read that precedes the comparison still arrives and the case measures the lost *answer* rather
+— so the ordered read that precedes the comparison still arrives and the case measures the lost _answer_ rather
 than "the link is down", which `S37` already measured.
 
-| Case | Setup | What it asserts |
-| --- | --- | --- |
+| Case  | Setup                                                     | What it asserts                                                                                                                        |
+| ----- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `S52` | two sites, a member, one link in front of the key's owner | the refusal names the owner; the owner's row is `{ taken: 30 }` with **one** comparison; the site that does not own the key has no row |
-| `S53` | same, healed with `{ cmd: 'pass' }` — no restart | the routed `read` answers the grant the member never saw; the next grant respects the cap; three comparisons for three requests |
+| `S53` | same, healed with `{ cmd: 'pass' }` — no restart          | the routed `read` answers the grant the member never saw; the next grant respects the cap; three comparisons for three requests        |
 
 **Why one comparison is the whole assertion.** `MirroredStore.decide` retries only on `{ applied: false }` — a
 comparison that lost — and lets a transport failure escape. That is the right policy, and it is invisible until
@@ -5285,11 +5296,11 @@ second grant does not happen by default.
 `RaftGroup.read()` ended in `(this.replica as any).query(sql, params)`. Three defects lived inside that one
 cast, and each was invisible to a different test:
 
-| Defect | Why nothing caught it |
-| --- | --- |
-| A replica without `query` produced `TypeError: this.replica.query is not a function` | No unit case asserted the *error*; the only SQL case installed a fake `query` |
-| `IShardReplica` never declared `query` | The cast said so, and a type is only checked at the boundary someone writes |
-| `proposeRead()` asked for a proof before asking whether the group could read | The fake group answered `read()` happily, so the order never mattered |
+| Defect                                                                               | Why nothing caught it                                                         |
+| ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
+| A replica without `query` produced `TypeError: this.replica.query is not a function` | No unit case asserted the _error_; the only SQL case installed a fake `query` |
+| `IShardReplica` never declared `query`                                               | The cast said so, and a type is only checked at the boundary someone writes   |
+| `proposeRead()` asked for a proof before asking whether the group could read         | The fake group answered `read()` happily, so the order never mattered         |
 
 The fix is a resolver and an error, not another cast. `resolveReadPath()` answers `engine`, `sql` or `none`;
 `ReadPathUnavailableError` names `engine-handler-installed`, `no-sql-port` or `no-read-handler`; and
@@ -5302,12 +5313,12 @@ SQL-capable, and `proposeRead('SELECT 1')` would have handed a statement to an e
 reported `kind: 'sql'` for a replica that had never implemented SQL. The port was renamed to `sqlQuery` and the
 case was pinned in the unit suite, where it is cheap to keep.
 
-| Case | Setup | What it asserts |
-| --- | --- | --- |
-| `S54` | three SQL replicas over mTLS, a 1 s lease | ten reads answer the newest committed value, each takes exactly one proof, and the commit index does not move |
-| `S55` | two of three processes killed, read after the lease expires | `E_READ_NOT_PROVEN` / `no-quorum` after one proof; the leader does not answer from its own copy |
-| `S56` | a follower that has applied the entry | the read answers its own engine's state, takes **no** proof, and reports `readQuorum` 1 |
-| `S57` | a shard whose replica offers no SQL port | `E_READ_PATH_UNAVAILABLE` / `no-sql-port` with **zero** barrier calls |
+| Case  | Setup                                                       | What it asserts                                                                                               |
+| ----- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `S54` | three SQL replicas over mTLS, a 1 s lease                   | ten reads answer the newest committed value, each takes exactly one proof, and the commit index does not move |
+| `S55` | two of three processes killed, read after the lease expires | `E_READ_NOT_PROVEN` / `no-quorum` after one proof; the leader does not answer from its own copy               |
+| `S56` | a follower that has applied the entry                       | the read answers its own engine's state, takes **no** proof, and reports `readQuorum` 1                       |
+| `S57` | a shard whose replica offers no SQL port                    | `E_READ_PATH_UNAVAILABLE` / `no-sql-port` with **zero** barrier calls                                         |
 
 **Why the lease is 1 s against a 4 s election.** "The lease expired and the leader has not" is the state `S55`
 needs to stand in. With the default ticks both timers are a second apart and a loaded runner reorders them; with
@@ -5325,11 +5336,11 @@ security consequence: the guard's own page said "the CJS half is enforced and th
 CommonJS half was not enforced either — a `.cjs` extension whose only reach is `await import(scope + '/core')`
 was admitted. An ESM resolution never passes through `Module._resolveFilename`, whatever file the caller is.
 
-| Claim on the page | What it actually said |
-| --- | --- |
+| Claim on the page                                                                                              | What it actually said                                                                                                                                                 |
+| -------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | "Node offers no per-load ESM hook that can be removed again (`module.register` is process-wide and permanent)" | `module.register` (v20.6) is the asynchronous, deprecated one. `module.registerHooks()` (v22.15 / v23.5) is synchronous, in-thread, and sees `import()` and `require` |
-| "the CJS half is enforced" | it was enforced for *CommonJS resolutions*; a CommonJS extension can still make an ESM resolution |
-| "the boot diagnosis reports the two copies" | only when the host declared `sharedPackages`; `copies` was `null` otherwise, which reads as clean |
+| "the CJS half is enforced"                                                                                     | it was enforced for _CommonJS resolutions_; a CommonJS extension can still make an ESM resolution                                                                     |
+| "the boot diagnosis reports the two copies"                                                                    | only when the host declared `sharedPackages`; `copies` was `null` otherwise, which reads as clean                                                                     |
 
 **The fix is a second installation of the same rule, not a new one.** `guardReach()` registers one `resolve`
 hook that asks the two questions the CommonJS guard already asks — who is asking, and which package the
@@ -5337,12 +5348,12 @@ resolution landed in — and `releaseReachGuard()` turns it into a pass-through 
 registration can be removed. The caller check is what makes a permanent install safe in both halves; it always
 was.
 
-| Case | Setup | What it asserts |
-| --- | --- | --- |
-| `S58` / `ext-import-computed-esm` | an extension with `type: module` whose only reach is `await import(scope + '/core')` | refused with `E_EXTENSION_IMPORTS_CORE`, `via: reach` |
-| `S59` / `ext-import-computed-cjs` | the same line in a CommonJS extension | refused, by one mechanism serving both halves |
-| `IT285.1`–`IT285.9` | the hook driven directly | installed once, refused from an extension, admitted from the package, the deployment, and a non-file URL; two extensions told apart by the separator; release stops the decision and re-arming restores it |
-| `IT285.10` | `registerHooks` deleted | nothing installed, `esmGuardInstalled()` false, the CommonJS half still on |
+| Case                              | Setup                                                                                | What it asserts                                                                                                                                                                                            |
+| --------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `S58` / `ext-import-computed-esm` | an extension with `type: module` whose only reach is `await import(scope + '/core')` | refused with `E_EXTENSION_IMPORTS_CORE`, `via: reach`                                                                                                                                                      |
+| `S59` / `ext-import-computed-cjs` | the same line in a CommonJS extension                                                | refused, by one mechanism serving both halves                                                                                                                                                              |
+| `IT285.1`–`IT285.9`               | the hook driven directly                                                             | installed once, refused from an extension, admitted from the package, the deployment, and a non-file URL; two extensions told apart by the separator; release stops the decision and re-arming restores it |
+| `IT285.10`                        | `registerHooks` deleted                                                              | nothing installed, `esmGuardInstalled()` false, the CommonJS half still on                                                                                                                                 |
 
 **The runtime floor moved with it, and that required a measurement.** `registerHooks` does not exist on 22.13.1,
 which is the version CI pinned for a reason its own comment states: coverage drifted between 22.13.1 and
@@ -5376,29 +5387,29 @@ no hooks, so a killed child contributes nothing; and a child whose stop handler 
 exits is killed five seconds later and contributes nothing either. The first measurement named **twelve**
 programs as never loaded. Nine of them were not missing cases at all — they were **teardown**:
 
-| Program | Why it had no dump | Fix |
-| --- | --- | --- |
-| `edge-face`, `edge-node` | the suite's `afterAll` SIGKILLed every child, crash cases included | `terminate()`, which sends `{ cmd: 'stop' }` and keeps the kill for a child that ignores it |
-| `edge-source` | `afterEach` called `kill()`, which defaults to SIGKILL | `terminate()` |
-| `federation-decision-member`, `-site`, `reply-void` | the three suites spawned their own processes and killed them at teardown | one `stopProcess()` helper, the same handshake the `ChildNode`s use |
-| `jwks-provider`, `differential-worker` | `server.close()` and no exit: the IPC channel keeps the loop alive | close, then exit |
-| `fence-writer` | it answered `{ cmd: 'close' }` and not the harness's `{ cmd: 'stop' }` | both words, then exit |
+| Program                                             | Why it had no dump                                                       | Fix                                                                                         |
+| --------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `edge-face`, `edge-node`                            | the suite's `afterAll` SIGKILLed every child, crash cases included       | `terminate()`, which sends `{ cmd: 'stop' }` and keeps the kill for a child that ignores it |
+| `edge-source`                                       | `afterEach` called `kill()`, which defaults to SIGKILL                   | `terminate()`                                                                               |
+| `federation-decision-member`, `-site`, `reply-void` | the three suites spawned their own processes and killed them at teardown | one `stopProcess()` helper, the same handshake the `ChildNode`s use                         |
+| `jwks-provider`, `differential-worker`              | `server.close()` and no exit: the IPC channel keeps the loop alive       | close, then exit                                                                            |
+| `fence-writer`                                      | it answered `{ cmd: 'close' }` and not the harness's `{ cmd: 'stop' }`   | both words, then exit                                                                       |
 
 **What the number is now, measured on `master` under Node 22.15.1.** 47 suites, 336 cases in 3 min 25 s,
 248 child dumps:
 
-| | lines | statements | functions | branches |
-| --- | --- | --- | --- | --- |
-| 30 programs measured | **87.72** | **86.00** | **81.17** | **65.11** |
-| worst: `control-node.mjs` functions | — | — | **36.84** | — |
-| best: `extension-host.mjs` | 96.36 | 95.93 | 94.11 | 88.50 |
-| the tool itself (`coverage.ts`) | 100 | 100 | 100 | **99.27** |
+|                                     | lines     | statements | functions | branches  |
+| ----------------------------------- | --------- | ---------- | --------- | --------- |
+| 30 programs measured                | **87.72** | **86.00**  | **81.17** | **65.11** |
+| worst: `control-node.mjs` functions | —         | —          | **36.84** | —         |
+| best: `extension-host.mjs`          | 96.36     | 95.93      | 94.11     | 88.50     |
+| the tool itself (`coverage.ts`)     | 100       | 100        | 100       | **99.27** |
 
 **It is not 95 %, and the gate says so rather than rounding it.** Every program below the floor is recorded in
 `BELOW_FLOOR` with its own four numbers, and `check` fails when a recorded dimension falls, when a dimension
 reaches the floor (the record must shrink), and when a program is below the floor without being recorded. The
 two programs with no number are named with a reason in `UNMEASURED`: `blackhole.mjs` freezes its own event
-loop with `Atomics.wait` — the freeze *is* the condition the connect timeout exists for, so no exit hook can
+loop with `Atomics.wait` — the freeze _is_ the condition the connect timeout exists for, so no exit hook can
 ever run — and `pg-rls-client.mjs` needs a PostgreSQL server the coverage job does not provide.
 
 **A partial run cannot pass.** `main` refuses to judge a suite that exited non-zero, because a run that was
@@ -5415,11 +5426,11 @@ import, not both. `extension-fixtures.mjs` reported "no suite loads it" while fo
 Both are the same shape: an answer with less information than the function had, and a gate that cannot say
 what it read cannot be told apart from a gate that read nothing. So:
 
-| Change | Before | After |
-| --- | --- | --- |
-| the measurement | one run, two readers, one of which could not see | **two runs**: `coverage` for the `.ts` half, `coverage:harness` (its own vitest, no `--coverage`) for the `.mjs` half |
-| what the report prints | the table | `dumps: <dir> (N file(s))`, then the table |
-| an empty directory | thirty findings about programs | one finding naming the path and the remedy (`NODE_V8_COVERAGE`), exit 1 |
+| Change                 | Before                                           | After                                                                                                                 |
+| ---------------------- | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| the measurement        | one run, two readers, one of which could not see | **two runs**: `coverage` for the `.ts` half, `coverage:harness` (its own vitest, no `--coverage`) for the `.mjs` half |
+| what the report prints | the table                                        | `dumps: <dir> (N file(s))`, then the table                                                                            |
+| an empty directory     | thirty findings about programs                   | one finding naming the path and the remedy (`NODE_V8_COVERAGE`), exit 1                                               |
 
 **What this still does not claim.** That the harness is at 95 %. The campaign is `IT-2026-12-12i`, and its list
 is the ratchet table: fifteen programs sit between 85 % and 95 % on lines, where the remaining work is the
@@ -5452,33 +5463,33 @@ The margin is two heartbeat intervals — one for the message the leader had not
 delivery — resolved from the tick configuration at construction, so a deployment cannot configure a
 margin that is too small for the same reason it cannot configure a heartbeat of zero. Both timestamps
 are the follower's own clock: no clock synchronisation between nodes is involved, and drift costs
-accuracy in *which* moment was proven, never safety about *what* was committed.
+accuracy in _which_ moment was proven, never safety about _what_ was committed.
 
-| Piece | Where it lives | What it is |
-| --- | --- | --- |
-| the fact | `ClosedTimestampTracker` + `closedTimestampFrom()` | newest leader-observed index and when; monotonic in the index, refreshed by a repeated one because a repeated heartbeat is fresh evidence |
-| the seam | `SwappableTransport.setInboundObserver()` | the inbound half of the transport wrapper, in front of raft-core's handler and never instead of it; a throwing observer cannot cost a message |
-| the reader | `RaftAdapter.observeRaftMessage()` | two shapes, because there are two transports: the TCP frame (`msgType` 3/8, `commit` as a string) and the in-process envelope (`type: 'AppendEntries'`, `payload.leaderCommit`) |
-| the policy | `FollowerReadBarrier` | unchanged, and now fed |
-| the entry point | `RaftGroup.readBoundedStale()` | read path first (IT-284), then the verdict, then the apply wait, then the port |
-| the promise | `StalenessWitness` | `stalenessMs`, `closedIndex`, `marginMs`, `requiredTs` — reported, not logged |
+| Piece           | Where it lives                                     | What it is                                                                                                                                                                      |
+| --------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| the fact        | `ClosedTimestampTracker` + `closedTimestampFrom()` | newest leader-observed index and when; monotonic in the index, refreshed by a repeated one because a repeated heartbeat is fresh evidence                                       |
+| the seam        | `SwappableTransport.setInboundObserver()`          | the inbound half of the transport wrapper, in front of raft-core's handler and never instead of it; a throwing observer cannot cost a message                                   |
+| the reader      | `RaftAdapter.observeRaftMessage()`                 | two shapes, because there are two transports: the TCP frame (`msgType` 3/8, `commit` as a string) and the in-process envelope (`type: 'AppendEntries'`, `payload.leaderCommit`) |
+| the policy      | `FollowerReadBarrier`                              | unchanged, and now fed                                                                                                                                                          |
+| the entry point | `RaftGroup.readBoundedStale()`                     | read path first (IT-284), then the verdict, then the apply wait, then the port                                                                                                  |
+| the promise     | `StalenessWitness`                                 | `stalenessMs`, `closedIndex`, `marginMs`, `requiredTs` — reported, not logged                                                                                                   |
 
 **A bound the node cannot meet is refused, and the refusal carries both numbers.** `BoundedStaleReadError`
 (`E_STALE_READ_REFUSED`) names one of `E_STALE_BOUND_EXCEEDED`, `E_NO_CLOSED_TS` or `E_CAPABILITY_GAP`,
 and the detail is `closedTs=… below requiredTs=…`. The mode also requires a bound in either role: a
 "bounded" read with no bound is the old unbounded behaviour under a new name, so it is refused on a
 leader too — and a leader's witness reports `stalenessMs: 0`, `marginMs: 0`, because its own commit
-index *is* current.
+index _is_ current.
 
 **Verification.** 22 unit cases (`IT-287`) drive the real tracker, the real adapter and a real
 `RaftGroup` over a real replica object; two multi-process cases over mTLS measure what only processes
 can:
 
-| Case | What it asserts |
-| --- | --- |
-| S60 | a follower serves rows inside a 5 s bound, reports `closedIndex >= the write it answers with`, `stalenessMs >= marginMs`, and pays **zero** barrier calls |
-| S60 | a leader answers the same call at a **1 ms** bound with `stalenessMs: 0` — the mode costs an apply wait and no margin |
-| S61 | two of three processes are stopped; the survivor refuses the same rows at a 1 s bound (`E_STALE_BOUND_EXCEEDED`, both timestamps in the message) and **still answers them** at 60 s, with `stalenessMs > 1 000` in the witness |
+| Case | What it asserts                                                                                                                                                                                                                |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| S60  | a follower serves rows inside a 5 s bound, reports `closedIndex >= the write it answers with`, `stalenessMs >= marginMs`, and pays **zero** barrier calls                                                                      |
+| S60  | a leader answers the same call at a **1 ms** bound with `stalenessMs: 0` — the mode costs an apply wait and no margin                                                                                                          |
+| S61  | two of three processes are stopped; the survivor refuses the same rows at a 1 s bound (`E_STALE_BOUND_EXCEEDED`, both timestamps in the message) and **still answers them** at 60 s, with `stalenessMs > 1 000` in the witness |
 
 S61 is the case that makes the mode a contract rather than a suggestion: the same node, the same rows,
 two bounds, two outcomes. A stale read that always answers is indistinguishable from a wrong answer
@@ -5495,7 +5506,7 @@ reads into refusals. `bounded_stale` is the arrangement a caller opts into.
 the owner over mutual TLS as a client, and turns whatever happened on that second hop into an HTTP
 answer. Two conditions reach the same three lines — an owner that answered, and an owner that could not
 be reached. The first was measured by `S52`/`S53`, which need the link to deliver a question and retain
-the answer. The second was measured **nowhere**: no case ever made the owner unreachable *through* the
+the answer. The second was measured **nowhere**: no case ever made the owner unreachable _through_ the
 link, so the branch that describes a failed forward had never run in any suite.
 
 **A branch nobody enters is a branch nobody reads.** The one that existed answered with the thrown
@@ -5513,9 +5524,11 @@ detail crossing a boundary it was never meant to cross. The answer now names the
 sentence goes to the link's own stderr, where the suite's log already reads it:
 
 ```js
-process.stderr.write(`[reply-void] upstream request failed: ${String(error?.message ?? error)}\n`);
-res.writeHead(502, { 'content-type': 'application/json' });
-res.end(JSON.stringify({ error: 'upstream unreachable' }));
+process.stderr.write(
+  `[reply-void] upstream request failed: ${String(error?.message ?? error)}\n`,
+);
+res.writeHead(502, { "content-type": "application/json" });
+res.end(JSON.stringify({ error: "upstream unreachable" }));
 ```
 
 **The gate caught the gap before the scanner did.** Adding that line moved the program's statements
@@ -5528,16 +5541,16 @@ currency CI enforces, at the moment the code changes.
 failure and is exactly what the contrast needs, so the suite serves one itself over mutual TLS 1.3 and
 points the link at a port nothing is bound to for the other.
 
-| Case | Setup | What it asserts |
-| --- | --- | --- |
-| AC-RV1 | an owner listening behind the link | the status **and** the body arrive verbatim, so the 502 below is the failure and not the link's opinion |
-| AC-RV2 | the same link pointed at a free port, so the dial is refused | `502`, body exactly `{ "error": "upstream unreachable" }` |
-| AC-RV3 | same answer, read as text | no `ECONNREFUSED`, no port number: the condition crosses the boundary, the message does not |
-| AC-RV4 | the link's own stderr tail | `[reply-void] upstream request failed:` **and** `ECONNREFUSED` — the diagnostic is moved, not dropped |
+| Case   | Setup                                                        | What it asserts                                                                                         |
+| ------ | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| AC-RV1 | an owner listening behind the link                           | the status **and** the body arrive verbatim, so the 502 below is the failure and not the link's opinion |
+| AC-RV2 | the same link pointed at a free port, so the dial is refused | `502`, body exactly `{ "error": "upstream unreachable" }`                                               |
+| AC-RV3 | same answer, read as text                                    | no `ECONNREFUSED`, no port number: the condition crosses the boundary, the message does not             |
+| AC-RV4 | the link's own stderr tail                                   | `[reply-void] upstream request failed:` **and** `ECONNREFUSED` — the diagnostic is moved, not dropped   |
 
 Measured after the change, on the same suite set: `lines 88.33 %`, `statements 89.23 %`,
 `branches 61.29 %`, `functions 92.86 %`, all above the recorded floor, all still short of 95 % — the
-program remains on the debt list with its number *raised*, which is the only direction the list allows.
+program remains on the debt list with its number _raised_, which is the only direction the list allows.
 
 **What this does not claim.** The forwarder still has no opinion about whether the request was applied:
 an owner that applied a decision and then became unreachable through the link is `S52`'s subject, and
@@ -5556,12 +5569,12 @@ one that disagreed with what the cluster actually proved.
 
 Two halves, one seam:
 
-| Half | What it is | Where it lives |
-| --- | --- | --- |
-| the statement | `RaftGroup.closedTimestamp()`: a leader reports its own commit index at `now` with a zero margin, a follower reports the tracker's value, `null` means this node can prove nothing | `cluster/consensus/core/RaftGroup.ts` |
-| the publication | an optional `closedTimestamp` on `GroupSummary` and `GroupDetail`: `closedTs`, `closedIndex`, `observedAt`, `marginMs` — **absent** when the node cannot answer, never zeroed | `cluster/assemblers/control/ClusterControlPort.ts`, `node/control/ports.ts` |
-| the seam | `ClosedTimestampLedger`: `observe()` a fact, or `refresh(nodes, reader)` a round, then register `ledger.gate` with the router | `federation/query/ClosedTimestampLedger.ts` |
-| the proof | `S62`/`S63`: two clusters of three processes over mTLS, a control plane on every node, facts read over HTTP, then one whole datacenter stopped | `e2e/tests/federation-bounded-stale-witness.test.ts` |
+| Half            | What it is                                                                                                                                                                         | Where it lives                                                              |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| the statement   | `RaftGroup.closedTimestamp()`: a leader reports its own commit index at `now` with a zero margin, a follower reports the tracker's value, `null` means this node can prove nothing | `cluster/consensus/core/RaftGroup.ts`                                       |
+| the publication | an optional `closedTimestamp` on `GroupSummary` and `GroupDetail`: `closedTs`, `closedIndex`, `observedAt`, `marginMs` — **absent** when the node cannot answer, never zeroed      | `cluster/assemblers/control/ClusterControlPort.ts`, `node/control/ports.ts` |
+| the seam        | `ClosedTimestampLedger`: `observe()` a fact, or `refresh(nodes, reader)` a round, then register `ledger.gate` with the router                                                      | `federation/query/ClosedTimestampLedger.ts`                                 |
+| the proof       | `S62`/`S63`: two clusters of three processes over mTLS, a control plane on every node, facts read over HTTP, then one whole datacenter stopped                                     | `e2e/tests/federation-bounded-stale-witness.test.ts`                        |
 
 `readBoundedStale()` now calls the same accessor the control plane publishes, so a status page and a
 served read cannot disagree about what the node proved. The field's absence is load-bearing: `ts: 0`
@@ -5570,7 +5583,7 @@ from "the proof is ancient" — the two need different reactions, and one of the
 
 **Why a cache with no expiry is sound.** A closed timestamp is monotonic: the claim is about what is
 already applied, and applying only moves forward, so a fact observed at `T` is still true at
-`T' > T`. What an old fact cannot do is prove a *tighter* bound — `requiredTs` is computed from the
+`T' > T`. What an old fact cannot do is prove a _tighter_ bound — `requiredTs` is computed from the
 query's clock, so the same fact proves less as time passes and the read refuses. The failure mode is
 a refusal, never a stale answer dressed as a fresh one, and the ledger needs no timer, no expiry
 sweep and no clock comparison between datacenters: `observedAt` is the reader's own clock, and the
@@ -5583,15 +5596,15 @@ a negative margin, a non-integer index — is refused quietly for the same reaso
 
 **Verification.** Three layers, each measuring what only it can:
 
-| Case | Setup | What it asserts |
-| --- | --- | --- |
-| AC-C12 | a live single-voter group | the leader's `closedTs` equals its `observedAt`, its margin is 0, and the index it covers is the commit index the same page reports |
-| AC-C12b | a follower that has heard from no leader | the field is **absent** on both pages and on the wire, and the JSON has no key |
-| AC-C12c | a follower's fact at a known instant | the page publishes the group's numbers, including the 40 ms margin, unchanged |
-| IT-289 | the ledger and a real router | served from a fact, refused `E_STALE_BOUND_EXCEEDED` when the bound tightens past it, served again after a round brings a newer fact; `E_NO_CLOSED_TS` before any fact; one failed node does not hide its peers |
-| S62 | a real three-process cluster | a follower's `closedIndex` is the group's commit index and `closedTs` is at least two heartbeats older than `observedAt` — a leader's `now` would have made this true for the wrong reason |
-| S62b | two real clusters, six processes, two CAs | the verdict is satisfied from facts that crossed sockets, with both members eligible and `requiredTs` five seconds behind its own clock |
-| S63 | one datacenter stopped mid-run | the round reports it as `failed` and keeps the survivor; the aged fact blocks that member while the survivor still serves, and the same query against that member alone is refused with both instants |
+| Case    | Setup                                     | What it asserts                                                                                                                                                                                                 |
+| ------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| AC-C12  | a live single-voter group                 | the leader's `closedTs` equals its `observedAt`, its margin is 0, and the index it covers is the commit index the same page reports                                                                             |
+| AC-C12b | a follower that has heard from no leader  | the field is **absent** on both pages and on the wire, and the JSON has no key                                                                                                                                  |
+| AC-C12c | a follower's fact at a known instant      | the page publishes the group's numbers, including the 40 ms margin, unchanged                                                                                                                                   |
+| IT-289  | the ledger and a real router              | served from a fact, refused `E_STALE_BOUND_EXCEEDED` when the bound tightens past it, served again after a round brings a newer fact; `E_NO_CLOSED_TS` before any fact; one failed node does not hide its peers |
+| S62     | a real three-process cluster              | a follower's `closedIndex` is the group's commit index and `closedTs` is at least two heartbeats older than `observedAt` — a leader's `now` would have made this true for the wrong reason                      |
+| S62b    | two real clusters, six processes, two CAs | the verdict is satisfied from facts that crossed sockets, with both members eligible and `requiredTs` five seconds behind its own clock                                                                         |
+| S63     | one datacenter stopped mid-run            | the round reports it as `failed` and keeps the survivor; the aged fact blocks that member while the survivor still serves, and the same query against that member alone is refused with both instants           |
 
 Measured: cluster **260 files / 3 408 cases** at 99.37 / 99.37 / 99.67 / 98.41 with no file below
 95; federation **169 files / 2 256 cases** at 99.53 / 99.53 / 100 / 98.72; the new ledger at
@@ -5600,7 +5613,7 @@ Measured: cluster **260 files / 3 408 cases** at 99.37 / 99.37 / 99.67 / 98.41 w
 **What this does not claim.** The ledger does not poll — cadence and transport stay with the host,
 because a router that starts a timer is a router nobody can stop. `bounded_stale` remains a bound
 and not a guarantee: an aged fact refuses rather than warns, which is the intended cost. And the
-federation still decides per member, not per replica: a datacenter whose *leader* is fresh and whose
+federation still decides per member, not per replica: a datacenter whose _leader_ is fresh and whose
 serving follower is not will be admitted here, and the follower's own barrier is what refuses the
 read — two layers, both stated, and only the second one sees the replica.
 
@@ -5618,11 +5631,11 @@ have failed nothing.
 once for the claim to be about the envelope rather than about the log, and each is measured
 where it is controlled:
 
-| Condition | How it is established | Why it has to be |
-| --- | --- | --- |
-| the leader compacts past the dead node | `snapshotInterval: 8`, then the case waits for the retained floor to move beyond the victim's last applied index **before** restarting it | otherwise the leader back-fills from the log and the restart proves nothing |
-| the revived process restored nothing at boot | its own envelope does not exist; `restore` reports `none` and zero peer installs right after `ready` | a boot restore would make "it installed a snapshot" true for the wrong reason |
-| the state it must end up holding lost a row | a key the victim had is deleted while it is down | an install that merged rows instead of replacing them keeps the row, and the comparison says so |
+| Condition                                    | How it is established                                                                                                                     | Why it has to be                                                                                |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| the leader compacts past the dead node       | `snapshotInterval: 8`, then the case waits for the retained floor to move beyond the victim's last applied index **before** restarting it | otherwise the leader back-fills from the log and the restart proves nothing                     |
+| the revived process restored nothing at boot | its own envelope does not exist; `restore` reports `none` and zero peer installs right after `ready`                                      | a boot restore would make "it installed a snapshot" true for the wrong reason                   |
+| the state it must end up holding lost a row  | a key the victim had is deleted while it is down                                                                                          | an install that merged rows instead of replacing them keeps the row, and the comparison says so |
 
 `S63` measures the absence those three need: at boot, with nothing written, no replica holds a
 snapshot (`snapshotIndex: null`, floor 1) and none reports a restore. `S64` is the drill.
@@ -5641,19 +5654,19 @@ node that is still a follower.
    proposals queued thirty full transfers that all completed on reconnection.
 
 Both are in the vendored `@maboke123/raft-core` patch, next to the consensus corrections already
-there. The cost being removed is not the bytes on a loopback socket: it is the *restore*, which a
+there. The cost being removed is not the bytes on a loopback socket: it is the _restore_, which a
 real engine pays in state-sized I/O, thirty times per catch-up, at the moment the cluster is least
 healthy. Measured after: **2** transfers — the one in flight when the peer died, and the one for
 the boundary the leader reached afterwards.
 
 **Verification.**
 
-| Case | Setup | What it asserts |
-| --- | --- | --- |
-| `S63` | three processes, nothing written | every replica reports no snapshot, floor 1, and no restore |
-| `S64` | a follower killed, thirty writes and a delete, the leader compacted past it, the process restarted | the envelope arrives (`wireInstalls` 1..4, not one per write), and the revived node's own SQL port returns rows **equal** to the leader's, with the deleted key absent |
-| `S65` | the same node after catch-up | the boundary it restored past is beyond what it had applied, it is still a follower, and the read costs no proof |
-| `S66` | that node killed again, after its second install | it boots from the envelope **it** persisted (`restore: complete`, zero peer installs) and converges to the leader's rows once a leader tells it the commit index — the envelope is durable, and the entries above it are re-applied rather than assumed |
+| Case  | Setup                                                                                              | What it asserts                                                                                                                                                                                                                                         |
+| ----- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `S63` | three processes, nothing written                                                                   | every replica reports no snapshot, floor 1, and no restore                                                                                                                                                                                              |
+| `S64` | a follower killed, thirty writes and a delete, the leader compacted past it, the process restarted | the envelope arrives (`wireInstalls` 1..4, not one per write), and the revived node's own SQL port returns rows **equal** to the leader's, with the deleted key absent                                                                                  |
+| `S65` | the same node after catch-up                                                                       | the boundary it restored past is beyond what it had applied, it is still a follower, and the read costs no proof                                                                                                                                        |
+| `S66` | that node killed again, after its second install                                                   | it boots from the envelope **it** persisted (`restore: complete`, zero peer installs) and converges to the leader's rows once a leader tells it the commit index — the envelope is durable, and the entries above it are re-applied rather than assumed |
 
 Regression surface: the raft-core patch changes replication progress, so the suites that measure
 it were re-run on the new build — `cluster-engine-durability` (AC-C7: a full-cluster restart after
@@ -5662,7 +5675,7 @@ compaction), `cluster-wal-projection` (the floor follows the boundary), `cluster
 in four files, sixteen in the next four, all green; the package's own 260 files / 3 408 cases stay
 at 99.37 / 99.37 / 99.67 / 98.41 with no file below 95.
 
-**What this does not claim.** The transfer count is bounded by *boundaries*, not pinned to a
+**What this does not claim.** The transfer count is bounded by _boundaries_, not pinned to a
 number: a longer outage compacts more and sends more, and the case asserts a range with the
 mechanism written down rather than an equality a loaded runner could break. The envelope is still
 the whole state — a real engine that can stream a delta would send less, and the port says nothing
@@ -5747,10 +5760,10 @@ take was the second half of `if (!RAW) { …exit(2) }`: an `if` without an `else
 branch, and the absent `else` is a path that does not exist. The file was repaired by stating the
 same decision as one branch whose two arms are both real cases:
 
-| Arm                     | Case  | Assertion                                                                       |
-| ----------------------- | ----- | ------------------------------------------------------------------------------- |
-| no configuration        | `S71` | the sentence on stderr names the variable, and the exit is `2`                   |
-| no configuration's twin | `S72` | with no IPC channel the report goes to **stdout** and the exit is `0`            |
+| Arm                     | Case  | Assertion                                                             |
+| ----------------------- | ----- | --------------------------------------------------------------------- |
+| no configuration        | `S71` | the sentence on stderr names the variable, and the exit is `2`        |
+| no configuration's twin | `S72` | with no IPC channel the report goes to **stdout** and the exit is `0` |
 
 `S72` exists because the cheaper repair — delete the stdout fallback and keep one arm — would
 have bought the number with a capability: running the program by hand is how a layout gets read
@@ -5808,7 +5821,7 @@ measured size of the asymmetry the rule allows.
 The gate's first real run after `IT-293` failed on five programs it had been passing, and on the
 program `IT-293` had just brought to 100 %: `extension-host-twice.mjs` read **64.28 % branches**
 on the runner against **100 %** on the workstation, at the same commit, with the same six cases
-passing. Five programs had *fallen* — `sql-replica.mjs` from 69.69 % to 36.36 %,
+passing. Five programs had _fallen_ — `sql-replica.mjs` from 69.69 % to 36.36 %,
 `cdc-relay.mjs` from 65.62 % to 57.81 %, `file-kv-engine.mjs` from 40.62 % to 32.81 %,
 `federation-gateway.mjs` by 2.41 points, `published-probes.mjs` from 100 % to 0 % — and none of
 them had been edited.
@@ -5825,7 +5838,7 @@ suites:
 | `published-probes.mjs`     | 93.18  | 93.61      | 76.92     | 0.00              |
 
 Thirteen of thirty programs moved, all of them on `branches`, none of them on the other three
-dimensions by a hundredth. The last two rows are the ones that read a *different* number for the
+dimensions by a hundredth. The last two rows are the ones that read a _different_ number for the
 same file in the two runs: the program `IT-293` had just repaired, and the one whose only
 block-covered child disappeared (`published-probes.mjs`, whose lines, statements and functions fell
 because `IT-293`'s refusal dropped the transform's record — that part is deterministic). The mechanism is in the instrument: V8 writes **block** coverage only
@@ -5865,7 +5878,7 @@ two runs each a point lower read two points down and trip it.
 
 **What this does not claim.** The branch number is not trusted; it is reported because a reader
 wants it and because a program that reaches 0 % is telling you something even if the exact value is
-noise. Nothing here makes the other three dimensions reproducible across *machines* — the record is
+noise. Nothing here makes the other three dimensions reproducible across _machines_ — the record is
 runner-measured and `report` prints the environment beside it, which is why a workstation that
 measures lower is not evidence of erosion.
 
@@ -5877,15 +5890,15 @@ background task a host cannot stop outlives its deployment — but the cost was 
 the same loop, written again, or `bounded_stale` simply not served. This iteration ships the loop,
 in its own object, with the handle.
 
-| Decision                          | Why                                                                                     |
-| --------------------------------- | --------------------------------------------------------------------------------------- |
-| the first round runs at `start()` | otherwise the level is refused for one interval after every restart, and the interval is minutes |
-| a tick during a round is `skipped`| a cadence is a floor on the gap between rounds, not a queue that grows with the latency  |
-| `stop()` returns a promise        | closing sockets on a synchronous stop turns a shutdown into a reported transport failure |
-| `stop()` clears the timer first   | no round can start after the caller asked it to stop, and the in-flight one is awaited   |
-| the timer is `unref`'d            | a library must not keep a host alive; a host that wants the cadence to matter holds something else |
-| `nodes` is a function             | membership moves: a list captured at start keeps reading a member that left               |
-| an `onRound` throw is swallowed   | a monitoring outage must not become a correctness outage                                 |
+| Decision                           | Why                                                                                                |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------- |
+| the first round runs at `start()`  | otherwise the level is refused for one interval after every restart, and the interval is minutes   |
+| a tick during a round is `skipped` | a cadence is a floor on the gap between rounds, not a queue that grows with the latency            |
+| `stop()` returns a promise         | closing sockets on a synchronous stop turns a shutdown into a reported transport failure           |
+| `stop()` clears the timer first    | no round can start after the caller asked it to stop, and the in-flight one is awaited             |
+| the timer is `unref`'d             | a library must not keep a host alive; a host that wants the cadence to matter holds something else |
+| `nodes` is a function              | membership moves: a list captured at start keeps reading a member that left                        |
+| an `onRound` throw is swallowed    | a monitoring outage must not become a correctness outage                                           |
 
 **Measured.** `IT-295` is 9 cases with real timers — no fake clock, because the subject is a timer
 and a case that replaces it measures the replacement: the first round without waiting, rounds on the
@@ -5921,7 +5934,7 @@ a read that has already started: it waits for it, which is the only thing it can
 
 Issue #8 measured the one shape the split-install refusal did not reach, and it is the shape a
 half-finished install leaves: a `package.json` truncated mid-object. Node reads that file to
-interpret *any* request for the package, so `@acme/kit/package.json` and `@acme/kit` fail alike.
+interpret _any_ request for the package, so `@acme/kit/package.json` and `@acme/kit` fail alike.
 `nodeCopyProbe` caught both failures and answered `null`, whose documented meaning is "the package is
 absent", `collectCopyEvidence` dropped the subject, and `diagnoseCopies` pronounced the layout clean:
 `no shared dependency is installed twice (1 package(s) observed)` — for two copies on disk, one of
@@ -5929,15 +5942,15 @@ them the copy an extension was already failing to load.
 
 The fix is one distinction, made where the information exists and thrown away nowhere after that.
 
-| Decision | Why |
-| --- | --- |
-| a third answer, not a flag on the second | `null` and "present but unreadable" have different remedies, and a caller that must check a boolean to tell them apart will forget |
-| classified by the resolver's code | `MODULE_NOT_FOUND` and `ERR_PACKAGE_PATH_NOT_EXPORTED` are absence — the second is a package that hides its manifest and falls back to its entry point; everything else reached a file |
-| both attempts classified | the entry-point fallback fails with `ERR_INVALID_PACKAGE_CONFIG` too, and a probe that only classified the first attempt still answers `null` |
-| the directory is walked, not parsed | the error's `path` is empty on Node 22 and 24 and its message is prose; `node_modules` upward is what the resolver walks before it parses anything |
-| the row carries `manifestError` | the evidence says "a copy is here" and "what it declares is unknown" in one object, so the declaration reader cannot read the working directory's manifest by accident |
-| `unknown` is reported apart from `duplicates` | a split is a count that is too high; an unreadable copy is a count that cannot be taken. Both refuse, and only the first can be rendered copy by copy |
-| one unreadable copy refuses on its own | a count that could not be taken is not a count of one — the promise the extension docs already made at line 608 |
+| Decision                                      | Why                                                                                                                                                                                    |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| a third answer, not a flag on the second      | `null` and "present but unreadable" have different remedies, and a caller that must check a boolean to tell them apart will forget                                                     |
+| classified by the resolver's code             | `MODULE_NOT_FOUND` and `ERR_PACKAGE_PATH_NOT_EXPORTED` are absence — the second is a package that hides its manifest and falls back to its entry point; everything else reached a file |
+| both attempts classified                      | the entry-point fallback fails with `ERR_INVALID_PACKAGE_CONFIG` too, and a probe that only classified the first attempt still answers `null`                                          |
+| the directory is walked, not parsed           | the error's `path` is empty on Node 22 and 24 and its message is prose; `node_modules` upward is what the resolver walks before it parses anything                                     |
+| the row carries `manifestError`               | the evidence says "a copy is here" and "what it declares is unknown" in one object, so the declaration reader cannot read the working directory's manifest by accident                 |
+| `unknown` is reported apart from `duplicates` | a split is a count that is too high; an unreadable copy is a count that cannot be taken. Both refuse, and only the first can be rendered copy by copy                                  |
+| one unreadable copy refuses on its own        | a count that could not be taken is not a count of one — the promise the extension docs already made at line 608                                                                        |
 
 **Measured.** `IT-296` is 13 cases on a real `node_modules` tree: the refusal with its directory and
 code, the readable copy from the directory that has one, `null` for a package that is not installed,
@@ -5965,7 +5978,7 @@ directory plus each extension — and the install root is what makes the diagnos
 unit, where the working directory is somewhere else entirely.
 
 **What this does not claim.** No repair: a manifest it cannot read is named, located and refused, and
-rewriting it would be guessing at what the install meant. No detection of a copy whose *directory* is
+rewriting it would be guessing at what the install meant. No detection of a copy whose _directory_ is
 unreadable as a directory — that failure is reported with the resolver's message and no path, because
 inventing one is worse than saying the walk found none. And the walk is bounded like the manifest
 walk: a subject more than 32 directories from the copy is reported without a path rather than followed
@@ -5983,12 +5996,12 @@ changed after the run was not in the run, whatever the report says, so the gate 
 `src/` tree and refuses a report that is older than any test file in it — before `--write`, because
 rewriting the page from such a report would make the page agree with a run that never happened.
 
-| Decision | Why |
-| --- | --- |
-| mtimes, not a file list | a list of the suite's files is a second definition of the suite, and the first one to drift is the copy nobody runs |
-| whole seconds | one command writes the report and touches nothing else; comparing milliseconds would report the clock |
-| before `--write` | the repair path must not launder a stale report into a page |
-| every target, not the first | three pages, three reports, one check |
+| Decision                    | Why                                                                                                                 |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| mtimes, not a file list     | a list of the suite's files is a second definition of the suite, and the first one to drift is the copy nobody runs |
+| whole seconds               | one command writes the report and touches nothing else; comparing milliseconds would report the clock               |
+| before `--write`            | the repair path must not launder a stale report into a page                                                         |
+| every target, not the first | three pages, three reports, one check                                                                               |
 
 **Measured.** Three cases in `check-test-counts.test.mjs` (36 in the file): a file written 400 ms later
 in the same second is not a finding while one written two minutes later is; the walk finds
@@ -5996,7 +6009,7 @@ in the same second is not a finding while one written two minutes later is; the 
 report fails both the audit and `--write` — with the page's bytes unchanged and a control that passes
 once the file is older than the run.
 
-**What this does not claim.** It does not know *which* files a suite collects: a test file the
+**What this does not claim.** It does not know _which_ files a suite collects: a test file the
 configuration excludes and nobody edits is not a finding, and one that is edited but excluded is —
 the remedy is the same run either way.
 
@@ -6009,11 +6022,11 @@ which member the deployment registered first. `detail` carried every node's comp
 was lost — but a caller that logs `reason` logged two different sentences for one state, and a
 diff between two boots of one deployment showed a difference that was not there.
 
-| Decision | Why |
-| --- | --- |
-| a vote, not a severity order | a severity table is a policy someone has to keep in step with the reason union; a majority is a statement about the facts that holds in any order |
-| ties broken by the reason's own name | an even split still has to answer, and the rule has to be stated rather than emergent |
-| `detail` unchanged | it already names every node; the label is one of several either way, and sorting the detail would pretend the reasons were ordered |
+| Decision                             | Why                                                                                                                                               |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| a vote, not a severity order         | a severity table is a policy someone has to keep in step with the reason union; a majority is a statement about the facts that holds in any order |
+| ties broken by the reason's own name | an even split still has to answer, and the rule has to be stated rather than emergent                                                             |
+| `detail` unchanged                   | it already names every node; the label is one of several either way, and sorting the detail would pretend the reasons were ordered                |
 
 **Measured.** `IT-298` is five cases: the majority wins over the first registered node, the same four
 members registered in the opposite order give the same reason (the property that made the change
@@ -6042,15 +6055,15 @@ Three suites in this repository had written it. `IT-287`'s wrote one version, `I
 and `S62`'s a third, each slightly differently, which is the evidence a fourth copy was coming.
 It is now `controlTimestampReader`, one function over one port.
 
-| Decision | Why |
-| --- | --- |
-| a port (`status(member)`), not a URL | addresses, TLS, authentication and retry are deployment facts; the shape of the page is the contract, and only the second belongs in a middleware |
-| a page that is not a status document **throws** | read as `null` ("nothing to prove") a wrong URL or a proxy's error page becomes a member that looks merely behind for ever, with the read refused and nothing in the report pointing at the fault — issue #8's lesson, one layer up |
-| several groups and no configured `groupId` **throws** | returning `groups[0]` would report one shard's freshness as another's, which is wrong only for the queries nobody watches |
-| no row for the group is `null` | the member answered about itself and has no proof for that group: a fact about the deployment, not a transport fault, and the router is the one that says `E_NO_CLOSED_TS` |
-| `observedAt` from this process's clock | the age a router can act on is its own age for the evidence; the member's instant is already inside `closedTs` minus `marginMs` |
-| the numbers are passed through unchecked | the ledger owns the shape of a fact and names the field that is not one; a second validator here would be a second definition, and the copy that drifts is whichever a test does not run |
-| a numbered `groupId` matches a named one | a control plane numbers its groups on the wire and a configuration names them; strict comparison would miss every real row |
+| Decision                                              | Why                                                                                                                                                                                                                                 |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| a port (`status(member)`), not a URL                  | addresses, TLS, authentication and retry are deployment facts; the shape of the page is the contract, and only the second belongs in a middleware                                                                                   |
+| a page that is not a status document **throws**       | read as `null` ("nothing to prove") a wrong URL or a proxy's error page becomes a member that looks merely behind for ever, with the read refused and nothing in the report pointing at the fault — issue #8's lesson, one layer up |
+| several groups and no configured `groupId` **throws** | returning `groups[0]` would report one shard's freshness as another's, which is wrong only for the queries nobody watches                                                                                                           |
+| no row for the group is `null`                        | the member answered about itself and has no proof for that group: a fact about the deployment, not a transport fault, and the router is the one that says `E_NO_CLOSED_TS`                                                          |
+| `observedAt` from this process's clock                | the age a router can act on is its own age for the evidence; the member's instant is already inside `closedTs` minus `marginMs`                                                                                                     |
+| the numbers are passed through unchecked              | the ledger owns the shape of a fact and names the field that is not one; a second validator here would be a second definition, and the copy that drifts is whichever a test does not run                                            |
+| a numbered `groupId` matches a named one              | a control plane numbers its groups on the wire and a configuration names them; strict comparison would miss every real row                                                                                                          |
 
 **One defect found on the way, and fixed here.** `refresh()` counted a fact it had refused as
 `observed`: `observe()` answered a boolean and the round ignored it. A member whose page carried
@@ -6098,11 +6111,11 @@ stop signal.
 
 Three cases, and the numbers they moved:
 
-| Case | What it produces | Function |
-| --- | --- | --- |
+| Case     | What it produces                                                                                                                                                                                                            | Function                                       |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
 | `AC-C36` | every command a deployment sends — `health`, `role`, `apply`, `applyBatch`, `query`, `verdict`, `position`, `snapshot` — through the socket, a queue and a frame, plus `snapshotIntegrity` refused with `E_UNKNOWN_COMMAND` | the seven handlers the suite had never reached |
-| `AC-C37` | a node whose environment line is missing: names `CONTROL_NODE_CONFIG` on stderr and exits 2 | the configuration guard |
-| `AC-C37` | `SIGTERM` and `SIGINT` on a running node, each ending it with status 0, and an unknown IPC command that is ignored rather than read as a stop | both signal handlers and the command guard |
+| `AC-C37` | a node whose environment line is missing: names `CONTROL_NODE_CONFIG` on stderr and exits 2                                                                                                                                 | the configuration guard                        |
+| `AC-C37` | `SIGTERM` and `SIGINT` on a running node, each ending it with status 0, and an unknown IPC command that is ignored rather than read as a stop                                                                               | both signal handlers and the command guard     |
 
 **Measured.** `control-node.mjs` lines 72.72 → 93.18 %, statements 67.3 → 88.46 %, functions
 36.84 → 78.94 %. The debt entry records the new numbers; what remains is `main()`'s fatal
@@ -6123,7 +6136,7 @@ wearing coverage numbers.
 
 ### The engine that the package's own kit had never met
 
-`FileKvEngine` is written against the *published* SPI, and the reason it exists is a claim: an
+`FileKvEngine` is written against the _published_ SPI, and the reason it exists is a claim: an
 operator's own engine can be replicated. But the published kit — `runEngineConformance`, the
 executable definition of the contract — had only ever been run against two engines **inside**
 `packages/cluster`. A green pair proves the contract holds for two encodings; it does not prove it
@@ -6135,12 +6148,12 @@ supplies a twenty-line `describe`/`it` shim (the kit's documented minimum — no
 and prints one JSON verdict. An operator can run it against their own engine without installing
 anything. Four things are proved, each by a separate process:
 
-| Phase | What it settles |
-| --- | --- |
-| `contract` | all 24 published cases pass against an engine the package does not ship |
-| `refusals` | every malformed command and snapshot is refused **and** leaves the journal intact — the part a kit cannot express, because only the engine's encoder can make a malformed command |
-| `restart-write` / `restart-read` | a second process recovers the applied index and the deletion state, ignores a journal line below the snapshot watermark, and resumes writing at the index it recovered |
-| `restart-corrupt` | a snapshot whose bytes no longer match its checksum stops the next process instead of being served |
+| Phase                            | What it settles                                                                                                                                                                   |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `contract`                       | all 24 published cases pass against an engine the package does not ship                                                                                                           |
+| `refusals`                       | every malformed command and snapshot is refused **and** leaves the journal intact — the part a kit cannot express, because only the engine's encoder can make a malformed command |
+| `restart-write` / `restart-read` | a second process recovers the applied index and the deletion state, ignores a journal line below the snapshot watermark, and resumes writing at the index it recovered            |
+| `restart-corrupt`                | a snapshot whose bytes no longer match its checksum stops the next process instead of being served                                                                                |
 
 Ten cases (`AC-K1..K10`) drive the program. Two of them exist so the rest cannot pass vacuously:
 `AC-K2` points the same program at an engine that ignores `del` and treats `restore` as a no-op and
@@ -6162,31 +6175,31 @@ not test conveniences: a batch is the throughput path, and a face that answered 
 Adding them was not enough, and the reason is worth recording: **the node that served the whole
 surface was the one `AC-E4` kills on purpose**, and a `SIGKILL`ed child writes no V8 dump. The
 campaign's instrument was right and the suite was measuring the wrong process. `AC-E15` therefore
-drives the *restarted* node through the same surface — batch, keys, size, both read verdicts — which
+drives the _restarted_ node through the same surface — batch, keys, size, both read verdicts — which
 is both the missing coverage and a claim the suite never made: a recovery that restores the data but
 leaves the frame surface half-wired would pass a read and fail an operator's first batch write. Two
 states a deployment reaches were also never produced: a supervisor's `SIGTERM` (`AC-E16`) and a node
 whose data directory cannot be created, which must say so and exit 1 rather than listen and answer
 "not ready" forever (`AC-E17`).
 
-| Case | What it produces |
-| --- | --- |
-| `AC-E13` | a two-entry batch commits as one log entry; `keys` and `size` answer afterwards |
-| `AC-E14` | an empty batch is refused with `E_PROTOCOL` and consumes no log index |
+| Case     | What it produces                                                                                                                   |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `AC-E13` | a two-entry batch commits as one log entry; `keys` and `size` answer afterwards                                                    |
+| `AC-E14` | an empty batch is refused with `E_PROTOCOL` and consumes no log index                                                              |
 | `AC-E15` | after a crash and restart: batch, keys, size, a strong verdict with a numeric read index, and `E_NO_CLOSED_TS` for the bounded one |
-| `AC-E16` | `SIGTERM` on a running node ends it with status 0 |
-| `AC-E17` | a data directory that is a file: a fatal error naming `EEXIST`, exit 1 |
+| `AC-E16` | `SIGTERM` on a running node ends it with status 0                                                                                  |
+| `AC-E17` | a data directory that is a file: a fatal error naming `EEXIST`, exit 1                                                             |
 
 **Measured.** `edge-node.mjs` lines 73.33 → 95.00 %, statements 73.01 → 93.65 %, functions
 52.63 → 84.21 %. What remained was four statements and three functions, and three of the four were
-*the interface's* fault rather than the suite's: the outbox's `appendBatch`, `write` and
+_the interface's_ fault rather than the suite's: the outbox's `appendBatch`, `write` and
 `getLastWrittenIndex` were declared by `IOutboxWriter` and called by no component. IT-303 removed
 them from the declaration (see below). Functions left the record with them — 84.21 → **100.00**,
 three unreached functions gone — and what remains is the boot refusal, the `!msg.cmd` guard and the
 dispatcher's `catch`: the record now names those two dimensions, at the numbers the runner measured
 (**94.82 / 93.44**), not the 98.27 / 96.72 one local suite read for the same commit.
 
-**One thing `AC-E15` taught about `AC-E10`.** The bounded-stale refusal is *returned* as a verdict
+**One thing `AC-E15` taught about `AC-E10`.** The bounded-stale refusal is _returned_ as a verdict
 with `reason: 'E_NO_CLOSED_TS'`, not thrown, and `AC-E10`'s `.catch(...)` shape meant it would have
 passed for a thrown error too. The assertion was about the code, not the mechanism. `AC-E15` asserts
 `allowed === false` and the reason together, so the mechanism is now part of the acceptance.
@@ -6202,7 +6215,7 @@ callback threw would be a monitoring outage causing a correctness outage". The s
 the asynchronous half did not. `onRound` was typed `(report) => void`, which an `async` function
 satisfies, and the call was not awaited — so a rejected promise was an unhandled rejection, and
 Node's default for that is to end the process. `start()` runs one round immediately, so a host that
-started polling and then served was dead before its first query. The option is *invited* to do I/O
+started polling and then served was dead before its first query. The option is _invited_ to do I/O
 ("a status page or a metric"), and `async` is the only way to write one.
 
 The fix is two lines and a type: `void | Promise<void>`, and a returned promise is watched for its
@@ -6214,7 +6227,7 @@ warns: with the guard removed the case records **three** rejections and fails; w
 ### #9 — one broken directory, counted per subject
 
 `CopyDiagnosis.unknown` is documented as "a count that could not be taken", and the evidence is one
-row per *subject* — the working directory and every extension installed under it — because that is
+row per _subject_ — the working directory and every extension installed under it — because that is
 how a split is detected. `unknown` was built from those rows before the per-path grouping that
 `duplicates` already used, so one broken copy at the app root was reported as two (or three, with two
 extensions) and its paragraph printed once per subject. `duplicates` and `unknown` were two answers
@@ -6250,16 +6263,16 @@ upstream, each with its own frame host, so a reload is proved by fact rather tha
 key written straight to the second state owner reads back through the face, and a key only the first
 one ever had reads `null` afterwards, on a client that never reconnected.
 
-| Case | What it produces |
-| --- | --- |
-| `AC-E18` | `status` names the face's own pid, port and upstream; one frame moves `served` to 1 |
+| Case     | What it produces                                                                                                                                                       |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AC-E18` | `status` names the face's own pid, port and upstream; one frame moves `served` to 1                                                                                    |
 | `AC-E19` | an idle drain answers `{drained: true, inFlight: 0, queueDepth: 0}`; the next frame is refused `E_FACE_DRAINING`; the port still accepts a connection; `rejected` is 1 |
-| `AC-E20` | a reload moves the state owner, and `status` reports the new upstream on the same port |
-| `AC-E21` | a reload with `maxQueueDepth: -1` is answered with the validation's own sentence, the upstream is unchanged, and the face still commits |
-| `AC-E22` | `{cmd:'teleport'}` and `{}` produce no message at all — the next message is the `status` reply |
-| `AC-E23` | `stop` answers, then exits 0, then the port is free |
-| `AC-E24` | `SIGTERM` exits 0 — the signal a supervisor actually sends |
-| `AC-E25` | no `FACE_CONFIG` exits 2 naming it; a taken port reports `[edge-face] fatal` and exits 1 |
+| `AC-E20` | a reload moves the state owner, and `status` reports the new upstream on the same port                                                                                 |
+| `AC-E21` | a reload with `maxQueueDepth: -1` is answered with the validation's own sentence, the upstream is unchanged, and the face still commits                                |
+| `AC-E22` | `{cmd:'teleport'}` and `{}` produce no message at all — the next message is the `status` reply                                                                         |
+| `AC-E23` | `stop` answers, then exits 0, then the port is free                                                                                                                    |
+| `AC-E24` | `SIGTERM` exits 0 — the signal a supervisor actually sends                                                                                                             |
+| `AC-E25` | no `FACE_CONFIG` exits 2 naming it; a taken port reports `[edge-face] fatal` and exits 1                                                                               |
 
 **Measured.** lines 68.96 → 100, statements 65.62 → 100, functions 66.66 → 100. The ledger entry is
 deleted, because the gate fails on an entry that stays after it is paid.
@@ -6314,7 +6327,7 @@ hardcodes the only reload options a face can refuse, so neither can be produced 
 endpoints.
 
 Two things follow from the honest version of this story. The first is that the workstation's
-100.00 % was *wrong*, not merely different: those four arms had never run there either. The second
+100.00 % was _wrong_, not merely different: those four arms had never run there either. The second
 is that a measurement which cannot say "these lines never ran" cannot be argued with, and the
 argument is worth more than the number.
 
@@ -6350,28 +6363,28 @@ asserts — `stop`, a signal, or a refusal — because a child that teardown `SI
 dump, and the number would then be a property of the teardown. The refusals are produced, not
 simulated: a path through a regular file (`ENOTDIR` at `mkdir`), a trail directory removed under the
 process that still holds it (`ENOENT` at the next append), and a writer configured with an empty
-table name so the *log* is the thing that refuses.
+table name so the _log_ is the thing that refuses.
 
-| Case | What it produces |
-| --- | --- |
-| `AC-W1` | no `CHANGE_WRITER_CONFIG` exits 2 naming it, opens nothing, sends nothing |
-| `AC-W2` | `status` before and after writes; `written` carries the LSN and sequence the log assigned; `stop` answers then exits 0 |
-| `AC-W3` | `{}`, `{cmd:''}` and `{nope:true}` produce no reply at all — the next message is the `status` answer |
-| `AC-W4` | a write the log refuses answers `error` with its own sentence, the position stays where it was, and the writer is still the one answering |
-| `AC-W5` | `SIGTERM` exits 0 |
-| `AC-W6` | a log that cannot be created reports `[writer] fatal` on stderr and `fatal: true` to the parent, exit 1 |
-| `AC-W7` | no `AUDIT_WRITER_CONFIG` exits 2 naming it |
-| `AC-W8` | `status` and `stop` answer with the directory; three entries acknowledge `n` 0, 1, 2 with distinct ids; one segment is on disk afterwards |
-| `AC-W9` | a message without a command is ignored, and the next reply is the `status` one |
-| `AC-W10` | a trail the disk refuses after `ENOENT` is a fatal, exit 1 — an acknowledgement is not invented |
-| `AC-W11` | a store that cannot be created reports `start failed:` and exits 1 |
-| `AC-W12` | both programs, started by hand with no IPC channel, still write their fatal to stderr |
+| Case     | What it produces                                                                                                                          |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `AC-W1`  | no `CHANGE_WRITER_CONFIG` exits 2 naming it, opens nothing, sends nothing                                                                 |
+| `AC-W2`  | `status` before and after writes; `written` carries the LSN and sequence the log assigned; `stop` answers then exits 0                    |
+| `AC-W3`  | `{}`, `{cmd:''}` and `{nope:true}` produce no reply at all — the next message is the `status` answer                                      |
+| `AC-W4`  | a write the log refuses answers `error` with its own sentence, the position stays where it was, and the writer is still the one answering |
+| `AC-W5`  | `SIGTERM` exits 0                                                                                                                         |
+| `AC-W6`  | a log that cannot be created reports `[writer] fatal` on stderr and `fatal: true` to the parent, exit 1                                   |
+| `AC-W7`  | no `AUDIT_WRITER_CONFIG` exits 2 naming it                                                                                                |
+| `AC-W8`  | `status` and `stop` answer with the directory; three entries acknowledge `n` 0, 1, 2 with distinct ids; one segment is on disk afterwards |
+| `AC-W9`  | a message without a command is ignored, and the next reply is the `status` one                                                            |
+| `AC-W10` | a trail the disk refuses after `ENOENT` is a fatal, exit 1 — an acknowledgement is not invented                                           |
+| `AC-W11` | a store that cannot be created reports `start failed:` and exits 1                                                                        |
+| `AC-W12` | both programs, started by hand with no IPC channel, still write their fatal to stderr                                                     |
 
 **Measured.** Both programs: lines 100, statements 100, functions 100 — from this suite alone, in
 2.3 seconds, twelve cases and thirteen processes. `change-writer.mjs` 76.66 / 74.28 / 66.66 →
 **100 / 100 / 100**, `audit-writer.mjs` 75.00 / 75.00 / 80.00 → **100 / 100 / 100**, and both ledger
-entries are deleted in the same commit. The gate had been printing the sentence for a while — *"a
-paid debt that stays on the books hides the next one"* — and this is the iteration that obeyed it.
+entries are deleted in the same commit. The gate had been printing the sentence for a while — _"a
+paid debt that stays on the books hides the next one"_ — and this is the iteration that obeyed it.
 
 ### Two facts the cases pin, and one defect they found
 
@@ -6412,18 +6425,18 @@ Two docstrings stated the property the whole `bounded_stale` design rests on:
 > the same fact proves less as wall time advances and the read refuses. **The failure mode is a
 > refusal, never a stale answer presented as a fresh one.**
 
-Issue #11 measured the sentence being false. `closedTs` is stated on the *member's* clock; the
-reader stamps `observedAt` from *its own* clock at arrival; the ledger validated both numbers and
+Issue #11 measured the sentence being false. `closedTs` is stated on the _member's_ clock; the
+reader stamps `observedAt` from _its own_ clock at arrival; the ledger validated both numbers and
 never the relation between them; and the gate compares the instant against `now - maxStaleMs` —
 arithmetic on the reader's clock. So an instant ahead of `now` is ahead of every bound for the whole
 skew, and for `maxStaleMs` after it. With three real `RaftGroupManager` processes over mTLS, one of
 them started with `Date.now` shifted by three seconds, the record's own run gave:
 
-| member | page `closedTs` − reader's clock | verdict 1.6 s after the whole cluster stopped |
-| --- | --- | --- |
-| node-1 | −234 ms | `E_STALE_BOUND_EXCEEDED` |
-| **node-2** (clock +3 s) | **+2767 ms** | **`satisfied: true`, eligible 1** |
-| node-3 (leader) | −1 ms | `E_STALE_BOUND_EXCEEDED` |
+| member                  | page `closedTs` − reader's clock | verdict 1.6 s after the whole cluster stopped |
+| ----------------------- | -------------------------------- | --------------------------------------------- |
+| node-1                  | −234 ms                          | `E_STALE_BOUND_EXCEEDED`                      |
+| **node-2** (clock +3 s) | **+2767 ms**                     | **`satisfied: true`, eligible 1**             |
+| node-3 (leader)         | −1 ms                            | `E_STALE_BOUND_EXCEEDED`                      |
 
 The honest proofs aged out exactly as documented. The skewed one proved any bound. Nothing in the
 round said so: it was a healthy observation, because it was a finite number.
@@ -6434,8 +6447,11 @@ round said so: it was a healthy observation, because it was a finite number.
 
 ```ts
 const clamped =
-  fact.closedTs > fact.observedAt ? { statedClosedTs: fact.closedTs, usedClosedTs: fact.observedAt } : undefined;
-const defensible = clamped === undefined ? fact : { ...fact, closedTs: clamped.usedClosedTs };
+  fact.closedTs > fact.observedAt
+    ? { statedClosedTs: fact.closedTs, usedClosedTs: fact.observedAt }
+    : undefined;
+const defensible =
+  clamped === undefined ? fact : { ...fact, closedTs: clamped.usedClosedTs };
 ```
 
 **Capped, not rejected**, and that is the design decision worth stating. A member whose clock runs
@@ -6449,7 +6465,7 @@ margin, a non-integer index), and this one compares fine.
 copies the instant as stated and says so in its own docstring. Clamping there would have been one
 line and would have protected only the hosts that happen to use `controlTimestampReader` — a host
 that fills the ledger from its own transport builds facts itself — and it would have made the skew
-invisible, because a reader has no report. The ledger holds the fact *and* the arrival instant for
+invisible, because a reader has no report. The ledger holds the fact _and_ the arrival instant for
 every fact it holds, and its `gate` is what the router reads, so the rule is checkable once, for
 every host.
 
@@ -6483,7 +6499,7 @@ finding, now a failing assertion.
 
 `S81` asks the record's worst case from the cluster side rather than from a page someone wrote: a
 real `RaftGroupManager`, one voter, with `clockSkewMs: 3000` applied to `Date.now` once at startup —
-a constant offset, so every duration it measures is unchanged and only what it says about *when* it
+a constant offset, so every duration it measures is unchanged and only what it says about _when_ it
 is moves. Being the leader, it publishes its own `now` with `marginMs: 0`; the page is three seconds
 ahead of the reader, the round reports the fact as `clamped`, and the instant the ledger holds is on
 this side of the clock. The cluster harness gained one knob's worth of code (`ManagerNodeSpec`,
@@ -6494,9 +6510,9 @@ ten lines in `manager-node.mjs`) for it, which is the smallest form this reprodu
 The cluster-side `FollowerReadBarrier` is a different clock and a different file, and is untouched: a
 caller that builds a `FollowerReadSignal` itself and calls `evaluateBoundedStaleSignal` directly is
 still unguarded, and now visibly so, because the ledger is the object documented as owning the fact.
-What `S81` covers is the *publication* half — a leader really does state an instant three seconds
+What `S81` covers is the _publication_ half — a leader really does state an instant three seconds
 ahead — and not that barrier.
-A deployment whose *reader's* clock is wrong is also outside this: both numbers move together, and the
+A deployment whose _reader's_ clock is wrong is also outside this: both numbers move together, and the
 bound is arithmetic on the same clock, so the verdict is consistent with the clock it was computed on
 — which is the most any single process can say.
 
@@ -6505,17 +6521,17 @@ bound is arithmetic on the same clock, so the verdict is consistent with the clo
 `S63`–`S66` are the record's proof that the middleware hands a replica the state a peer
 produced: three processes, mutual TLS, a leader that compacts past a dead node, a restored
 envelope, and rows the revived node answers from its own SQLite file. What that suite cannot
-reach is the *port's own* contract, and the reason is structural rather than a missing
+reach is the _port's own_ contract, and the reason is structural rather than a missing
 assertion. `RaftGroup` injects the authoritative index before every apply — the comment in
 `RaftGroup.init` says why, and a test that removed it would be measuring a deployment nobody
 ships — so:
 
-| arm of `IShardReplica` | why no cluster case reaches it |
-| --- | --- |
-| an index that is not a position | the product stamps `raftIndex ?? 0`, always a safe non-negative integer |
-| a replayed index | raft re-sends only entries above the watermark it has not seen applied |
-| a command that is not JSON, or a put with no key | every writer in this tree frames `{op:'put'}` or `{op:'del'}` |
-| `shardId`, `getAppliedIndex`, `dataSize` | the cluster path calls four of the interface's seven members |
+| arm of `IShardReplica`                           | why no cluster case reaches it                                          |
+| ------------------------------------------------ | ----------------------------------------------------------------------- |
+| an index that is not a position                  | the product stamps `raftIndex ?? 0`, always a safe non-negative integer |
+| a replayed index                                 | raft re-sends only entries above the watermark it has not seen applied  |
+| a command that is not JSON, or a put with no key | every writer in this tree frames `{op:'put'}` or `{op:'del'}`           |
+| `shardId`, `getAppliedIndex`, `dataSize`         | the cluster path calls four of the interface's seven members            |
 
 So the port is called directly — by a child programme, because a suite that called it inside
 its own event loop would be measuring a method call rather than a process. That much is the
@@ -6538,13 +6554,13 @@ every statement in the probe is on a path a run takes.
 
 ### What the eleven cases hold
 
-| Case | What it separates |
-| --- | --- |
+| Case      | What it separates                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `S82` ×10 | the happy path; `shardId`/`getAppliedIndex`/`dataSize` against the rows the SQL port serves; a replayed index leaving the committed value; a refused position that leaves the serialized tail usable; a payload that is not a command; a put with no string key; an operation the replica does not model (the watermark moves, the state does not); a delete; a boundary that is raft's rather than the replica's; a restore that replaces instead of merging |
-| `S83` | a message that is not `stop` leaves the process running — the ordered `stop` that follows is the proof |
-| `S84` | a hand-run with no IPC channel writes the same report to stdout and exits 0 |
-| `S85` | no configuration: `SQL_REPLICA_PROBE_CONFIG` is named and the exit is 2 |
-| `S86` | a file that cannot be opened is reported as `{ boot }` with exit 1, rather than dying without a verdict |
+| `S83`     | a message that is not `stop` leaves the process running — the ordered `stop` that follows is the proof                                                                                                                                                                                                                                                                                                                                                        |
+| `S84`     | a hand-run with no IPC channel writes the same report to stdout and exits 0                                                                                                                                                                                                                                                                                                                                                                                   |
+| `S85`     | no configuration: `SQL_REPLICA_PROBE_CONFIG` is named and the exit is 2                                                                                                                                                                                                                                                                                                                                                                                       |
+| `S86`     | a file that cannot be opened is reported as `{ boot }` with exit 1, rather than dying without a verdict                                                                                                                                                                                                                                                                                                                                                       |
 
 Two of these are worth their own sentence. The **replay guard** is the claim `sql-replica.mjs`
 opens with — "applies are idempotent by index, because raft re-sends" — and until this suite
@@ -6555,14 +6571,14 @@ which is what a replica that guessed would get wrong silently.
 
 ### Measured
 
-| Command / suite | Result |
-| --------------- | ------ |
-| `test:replica-port` | 15 green (`S82` ×11 including the arm list, `S83`–`S86`) |
-| `harness/sql-replica.mjs` | 86.66 / 82.00 / 75.00 → **100 / 100 / 100**; `BELOW_FLOOR` entry deleted |
-| `harness/sql-replica-port.mjs` | new program, **100 / 100 / 100** on the judged three |
-| `test:harness`, `test:harness-coverage` | 51 and 47 green |
-| CI run of `586be71` | 55 of 55 jobs green; the harness report names **32 programs measured**, `sql-replica.mjs` and `sql-replica-port.mjs` at 100 / 100 / 100 on the judged three |
-| gates | `check:gates` (every script wired), `check:english`, `typecheck`, `prettier`, `eslint`, `pnpm preflight` 18 steps |
+| Command / suite                         | Result                                                                                                                                                      |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `test:replica-port`                     | 15 green (`S82` ×11 including the arm list, `S83`–`S86`)                                                                                                    |
+| `harness/sql-replica.mjs`               | 86.66 / 82.00 / 75.00 → **100 / 100 / 100**; `BELOW_FLOOR` entry deleted                                                                                    |
+| `harness/sql-replica-port.mjs`          | new program, **100 / 100 / 100** on the judged three                                                                                                        |
+| `test:harness`, `test:harness-coverage` | 51 and 47 green                                                                                                                                             |
+| CI run of `586be71`                     | 55 of 55 jobs green; the harness report names **32 programs measured**, `sql-replica.mjs` and `sql-replica-port.mjs` at 100 / 100 / 100 on the judged three |
+| gates                                   | `check:gates` (every script wired), `check:english`, `typecheck`, `prettier`, `eslint`, `pnpm preflight` 18 steps                                           |
 
 `S82`–`S86` run in the `e2e-cluster` job, in the step after the catchup suite, because that
 is the job with a built tree; the chain `pnpm e2e` carries the same step locally.
@@ -6572,7 +6588,7 @@ is the job with a built tree; the chain `pnpm e2e` carries the same step locally
 `branches` read 81.25 % locally and 87.50 % on the runner for the probe and is not judged —
 the same reason the whole ledger excludes it: a branch count depends on which functions a
 child had compiled when it wrote its dump, and the two runs of one commit disagree on that
-dimension alone. The probe is also not a conformance kit for *arbitrary* replicas: `runEngineConformance`
+dimension alone. The probe is also not a conformance kit for _arbitrary_ replicas: `runEngineConformance`
 already exists for engines, and its framing (CRC, shard binding) is a different contract from
 `IShardReplica`'s. What is measured here is the harness replica's own port, which the cluster
 suites depend on and which no cluster suite could fail.
@@ -6634,9 +6650,9 @@ with none.
 | `S91` / `AC-C56` | a write drill on a node that has won no election: `failed: 1`, `distinctIndices: 0`, and the group's `commitIndex` unmoved                       |
 | `S92` / `AC-C57` | a payload the engine cannot decode: the caller is told the entry never applied, `commitIndex` moved, `appliedIndex` did not                      |
 | `S93` / `AC-C58` | on a SQL replica, `read` answers from SQLite over the state the apply loop built — and a key nobody wrote answers `null`                         |
-| `S94` / `AC-C59` | the same boot refusal for `raft-node.mjs`: `EEXIST`, exit 1, no `ready`, port never held |
-| `S95` / `AC-C60` | `raft-node.mjs` after `ready`: `SIGTERM` ends it with status 0 and the TLS listener goes with it |
-| `S96` / `AC-C61` | `raft-node.mjs` ignores a message with no command, and answers the next one |
+| `S94` / `AC-C59` | the same boot refusal for `raft-node.mjs`: `EEXIST`, exit 1, no `ready`, port never held                                                         |
+| `S95` / `AC-C60` | `raft-node.mjs` after `ready`: `SIGTERM` ends it with status 0 and the TLS listener goes with it                                                 |
+| `S96` / `AC-C61` | `raft-node.mjs` ignores a message with no command, and answers the next one                                                                      |
 
 `S94`–`S96` are the same three questions asked of the other cluster program. `raft-node.mjs` drives
 `RaftAdapter` directly — no manager, no control plane — so its boot, its signal handler and its
@@ -6666,13 +6682,13 @@ ids, and the position raft returned to the caller.
 
 ### Measured
 
-| Command / suite                         | Result                                                                              |
-| --------------------------------------- | ----------------------------------------------------------------------------------- |
-| `test:process-lifecycle` | 10 green, 27.4 s (one case waits out the 20 s apply deadline) |
-| `harness/manager-node.mjs` | 92.45 / 88.50 / 75.00 → **97.61 / 96.13 / 100.00** on the runner (98.80 / 97.23 over the eight suites that spawn it); entry deleted |
-| `harness/edge-node.mjs` | 91.66 / 90.47 / 84.21 → **94.82 / 93.44 / 100.00**; the entry keeps the two dimensions the runner still reads below the floor |
-| `test:harness`, `test:harness-coverage` | 51 and 47 green                                                                     |
-| `packages/cluster`                      | `typecheck`, `typecheck:tests` clean after three fixtures dropped the three members |
+| Command / suite                         | Result                                                                                                                              |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `test:process-lifecycle`                | 10 green, 27.4 s (one case waits out the 20 s apply deadline)                                                                       |
+| `harness/manager-node.mjs`              | 92.45 / 88.50 / 75.00 → **97.61 / 96.13 / 100.00** on the runner (98.80 / 97.23 over the eight suites that spawn it); entry deleted |
+| `harness/edge-node.mjs`                 | 91.66 / 90.47 / 84.21 → **94.82 / 93.44 / 100.00**; the entry keeps the two dimensions the runner still reads below the floor       |
+| `test:harness`, `test:harness-coverage` | 51 and 47 green                                                                                                                     |
+| `packages/cluster`                      | `typecheck`, `typecheck:tests` clean after three fixtures dropped the three members                                                 |
 
 ### What this does not claim
 
@@ -6722,13 +6738,13 @@ Measured on `0971a777` with three OS processes, each a real `RaftGroup` over mTL
 the state a partition leaves a replica in. The survivor's proof is **3000 ms** old, its margin
 **240**.
 
-| asked by              | `nowMs` sent | `maxStaleMs` | verdict before              | verdict now      |
-| --------------------- | ------------ | ------------ | --------------------------- | ---------------- |
-| duration only         | —            | 500          | `E_CAPABILITY_GAP`          | judged           |
-| on the node's clock   | nodeNow      | 500          | `E_STALE_BOUND_EXCEEDED`    | same             |
-| on the node's clock   | nodeNow      | 5000         | **allowed**                 | same             |
-| 5 s behind            | nodeNow−5000 | 500          | **allowed** — 3000 ms > 500 | refused          |
-| 5 s ahead             | nodeNow+5000 | 5000         | **refused** — for a 3 s proof | allowed        |
+| asked by            | `nowMs` sent | `maxStaleMs` | verdict before                | verdict now |
+| ------------------- | ------------ | ------------ | ----------------------------- | ----------- |
+| duration only       | —            | 500          | `E_CAPABILITY_GAP`            | judged      |
+| on the node's clock | nodeNow      | 500          | `E_STALE_BOUND_EXCEEDED`      | same        |
+| on the node's clock | nodeNow      | 5000         | **allowed**                   | same        |
+| 5 s behind          | nodeNow−5000 | 500          | **allowed** — 3000 ms > 500   | refused     |
+| 5 s ahead           | nodeNow+5000 | 5000         | **refused** — for a 3 s proof | allowed     |
 
 The middle two rows are the control: the same proof refused at 500 ms and served at 5 s, so the
 refusals are not a node that says no. The last two are the same state being simultaneously too
@@ -6739,13 +6755,13 @@ stale and fresh enough, depending on which process asks.
 The issue lists three closures. The one taken is the first — **judge a duration on the node's
 clock** — plus the witness field it asks for.
 
-| Area                   | Change                                                                                                             |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `FollowerReadBarrier`  | `{ now }` injected; `requiredTs = now() - maxStaleMs`; `minTs` stays an explicit instant for a caller that means one |
-| `FollowerReadWitness`  | carries `nowMs` (the clock the bound was judged on) and `clockSkewMs` (the caller's stated clock minus it)           |
-| `raftGroupPort.verdict`| `nowMs` still accepted off the frame, and now only ever reported                                                    |
-| `StalenessWitness`     | `stalenessMs` is a duration and cannot be negative                                                                  |
-| `strong` mode          | untouched — it compares indexes and never consults a clock                                                          |
+| Area                    | Change                                                                                                               |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `FollowerReadBarrier`   | `{ now }` injected; `requiredTs = now() - maxStaleMs`; `minTs` stays an explicit instant for a caller that means one |
+| `FollowerReadWitness`   | carries `nowMs` (the clock the bound was judged on) and `clockSkewMs` (the caller's stated clock minus it)           |
+| `raftGroupPort.verdict` | `nowMs` still accepted off the frame, and now only ever reported                                                     |
+| `StalenessWitness`      | `stalenessMs` is a duration and cannot be negative                                                                   |
+| `strong` mode           | untouched — it compares indexes and never consults a clock                                                           |
 
 The two rejected closures are worth naming, because each looks smaller. **Clamping**
 (`min(callerNow, nodeNow)`) fixes the direction that fails open and leaves the other one failing
@@ -6778,12 +6794,12 @@ Three processes, one write through the leader, then the leader and one follower 
 survivor's proof is aged on **its own** clock, because a suite that measured it on its own would be
 asserting the defect back into existence.
 
-| Case             | What it separates                                                                                                     |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `AC-C62` / `S97` | a caller 5 s behind is refused at 500 ms, and `requiredTs` is its own `nowMs` minus 500 — the node's instant, not its |
-| `AC-C63` / `S98` | a caller 5 s ahead is **served** a 30 s bound for the same proof, and `closedTs` is the proof the node holds          |
-| `AC-C64` / `S99` | three callers, three claimed clocks, one proof: refused alike, same `closedTs`, and each `clockSkewMs` is its own minus the instant judged on |
-| `AC-C65` / `S100`| a frame with `maxStaleMs` and no `nowMs` is judged, and carries no skew because none was stated                      |
+| Case              | What it separates                                                                                                                             |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AC-C62` / `S97`  | a caller 5 s behind is refused at 500 ms, and `requiredTs` is its own `nowMs` minus 500 — the node's instant, not its                         |
+| `AC-C63` / `S98`  | a caller 5 s ahead is **served** a 30 s bound for the same proof, and `closedTs` is the proof the node holds                                  |
+| `AC-C64` / `S99`  | three callers, three claimed clocks, one proof: refused alike, same `closedTs`, and each `clockSkewMs` is its own minus the instant judged on |
+| `AC-C65` / `S100` | a frame with `maxStaleMs` and no `nowMs` is judged, and carries no skew because none was stated                                               |
 
 The clocks here are frame fields, not skewed `Date.now` in client processes as the issue's own
 reproduction used. That is not a weaker test, and the reason is the whole point of the entry: a
@@ -6793,11 +6809,11 @@ not act on either.
 
 ### Measured
 
-| Command | Result |
-| ------- | ------ |
-| `test:clock-skew` | 4 green, 4.8 s — three processes, real partition, real proof |
-| `test:edge-face` | 20 green after `AC-E10`/`AC-E15` moved from a capability gap to a proof |
-| `IT304-…test.ts` | 10 green, driven by an injected node clock rather than a five-second wait |
+| Command                           | Result                                                                                |
+| --------------------------------- | ------------------------------------------------------------------------------------- |
+| `test:clock-skew`                 | 4 green, 4.8 s — three processes, real partition, real proof                          |
+| `test:edge-face`                  | 20 green after `AC-E10`/`AC-E15` moved from a capability gap to a proof               |
+| `IT304-…test.ts`                  | 10 green, driven by an injected node clock rather than a five-second wait             |
 | `IT178`, `IT287`, `raftGroupPort` | 91 green; the `bounded_stale` cases now inject the clock they used to pass as `nowMs` |
 
 ### What this does not claim
@@ -6826,7 +6842,7 @@ Two of the arms turned out not to be a coverage problem at all.
 ```ts
 export interface IFederationConsumer {
   proposeReplicated(entry: ReplicatedEntry): Promise<void>;
-  getHLC(): HLC;                                    // ← no call site, anywhere
+  getHLC(): HLC; // ← no call site, anywhere
   onConflict(conflict: ConflictEntry): Promise<void>;
 }
 ```
@@ -6877,17 +6893,17 @@ to its peers lazily, and the federation transport starts by listening. Measured 
 written — the probe that established the premise is why the six process-level cases cost **2.7 s for
 the file** instead of six boots.
 
-| Case   | What it separates | Fixture |
-| ------ | ----------------- | ------- |
-| `AC-C66` / `S101` | two shapes of "no command" are ignored, and the next command is answered in order | one gateway |
-| `AC-C67` / `S102` | `replicate` without a key is refused with the field's name, and nothing is written | one gateway |
-| `AC-C68` / `S103` | replaying a beat the process never wrote is refused **with the count**, instead of sending `undefined` to a peer | one gateway |
-| `AC-C69` / `S104` | `retry-failed` answers `{}` — a manual revival does not revive what it cannot deliver | one gateway |
-| `AC-C70` / `S105` | `SIGTERM` exits 0 and frees the listen port, which `stop` never had to prove | one gateway |
-| `AC-C71` / `S106` | a data directory that is a file is `fatal: true` + exit 1 + no `ready`, not a 90 s timeout | one gateway |
-| `AC-C72` / `S107` | an inbound frame this DC cannot commit is reported, the state machine is untouched, and the entry **converges after a restart** — refused is not lost | two DCs |
-| `AC-C73` / `S108` | a write naming its `remote` is resolved on the hot path and the consumer is told which pair | two DCs |
-| `AC-C74` / `S109` | a checkpoint the disk refuses is named on stderr, and consensus continues through it | two DCs |
+| Case              | What it separates                                                                                                                                     | Fixture     |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| `AC-C66` / `S101` | two shapes of "no command" are ignored, and the next command is answered in order                                                                     | one gateway |
+| `AC-C67` / `S102` | `replicate` without a key is refused with the field's name, and nothing is written                                                                    | one gateway |
+| `AC-C68` / `S103` | replaying a beat the process never wrote is refused **with the count**, instead of sending `undefined` to a peer                                      | one gateway |
+| `AC-C69` / `S104` | `retry-failed` answers `{}` — a manual revival does not revive what it cannot deliver                                                                 | one gateway |
+| `AC-C70` / `S105` | `SIGTERM` exits 0 and frees the listen port, which `stop` never had to prove                                                                          | one gateway |
+| `AC-C71` / `S106` | a data directory that is a file is `fatal: true` + exit 1 + no `ready`, not a 90 s timeout                                                            | one gateway |
+| `AC-C72` / `S107` | an inbound frame this DC cannot commit is reported, the state machine is untouched, and the entry **converges after a restart** — refused is not lost | two DCs     |
+| `AC-C73` / `S108` | a write naming its `remote` is resolved on the hot path and the consumer is told which pair                                                           | two DCs     |
+| `AC-C74` / `S109` | a checkpoint the disk refuses is named on stderr, and consensus continues through it                                                                  | two DCs     |
 
 `AC-C72`'s last third is the part that had to be measured rather than argued: "refused" and "lost"
 are the same observation from outside, so the case gives east its quorum back, cold-restarts it, and
@@ -6895,11 +6911,11 @@ requires the value to arrive and west's queue to drain.
 
 ### A measurement defect the first run exposed
 
-The process suite's first measurement read **90.34 %** — *below* the entry it was written to pay off —
+The process suite's first measurement read **90.34 %** — _below_ the entry it was written to pay off —
 because its `afterAll` called `kill()`:
 
 ```ts
-for (const node of started) if (!node.exited) node.kill();   // SIGKILL writes no V8 dump
+for (const node of started) if (!node.exited) node.kill(); // SIGKILL writes no V8 dump
 ```
 
 `harness/coverage.ts` says this in its header: a process killed by a signal writes nothing, so a
@@ -6909,13 +6925,13 @@ on the same nine cases.
 
 ### Measured
 
-| Command / suite | Result |
-| --------------- | ------ |
-| `harness/federation-gateway.mjs` | 88.27 / 86.75 / 84.61 → **98.62 / 98.67 / 100.00 on the runner** (100.00 / 100.00 / 100.00 over the seven suites that spawn it locally); entry deleted |
-| `test:gateway-process` | 6 green, 2.7 s — six processes, no cluster |
-| `test:gateway-inbound` | 3 green, 63.1 s — two DCs, one quorum removed, one cold restart |
-| `test:federation`, `-epoch`, `-recovery`, `-control-plane`, `-three-dc` | 19 green in 98 s, unchanged |
-| `packages/federation` | `typecheck` clean after the interface narrowed |
+| Command / suite                                                         | Result                                                                                                                                                 |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `harness/federation-gateway.mjs`                                        | 88.27 / 86.75 / 84.61 → **98.62 / 98.67 / 100.00 on the runner** (100.00 / 100.00 / 100.00 over the seven suites that spawn it locally); entry deleted |
+| `test:gateway-process`                                                  | 6 green, 2.7 s — six processes, no cluster                                                                                                             |
+| `test:gateway-inbound`                                                  | 3 green, 63.1 s — two DCs, one quorum removed, one cold restart                                                                                        |
+| `test:federation`, `-epoch`, `-recovery`, `-control-plane`, `-three-dc` | 19 green in 98 s, unchanged                                                                                                                            |
+| `packages/federation`                                                   | `typecheck` clean after the interface narrowed                                                                                                         |
 
 ### What this does not claim
 
@@ -6942,15 +6958,15 @@ and not over the file's own.
 
 The decision suite is three programs, and all three sat under the floor together:
 
-| Program | Lines / statements / functions | Lines nobody ran |
-| ------- | ------------------------------ | ---------------- |
-| `federation-decision-member.mjs` | 85.39 / 84.53 / 90.00 | a 200 that is not a decision, a socket that answers nothing, `/grant` when the hosted extension grants nothing, `/state`, the 404, a bind that fails |
-| `federation-decision-site.mjs` | 84.34 / 83.20 / — | a site with no journal, adopting an absent value, four malformed requests, the 404, the `catch`, a bind that fails |
-| `decision-log-server.mjs` | 90.38 / 89.83 / 93.33 | a malformed body, the 404, the `catch`, a bind that fails |
+| Program                          | Lines / statements / functions | Lines nobody ran                                                                                                                                     |
+| -------------------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `federation-decision-member.mjs` | 85.39 / 84.53 / 90.00          | a 200 that is not a decision, a socket that answers nothing, `/grant` when the hosted extension grants nothing, `/state`, the 404, a bind that fails |
+| `federation-decision-site.mjs`   | 84.34 / 83.20 / —              | a site with no journal, adopting an absent value, four malformed requests, the 404, the `catch`, a bind that fails                                   |
+| `decision-log-server.mjs`        | 90.38 / 89.83 / 93.33          | a malformed body, the 404, the `catch`, a bind that fails                                                                                            |
 
 Read down that column and the pattern is not "hard to reach". Every line is a **refusal** — the arm a
 program takes when the deployment is wrong rather than the traffic. The suites that exercise these
-programs ask what a decision *is*: three members, one owner, sixty. None of them asks what happens
+programs ask what a decision _is_: three members, one owner, sixty. None of them asks what happens
 when the request is not one of the protocol's shapes, because a suite that is measuring ordering has
 no reason to send one.
 
@@ -6986,8 +7002,8 @@ failure to reach the owner — a dead socket, a refusal, an unparseable body —
 naming the site. That is the package's decision and the case records it instead of arguing with it:
 
 ```ts
-expect(unparsed.reply.code).toBe('E_NOT_ORDERED');
-expect(unparsed.reply.site).toBe('dc-x');
+expect(unparsed.reply.code).toBe("E_NOT_ORDERED");
+expect(unparsed.reply.site).toBe("dc-x");
 ```
 
 The second arm is the harder one to produce honestly: a TLS server that completes its handshake and
@@ -6997,16 +7013,16 @@ product; a request handler waiting on a socket is the incident getting worse.
 
 ### Eight cases, one site and one member each
 
-| Case | What it separates | Fixture |
-| ---- | ----------------- | ------- |
-| `AC-C75` | five wrong requests — unknown decision op, unknown transfer op, `adopt` with no `present`, an unknown path, a body that is not JSON — each refused by name, and `comparisons` still `0` | one site |
-| `AC-C76` | a site with no journal decides and comes back **empty**, and the key's next decision is still a first decision | one site, restarted |
-| `AC-C77` | a key that holds nothing moves as `{ present: false }`, the new owner holds nothing, and the old one stays paused until the ring moves | two sites, one member |
-| `AC-C78` | `/state` names the scope, the sites and the keys; `/grant` on a member hosting an extension that cannot grant is `500`, not `{ granted: 0 }` | one site, one member |
-| `AC-C79` | a 200 that is not a decision and a socket that never answers are both `E_NOT_ORDERED` naming the site | two TLS listeners, two members |
-| `AC-C80` | a move to a site this member has no link to is refused at `adopt`, rolled back, and the budget is the same one | one site, one member |
-| `AC-C81` | a port another process holds is reported over IPC by the site and by the member, rather than awaited | two sites, two members |
-| `AC-C82` | the log server's two calls, its three refusals, and the same bind failure | two log servers |
+| Case     | What it separates                                                                                                                                                                       | Fixture                        |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| `AC-C75` | five wrong requests — unknown decision op, unknown transfer op, `adopt` with no `present`, an unknown path, a body that is not JSON — each refused by name, and `comparisons` still `0` | one site                       |
+| `AC-C76` | a site with no journal decides and comes back **empty**, and the key's next decision is still a first decision                                                                          | one site, restarted            |
+| `AC-C77` | a key that holds nothing moves as `{ present: false }`, the new owner holds nothing, and the old one stays paused until the ring moves                                                  | two sites, one member          |
+| `AC-C78` | `/state` names the scope, the sites and the keys; `/grant` on a member hosting an extension that cannot grant is `500`, not `{ granted: 0 }`                                            | one site, one member           |
+| `AC-C79` | a 200 that is not a decision and a socket that never answers are both `E_NOT_ORDERED` naming the site                                                                                   | two TLS listeners, two members |
+| `AC-C80` | a move to a site this member has no link to is refused at `adopt`, rolled back, and the budget is the same one                                                                          | one site, one member           |
+| `AC-C81` | a port another process holds is reported over IPC by the site and by the member, rather than awaited                                                                                    | two sites, two members         |
+| `AC-C82` | the log server's two calls, its three refusals, and the same bind failure                                                                                                               | two log servers                |
 
 `AC-C78` is the one that would have been a product defect had it gone the other way: a member whose
 hosted extension has no `grant` answering `200 { granted: 0 }` would read as "the budget is spent" to
@@ -7014,19 +7030,19 @@ every caller, which is the difference between a deployment mistake and a financi
 
 ### Measured
 
-| Command / suite | Result |
-| --------------- | ------ |
-| `harness/federation-decision-member.mjs` | 85.39 / 84.53 / 90.00 → **100.00 / 100.00 / 100.00** over five suites; entry deleted |
-| `harness/federation-decision-site.mjs` | 84.34 / 83.20 / — → **100.00 / 100.00 / 100.00**; entry deleted |
-| `harness/decision-log-server.mjs` | 90.38 / 89.83 / 93.33 → **100.00 / 100.00 / 100.00**; entry deleted |
-| `test:decision-wire` | 8 green, 6.9 s (5.3 s of it the one case that waits out the member's budget) |
-| `test:federation-decision`, `-in-doubt`, `-migration`, `test:extension-budget` | 13 green in 17 s, unchanged |
-| `BELOW_FLOOR` | 22 entries → **19** |
-| `test:harness-coverage` | 47 green — the gate's own cases still judge a growing, shrinking and lying ledger |
+| Command / suite                                                                | Result                                                                               |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
+| `harness/federation-decision-member.mjs`                                       | 85.39 / 84.53 / 90.00 → **100.00 / 100.00 / 100.00** over five suites; entry deleted |
+| `harness/federation-decision-site.mjs`                                         | 84.34 / 83.20 / — → **100.00 / 100.00 / 100.00**; entry deleted                      |
+| `harness/decision-log-server.mjs`                                              | 90.38 / 89.83 / 93.33 → **100.00 / 100.00 / 100.00**; entry deleted                  |
+| `test:decision-wire`                                                           | 8 green, 6.9 s (5.3 s of it the one case that waits out the member's budget)         |
+| `test:federation-decision`, `-in-doubt`, `-migration`, `test:extension-budget` | 13 green in 17 s, unchanged                                                          |
+| `BELOW_FLOOR`                                                                  | 22 entries → **19**                                                                  |
+| `test:harness-coverage`                                                        | 47 green — the gate's own cases still judge a growing, shrinking and lying ledger    |
 
 ### What this does not claim
 
-Three programs at 100 % over the suites that spawn them is not a statement about the *runner*: the
+Three programs at 100 % over the suites that spawn them is not a statement about the _runner_: the
 member and the site were measured at 100.00 on a workstation, and the record for the previous program
 in this campaign differed by two statements between the two environments. The entries are deleted
 rather than re-recorded because there is nothing left to record — a dimension can only be short of
@@ -7053,12 +7069,12 @@ Error: timed out after 60000ms waiting for all nodes to apply every entry
 The case sends twenty proposals and waits for each one's `proposed` before sending the next. The
 children's own log said otherwise:
 
-| Evidence | Reading |
-| -------- | ------- |
+| Evidence                                                                                   | Reading                                                                                            |
+| ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
 | 16 × `Command at index N failed to commit within timeout`, **all in the same millisecond** | the twenty proposals were in flight together, so their five-second commit budgets expired together |
-| 2 × `Command at index N committed successfully` | two of twenty committed |
-| `matchIndex: 7` returned 389 times over sixty seconds | replication sat at 7 while the leader held entries to 18 |
-| term 1 → 2 → 3, `last log index: 6` on the new leader | the entries past 6 were never committed, so the new leader was right not to have them |
+| 2 × `Command at index N committed successfully`                                            | two of twenty committed                                                                            |
+| `matchIndex: 7` returned 389 times over sixty seconds                                      | replication sat at 7 while the leader held entries to 18                                           |
+| term 1 → 2 → 3, `last log index: 6` on the new leader                                      | the entries past 6 were never committed, so the new leader was right not to have them              |
 
 Sixteen failures in one millisecond is not a cluster losing a race sixteen times. It is sixteen
 callers who started at once.
@@ -7103,8 +7119,12 @@ arrived before anyone asked — `ready`, for one. It is wrong for a **reply**:
 
 ```ts
 for (const entry of entries) {
-  leader.send({ cmd: 'propose', data: entry });
-  await leader.waitFor((m) => m.type === 'proposed', 20_000, `proposal ${entry}`);
+  leader.send({ cmd: "propose", data: entry });
+  await leader.waitFor(
+    (m) => m.type === "proposed",
+    20_000,
+    `proposal ${entry}`,
+  );
 }
 ```
 
@@ -7123,7 +7143,10 @@ which does the same and returns the refusal instead of throwing. The TLS suite u
 
 ```ts
 const answer = await leader.propose(entry);
-expect(answer.ok, `proposal ${entry}: ${answer.ok ? 'accepted' : answer.error}`).toBe(true);
+expect(
+  answer.ok,
+  `proposal ${entry}: ${answer.ok ? "accepted" : answer.error}`,
+).toBe(true);
 ```
 
 `AC-C6` is the one that gained an assertion rather than losing one. It used to race a bare `waitFor`
@@ -7133,13 +7156,13 @@ requires the refusal by name.
 
 ### Measured
 
-| Condition | Before | After |
-| --------- | ------ | ----- |
-| `NODE_V8_COVERAGE`, `cluster-tls.test.ts`, 3 runs | 3 failed at 60 s | **3 passed** |
-| `AC-C4` duration | 60 393 ms (timeout) | **3 756 ms** |
-| `AC-C5`, `AC-C6` | 1 128 / 84 ms — `AC-C6` on a matched stale reply | 1 385 / 5 073 ms — `AC-C6` now waits out the refusal |
-| `cluster-tls` + `-engine-durability` + `-idempotency` | — | **15 green** |
-| `ConnectionPool` + `CircuitBreakerWrapper` | — | **135 green**, `volumeThreshold` raised to 5 |
+| Condition                                             | Before                                           | After                                                |
+| ----------------------------------------------------- | ------------------------------------------------ | ---------------------------------------------------- |
+| `NODE_V8_COVERAGE`, `cluster-tls.test.ts`, 3 runs     | 3 failed at 60 s                                 | **3 passed**                                         |
+| `AC-C4` duration                                      | 60 393 ms (timeout)                              | **3 756 ms**                                         |
+| `AC-C5`, `AC-C6`                                      | 1 128 / 84 ms — `AC-C6` on a matched stale reply | 1 385 / 5 073 ms — `AC-C6` now waits out the refusal |
+| `cluster-tls` + `-engine-durability` + `-idempotency` | —                                                | **15 green**                                         |
+| `ConnectionPool` + `CircuitBreakerWrapper`            | —                                                | **135 green**, `volumeThreshold` raised to 5         |
 
 ### What this does not claim
 
@@ -7158,26 +7181,26 @@ harness coverage: harness/federation-decision-site.mjs: lines 93.91 %, statement
 
 Eight lines. They are not a rounding difference:
 
-| Lines | What they are |
-| ----- | ------------- |
-| 51-52 | a site with no `DECISION_SITE_CONFIG` writing why and exiting 2 |
-| 80-81 | journal replay: `resume` clearing the pause a `quiesce` added |
+| Lines | What they are                                                                |
+| ----- | ---------------------------------------------------------------------------- |
+| 51-52 | a site with no `DECISION_SITE_CONFIG` writing why and exiting 2              |
+| 80-81 | journal replay: `resume` clearing the pause a `quiesce` added                |
 | 84-86 | journal replay: `adopt` with `present: false` deleting the row and the pause |
-| 89 | journal replay: `adopt` with a value clearing the pause |
+| 89    | journal replay: `adopt` with a value clearing the pause                      |
 
 None of these had a case. What the local number had measured was **twenty-six processes' dumps
 merged** — and the seven suites that spawn the site never wrote those records to a journal and never
 started it without a configuration. The tool reported 100 % because every line it knew how to map had
-been executed *somewhere* in those twenty-six processes, and the runner's set of processes did not
+been executed _somewhere_ in those twenty-six processes, and the runner's set of processes did not
 include the ones that happened to. That is the whole failure mode of a merged measurement: it answers
 "was this line executed by anything" and the ledger asks "would a suite catch a defect here".
 
 Two cases now answer the second question (`AC-C83`, `AC-C84`):
 
-| Case | Fixture | Asserts |
-| ---- | ------- | ------- |
-| `AC-C83` | a child with `DECISION_SITE_CONFIG=''`; a journal holding `quiesce` → `adopt present:false`, `quiesce` → `resume`, and `quiesce` → `adopt present:true next:8`, written before the site starts | exit 2 naming the variable; after replay `rows` is exactly `{ 'orders:kept': 8 }` and `paused` is empty |
-| `AC-C84` | one site | a paused key answers `409 E_NOT_ORDERED`; after `adopt present:true` the read returns the value; a stale `cas` returns `applied: false` with the value it does hold |
+| Case     | Fixture                                                                                                                                                                                        | Asserts                                                                                                                                                             |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AC-C83` | a child with `DECISION_SITE_CONFIG=''`; a journal holding `quiesce` → `adopt present:false`, `quiesce` → `resume`, and `quiesce` → `adopt present:true next:8`, written before the site starts | exit 2 naming the variable; after replay `rows` is exactly `{ 'orders:kept': 8 }` and `paused` is empty                                                             |
+| `AC-C84` | one site                                                                                                                                                                                       | a paused key answers `409 E_NOT_ORDERED`; after `adopt present:true` the read returns the value; a stale `cas` returns `applied: false` with the value it does hold |
 
 `federation-decision-site.mjs` reads **100.00 / 100.00 / 100.00 over eleven cases** now, and the path
 to that number runs through an assertion on each of the eight lines rather than through a merge.
@@ -7193,7 +7216,7 @@ Issue #12 taught `FollowerReadBarrier` that a duration is judged on the clock th
 proof. `raftGroupPort.verdict()` was repaired, the frame suite measured three callers with three
 clocks, and the guide said so. The same arithmetic ran one layer below, on the path a SQL client
 actually takes, and nothing looked: `proposeRead({ mode: 'bounded_stale' })` forwarded the caller's
-`nowMs` into `RaftGroup.readBoundedStale()`, which used it as *the* clock.
+`nowMs` into `RaftGroup.readBoundedStale()`, which used it as _the_ clock.
 
 ```ts
 const nowMs = options.nowMs ?? Date.now();
@@ -7204,8 +7227,8 @@ const verdict = await new FollowerReadBarrier({ closedTimestamp: () => closed?.t
 stalenessMs: Math.max(0, nowMs - proof.ts)                     // ← the age, clamped
 ```
 
-`closedTimestamp(nowMs)` answers a *follower* from its own tracker — an instant this node stamped —
-and answers a *leader* with the instant it was handed. So the one argument meant two different
+`closedTimestamp(nowMs)` answers a _follower_ from its own tracker — an instant this node stamped —
+and answers a _leader_ with the instant it was handed. So the one argument meant two different
 things depending on the role, and `requiredTs`, the witness's `nowMs`, and the reported age all
 inherited whichever one it was.
 
@@ -7215,27 +7238,27 @@ Reproduced on `96aa176` with three OS processes, one shard, real `RaftGroup` per
 mTLS, leader and one follower killed so the survivor holds a proof it cannot refresh:
 `proofAge 3000 ms, margin 240, closedIndex 2, commitIndex 2, leaderAfterCut false`.
 
-| caller's clock | `maxStaleMs` | verdict | served age | witness `nowMs` | witness `stalenessMs` |
-| --- | --- | --- | --- | --- | --- |
-| not stated | 500 | `E_STALE_BOUND_EXCEEDED` | — | node | — |
-| not stated | 5000 | served | 3000 ms | node | 3000 |
-| **node − 5000** | **500** | **served** | **3000 ms** | **node − 5000** | **0** |
-| node + 5000 | 5000 | `E_STALE_BOUND_EXCEEDED` | — | — | — |
+| caller's clock  | `maxStaleMs` | verdict                  | served age  | witness `nowMs` | witness `stalenessMs` |
+| --------------- | ------------ | ------------------------ | ----------- | --------------- | --------------------- |
+| not stated      | 500          | `E_STALE_BOUND_EXCEEDED` | —           | node            | —                     |
+| not stated      | 5000         | served                   | 3000 ms     | node            | 3000                  |
+| **node − 5000** | **500**      | **served**               | **3000 ms** | **node − 5000** | **0**                 |
+| node + 5000     | 5000         | `E_STALE_BOUND_EXCEEDED` | —           | —               | —                     |
 
 The first two rows are the node's own clock working. The last two are one policy, two callers, two
 contradictory answers — and the third row's witness is self-refuting: `stalenessMs: 0` for an
-answer three seconds old, with a `closedTs` 2000 ms *after* its own `nowMs`. Two numbers in one
+answer three seconds old, with a `closedTs` 2000 ms _after_ its own `nowMs`. Two numbers in one
 record can be checked against each other, and this pair could not both be true.
 
 ### The fix
 
-| Area | Change |
-| ---- | ------ |
+| Area                         | Change                                                                                                                                                             |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `RaftGroup.readBoundedStale` | the clock is `this._clock.now()` — the group's injected monotonic clock, captured once per read; `requiredTs` and the witness's `nowMs` come from that one reading |
-| `RaftGroup.closedTimestamp` | default instant is the same monotonic clock, so the control plane's number and the read decision are one number |
-| `ReadModeOptions` | `nowMs` → `callerNowMs`, documented as reported and never derived from |
-| `StalenessWitness` | gains `clockSkewMs`, absent when the caller stated nothing |
-| `e2e/harness` | `readBounded(…, callerNowMs)` and a `nowMs` passthrough on `read:bounded`, so a case can state a clock across a real process boundary |
+| `RaftGroup.closedTimestamp`  | default instant is the same monotonic clock, so the control plane's number and the read decision are one number                                                    |
+| `ReadModeOptions`            | `nowMs` → `callerNowMs`, documented as reported and never derived from                                                                                             |
+| `StalenessWitness`           | gains `clockSkewMs`, absent when the caller stated nothing                                                                                                         |
+| `e2e/harness`                | `readBounded(…, callerNowMs)` and a `nowMs` passthrough on `read:bounded`, so a case can state a clock across a real process boundary                              |
 
 The option was renamed rather than merely re-documented. `nowMs` on an option bag reads as "the
 instant this call is about"; `callerNowMs` reads as "whose clock this is", and the arithmetic that
@@ -7243,31 +7266,31 @@ caused the defect cannot be written from the name without noticing.
 
 ### Acceptance
 
-| Criterion | Result |
-| --------- | ------ |
-| a caller 5 s behind is refused the 500 ms bound, with `requiredTs` from the node's clock | `IT-308.1`, `AC-C85` |
-| a caller 5 s ahead is served a bound it can meet, and told how stale the answer is | `IT-308.2`, `AC-C86` |
-| one proof and one bound produce one verdict for every stated clock | `IT-308.3a/.3b` (four clocks, both outcomes), `AC-C87` |
-| the witness never reports a proof newer than its own clock, and its age is `nowMs − closedTs` | `IT-308.4`, `AC-C88` |
-| a stated clock is not a promise: no `maxStaleMs` is still `E_CAPABILITY_GAP` | `IT-308.7` |
-| the clock boundary is exact: a proof exactly at the bound is served, one millisecond past it refused | `IT-308.9` |
-| the same numbers survive a process boundary, a real frame and a real partition | `AC-C85..C88`, five cases, 8.6 s |
+| Criterion                                                                                            | Result                                                 |
+| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| a caller 5 s behind is refused the 500 ms bound, with `requiredTs` from the node's clock             | `IT-308.1`, `AC-C85`                                   |
+| a caller 5 s ahead is served a bound it can meet, and told how stale the answer is                   | `IT-308.2`, `AC-C86`                                   |
+| one proof and one bound produce one verdict for every stated clock                                   | `IT-308.3a/.3b` (four clocks, both outcomes), `AC-C87` |
+| the witness never reports a proof newer than its own clock, and its age is `nowMs − closedTs`        | `IT-308.4`, `AC-C88`                                   |
+| a stated clock is not a promise: no `maxStaleMs` is still `E_CAPABILITY_GAP`                         | `IT-308.7`                                             |
+| the clock boundary is exact: a proof exactly at the bound is served, one millisecond past it refused | `IT-308.9`                                             |
+| the same numbers survive a process boundary, a real frame and a real partition                       | `AC-C85..C88`, five cases, 8.6 s                       |
 
 ### Measured
 
-| Condition | Result |
-| --------- | ------ |
-| `IT308` + `IT287` + `IT178` + `raftGroupPort` | **92 green** |
-| cluster unit suite (`test:unit`, integration and chaos excluded) | **2 948 cases: 2 947 passed, 1 failed** — `InstallSnapshotHandler` `AC 20.16` expects `/nonexistent` to be absent, and this host has a directory by that name; the failure is the fixture's, not the change's |
-| `AC-C85..C88` on three processes over mTLS | **5/5 green in 8.6 s**, no barrier calls on the follower |
-| `pnpm lint`, `typecheck`, `typecheck:tests`, `prettier`, `check:english`, `check:docs-api`, `check:public-types`, `check:doc-examples` | green |
+| Condition                                                                                                                              | Result                                                                                                                                                                                                        |
+| -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `IT308` + `IT287` + `IT178` + `raftGroupPort`                                                                                          | **92 green**                                                                                                                                                                                                  |
+| cluster unit suite (`test:unit`, integration and chaos excluded)                                                                       | **2 948 cases: 2 947 passed, 1 failed** — `InstallSnapshotHandler` `AC 20.16` expects `/nonexistent` to be absent, and this host has a directory by that name; the failure is the fixture's, not the change's |
+| `AC-C85..C88` on three processes over mTLS                                                                                             | **5/5 green in 8.6 s**, no barrier calls on the follower                                                                                                                                                      |
+| `pnpm lint`, `typecheck`, `typecheck:tests`, `prettier`, `check:english`, `check:docs-api`, `check:public-types`, `check:doc-examples` | green                                                                                                                                                                                                         |
 
 ### Residue
 
 `branches` is still printed and not judged. Nineteen harness programs remain below the floor, and
 `raft-node.mjs` (85.62 / 85.29) is still the worst. The `E_STALE_BOUND_EXCEEDED` refusal carries
 its numbers in prose (`closedTs=… below requiredTs=… (from nodeNow=…)`) but not as a record; a
-caller that wants the skew of a *refused* read has to parse the message, while a served read gets
+caller that wants the skew of a _refused_ read has to parse the message, while a served read gets
 `clockSkewMs` as a field. That asymmetry is deliberate for now — the wire's refusal already
 reports both clocks, and the in-process error has one consumer — and it is written here so the next
 iteration does not rediscover it as a surprise.
@@ -7277,13 +7300,13 @@ iteration does not rediscover it as a surprise.
 `IT155` promised that `InProcessTransport` keeps per-peer send order under jitter, and asserted it
 with two real timers and a two-value `Math.random` mock. It passed 25 times out of 25 on a
 workstation and inverted once on a runner: `[ 'SECOND', 'FIRST' ]`. The clamp in
-`_deliveryDelay()` computed monotonic *wall-clock* delivery instants:
+`_deliveryDelay()` computed monotonic _wall-clock_ delivery instants:
 
 ```ts
 const now = Date.now();
 const earliest = this._nextDeliveryAt.get(targetId) ?? now;
 const deliveryAt = Math.max(now + this.latencyMs + jitter, earliest + 1);
-return Math.max(0, deliveryAt - now);          // handed to setTimeout
+return Math.max(0, deliveryAt - now); // handed to setTimeout
 ```
 
 The arithmetic was right about the instants and wrong about what `setTimeout` measures. Its delay
@@ -7311,14 +7334,14 @@ before.
 
 ### Acceptance
 
-| Criterion | Result |
-| --------- | ------ |
-| a wall-clock step between two sends does not reorder `send()` | `IT-309` case 1 |
-| the same step does not reorder a broadcast to two recipients | `IT-309` case 2 |
-| a twelve-frame burst with an adversarial jitter sequence and a step on every send arrives in order | `IT-309` case 3 |
-| the original two-timer cases still pass | `IT155` 2/2 |
-| transport unit and branch files unchanged | `InProcessTransport.test.ts` 22, `.branches.test.ts` 12 |
-| `federation` unit suite | 165 files, **2 197 passed** |
+| Criterion                                                                                          | Result                                                  |
+| -------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| a wall-clock step between two sends does not reorder `send()`                                      | `IT-309` case 1                                         |
+| the same step does not reorder a broadcast to two recipients                                       | `IT-309` case 2                                         |
+| a twelve-frame burst with an adversarial jitter sequence and a step on every send arrives in order | `IT-309` case 3                                         |
+| the original two-timer cases still pass                                                            | `IT155` 2/2                                             |
+| transport unit and branch files unchanged                                                          | `InProcessTransport.test.ts` 22, `.branches.test.ts` 12 |
+| `federation` unit suite                                                                            | 165 files, **2 197 passed**                             |
 
 ### Residue
 
@@ -7335,24 +7358,24 @@ existing digest, chain domain, error code or default changed.
 
 ### What was missing, and what each addition decides
 
-| Area | Before | After |
-| ---- | ------ | ----- |
-| `AccessContext` | revocation per context only; TTL > 300 silently clamped | `mintAccessContext` refuses > 300 with `E_CONTEXT_TTL_EXCEEDED` (and invalid TTL with `E_CONTEXT_TTL_INVALID`); `epoch` / `currentEpoch` deny a stale class epoch with `E_CONTEXT_EPOCH_MISMATCH`; the verdict keeps its clamp for raw inputs |
-| `QuotaTree` | suspended or never-created root scope admitted (no declarations = unlimited) | optional `admissionGuard(rootScope)` consulted once per `admit()`, before limits are read; refusal carries the guard's reason or `E_QUOTA_GUARD` |
-| `Catalog` | `registered` was the whole rule; grantor's holdings unexpressible | `AssignmentItem.grantorOperations`; a grant including an op the grantor lacks returns `{ code: 'E_ESCALATION_REFUSED', materialized: 0, units: [...] }` |
-| `auditChain` | `/` in writer ids worked by accident; no cross-chain op check | writer ids documented as sanctioned labels (`tenant/<id>`, `platform`); `verifyPairedTrails` verifies each chain and pairs ops by `traceId` (`traceId` is in the pre-image, so correlation cannot be forged without breaking a link) |
+| Area            | Before                                                                       | After                                                                                                                                                                                                                                         |
+| --------------- | ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AccessContext` | revocation per context only; TTL > 300 silently clamped                      | `mintAccessContext` refuses > 300 with `E_CONTEXT_TTL_EXCEEDED` (and invalid TTL with `E_CONTEXT_TTL_INVALID`); `epoch` / `currentEpoch` deny a stale class epoch with `E_CONTEXT_EPOCH_MISMATCH`; the verdict keeps its clamp for raw inputs |
+| `QuotaTree`     | suspended or never-created root scope admitted (no declarations = unlimited) | optional `admissionGuard(rootScope)` consulted once per `admit()`, before limits are read; refusal carries the guard's reason or `E_QUOTA_GUARD`                                                                                              |
+| `Catalog`       | `registered` was the whole rule; grantor's holdings unexpressible            | `AssignmentItem.grantorOperations`; a grant including an op the grantor lacks returns `{ code: 'E_ESCALATION_REFUSED', materialized: 0, units: [...] }`                                                                                       |
+| `auditChain`    | `/` in writer ids worked by accident; no cross-chain op check                | writer ids documented as sanctioned labels (`tenant/<id>`, `platform`); `verifyPairedTrails` verifies each chain and pairs ops by `traceId` (`traceId` is in the pre-image, so correlation cannot be forged without breaking a link)          |
 
 ### Acceptance
 
-| Criterion | Result |
-| --------- | ------ |
-| a TTL above 300 s is refused at the mint site, not clamped | `IT-310.1` (6 cases) |
-| a stale class epoch is named, revocation still first | `IT-310.2` (5 cases) |
-| escalation is refused with offending ops named, all-or-nothing | `IT-310.3` (7 cases) |
-| the guard sees the root segment once, before limits, and absent means unchanged | `IT-310.4` (7 cases) |
-| namespaced writer ids are separate chains and verify together | `IT-310.5` (3 cases) |
-| paired trails report paired/unpaired/untagged and fail on a broken chain | `IT-310.6` (7 cases) |
-| total | **34 cases across auth, governance and audit**, all green |
+| Criterion                                                                       | Result                                                    |
+| ------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| a TTL above 300 s is refused at the mint site, not clamped                      | `IT-310.1` (6 cases)                                      |
+| a stale class epoch is named, revocation still first                            | `IT-310.2` (5 cases)                                      |
+| escalation is refused with offending ops named, all-or-nothing                  | `IT-310.3` (7 cases)                                      |
+| the guard sees the root segment once, before limits, and absent means unchanged | `IT-310.4` (7 cases)                                      |
+| namespaced writer ids are separate chains and verify together                   | `IT-310.5` (3 cases)                                      |
+| paired trails report paired/unpaired/untagged and fail on a broken chain        | `IT-310.6` (7 cases)                                      |
+| total                                                                           | **34 cases across auth, governance and audit**, all green |
 
 Coverage of the changed files from a targeted run: `AccessContext.ts` 100/100/100/100,
 `Catalog.ts` 100/100/100/100, `QuotaTree.ts` lines 100 / branches 98.5 (the uncovered branch is the
@@ -7381,17 +7404,17 @@ answer alone.
 
 ### The eleven cases, and the claim each one makes
 
-| Case | Claim |
-| ---- | ----- |
-| AC-F22-9 | a frame that is not JSON is answered `protocol-error`, nothing is appended, and the same connection serves the request after it |
-| AC-F22-10 | a token that is not a position is refused as `malformed-token`, not `stale-token`, and the guard's memory is untouched |
-| AC-F22-11 | a certificate the CA never signed never reaches the application; the resource reports the client it refused and keeps serving the ones it should |
-| AC-F22-12 | recovery skips a torn tail and an unreadable token, and the highest position survives both |
-| AC-F22-7 | a gated proposal on a follower is refused `not leader`, and no node's commit index moves |
-| AC-F22-8 | a position the seam cannot read is refused before the entry reaches the log |
-| S29 | `/state` reports the member's scope, capability and rows, and a path it does not serve is a 404 rather than the grant handler's default answer |
-| S30 | the three answers a caller gets instead of a grant: no `grant` exported (500), a store that cannot order (409 `E_NOT_ORDERED`), a log that answers HTML (409) — and the member is still serving after each |
-| S31 | a port already taken is reported over IPC instead of being ignored |
+| Case      | Claim                                                                                                                                                                                                      |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| AC-F22-9  | a frame that is not JSON is answered `protocol-error`, nothing is appended, and the same connection serves the request after it                                                                            |
+| AC-F22-10 | a token that is not a position is refused as `malformed-token`, not `stale-token`, and the guard's memory is untouched                                                                                     |
+| AC-F22-11 | a certificate the CA never signed never reaches the application; the resource reports the client it refused and keeps serving the ones it should                                                           |
+| AC-F22-12 | recovery skips a torn tail and an unreadable token, and the highest position survives both                                                                                                                 |
+| AC-F22-7  | a gated proposal on a follower is refused `not leader`, and no node's commit index moves                                                                                                                   |
+| AC-F22-8  | a position the seam cannot read is refused before the entry reaches the log                                                                                                                                |
+| S29       | `/state` reports the member's scope, capability and rows, and a path it does not serve is a 404 rather than the grant handler's default answer                                                             |
+| S30       | the three answers a caller gets instead of a grant: no `grant` exported (500), a store that cannot order (409 `E_NOT_ORDERED`), a log that answers HTML (409) — and the member is still serving after each |
+| S31       | a port already taken is reported over IPC instead of being ignored                                                                                                                                         |
 
 `e2e/tests/fenced-store-protocol.test.ts` is new and holds AC-F22-9..12 against one store process
 and real mutual-TLS clients; `cluster-tls.test.ts` gained AC-F22-7..8 on its intact three-node
@@ -7409,10 +7432,10 @@ code; it was about the teardown. `stopChild` now sends `stop` over IPC and escal
 deadline, which is the rule `coverage.ts` states for every suite and the reason `extension-budget-member`
 reads 100 % rather than 92.85 % on `functions`.
 
-| Program | Before (recorded) | After (this sweep) | Ledger |
-| ------- | ----------------- | ------------------ | ------ |
-| `harness/fenced-store.mjs` | 84.93 / 83.11 / 84.61 | 98.63 / 98.70 / 92.30 | entry narrowed to `functions` |
-| `harness/extension-budget-member.mjs` | 81.81 / 81.66 / 92.85 | 100.00 / 100.00 / 100.00 | entry deleted |
+| Program                               | Before (recorded)     | After (this sweep)       | Ledger                        |
+| ------------------------------------- | --------------------- | ------------------------ | ----------------------------- |
+| `harness/fenced-store.mjs`            | 84.93 / 83.11 / 84.61 | 98.63 / 98.70 / 92.30    | entry narrowed to `functions` |
+| `harness/extension-budget-member.mjs` | 81.81 / 81.66 / 92.85 | 100.00 / 100.00 / 100.00 | entry deleted                 |
 
 Whole-sweep total on this workstation: **96.39 / 95.71 / 94.51** lines/statements/functions over 32
 programs; **18** programs remain on the ledger, one fewer than before and with one of them down to a
@@ -7443,11 +7466,11 @@ leader election.
 
 ### What the four new cases assert
 
-| Case | Claim |
-| ---- | ----- |
-| AC-C89 | an adapter handed an opaque mTLS 1.3 transport refuses `partition` by name (`this transport has no peer filter`), `blockedPeers` is `null`, and the same three processes still commit and apply the write |
-| AC-C90 | a leader snapshot taken without the decision-register envelope is installed by a lagging follower after compaction, and the revived follower holds every write made while it was down |
-| AC-C91 | a `decision:grant` whose store directory cannot be opened is answered `error` without ending the process, and the next `status` is answered |
+| Case   | Claim                                                                                                                                                                                                                                                                                      |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| AC-C89 | an adapter handed an opaque mTLS 1.3 transport refuses `partition` by name (`this transport has no peer filter`), `blockedPeers` is `null`, and the same three processes still commit and apply the write                                                                                  |
+| AC-C90 | a leader snapshot taken without the decision-register envelope is installed by a lagging follower after compaction, and the revived follower holds every write made while it was down                                                                                                      |
+| AC-C91 | a `decision:grant` whose store directory cannot be opened is answered `error` without ending the process, and the next `status` is answered                                                                                                                                                |
 | AC-C92 | a gated proposal on the leader stamps a token from the leader's own term and commit index, a stale token (`0/0`) is refused with the product's `behind` error before an entry exists, a follower is refused `not leader`, and the stamped entry is present in the leader's applied history |
 
 `e2e/tests/cluster-adapter-surface.test.ts` holds AC-C89..C92 over three real OS processes
@@ -7462,15 +7485,15 @@ writes no V8 dump. The two store commands had the same shape: `decide` on a foll
 `decision:grant` on a leader were never asked by any suite. Two cases in
 `cluster-decision-log.test.ts` close both holes on a cluster that terminates cleanly:
 
-| Case | Claim |
-| ---- | ----- |
-| S36 | the bare decision log on a follower refuses `decide` with `E_NOT_ORDERED` and names the leader, rather than failing to answer |
-| S49 | the mirrored store on a leader grants `decision:grant`, returns `{ applied: true, value: { held: 30 }, attempts: 1 }`, and the decision is still not a key in the engine |
+| Case | Claim                                                                                                                                                                    |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| S36  | the bare decision log on a follower refuses `decide` with `E_NOT_ORDERED` and names the leader, rather than failing to answer                                            |
+| S49  | the mirrored store on a leader grants `decision:grant`, returns `{ applied: true, value: { held: 30 }, attempts: 1 }`, and the decision is still not a key in the engine |
 
 ### The ledger, after the payment
 
-| Program | Recorded | Sweep after this iteration | Ledger |
-| ------- | -------- | -------------------------- | ------ |
+| Program                 | Recorded                       | Sweep after this iteration                                   | Ledger        |
+| ----------------------- | ------------------------------ | ------------------------------------------------------------ | ------------- |
 | `harness/raft-node.mjs` | lines 85.62 / statements 85.29 | **100 / 100 / 100** (branches 86.70, printed and not judged) | entry deleted |
 
 With `raft-node.mjs` paid, **17** programs remain in `BELOW_FLOOR`, plus the three
@@ -7480,10 +7503,10 @@ runs measures `raft-node.mjs` at 163/163 lines, 173/173 statements and 24/24 fun
 
 ### Acceptance
 
-| Criterion | Result |
-| --------- | ------ |
-| AC-C89..C92 over independent processes and mTLS 1.3 | `cluster-adapter-surface.test.ts`: 4 passed |
-| S36 and S49 on a cleanly terminating cluster | `cluster-decision-log.test.ts`: 8 passed |
+| Criterion                                                        | Result                                                             |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------ |
+| AC-C89..C92 over independent processes and mTLS 1.3              | `cluster-adapter-surface.test.ts`: 4 passed                        |
+| S36 and S49 on a cleanly terminating cluster                     | `cluster-decision-log.test.ts`: 8 passed                           |
 | `raft-node.mjs` reaches the 95 % floor on every judged dimension | 100 / 100 / 100 in the combined sweep; `BELOW_FLOOR` entry removed |
 
 ### Residue
@@ -7503,31 +7526,31 @@ too old. IT-313 gives the refusal the same structured fields it was decided on.
 
 ### What changed
 
-| Surface | Change |
-| ------- | ------ |
-| `BoundedStaleReadError` | optional 4th constructor argument `witness?: FollowerReadWitness`, exposed as `readonly witness` |
-| `RaftGroup.readBoundedStale()` | passes `verdict.witness` when it throws, so the error carries the verdict's own numbers rather than a re-derived copy |
+| Surface                                        | Change                                                                                                                       |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `BoundedStaleReadError`                        | optional 4th constructor argument `witness?: FollowerReadWitness`, exposed as `readonly witness`                             |
+| `RaftGroup.readBoundedStale()`                 | passes `verdict.witness` when it throws, so the error carries the verdict's own numbers rather than a re-derived copy        |
 | `manager-node.mjs` / `ChildNode.readBounded()` | the refusal IPC payload carries `witness` and `barrierCalls`; the harness type `BoundedStaleRefusalWitness` states the shape |
-| `api-reference.md`, `CHANGELOG.md` | document the optional field and its presence rules |
+| `api-reference.md`, `CHANGELOG.md`             | document the optional field and its presence rules                                                                           |
 
 ### The cases, and the claim each one makes
 
-| Case | Claim |
-| ---- | ----- |
-| IT-313.1 | a refusal from a real barrier carries numeric `closedTs`, `requiredTs` and `nowMs` matching the verdict |
-| IT-313.2 | `clockSkewMs` is `callerNowMs - nowMs`, with the sign of the caller's offset |
-| IT-313.3 | no stated clock leaves `clockSkewMs` absent rather than zero |
-| IT-313.4 | `E_NO_CLOSED_TS` / `E_CAPABILITY_GAP` omit `witness` because there was nothing to compare |
-| IT-313.5 | the served and refused witnesses agree on the numbers from the same verdict |
+| Case      | Claim                                                                                                                                                                                                                                 |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| IT-313.1  | a refusal from a real barrier carries numeric `closedTs`, `requiredTs` and `nowMs` matching the verdict                                                                                                                               |
+| IT-313.2  | `clockSkewMs` is `callerNowMs - nowMs`, with the sign of the caller's offset                                                                                                                                                          |
+| IT-313.3  | no stated clock leaves `clockSkewMs` absent rather than zero                                                                                                                                                                          |
+| IT-313.4  | `E_NO_CLOSED_TS` / `E_CAPABILITY_GAP` omit `witness` because there was nothing to compare                                                                                                                                             |
+| IT-313.5  | the served and refused witnesses agree on the numbers from the same verdict                                                                                                                                                           |
 | S61 (E2E) | a real follower refusal carries the witness across IPC: `requiredTs = nowMs - 1000`, `closedTs < requiredTs`, no skew without a stated clock, and `clockSkewMs = callerNow - nowMs < -4000` when the caller states a clock 5 s behind |
 
 ### Acceptance
 
-| Criterion | Result |
-| --------- | ------ |
-| refusal witness unit cases | `IT313-the-refusal-states-its-numbers.test.ts`: 5 passed (44 with IT-308 and IT-287) |
-| E2E bounded-stale witness across a process boundary | `cluster-bounded-stale-read.test.ts`: 3 passed |
-| message and `detail` unchanged | existing S61 assertions still match the same sentence |
+| Criterion                                           | Result                                                                               |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| refusal witness unit cases                          | `IT313-the-refusal-states-its-numbers.test.ts`: 5 passed (44 with IT-308 and IT-287) |
+| E2E bounded-stale witness across a process boundary | `cluster-bounded-stale-read.test.ts`: 3 passed                                       |
+| message and `detail` unchanged                      | existing S61 assertions still match the same sentence                                |
 
 ### Residue
 
@@ -7602,11 +7625,11 @@ never reaches. Each was paid by a real process over real sockets, not by a unit 
 
 ### What the three cases assert
 
-| Case | Claim |
-| ---- | ----- |
-| AC-F22-13 | a client that writes a burst of 200 requests and leaves before the replies are written makes the fenced store report `socket: write EPIPE` over IPC, and the next mTLS client is still served (`fenced-store.mjs` 100 / 100 / 100) |
-| AC-F13 (new arm) | an empty IPC message is ignored, a null frame is caught and reported as an error without ending the source, and the same process still pushes a real CDC frame over mTLS (`edge-source.mjs` 100 / 100 / 100) |
-| AC-RV5 / AC-RV6 | arming `decision` drops a `/decision` request with a malformed body (its kind is still `decision`), arming `root` drops `/`, `{ cmd: 'state' }` answers `{ armed: null, forwarded: 2, dropped: 2 }`, `pass` heals the link; a second link on the occupied port reports `EADDRINUSE` and the first still answers (`reply-void.mjs` 100 / 100 / 100) |
+| Case             | Claim                                                                                                                                                                                                                                                                                                                                              |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| AC-F22-13        | a client that writes a burst of 200 requests and leaves before the replies are written makes the fenced store report `socket: write EPIPE` over IPC, and the next mTLS client is still served (`fenced-store.mjs` 100 / 100 / 100)                                                                                                                 |
+| AC-F13 (new arm) | an empty IPC message is ignored, a null frame is caught and reported as an error without ending the source, and the same process still pushes a real CDC frame over mTLS (`edge-source.mjs` 100 / 100 / 100)                                                                                                                                       |
+| AC-RV5 / AC-RV6  | arming `decision` drops a `/decision` request with a malformed body (its kind is still `decision`), arming `root` drops `/`, `{ cmd: 'state' }` answers `{ armed: null, forwarded: 2, dropped: 2 }`, `pass` heals the link; a second link on the occupied port reports `EADDRINUSE` and the first still answers (`reply-void.mjs` 100 / 100 / 100) |
 
 ### The previous ledger note was wrong
 
@@ -7618,22 +7641,22 @@ the case was added. The entry is deleted.
 
 ### The ledger, after this payment
 
-| Program | Recorded | After | Ledger |
-| ------- | -------- | ----- | ------ |
-| `harness/fenced-store.mjs` | functions 92.30 | **100 / 100 / 100** | entry deleted |
-| `harness/edge-source.mjs` | lines 89.28 / statements 86.66 | **100 / 100 / 100** | entry deleted |
-| `harness/reply-void.mjs` | lines 88.33 / statements 89.23 / functions 92.85 | **100 / 100 / 100** | entry deleted |
+| Program                    | Recorded                                         | After               | Ledger        |
+| -------------------------- | ------------------------------------------------ | ------------------- | ------------- |
+| `harness/fenced-store.mjs` | functions 92.30                                  | **100 / 100 / 100** | entry deleted |
+| `harness/edge-source.mjs`  | lines 89.28 / statements 86.66                   | **100 / 100 / 100** | entry deleted |
+| `harness/reply-void.mjs`   | lines 88.33 / statements 89.23 / functions 92.85 | **100 / 100 / 100** | entry deleted |
 
 **14** programs remain in `BELOW_FLOOR`, plus 3 `UNMEASURED` — 17 across both debt lists
 out of 35 harness programs.
 
 ### Acceptance
 
-| Criterion | Result |
-| --------- | ------ |
-| `fenced-store-protocol.test.ts` | 5 passed |
-| `federation-edge.test.ts` | 4 passed |
-| `reply-void-unreachable-owner.test.ts` | 4 passed |
+| Criterion                               | Result                               |
+| --------------------------------------- | ------------------------------------ |
+| `fenced-store-protocol.test.ts`         | 5 passed                             |
+| `federation-edge.test.ts`               | 4 passed                             |
+| `reply-void-unreachable-owner.test.ts`  | 4 passed                             |
 | judged dimensions on the three programs | 100 / 100 / 100 each in their suites |
 
 ### Residue
@@ -7651,36 +7674,36 @@ route, a handover on a configuration without a hot slot, or a bind failure on an
 
 ### What the cases assert
 
-| Case | Claim |
-| ---- | ----- |
-| AC-C93 | `CONTROL_NODE_CONFIG=null` (valid JSON, not a configuration) reaches `main().catch`, writes `[control-node] fatal`, sends an error with `fatal: true` and exits 1 |
-| AC-C94 | `{ cmd: 'stop' }` closes the control server, face and upstream together, answers `stopped` and exits 0 |
-| AC-E29 | `{}` and `{ cmd: '' }` sent over IPC are ignored, and the same one-voter process still answers a status request as leader |
-| AC-E30 | a node started without `EDGE_NODE_CONFIG` names the variable on stderr and exits 2 |
-| S97 | an unknown path on the extension host answers `{ error: 'not found' }` and `/handover` without a configured hot slot answers `{ error: 'not configured for a handover' }` over mTLS |
-| S98 | a host whose port is already bound by a real socket reports `EADDRINUSE` in an error message, then stops cleanly with status 0 |
+| Case              | Claim                                                                                                                                                                                  |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| AC-C93            | `CONTROL_NODE_CONFIG=null` (valid JSON, not a configuration) reaches `main().catch`, writes `[control-node] fatal`, sends an error with `fatal: true` and exits 1                      |
+| AC-C94            | `{ cmd: 'stop' }` closes the control server, face and upstream together, answers `stopped` and exits 0                                                                                 |
+| AC-E29            | `{}` and `{ cmd: '' }` sent over IPC are ignored, and the same one-voter process still answers a status request as leader                                                              |
+| AC-E30            | a node started without `EDGE_NODE_CONFIG` names the variable on stderr and exits 2                                                                                                     |
+| S97               | an unknown path on the extension host answers `{ error: 'not found' }` and `/handover` without a configured hot slot answers `{ error: 'not configured for a handover' }` over mTLS    |
+| S98               | a host whose port is already bound by a real socket reports `EADDRINUSE` in an error message, then stops cleanly with status 0                                                         |
 | AC-C94 (shutdown) | `control-node.mjs` closes its three listeners with `Promise.allSettled`, so the convergence of one failure cannot leave another bound and no unreachable per-resource catch arm exists |
 
 ### The ledger, after this payment
 
-| Program | Recorded | After | Ledger |
-| ------- | -------- | ----- | ------ |
-| `harness/control-node.mjs` | lines 93.18 / statements 88.46 / functions 78.94 | **100 / 100 / 100** | entry deleted |
-| `harness/edge-node.mjs` | lines 94.82 / statements 93.44 | **98.30 / 98.38 / 100** | entry deleted |
-| `harness/extension-host.mjs` | functions 94.11 | **99.14 / 99.23 / 100** | entry deleted |
+| Program                      | Recorded                                         | After                   | Ledger        |
+| ---------------------------- | ------------------------------------------------ | ----------------------- | ------------- |
+| `harness/control-node.mjs`   | lines 93.18 / statements 88.46 / functions 78.94 | **100 / 100 / 100**     | entry deleted |
+| `harness/edge-node.mjs`      | lines 94.82 / statements 93.44                   | **98.30 / 98.38 / 100** | entry deleted |
+| `harness/extension-host.mjs` | functions 94.11                                  | **99.14 / 99.23 / 100** | entry deleted |
 
 **11** programs remain in `BELOW_FLOOR`, plus 3 `UNMEASURED` — 14 across both debt lists out
 of 35 harness programs.
 
 ### Acceptance
 
-| Criterion | Result |
-| --------- | ------ |
-| `node-control-state.test.ts` | 9 passed, including AC-C93 and AC-C94 |
-| `cluster-edge-face.test.ts` | 22 passed, including AC-E29 and AC-E30 |
-| `extension-shared-deps.test.ts` | 21 passed, including S97 and S98 |
-| judged coverage on the three programs | 100 / 100 / 100, 98.30 / 98.38 / 100, 99.14 / 99.23 / 100 |
-| `pnpm --filter @agentix-e/db-e2e run lint` / `typecheck` / `format:check` | green |
+| Criterion                                                                 | Result                                                    |
+| ------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `node-control-state.test.ts`                                              | 9 passed, including AC-C93 and AC-C94                     |
+| `cluster-edge-face.test.ts`                                               | 22 passed, including AC-E29 and AC-E30                    |
+| `extension-shared-deps.test.ts`                                           | 21 passed, including S97 and S98                          |
+| judged coverage on the three programs                                     | 100 / 100 / 100, 98.30 / 98.38 / 100, 99.14 / 99.23 / 100 |
+| `pnpm --filter @agentix-e/db-e2e run lint` / `typecheck` / `format:check` | green                                                     |
 
 ### Residue
 
@@ -7702,20 +7725,20 @@ never been executed; local V8 omitted those three lines from its record.
 
 ### Cases
 
-| Case | Claim |
-| ---- | ----- |
-| `federation-edge` (new) | a source started without `EDGE_SOURCE_CONFIG` writes `EDGE_SOURCE_CONFIG` to stderr and exits 2 |
-| S99 | a host started without `EXTENSION_HOST_CONFIG` writes `EXTENSION_HOST_CONFIG` to stderr and exits 2 |
-| AC-E30 (IT-316) | the edge node's bare start covers the same three lines for `EDGE_NODE_CONFIG` |
+| Case                    | Claim                                                                                               |
+| ----------------------- | --------------------------------------------------------------------------------------------------- |
+| `federation-edge` (new) | a source started without `EDGE_SOURCE_CONFIG` writes `EDGE_SOURCE_CONFIG` to stderr and exits 2     |
+| S99                     | a host started without `EXTENSION_HOST_CONFIG` writes `EXTENSION_HOST_CONFIG` to stderr and exits 2 |
+| AC-E30 (IT-316)         | the edge node's bare start covers the same three lines for `EDGE_NODE_CONFIG`                       |
 
 ### Acceptance
 
-| Suite | Result |
-| ----- | ------ |
-| `federation-edge.test.ts` | 5 passed |
+| Suite                           | Result    |
+| ------------------------------- | --------- |
+| `federation-edge.test.ts`       | 5 passed  |
 | `extension-shared-deps.test.ts` | 22 passed |
-| `cluster-edge-face.test.ts` | 22 passed |
-| lint / typecheck / format (e2e) | green |
+| `cluster-edge-face.test.ts`     | 22 passed |
+| lint / typecheck / format (e2e) | green     |
 
 ### Lesson
 
@@ -7734,24 +7757,24 @@ start every configuration guard needs.
 
 ### Cases
 
-| Case | Claim |
-| ---- | ----- |
-| AC-J4 (404) | the JWKS provider answers an unknown path with HTTP 404 over TLS |
-| AC-J4 (bare) | a provider started without `JWKS_PROVIDER_CONFIG` names it and exits 2 |
-| AC-J4 (busy) | a second provider on an occupied port reports `EADDRINUSE` over IPC and stops with status 0 |
-| AC-D5 (framing) | blank lines before a frame are skipped, a malformed line is answered with `{ id: 'error', error }` and the same TLS connection still answers a valid corpus digest |
-| AC-D5 (bare) | a worker started without `DIFFERENTIAL_WORKER_CONFIG` names it and exits 2 |
-| AC-D5 (busy) | a second worker on an occupied port reports `EADDRINUSE` and stops with status 0 |
-| AC-F22-1 (guard) | `{}` and `{ cmd: '' }` on the writer's IPC channel are ignored and the real write is still answered over mTLS |
-| AC-F22-14 | a writer pointed at a closed port reports `ECONNREFUSED` over IPC and stops with status 0 |
-| AC-F22-15 | a writer started without `FENCE_WRITER_CONFIG` names it and exits 2 |
+| Case             | Claim                                                                                                                                                              |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| AC-J4 (404)      | the JWKS provider answers an unknown path with HTTP 404 over TLS                                                                                                   |
+| AC-J4 (bare)     | a provider started without `JWKS_PROVIDER_CONFIG` names it and exits 2                                                                                             |
+| AC-J4 (busy)     | a second provider on an occupied port reports `EADDRINUSE` over IPC and stops with status 0                                                                        |
+| AC-D5 (framing)  | blank lines before a frame are skipped, a malformed line is answered with `{ id: 'error', error }` and the same TLS connection still answers a valid corpus digest |
+| AC-D5 (bare)     | a worker started without `DIFFERENTIAL_WORKER_CONFIG` names it and exits 2                                                                                         |
+| AC-D5 (busy)     | a second worker on an occupied port reports `EADDRINUSE` and stops with status 0                                                                                   |
+| AC-F22-1 (guard) | `{}` and `{ cmd: '' }` on the writer's IPC channel are ignored and the real write is still answered over mTLS                                                      |
+| AC-F22-14        | a writer pointed at a closed port reports `ECONNREFUSED` over IPC and stops with status 0                                                                          |
+| AC-F22-15        | a writer started without `FENCE_WRITER_CONFIG` names it and exits 2                                                                                                |
 
 ### The ledger, after this payment
 
-| Program | Recorded | After | Ledger |
-| ------- | -------- | ----- | ------ |
-| `harness/fence-writer.mjs` | lines 89.28 / statements 87.09 / functions 83.33 | **100 / 100 / 100** | entry deleted |
-| `harness/jwks-provider.mjs` | lines 89.47 / statements 87.80 / functions 87.50 | **100 / 100 / 100** | entry deleted |
+| Program                           | Recorded                                         | After               | Ledger        |
+| --------------------------------- | ------------------------------------------------ | ------------------- | ------------- |
+| `harness/fence-writer.mjs`        | lines 89.28 / statements 87.09 / functions 83.33 | **100 / 100 / 100** | entry deleted |
+| `harness/jwks-provider.mjs`       | lines 89.47 / statements 87.80 / functions 87.50 | **100 / 100 / 100** | entry deleted |
 | `harness/differential-worker.mjs` | lines 88.37 / statements 87.50 / functions 87.50 | **100 / 100 / 100** | entry deleted |
 
 **8** programs remain in `BELOW_FLOOR`, plus 3 `UNMEASURED` — 11 across both debt lists out of
@@ -7759,12 +7782,12 @@ start every configuration guard needs.
 
 ### Acceptance
 
-| Criterion | Result |
-| --------- | ------ |
-| `host-infrastructure.test.ts` | 10 passed, 1 skipped (PostgreSQL runner-only) |
-| `cluster-fencing.test.ts` | 8 passed |
-| judged coverage on the three programs | 100 / 100 / 100 each |
-| lint / typecheck / format (e2e) | green |
+| Criterion                             | Result                                        |
+| ------------------------------------- | --------------------------------------------- |
+| `host-infrastructure.test.ts`         | 10 passed, 1 skipped (PostgreSQL runner-only) |
+| `cluster-fencing.test.ts`             | 8 passed                                      |
+| judged coverage on the three programs | 100 / 100 / 100 each                          |
+| lint / typecheck / format (e2e)       | green                                         |
 
 ### Residue
 
@@ -7779,15 +7802,15 @@ configuration guard needs.
 
 ### Cases
 
-| Case | Claim |
-| ---- | ----- |
-| S16c | `POST /verify` with a body carrying no decision answers `{ agree: false, code: 'E_MALFORMED' }` |
-| S16d | a 200 KiB `/verify` body is refused with `{ code: 'E_MALFORMED_BODY', detail: 'the body is larger than a decision needs' }` on the same TLS connection |
-| S24 | an unknown path answers `{ error: 'not found' }`; a second host on an occupied port reports `EADDRINUSE` over IPC and stops 0; a bare start names `CONTRACT_MEMBER_CONFIG` and exits 2 |
-| AC-C20 | the sink refuses malformed JSON with 400 `bad json`; IPC messages without a command are ignored; a supervisor SIGTERM exits 0; a bare start names `CDC_SINK_CONFIG` and exits 2 |
-| AC-O4 | a reader whose directory disappears after boot reports `read failed`, `fatal: true`, and exits 1 |
-| AC-O5 | a reader pointed at a file instead of a directory reports `start failed` and exits 1 |
-| AC-O6 | a reader started without `AUDIT_READER_CONFIG` names the variable and exits 2 |
+| Case   | Claim                                                                                                                                                                                  |
+| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| S16c   | `POST /verify` with a body carrying no decision answers `{ agree: false, code: 'E_MALFORMED' }`                                                                                        |
+| S16d   | a 200 KiB `/verify` body is refused with `{ code: 'E_MALFORMED_BODY', detail: 'the body is larger than a decision needs' }` on the same TLS connection                                 |
+| S24    | an unknown path answers `{ error: 'not found' }`; a second host on an occupied port reports `EADDRINUSE` over IPC and stops 0; a bare start names `CONTRACT_MEMBER_CONFIG` and exits 2 |
+| AC-C20 | the sink refuses malformed JSON with 400 `bad json`; IPC messages without a command are ignored; a supervisor SIGTERM exits 0; a bare start names `CDC_SINK_CONFIG` and exits 2        |
+| AC-O4  | a reader whose directory disappears after boot reports `read failed`, `fatal: true`, and exits 1                                                                                       |
+| AC-O5  | a reader pointed at a file instead of a directory reports `start failed` and exits 1                                                                                                   |
+| AC-O6  | a reader started without `AUDIT_READER_CONFIG` names the variable and exits 2                                                                                                          |
 
 ### Finding — the oversized body reset the socket before its refusal
 
@@ -7798,24 +7821,24 @@ caller, and S16d asserts the full response over real mutual TLS.
 
 ### The ledger, after this payment
 
-| Program | Recorded | After | Ledger |
-| ------- | -------- | ----- | ------ |
+| Program                       | Recorded                                         | After               | Ledger        |
+| ----------------------------- | ------------------------------------------------ | ------------------- | ------------- |
 | `harness/contract-member.mjs` | lines 87.83 / statements 87.01 / functions 92.30 | **100 / 100 / 100** | entry deleted |
 | `harness/cdc-sink-server.mjs` | lines 89.79 / statements 87.27 / functions 88.88 | **100 / 100 / 100** | entry deleted |
-| `harness/audit-reader.mjs` | lines 77.77 / statements 76.66 / functions 88.88 | **100 / 100 / 100** | entry deleted |
+| `harness/audit-reader.mjs`    | lines 77.77 / statements 76.66 / functions 88.88 | **100 / 100 / 100** | entry deleted |
 
 **5** programs remain in `BELOW_FLOOR`, plus 3 `UNMEASURED` — 8 across both debt lists out of
 35 harness programs.
 
 ### Acceptance
 
-| Criterion | Result |
-| --------- | ------ |
-| `contract-cluster.test.ts` | 14 passed |
-| `cdc-stream.test.ts` | 7 passed |
-| `operations-real-process.test.ts` | 6 passed |
+| Criterion                             | Result               |
+| ------------------------------------- | -------------------- |
+| `contract-cluster.test.ts`            | 14 passed            |
+| `cdc-stream.test.ts`                  | 7 passed             |
+| `operations-real-process.test.ts`     | 6 passed             |
 | judged coverage on the three programs | 100 / 100 / 100 each |
-| lint / typecheck / format (e2e) | green |
+| lint / typecheck / format (e2e)       | green                |
 
 ### Residue
 
@@ -7908,14 +7931,14 @@ existed in the host-infrastructure job — no step there measured it.
 
 ### Changes
 
-| Area | Change | Files |
-| ---- | ------ | ----- |
-| CDC relay | `send` IPC command builds a probe frame on the sender's TLS transport and answers `sent`; the receiver refuses the command through the handler catch; a bare start exits 2 | `e2e/harness/cdc-relay.mjs`, `e2e/harness/support.ts` |
-| CDC tests | a bare relay names the variable and exits 2; a real TLS `cdc_ack` frame is ignored, an undecodable frame is named and refused while the receiver's counters stay zero | `e2e/tests/cdc-stream.test.ts` |
+| Area              | Change                                                                                                                                                                                 | Files                                                                    |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| CDC relay         | `send` IPC command builds a probe frame on the sender's TLS transport and answers `sent`; the receiver refuses the command through the handler catch; a bare start exits 2             | `e2e/harness/cdc-relay.mjs`, `e2e/harness/support.ts`                    |
+| CDC tests         | a bare relay names the variable and exits 2; a real TLS `cdc_ack` frame is ignored, an undecodable frame is named and refused while the receiver's counters stay zero                  | `e2e/tests/cdc-stream.test.ts`                                           |
 | PostgreSQL client | the unreachable driver/Client branches are deleted (`pg` is a workspace dependency); missing config exits 2; an unreachable server is reported, IPC noise is ignored, and stop exits 0 | `e2e/harness/pg-rls-client.mjs`, `e2e/tests/host-infrastructure.test.ts` |
-| Coverage job | `postgres:16-alpine` service and `DBSTACK_PG_URL` added to `coverage-e2e`, so the RLS suite runs and the client is measured in the gate's own report | `.github/workflows/ci.yml` |
-| Ledger | `pg-rls-client.mjs` entry deleted; 2 unmeasured remain | `e2e/harness/coverage.ts` |
-| Docs | maturity IT-321 | `docs/maturity.md`, `db-stack-docs` |
+| Coverage job      | `postgres:16-alpine` service and `DBSTACK_PG_URL` added to `coverage-e2e`, so the RLS suite runs and the client is measured in the gate's own report                                   | `.github/workflows/ci.yml`                                               |
+| Ledger            | `pg-rls-client.mjs` entry deleted; 2 unmeasured remain                                                                                                                                 | `e2e/harness/coverage.ts`                                                |
+| Docs              | maturity IT-321                                                                                                                                                                        | `docs/maturity.md`, `db-stack-docs`                                      |
 
 ### Findings
 
@@ -7930,14 +7953,14 @@ existed in the host-infrastructure job — no step there measured it.
 
 ### Verification
 
-| Condition | Result |
-| --------- | ------ |
-| `cdc-stream.test.ts` | 12 passed |
-| `host-infrastructure.test.ts` (local PostgreSQL 16) | 13 passed |
-| `host-infrastructure.test.ts` (no `DBSTACK_PG_URL`) | 12 passed, 1 skipped |
-| judged coverage, local | `cdc-relay.mjs` 100 / 100 / 100; `pg-rls-client.mjs` 100 / 100 / 100 |
-| ledger | 0 below-floor + 2 unmeasured = 2 of 35 harness programs |
-| lint / typecheck / format (e2e) | green |
+| Condition                                           | Result                                                               |
+| --------------------------------------------------- | -------------------------------------------------------------------- |
+| `cdc-stream.test.ts`                                | 12 passed                                                            |
+| `host-infrastructure.test.ts` (local PostgreSQL 16) | 13 passed                                                            |
+| `host-infrastructure.test.ts` (no `DBSTACK_PG_URL`) | 12 passed, 1 skipped                                                 |
+| judged coverage, local                              | `cdc-relay.mjs` 100 / 100 / 100; `pg-rls-client.mjs` 100 / 100 / 100 |
+| ledger                                              | 0 below-floor + 2 unmeasured = 2 of 35 harness programs              |
+| lint / typecheck / format (e2e)                     | green                                                                |
 
 ### Residue
 
@@ -8008,7 +8031,7 @@ mask loop no longer fabricates an empty array default. The suite is now **33 cas
 | `IT322-standard-tenancy.test.ts`                      | 33 passed                                                      |
 | `StandardTenancy.ts` judged coverage                  | 100 / 100 / 100 / 100                                          |
 | targeted mutation (`--mutate .../StandardTenancy.ts`) | **99.78 %** — 461 killed, 0 timeouts, 1 equivalent survivor    |
-| node mutation target                                  | 32 files across twelve modules; gate still breaks at 86       |
+| node mutation target                                  | 32 files across twelve modules; gate still breaks at 86        |
 | node README                                           | 4 605 cases in 275 files, auth 161 cases, mutation row updated |
 
 The single survivor is the `?? ''` fallback for the operator of an empty condition in
@@ -8041,13 +8064,13 @@ graph satisfied. The cases are grouped by the decision they hold:
 
 ### Acceptance
 
-| Criterion                                           | Result                                                                                                                                                        |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `IT324-backup-horizon-survivors.test.ts`            | 18 passed                                                                                                                                                     |
-| targeted mutation (`--mutate .../BackupManager.ts`) | **91.60 % → 97.40 %** — 638 killed, 0 timeouts, 17 survived, 0 no coverage                                                                                    |
-| `newest()` equal-depth tie                          | ordered by snapshot id, not listing order (mutant killed)                                                                                                     |
+| Criterion                                           | Result                                                                                                                                                                                                               |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `IT324-backup-horizon-survivors.test.ts`            | 18 passed                                                                                                                                                                                                            |
+| targeted mutation (`--mutate .../BackupManager.ts`) | **91.60 % → 97.40 %** — 638 killed, 0 timeouts, 17 survived, 0 no coverage                                                                                                                                           |
+| `newest()` equal-depth tie                          | ordered by snapshot id, not listing order (mutant killed)                                                                                                                                                            |
 | node mutation target                                | 32 files across twelve modules; gate still breaks at 86; the aggregate moves from 96.52 % to 97.03 % when IT-324's 38 kills and 14 `NoCoverage` replacements are counted, and the combined run is recorded in IT-325 |
-| node README                                         | 4 623 cases in 276 files, backup 373 cases, mutation row unchanged                                                                                            |
+| node README                                         | 4 623 cases in 276 files, backup 373 cases, mutation row unchanged                                                                                                                                                   |
 
 The remaining **17** survivors are the equivalents the file's own `BackupManager.survivors.test.ts`
 already argued, plus one object-spread equivalent the run confirmed: `left[0] <= right[0]` inside
@@ -8060,7 +8083,6 @@ reproduce the same answer; the `?? []` early return and the `readFile(..., 'utf8
 the `snapshotIntervalMs === undefined` spread when the property is absent, which passes
 `{ snapshotIntervalMs: undefined }` to a derivation that omits it again. They are left recorded
 rather than suppressed; no `// Stryker disable` exists in the repository.
-
 
 ## IT-325 — every branch of the contract port and the cron minute search
 
@@ -8076,26 +8098,25 @@ minute, deadline minute and deadline-day boundaries had no match standing exactl
 
 IT-325 adds two suites, **14 cases**, both named in `packages/node/vitest.mutation.config.ts`:
 
-| Suite                                                          | Cases | What they pin                                                                                                                                                                                                                                                                                                                                                         |
-| -------------------------------------------------------------- | ----: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `control/__tests__/IT325-contract-port-survivors.test.ts`       |     8 | `contracts({ contractId })` filters and the unconstrained query returns all; `implementations` uses registry rows even when the catalog carries none, falls back to the catalog without a registry with and without a `token` filter; `usage()`/`warnings()` without a registry keep the catalog warnings; a usage row with `refusals > 0` and `lastReason: null` uses `E_DECISION_REFUSED` and the full refusal sentence; `decisions({ limit })` honours the limit and its cursor; an empty trace with a trace wired answers `nextCursor: null` |
-| `maintenance/__tests__/IT325-cron-next-occurrence-boundaries.test.ts` | 6 | a schedule whose hours set lists `[5, 2]` returns 02:00, whose minutes set lists `[5, 2]` returns minute 2; a match at the first minute strictly after `afterMs` is returned; a match exactly at the deadline minute is returned; a day whose start equals the deadline minute is searched; a same-day match after the deadline reports `null` |
+| Suite                                                                 | Cases | What they pin                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| --------------------------------------------------------------------- | ----: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `control/__tests__/IT325-contract-port-survivors.test.ts`             |     8 | `contracts({ contractId })` filters and the unconstrained query returns all; `implementations` uses registry rows even when the catalog carries none, falls back to the catalog without a registry with and without a `token` filter; `usage()`/`warnings()` without a registry keep the catalog warnings; a usage row with `refusals > 0` and `lastReason: null` uses `E_DECISION_REFUSED` and the full refusal sentence; `decisions({ limit })` honours the limit and its cursor; an empty trace with a trace wired answers `nextCursor: null` |
+| `maintenance/__tests__/IT325-cron-next-occurrence-boundaries.test.ts` |     6 | a schedule whose hours set lists `[5, 2]` returns 02:00, whose minutes set lists `[5, 2]` returns minute 2; a match at the first minute strictly after `afterMs` is returned; a match exactly at the deadline minute is returned; a day whose start equals the deadline minute is searched; a same-day match after the deadline reports `null`                                                                                                                                                                                                   |
 
 ### Acceptance
 
-| Criterion                                   | Result                                                                                   |
-| ------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `IT325-contract-port-survivors.test.ts`     | 8 passed                                                                                 |
-| `IT325-cron-next-occurrence-boundaries.test.ts` | 6 passed                                                                               |
-| targeted mutation (`control/adapters.ts`)   | **93.70 % → 100.00 %** — 254 killed, 0 survived, 0 no coverage (first pass 99.21 %, the two survivors being the equivalent registry/catalog fallback, closed by a registry with no catalog) |
-| targeted mutation (`maintenance/impl/cron.ts`) | **92.42 % → 100.00 %** — 128 killed, 4 timeouts, 0 survived, 0 no coverage              |
-| node mutation target                        | 32 files across twelve modules; aggregate **97.40 %** on the combined IT-324 + IT-325 tree — 7 120 killed, 39 timeouts, 181 survived, 10 no coverage (CI run `49440722644` on `626ac7f`); gate still breaks at 86 |
-| node README                                 | 4 637 cases in 278 files, control 216, maintenance 407                                  |
+| Criterion                                       | Result                                                                                                                                                                                                            |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `IT325-contract-port-survivors.test.ts`         | 8 passed                                                                                                                                                                                                          |
+| `IT325-cron-next-occurrence-boundaries.test.ts` | 6 passed                                                                                                                                                                                                          |
+| targeted mutation (`control/adapters.ts`)       | **93.70 % → 100.00 %** — 254 killed, 0 survived, 0 no coverage (first pass 99.21 %, the two survivors being the equivalent registry/catalog fallback, closed by a registry with no catalog)                       |
+| targeted mutation (`maintenance/impl/cron.ts`)  | **92.42 % → 100.00 %** — 128 killed, 4 timeouts, 0 survived, 0 no coverage                                                                                                                                        |
+| node mutation target                            | 32 files across twelve modules; aggregate **97.40 %** on the combined IT-324 + IT-325 tree — 7 120 killed, 39 timeouts, 181 survived, 10 no coverage (CI run `49440722644` on `626ac7f`); gate still breaks at 86 |
+| node README                                     | 4 637 cases in 278 files, control 216, maintenance 407                                                                                                                                                            |
 
 Both files join the node target's fully-detected set: neither carries a survivor or a
 `NoCoverage` verdict. The four timeouts in `cron.ts` are detected aborts from the search loop,
 counted as detections by the gate's rule and recorded here rather than hidden.
-
 
 ## IT-326 — the reach guard's hook half, its lifetimes and its manifest cache
 
@@ -8126,25 +8147,25 @@ a machine whose 64 MB `/dev/shm` falls back to `<package>/.tmp`, the guard's own
 would admit every fixture before the case could ask its question. The helper checks the repo
 root, not just the package, so a Stryker sandbox with the same fallback behaves the same way.
 
-| Group | What the case pins |
-| --- | --- |
-| the error names itself | `CoreReachError.name` is `CoreReachError`, its `code` is `E_EXTENSION_REACH`, and its sentence carries both the request and target when they differ |
-| the host under its own root | a package file resolving another package file is admitted even when `PACKAGE_ROOT` is a registered extension root, on both the CommonJS resolver and the hook |
-| URLs that are not files | a remote-host `file:` caller URL is an unattributable caller (admitted), and a remote-host resolved URL is a non-file target (admitted) |
-| a manifest that is a directory | `readFileSync` on `ext/package.json/` throws EISDIR and the walk continues to the parent manifest, so `extensionRootOf` names the parent |
-| hold arithmetic | a root held twice survives the first release and disarms on the second; a stale release closure does not decrement a later registration of the same root; `releaseReachGuard()` forgets every root directly |
-| the manifest cache | resolving a directory once and then rewriting its manifest to the core package name does not change the answer the process already cached |
+| Group                           | What the case pins                                                                                                                                                                                                 |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| the error names itself          | `CoreReachError.name` is `CoreReachError`, its `code` is `E_EXTENSION_REACH`, and its sentence carries both the request and target when they differ                                                                |
+| the host under its own root     | a package file resolving another package file is admitted even when `PACKAGE_ROOT` is a registered extension root, on both the CommonJS resolver and the hook                                                      |
+| URLs that are not files         | a remote-host `file:` caller URL is an unattributable caller (admitted), and a remote-host resolved URL is a non-file target (admitted)                                                                            |
+| a manifest that is a directory  | `readFileSync` on `ext/package.json/` throws EISDIR and the walk continues to the parent manifest, so `extensionRootOf` names the parent                                                                           |
+| hold arithmetic                 | a root held twice survives the first release and disarms on the second; a stale release closure does not decrement a later registration of the same root; `releaseReachGuard()` forgets every root directly        |
+| the manifest cache              | resolving a directory once and then rewriting its manifest to the core package name does not change the answer the process already cached                                                                          |
 | registration from inside a test | a fresh module imported after `vi.resetModules()` registers exactly one hook, reports it installed, captures a hook that refuses from the extension, and keeps the registration count at one on a second extension |
 
 ### Acceptance
 
-| Criterion | Result |
-| --- | --- |
-| `IT326-the-guard-branches-and-lifetimes.test.ts` | 10 passed |
-| IT-285 named in the mutation include | 10 cases run under per-test coverage; the hook half now detects mutants instead of reporting NoCoverage |
+| Criterion                                                   | Result                                                                                                                                                   |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `IT326-the-guard-branches-and-lifetimes.test.ts`            | 10 passed                                                                                                                                                |
+| IT-285 named in the mutation include                        | 10 cases run under per-test coverage; the hook half now detects mutants instead of reporting NoCoverage                                                  |
 | targeted mutation (`--mutate .../extension/reach-guard.ts`) | **69.75 % → 96.50 %** — 136 killed, 2 timeouts, 5 survived, 0 no coverage (162 mutants before the refactor, 143 after; 2 timeouts counted as detections) |
-| node README | 4 647 cases in 279 files, extension 415 cases, mutation row unchanged |
-| local full suite | 4 646 / 4 647 passed; the single failure is the known overlayfs AC91 inode assertion, unrelated to this change and green on the runner |
+| node README                                                 | 4 647 cases in 279 files, extension 415 cases, mutation row unchanged                                                                                    |
+| local full suite                                            | 4 646 / 4 647 passed; the single failure is the known overlayfs AC91 inode assertion, unrelated to this change and green on the runner                   |
 
 The five remaining survivors are documented equivalents: the three `catch {}` bodies whose
 implicit `return undefined` is the same answer as the removed explicit return (`fileOfUrl`,
@@ -8153,7 +8174,6 @@ by the surrounding handler and becomes the same `null`; and `typeof name === 'st
 null` returning a non-string `name` that can never equal `CORE_PACKAGE` in the only comparison
 that reads it. They are recorded rather than suppressed; no `// Stryker disable` exists in the
 repository.
-
 
 ## IT-327 — the copy probe's non-coded refusals and the locator's walked bound
 
@@ -8170,20 +8190,20 @@ skip-and-name branch was reached only through the other (broken-manifest) path.
 IT-327 adds `packages/node/src/health/__tests__/IT327-copy-evidence-survivors.test.ts` with **7
 cases**, named in `packages/node/vitest.mutation.config.ts`:
 
-| Group | What the case pins |
-| --- | --- |
-| the unreadable answer | `answer.unreadable` is `true`; resolving a subpath of a broken package whose subpath directory does not exist walks to the filesystem root and returns `path: ''` without inventing one |
-| non-coded thrown values | a package name whose conversion throws an `Error` without a code and one that throws `null` both return `unreadable: true` with `Error: ...` as the reason instead of escaping the refusal arm |
-| declarations skip | evidence that already carries `manifestError` is reported in `unknown` and its on-disk manifest (which would declare `singleton` and state) is not read into `declarations` |
-| the locator walks up | a broken copy several directories above the subject is named; at 32 levels the locator stops at the bound (`path: ''`), where a `<=` bound would name it; a same-named subdirectory without its own `package.json` is not called a manifest |
+| Group                   | What the case pins                                                                                                                                                                                                                          |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| the unreadable answer   | `answer.unreadable` is `true`; resolving a subpath of a broken package whose subpath directory does not exist walks to the filesystem root and returns `path: ''` without inventing one                                                     |
+| non-coded thrown values | a package name whose conversion throws an `Error` without a code and one that throws `null` both return `unreadable: true` with `Error: ...` as the reason instead of escaping the refusal arm                                              |
+| declarations skip       | evidence that already carries `manifestError` is reported in `unknown` and its on-disk manifest (which would declare `singleton` and state) is not read into `declarations`                                                                 |
+| the locator walks up    | a broken copy several directories above the subject is named; at 32 levels the locator stops at the bound (`path: ''`), where a `<=` bound would name it; a same-named subdirectory without its own `package.json` is not called a manifest |
 
 ### Acceptance
 
-| Criterion | Result |
-| --- | --- |
-| `IT327-copy-evidence-survivors.test.ts` | 7 passed |
+| Criterion                                                  | Result                                                                                                      |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `IT327-copy-evidence-survivors.test.ts`                    | 7 passed                                                                                                    |
 | targeted mutation (`--mutate .../health/copy-evidence.ts`) | **91.89 % → 96.76 %** — 179 killed, 0 timeouts, 6 survived, 0 no coverage (185 mutants; 142 ignored static) |
-| node README | 4 654 cases in 280 files, health 184 cases, mutation row unchanged |
+| node README                                                | 4 654 cases in 280 files, health 184 cases, mutation row unchanged                                          |
 
 The six remaining survivors are documented equivalents: the two loop guards (`nearestManifest`'s
 root return and `locateCopy`'s root return) whose bound returns the same `null`/`''` at the same
@@ -8203,12 +8223,12 @@ attributes and metrics does it carry, and what resources does it own — and in 
 The iteration adds a tenant observability port to `ControlHostPorts` (`tenants?: TenancyPort`)
 and four read endpoints derived from the contract table:
 
-| Endpoint | Answers | Null / refusal |
-| -------- | ------- | -------------- |
-| `C-43 GET /control/tenants` | `TenantSummary[]`: `tenantId`, `status`, free-form `attributes`, numeric `metrics`, `resourceCount` | an empty array is a node with no tenants |
-| `C-44 GET /control/tenants/{tenantId}` | `TenantDetail`: tenant status, attributes, metrics and every `resourceId`, `type`, `status`, attributes, metrics it holds | `null` from the port is `404 E_NOT_FOUND` naming the tenant |
-| `C-45 GET /control/tenants/{tenantId}/resources` | every resource of one tenant; `?type=` and `?status=` narrow without rewriting rows | `null` is `404`; an empty filter value is `400 E_PROTOCOL` |
-| `C-46 GET /control/tenants/{tenantId}/resources/{resourceId}` | one resource in full | `null` is `404` naming both identifiers |
+| Endpoint                                                      | Answers                                                                                                                   | Null / refusal                                              |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `C-43 GET /control/tenants`                                   | `TenantSummary[]`: `tenantId`, `status`, free-form `attributes`, numeric `metrics`, `resourceCount`                       | an empty array is a node with no tenants                    |
+| `C-44 GET /control/tenants/{tenantId}`                        | `TenantDetail`: tenant status, attributes, metrics and every `resourceId`, `type`, `status`, attributes, metrics it holds | `null` from the port is `404 E_NOT_FOUND` naming the tenant |
+| `C-45 GET /control/tenants/{tenantId}/resources`              | every resource of one tenant; `?type=` and `?status=` narrow without rewriting rows                                       | `null` is `404`; an empty filter value is `400 E_PROTOCOL`  |
+| `C-46 GET /control/tenants/{tenantId}/resources/{resourceId}` | one resource in full                                                                                                      | `null` is `404` naming both identifiers                     |
 
 The model is engine-agnostic: `type`, `status`, `attributes` and `metrics` are host-defined, the
 four callbacks are optional per member, and the control plane never renames, filters or drops a
@@ -8239,17 +8259,17 @@ idempotent; missing callbacks refuse with `501 E_CAPABILITY_GAP` naming `tenants
 
 ### Acceptance
 
-| Criterion | Result |
-| --------- | ------ |
-| `IT328-tenant-observability.test.ts` | 18 passed |
-| `IT189-control-surface.test.ts` | 42 passed through the listener; all 46 routes covered |
-| node full suite | **4 672 cases in 281 files**; control 234; the only local failure is the known overlayfs AC91 inode assertion, green on the runner |
-| e2e `test:control-state` | 12 passed, including AC-C95, AC-C96 and AC-C97 against a separate OS process |
-| targeted mutation `control/tenancy.ts` | **100.00 %** — 20 killed, 0 survived, 0 no coverage; node target now 33 files in twelve modules |
-| coverage `control/tenancy.ts` | 100 % lines / branches / functions / statements |
-| external docs | `packages/node/docs/control/README.md` (46-route table, tenancy section, `tenancy` port row), `docs/architecture.md`, `docs/user-guide/operations.md` §3.8, `docs/glossary.md` |
-| local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
-| CI run | `49483079729` on `654ee35` — 55 of 55 jobs green; node mutation **98.27 %** (7 189 killed, 37 timeouts, 122 survived, 5 no coverage; `control/tenancy.ts` 100.00 %); control-plane 234 cases and 46 operations; coverage gate node 99.78 / 99.78 / 99.92 / 99.12 |
+| Criterion                              | Result                                                                                                                                                                                                                                                           |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `IT328-tenant-observability.test.ts`   | 18 passed                                                                                                                                                                                                                                                        |
+| `IT189-control-surface.test.ts`        | 42 passed through the listener; all 46 routes covered                                                                                                                                                                                                            |
+| node full suite                        | **4 672 cases in 281 files**; control 234; the only local failure is the known overlayfs AC91 inode assertion, green on the runner                                                                                                                               |
+| e2e `test:control-state`               | 12 passed, including AC-C95, AC-C96 and AC-C97 against a separate OS process                                                                                                                                                                                     |
+| targeted mutation `control/tenancy.ts` | **100.00 %** — 20 killed, 0 survived, 0 no coverage; node target now 33 files in twelve modules                                                                                                                                                                  |
+| coverage `control/tenancy.ts`          | 100 % lines / branches / functions / statements                                                                                                                                                                                                                  |
+| external docs                          | `packages/node/docs/control/README.md` (46-route table, tenancy section, `tenancy` port row), `docs/architecture.md`, `docs/user-guide/operations.md` §3.8, `docs/glossary.md`                                                                                   |
+| local preflight                        | 18 / 18 steps on the clean commit (see ROADMAP)                                                                                                                                                                                                                  |
+| CI run                                 | `49483079729` on `654ee35` — 55 of 55 jobs green; node mutation **98.27 %** (7 189 killed, 37 timeouts, 122 survived, 5 no coverage; `control/tenancy.ts` 100.00 %); control-plane 234 cases and 46 operations; coverage gate node 99.78 / 99.78 / 99.92 / 99.12 |
 
 ## IT-329 — the decision layer and the idempotency coordinator under mutation
 
@@ -8289,12 +8309,12 @@ ordering before the caller's write callback.
 
 ### Mutation results (targeted, per file)
 
-| File | Score | Killed | Survived | No coverage |
-| ---- | ----- | ------ | -------- | ----------- |
-| `consensus/decisions/DecisionCommand.ts` | **100.00 %** | 107 | 0 | 0 |
-| `consensus/decisions/DecisionRegister.ts` | **99.17 %** | 120 | 1 | 0 |
-| `consensus/decisions/DecisionReplica.ts` | **96.67 %** | 58 | 2 | 0 |
-| `consensus/idempotency/Idempotency.ts` | **100.00 %** | 117 | 0 | 0 |
+| File                                      | Score        | Killed | Survived | No coverage |
+| ----------------------------------------- | ------------ | ------ | -------- | ----------- |
+| `consensus/decisions/DecisionCommand.ts`  | **100.00 %** | 107    | 0        | 0           |
+| `consensus/decisions/DecisionRegister.ts` | **99.17 %**  | 120    | 1        | 0           |
+| `consensus/decisions/DecisionReplica.ts`  | **96.67 %**  | 58     | 2        | 0           |
+| `consensus/idempotency/Idempotency.ts`    | **100.00 %** | 117    | 0        | 0           |
 
 The three remaining survivors are equivalent, not untested:
 
@@ -8306,14 +8326,14 @@ The three remaining survivors are equivalent, not untested:
 
 ### Acceptance
 
-| Criterion | Result |
-| --------- | ------ |
-| `IT329-decision-and-idempotency-survivors.test.ts` | 26 passed |
-| targeted mutation (four files) | **100.00 / 99.17 / 96.67 / 100.00 %** — 402 killed, 3 survived (all equivalent), 0 no coverage |
-| cluster suite | 3 466 cases in 265 files (CI runner; local overlayfs cannot meet the boundary wall-clock budget) |
-| local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
-| external docs | `packages/cluster/docs/decisions.md` (guarantee boundaries), `packages/cluster/docs/api-reference.md` (idempotency semantics), `packages/cluster/README.md` (3 466 / 265) |
-| CI run | `49523524733` on `b99df08` — 55 of 55 jobs green; cluster mutation **96.50 %** (2 832 killed, 9 timeouts, 103 survived, 0 no coverage; the four closed files at 100.00 / 99.17 / 96.67 / 100.00); coverage gate cluster 99.37 / 98.41 / 99.67 / 99.37 |
+| Criterion                                          | Result                                                                                                                                                                                                                                                |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `IT329-decision-and-idempotency-survivors.test.ts` | 26 passed                                                                                                                                                                                                                                             |
+| targeted mutation (four files)                     | **100.00 / 99.17 / 96.67 / 100.00 %** — 402 killed, 3 survived (all equivalent), 0 no coverage                                                                                                                                                        |
+| cluster suite                                      | 3 466 cases in 265 files (CI runner; local overlayfs cannot meet the boundary wall-clock budget)                                                                                                                                                      |
+| local preflight                                    | 18 / 18 steps on the clean commit (see ROADMAP)                                                                                                                                                                                                       |
+| external docs                                      | `packages/cluster/docs/decisions.md` (guarantee boundaries), `packages/cluster/docs/api-reference.md` (idempotency semantics), `packages/cluster/README.md` (3 466 / 265)                                                                             |
+| CI run                                             | `49523524733` on `b99df08` — 55 of 55 jobs green; cluster mutation **96.50 %** (2 832 killed, 9 timeouts, 103 survived, 0 no coverage; the four closed files at 100.00 / 99.17 / 96.67 / 100.00); coverage gate cluster 99.37 / 98.41 / 99.67 / 99.37 |
 
 ## IT-330 — the cause clause, the bootstrap frame guard and the attempt count
 
@@ -8322,12 +8342,12 @@ no-coverage mutants and 1 error across six files. Most were already argued in IT
 (`SnapshotBootstrap` five, `AntiEntropy` three, `DCSplitBrainDetector` ten, `AntiEntropyProtocol`
 error one). Four were new or still unclosed and three of them were code stating a rule twice:
 
-| File | Mutant | What changed |
-| ---- | ------ | ------------ |
-| `core/SnapshotBootstrap.ts` | `msg.type ?? ''` (`NoCoverage`) | `isBootstrapFrame` is now a type predicate (`type is string`), so `handle` passes `msg.type` directly; the fallback was unreachable once the guard passed |
-| `decisions/RoutedDecisionLog.ts` | `typeof cause === 'object'` → `true` | the clause is gone: property reads on primitives yield `undefined`, so `typeof message === 'string'` already decides; `cause !== null` remains because a null property read throws |
-| `decisions/RoutedDecisionLog.ts` | `typeof message === 'string'` → `true` | two cases added: a cause object with `message: 42` and one with no `message` print `String(cause)` (`[object Object]`), not `undefined` or `42` |
-| `decisions/RemoteDecisionLog.ts` | `typeof record.attempts !== 'number'` → `false` (duplicate clause) | `Number.isInteger` rejects every non-number, so the `typeof` clause stated the same rule twice; the cast is now the narrowing the integer check proves at runtime |
+| File                             | Mutant                                                             | What changed                                                                                                                                                                       |
+| -------------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `core/SnapshotBootstrap.ts`      | `msg.type ?? ''` (`NoCoverage`)                                    | `isBootstrapFrame` is now a type predicate (`type is string`), so `handle` passes `msg.type` directly; the fallback was unreachable once the guard passed                          |
+| `decisions/RoutedDecisionLog.ts` | `typeof cause === 'object'` → `true`                               | the clause is gone: property reads on primitives yield `undefined`, so `typeof message === 'string'` already decides; `cause !== null` remains because a null property read throws |
+| `decisions/RoutedDecisionLog.ts` | `typeof message === 'string'` → `true`                             | two cases added: a cause object with `message: 42` and one with no `message` print `String(cause)` (`[object Object]`), not `undefined` or `42`                                    |
+| `decisions/RemoteDecisionLog.ts` | `typeof record.attempts !== 'number'` → `false` (duplicate clause) | `Number.isInteger` rejects every non-number, so the `typeof` clause stated the same rule twice; the cast is now the narrowing the integer check proves at runtime                  |
 
 ### Cases added
 
@@ -8336,11 +8356,11 @@ error one). Four were new or still unclosed and three of them were code stating 
 
 ### Results
 
-| File | Score | Killed | Timeout | Survived | No coverage |
-| ---- | ----- | ------ | ------- | -------- | ----------- |
-| `core/SnapshotBootstrap.ts` | **98.25 %** | 270 | 10 | 5 | 0 |
-| `decisions/RoutedDecisionLog.ts` | **100.00 %** | 59 | 0 | 0 | 0 |
-| `decisions/RemoteDecisionLog.ts` | **100.00 %** | 100 | 0 | 0 | 0 |
+| File                             | Score        | Killed | Timeout | Survived | No coverage |
+| -------------------------------- | ------------ | ------ | ------- | -------- | ----------- |
+| `core/SnapshotBootstrap.ts`      | **98.25 %**  | 270    | 10      | 5        | 0           |
+| `decisions/RoutedDecisionLog.ts` | **100.00 %** | 59     | 0       | 0        | 0           |
+| `decisions/RemoteDecisionLog.ts` | **100.00 %** | 100    | 0       | 0        | 0           |
 
 The five `SnapshotBootstrap` survivors are the equivalents argued entry by entry in IT-262
 (`serial` delete conditional, the absent-path early return, the absent-peer write, the encoding
@@ -8349,13 +8369,13 @@ argument, and the array/scalar cursor parse). The federation target's other surv
 
 ### Acceptance
 
-| Criterion | Result |
-| --------- | ------ |
-| targeted mutation (three files) | **98.25 / 100.00 / 100.00 %** — 429 killed, 10 timeouts, 5 survived (IT-262 equivalents), 0 no coverage |
-| federation suite | 2 290 cases in 174 files |
-| local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
-| external docs | `packages/federation/docs/api-reference.md` (cause clause, attempts rule), `packages/federation/README.md` (2 290 / 174) |
-| CI run | `49526224778` on `8db1a7f` — 55 of 55 jobs green; federation mutation **99.16 %** (2 210 killed, 26 timeouts, 18 survived, 1 no coverage, 1 error); coverage gate federation 99.54 / 99.54 / 100 / 98.75 |
+| Criterion                       | Result                                                                                                                                                                                                   |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| targeted mutation (three files) | **98.25 / 100.00 / 100.00 %** — 429 killed, 10 timeouts, 5 survived (IT-262 equivalents), 0 no coverage                                                                                                  |
+| federation suite                | 2 290 cases in 174 files                                                                                                                                                                                 |
+| local preflight                 | 18 / 18 steps on the clean commit (see ROADMAP)                                                                                                                                                          |
+| external docs                   | `packages/federation/docs/api-reference.md` (cause clause, attempts rule), `packages/federation/README.md` (2 290 / 174)                                                                                 |
+| CI run                          | `49526224778` on `8db1a7f` — 55 of 55 jobs green; federation mutation **99.16 %** (2 210 killed, 26 timeouts, 18 survived, 1 no coverage, 1 error); coverage gate federation 99.54 / 99.54 / 100 / 98.75 |
 
 ## IT-331 — the transport's survivors, read one at a time
 
@@ -8369,17 +8389,17 @@ new cases ask the remaining contractual questions.
 
 ### Simplifications
 
-| Line | What was removed | Why it was equivalent |
-| ---- | ---------------- | --------------------- |
-| constructor | default `algorithm: 'zstd'` and the `?? 'zstd'` fallback | the selector is a single opt-out: `compConfig.algorithm !== 'none'` treats an omitted field as compressing, the same as `'zstd'`; the fallback string was never observed |
-| `awaitPeerConnection` | `if (!this.pool) return false;` | `_awaitConnection` opens with `if (!pool || this._stopped) return false;`, so the outer check re-asked the same question |
-| `stop` | `if (this._healthCheckTimer) { clearInterval(...) }` | `clearInterval(null)` is a no-op, and the field is cleared beside the call either way |
-| `send` | `if (targetId === fromId) continue;` | the peer map excludes the local node, so a self-addressed message groups and is skipped by the peer lookup one line below |
-| `_bufferFrame` | `if (evicted)` | at the cap the queue is non-empty by construction, so `shift()` always returns the frame being evicted |
-| `_writeBatch` | `settled += 1` in the rejection handler | `failed` is set before the counter could matter, and `onWritten` never clears the budget once `failed` is true |
-| `_compressAndWrite` | `compressedPayload = payload` in the catch | the assignment below the `await` is the only place the payload could have been replaced, so a throw left the original in place |
-| `_writeFrame` | `if (!this.pool) { _drainPending; return; }` | `_doSendFrame` opens with the same pool check and the same drain |
-| `waitForConnections` | `if (peerList.length === 0) return;` | `Promise.allSettled([])` resolves in the same turn |
+| Line                  | What was removed                                         | Why it was equivalent                                                                                                                                                    |
+| --------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| constructor           | default `algorithm: 'zstd'` and the `?? 'zstd'` fallback | the selector is a single opt-out: `compConfig.algorithm !== 'none'` treats an omitted field as compressing, the same as `'zstd'`; the fallback string was never observed |
+| `awaitPeerConnection` | `if (!this.pool) return false;`                          | `_awaitConnection` opens with `if (!pool                                                                                                                                 |     | this._stopped) return false;`, so the outer check re-asked the same question |
+| `stop`                | `if (this._healthCheckTimer) { clearInterval(...) }`     | `clearInterval(null)` is a no-op, and the field is cleared beside the call either way                                                                                    |
+| `send`                | `if (targetId === fromId) continue;`                     | the peer map excludes the local node, so a self-addressed message groups and is skipped by the peer lookup one line below                                                |
+| `_bufferFrame`        | `if (evicted)`                                           | at the cap the queue is non-empty by construction, so `shift()` always returns the frame being evicted                                                                   |
+| `_writeBatch`         | `settled += 1` in the rejection handler                  | `failed` is set before the counter could matter, and `onWritten` never clears the budget once `failed` is true                                                           |
+| `_compressAndWrite`   | `compressedPayload = payload` in the catch               | the assignment below the `await` is the only place the payload could have been replaced, so a throw left the original in place                                           |
+| `_writeFrame`         | `if (!this.pool) { _drainPending; return; }`             | `_doSendFrame` opens with the same pool check and the same drain                                                                                                         |
+| `waitForConnections`  | `if (peerList.length === 0) return;`                     | `Promise.allSettled([])` resolves in the same turn                                                                                                                       |
 
 ### Cases added
 
@@ -8398,9 +8418,9 @@ when compression is off; and the receive queue staying registered behind a waiti
 
 ### Results
 
-| File | Score | Killed | Timeout | Survived | No coverage |
-| ---- | ----- | ------ | ------- | -------- | ----------- |
-| `consensus/transport/RaftTcpTransport.ts` | **95.69 %** | 599 | 1 | 27 | 0 |
+| File                                      | Score       | Killed | Timeout | Survived | No coverage |
+| ----------------------------------------- | ----------- | ------ | ------- | -------- | ----------- |
+| `consensus/transport/RaftTcpTransport.ts` | **95.69 %** | 599    | 1       | 27       | 0           |
 
 The three timeouts of the earlier report are gone: two `awaitPeerConnection` aborts are now
 plain failures because the fake-timer case settles its wait with a bound, and the timed-out
@@ -8410,28 +8430,28 @@ recorded as `failed`: send-order AC 73.10 and the IT-331 dedup case both object)
 
 ### Survivors, read
 
-| Line(s) | Count | Survivor | Verdict |
-| ------- | ----: | -------- | ------- |
-| 242 | 3 | `if (known) logger.info(...)` conditional and template | log-only: decides and formats a pino line; the peer is forgotten by the surrounding deletes and `getStatus()` proves it |
-| 281 | 10 | `if (dropped.length > 0 \|\| rearmed.length > 0)` condition, comparisons, block | log-only: only decides whether the info line below is written; the returned `{ dropped, rearmed }` and the state transitions are tested |
-| 283 | 3 | partition log template | log-only text |
-| 480 | 1 | `':'` separator in the health-check warning | log-only; the prefix is asserted in `buffering.test.ts` |
-| 497, 498 | 3 | `waitForConnections` catch block and warning | log-only: the catch still swallows the rejection (returned as fulfilled promise) and the body is only `console.warn` |
-| 788 | 1 | `_dropFrames` warning template | log-only; `frames-dropped` event and counters are the tested contract |
-| 862, 863 | 2 | flush-failure warning templates | log-only |
-| 1024, 1030 | 2 | compression catch block and warning | log-only: payload fallback is the initial value of the variable |
-| 1166 | 1 | `onIncoming` error template | log-only; the socket destroy is asserted |
-| 1284 | 1 | `buffer.length / 4` → `* 4` | equivalent: extra `Array.from` slots hit `offset + 4 > buffer.length` and return; the frames and rest are identical |
+| Line(s)    | Count | Survivor                                                                        | Verdict                                                                                                                                 |
+| ---------- | ----: | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| 242        |     3 | `if (known) logger.info(...)` conditional and template                          | log-only: decides and formats a pino line; the peer is forgotten by the surrounding deletes and `getStatus()` proves it                 |
+| 281        |    10 | `if (dropped.length > 0 \|\| rearmed.length > 0)` condition, comparisons, block | log-only: only decides whether the info line below is written; the returned `{ dropped, rearmed }` and the state transitions are tested |
+| 283        |     3 | partition log template                                                          | log-only text                                                                                                                           |
+| 480        |     1 | `':'` separator in the health-check warning                                     | log-only; the prefix is asserted in `buffering.test.ts`                                                                                 |
+| 497, 498   |     3 | `waitForConnections` catch block and warning                                    | log-only: the catch still swallows the rejection (returned as fulfilled promise) and the body is only `console.warn`                    |
+| 788        |     1 | `_dropFrames` warning template                                                  | log-only; `frames-dropped` event and counters are the tested contract                                                                   |
+| 862, 863   |     2 | flush-failure warning templates                                                 | log-only                                                                                                                                |
+| 1024, 1030 |     2 | compression catch block and warning                                             | log-only: payload fallback is the initial value of the variable                                                                         |
+| 1166       |     1 | `onIncoming` error template                                                     | log-only; the socket destroy is asserted                                                                                                |
+| 1284       |     1 | `buffer.length / 4` → `* 4`                                                     | equivalent: extra `Array.from` slots hit `offset + 4 > buffer.length` and return; the frames and rest are identical                     |
 
 ### Acceptance
 
-| Criterion | Result |
-| --------- | ------ |
-| targeted mutation (`RaftTcpTransport.ts`) | **95.69 %** — 599 killed, 1 timeout (recorded in `mutation/timeouts.json`), 27 survived (26 log-only, 1 equivalent), 0 no coverage |
-| cluster suite | 3 490 cases in 266 files |
-| local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
-| external docs | `packages/cluster/README.md` (3 490 / 266) |
-| CI run | `49567579954` on `e8bf0d2` — 55 of 55 jobs green; cluster mutation **98.73 %** (2 869 killed, 7 timeouts, 37 survived, 0 no coverage); coverage gate cluster 99.37 / 98.41 / 99.67 / 99.37 |
+| Criterion                                 | Result                                                                                                                                                                                     |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| targeted mutation (`RaftTcpTransport.ts`) | **95.69 %** — 599 killed, 1 timeout (recorded in `mutation/timeouts.json`), 27 survived (26 log-only, 1 equivalent), 0 no coverage                                                         |
+| cluster suite                             | 3 490 cases in 266 files                                                                                                                                                                   |
+| local preflight                           | 18 / 18 steps on the clean commit (see ROADMAP)                                                                                                                                            |
+| external docs                             | `packages/cluster/README.md` (3 490 / 266)                                                                                                                                                 |
+| CI run                                    | `49567579954` on `e8bf0d2` — 55 of 55 jobs green; cluster mutation **98.73 %** (2 869 killed, 7 timeouts, 37 survived, 0 no coverage); coverage gate cluster 99.37 / 98.41 / 99.67 / 99.37 |
 
 ## IT-332 — the small cluster pockets, read together
 
@@ -8444,11 +8464,11 @@ spellings, leader-id matching, health-probe options and three storage behaviours
 
 ### Simplifications
 
-| File | What was removed | Why it was equivalent |
-| ---- | ---------------- | --------------------- |
-| `assemblers/chaos/RaftFaultTranslator.ts` | the de-duplicating spread into `allUnknown` | `translate()` rejects every target the member lists do not know before the unknown list is built, so each array already holds only unknown ids, in the same order |
-| `assemblers/control/FacesControlPort.ts` | `options.timeoutMs === undefined ? undefined : options.timeoutMs` | both arms evaluate to the optional parameter itself; `drain` already accepts `undefined` |
-| `consensus/fencing/FencingToken.ts` | the module-level `UNSIGNED_DECIMAL` constant | the literal was only evaluated at module load, so both regex mutants were static: the runner attributed them to the twelve `RaftGroup.propose-fencing` cases, which never pass a malformed token, while the cases that object live in `FencingToken.test.ts` and IT-332. Reading the literal inside `parseFencingToken` makes the mutants ordinary, and those same cases kill both (145 killed, 0 survived) |
+| File                                      | What was removed                                                  | Why it was equivalent                                                                                                                                                                                                                                                                                                                                                                                       |
+| ----------------------------------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `assemblers/chaos/RaftFaultTranslator.ts` | the de-duplicating spread into `allUnknown`                       | `translate()` rejects every target the member lists do not know before the unknown list is built, so each array already holds only unknown ids, in the same order                                                                                                                                                                                                                                           |
+| `assemblers/control/FacesControlPort.ts`  | `options.timeoutMs === undefined ? undefined : options.timeoutMs` | both arms evaluate to the optional parameter itself; `drain` already accepts `undefined`                                                                                                                                                                                                                                                                                                                    |
+| `consensus/fencing/FencingToken.ts`       | the module-level `UNSIGNED_DECIMAL` constant                      | the literal was only evaluated at module load, so both regex mutants were static: the runner attributed them to the twelve `RaftGroup.propose-fencing` cases, which never pass a malformed token, while the cases that object live in `FencingToken.test.ts` and IT-332. Reading the literal inside `parseFencingToken` makes the mutants ordinary, and those same cases kill both (145 killed, 0 survived) |
 
 ### Cases added
 
@@ -8465,19 +8485,19 @@ term reader is stubbed, and consecutive `requestFsync()` calls sharing one unref
 
 ### Results
 
-| File | Score | Killed | Timeout | Survived | No coverage |
-| ---- | ----- | ------ | ------- | -------- | ----------- |
-| `consensus/decisions/RaftDecisionLog.ts` | **100.00 %** | 61 | 3 | 0 | 0 |
-| `assemblers/chaos/RaftFaultTranslator.ts` | **100.00 %** | 259 | 0 | 0 | 0 |
-| `assemblers/control/ClusterControlPort.ts` | **99.60 %** | 247 | 0 | 1 | 0 |
-| `assemblers/control/FacesControlPort.ts` | **100.00 %** | 50 | 0 | 0 | 0 |
-| `assemblers/rollout/ClusterRolloutPlanner.ts` | **98.41 %** | 124 | 0 | 2 | 0 |
-| `core/ClosedTimestamp.ts` | **100.00 %** | 58 | 0 | 0 | 0 |
-| `consensus/fencing/FencingToken.ts` | **100.00 %** | 145 | 0 | 0 | 0 |
-| `routing/LogicalPrimaryResolver.ts` | **100.00 %** | 72 | 0 | 0 | 0 |
-| `consensus/storage/SqliteStorage.ts` | **99.22 %** | 506 | 1 | 4 | 0 |
-| `observability/ClusterHealth.ts` | **100.00 %** | 6 | 0 | 0 | 0 |
-| **total** | **99.55 %** | **1 528** | **4** | **7** | **0** |
+| File                                          | Score        | Killed    | Timeout | Survived | No coverage |
+| --------------------------------------------- | ------------ | --------- | ------- | -------- | ----------- |
+| `consensus/decisions/RaftDecisionLog.ts`      | **100.00 %** | 61        | 3       | 0        | 0           |
+| `assemblers/chaos/RaftFaultTranslator.ts`     | **100.00 %** | 259       | 0       | 0        | 0           |
+| `assemblers/control/ClusterControlPort.ts`    | **99.60 %**  | 247       | 0       | 1        | 0           |
+| `assemblers/control/FacesControlPort.ts`      | **100.00 %** | 50        | 0       | 0        | 0           |
+| `assemblers/rollout/ClusterRolloutPlanner.ts` | **98.41 %**  | 124       | 0       | 2        | 0           |
+| `core/ClosedTimestamp.ts`                     | **100.00 %** | 58        | 0       | 0        | 0           |
+| `consensus/fencing/FencingToken.ts`           | **100.00 %** | 145       | 0       | 0        | 0           |
+| `routing/LogicalPrimaryResolver.ts`           | **100.00 %** | 72        | 0       | 0        | 0           |
+| `consensus/storage/SqliteStorage.ts`          | **99.22 %**  | 506       | 1       | 4        | 0           |
+| `observability/ClusterHealth.ts`              | **100.00 %** | 6         | 0       | 0        | 0           |
+| **total**                                     | **99.55 %**  | **1 528** | **4**   | **7**    | **0**       |
 
 The three `RaftDecisionLog` timeouts are hit-limit aborts on the adapter's wait loop
 (`BlockStatement → {}` drops the sleep and leaves `for (;;)`, `ConditionalExpression → false`
@@ -8488,24 +8508,24 @@ reported anything before the 30 s cap, so all four are recorded `stuck` in
 
 ### Survivors, read
 
-| File | Line | Mutant | Verdict |
-| ---- | ---- | ------ | ------- |
-| `ClusterControlPort.ts` | 361 | `id < reported` → `id <= reported` | equivalent: `localGroups()` yields each shard once, so the tie on `held === boundary` can never carry `id === reported` |
-| `ClusterRolloutPlanner.ts` | 83 | `[]` → `["Stryker was here"]` | equivalent: the stray string has no `role`, so `leaderOf` ignores it and the learner/follower filters of `order()` drop it |
-| `ClusterRolloutPlanner.ts` | 202 | `input.batchSize > 1` → `>= 1` | equivalent: at `batchSize === 1`, `Math.floor(1)` equals the fallback `1` |
-| `SqliteStorage.ts` | 973 | `target > 0` → `true`, → `target >= 0` | equivalent at `target === 0`, the untargeted default: a snapshot index never exceeds the last log index in reachable states, so `Math.min(snapshotIndex, lastIndex - 0)` is `snapshotIndex` and both arms truncate at the same boundary |
-| `SqliteStorage.ts` | 1053 | `if (!buf) return undefined` → `if (false)` | equivalent: `buf.toString()` runs inside the same `try`, so the `TypeError` from an absent row is caught and answered with `undefined` |
-| `SqliteStorage.ts` | 1056 | `catch` body → `{}` | equivalent: falling off the end of the function returns `undefined`, the value the catch returned |
+| File                       | Line | Mutant                                      | Verdict                                                                                                                                                                                                                                 |
+| -------------------------- | ---- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ClusterControlPort.ts`    | 361  | `id < reported` → `id <= reported`          | equivalent: `localGroups()` yields each shard once, so the tie on `held === boundary` can never carry `id === reported`                                                                                                                 |
+| `ClusterRolloutPlanner.ts` | 83   | `[]` → `["Stryker was here"]`               | equivalent: the stray string has no `role`, so `leaderOf` ignores it and the learner/follower filters of `order()` drop it                                                                                                              |
+| `ClusterRolloutPlanner.ts` | 202  | `input.batchSize > 1` → `>= 1`              | equivalent: at `batchSize === 1`, `Math.floor(1)` equals the fallback `1`                                                                                                                                                               |
+| `SqliteStorage.ts`         | 973  | `target > 0` → `true`, → `target >= 0`      | equivalent at `target === 0`, the untargeted default: a snapshot index never exceeds the last log index in reachable states, so `Math.min(snapshotIndex, lastIndex - 0)` is `snapshotIndex` and both arms truncate at the same boundary |
+| `SqliteStorage.ts`         | 1053 | `if (!buf) return undefined` → `if (false)` | equivalent: `buf.toString()` runs inside the same `try`, so the `TypeError` from an absent row is caught and answered with `undefined`                                                                                                  |
+| `SqliteStorage.ts`         | 1056 | `catch` body → `{}`                         | equivalent: falling off the end of the function returns `undefined`, the value the catch returned                                                                                                                                       |
 
 ### Acceptance
 
-| Criterion | Result |
-| --------- | ------ |
-| targeted mutation (ten files) | **99.55 %** — 1 528 killed, 4 timeouts (all recorded in `mutation/timeouts.json` as `stuck`), 7 survived (equivalents), 0 no coverage |
-| cluster suite | 3 503 cases in 267 files |
-| local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
-| external docs | `packages/cluster/README.md` (3 503 / 267) |
-| CI run | `49567579954` on `e8bf0d2` — 55 of 55 jobs green; cluster mutation **98.73 %** (2 869 killed, 7 timeouts, 37 survived, 0 no coverage); cluster suite 3 503 cases in 267 files |
+| Criterion                     | Result                                                                                                                                                                        |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| targeted mutation (ten files) | **99.55 %** — 1 528 killed, 4 timeouts (all recorded in `mutation/timeouts.json` as `stuck`), 7 survived (equivalents), 0 no coverage                                         |
+| cluster suite                 | 3 503 cases in 267 files                                                                                                                                                      |
+| local preflight               | 18 / 18 steps on the clean commit (see ROADMAP)                                                                                                                               |
+| external docs                 | `packages/cluster/README.md` (3 503 / 267)                                                                                                                                    |
+| CI run                        | `49567579954` on `e8bf0d2` — 55 of 55 jobs green; cluster mutation **98.73 %** (2 869 killed, 7 timeouts, 37 survived, 0 no coverage); cluster suite 3 503 cases in 267 files |
 
 ## IT-333 — the node residuals and the proof table caught up
 
@@ -8520,10 +8540,10 @@ refreshed against the current line numbers.
 
 ### Simplifications
 
-| File | What was removed | Why it was equivalent |
-| ---- | ---------------- | --------------------- |
-| `security/impl/KeyManager.ts` | `resolved.salt?.length ?? 'none'` in the salt-refusal message | `resolved.salt` is assigned `config.salt ?? crypto.randomBytes(...)` and is validated as a `Buffer`, so the optional chain and the `'none'` fallback were unreachable; the length is now read directly, removing four mutants with the expression |
-| `audit/impl/FileAuditStore.ts` | `(_, index) => index` identity callback in `Array.from({ length: CLAIM_ATTEMPTS }, ...)` | the loop binding was never read and the array's length alone drives the eight attempts; `Array.from({ length })` removes the callback and its mutant |
+| File                           | What was removed                                                                         | Why it was equivalent                                                                                                                                                                                                                             |
+| ------------------------------ | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `security/impl/KeyManager.ts`  | `resolved.salt?.length ?? 'none'` in the salt-refusal message                            | `resolved.salt` is assigned `config.salt ?? crypto.randomBytes(...)` and is validated as a `Buffer`, so the optional chain and the `'none'` fallback were unreachable; the length is now read directly, removing four mutants with the expression |
+| `audit/impl/FileAuditStore.ts` | `(_, index) => index` identity callback in `Array.from({ length: CLAIM_ATTEMPTS }, ...)` | the loop binding was never read and the array's length alone drives the eight attempts; `Array.from({ length })` removes the callback and its mutant                                                                                              |
 
 ### Cases added
 
@@ -8539,12 +8559,12 @@ gains `FS.14b` pinning repeated keys in a mixed list; its comparator is equivale
 
 ### Results
 
-| File | Score | Killed | Timeout | Survived | No coverage |
-| ---- | ----- | ------ | ------- | -------- | ----------- |
-| `audit/impl/FileAuditStore.ts` | **97.72 %** | 770 | 1 | 18 | 0 |
-| `security/impl/KeyManager.ts` | **94.97 %** | 151 | 0 | 7 | 1 |
-| `security/impl/AuditLogManager.ts` | **97.26 %** | 319 | 0 | 9 | 0 |
-| `backup/impl/FileSystemStorageBackend.ts` | **96.61 %** | 57 | 0 | 2 | 0 |
+| File                                      | Score       | Killed | Timeout | Survived | No coverage |
+| ----------------------------------------- | ----------- | ------ | ------- | -------- | ----------- |
+| `audit/impl/FileAuditStore.ts`            | **97.72 %** | 770    | 1       | 18       | 0           |
+| `security/impl/KeyManager.ts`             | **94.97 %** | 151    | 0       | 7        | 1           |
+| `security/impl/AuditLogManager.ts`        | **97.26 %** | 319    | 0       | 9        | 0           |
+| `backup/impl/FileSystemStorageBackend.ts` | **96.61 %** | 57     | 0       | 2        | 0           |
 
 The node proof table now carries 41 entries: the 39 timeouts of the full report (37 `stuck`, two
 `failed` — `cron.ts:228` fails on the date assertion and `MaintenanceWindowScheduler.ts:83`
@@ -8559,11 +8579,11 @@ exceeds the 15 s test timeout) plus two FileAuditStore targeted timeouts at line
 The remaining survivors are the documented families in the node equivalence table above plus
 three entries this round added:
 
-| File | Line | Mutant | Verdict |
-| ---- | ---- | ------ | ------- |
-| `FileAuditStore.ts` | 1795 | `mtime === null` → `false` in `pruneOlderThan` | equivalent: the null branch fires only for a name that vanished between listing and stat; `pruneSegments` reads `null` as unreadable and keeps the path either way |
-| `AuditLogManager.ts` | 236 | `if (!fs.existsSync(dir))` → `true` | equivalent: `mkdirSync(dir, { recursive: true })` on an existing directory is a no-op |
-| `FileSystemStorageBackend.ts` | 65 | `a.key === b.key` → `false`; `a.key < b.key` → `a.key <= b.key` | equivalent: the equality arm returns 0 before the `<` operand runs, so `<=` never sees an equal pair; returning 1 for an equal pair changes no order in `FS.14` or `FS.14b` |
+| File                          | Line | Mutant                                                          | Verdict                                                                                                                                                                     |
+| ----------------------------- | ---- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FileAuditStore.ts`           | 1795 | `mtime === null` → `false` in `pruneOlderThan`                  | equivalent: the null branch fires only for a name that vanished between listing and stat; `pruneSegments` reads `null` as unreadable and keeps the path either way          |
+| `AuditLogManager.ts`          | 236  | `if (!fs.existsSync(dir))` → `true`                             | equivalent: `mkdirSync(dir, { recursive: true })` on an existing directory is a no-op                                                                                       |
+| `FileSystemStorageBackend.ts` | 65   | `a.key === b.key` → `false`; `a.key < b.key` → `a.key <= b.key` | equivalent: the equality arm returns 0 before the `<` operand runs, so `<=` never sees an equal pair; returning 1 for an equal pair changes no order in `FS.14` or `FS.14b` |
 
 All other survivors are the previously argued `fill(0)`/zeroize family (`KeyManager` 7 + 1 no
 coverage, `EnvelopeEncryptionProvider`, `AES256GCMEncryptionProvider`), the log/encoding/no-op
@@ -8573,14 +8593,14 @@ families in the node table (`AuditLogManager` 8, `FileAuditStore` 17, `RotationA
 
 ### Acceptance
 
-| Criterion | Result |
-| --------- | ------ |
-| targeted mutation (four files) | **97.16 %** — 1 297 killed, 1 timeout (recorded `stuck`), 36 survived, 1 no coverage; FileAuditStore re-run alone **97.72 %** |
-| node suite | 4 681 cases in 283 files |
-| node timeout proofs | 41 entries; `resolve-timeouts --check --target node --no-probe` reports 0 unread |
-| local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
-| external docs | `packages/node/README.md` (4 681 / 283) |
-| CI run | `49567579954` on `e8bf0d2` — 55 of 55 jobs green; node mutation **98.57 %** (7 209 killed, 35 timeouts, 103 survived, 2 no coverage); node suite 4 685 cases in 285 files; coverage gate node 99.79 / 99.15 / 99.92 / 99.79 |
+| Criterion                      | Result                                                                                                                                                                                                                      |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| targeted mutation (four files) | **97.16 %** — 1 297 killed, 1 timeout (recorded `stuck`), 36 survived, 1 no coverage; FileAuditStore re-run alone **97.72 %**                                                                                               |
+| node suite                     | 4 681 cases in 283 files                                                                                                                                                                                                    |
+| node timeout proofs            | 41 entries; `resolve-timeouts --check --target node --no-probe` reports 0 unread                                                                                                                                            |
+| local preflight                | 18 / 18 steps on the clean commit (see ROADMAP)                                                                                                                                                                             |
+| external docs                  | `packages/node/README.md` (4 681 / 283)                                                                                                                                                                                     |
+| CI run                         | `49567579954` on `e8bf0d2` — 55 of 55 jobs green; node mutation **98.57 %** (7 209 killed, 35 timeouts, 103 survived, 2 no coverage); node suite 4 685 cases in 285 files; coverage gate node 99.79 / 99.15 / 99.92 / 99.79 |
 
 ## IT-334 — the host's refusal sentences and the pairing order
 
@@ -8600,35 +8620,35 @@ order, so the report is independent of encounter order.
 
 ### Results
 
-| File | Score | Killed | Timeout | Survived | No coverage |
-| ---- | ----- | ------ | ------- | -------- | ----------- |
-| `extension/host.ts` | **100.00 %** | 79 | 0 | 0 | 0 |
-| `audit/impl/auditChain.ts` | **100.00 %** | 293 | 0 | 0 | 0 |
+| File                       | Score        | Killed | Timeout | Survived | No coverage |
+| -------------------------- | ------------ | ------ | ------- | -------- | ----------- |
+| `extension/host.ts`        | **100.00 %** | 79     | 0       | 0        | 0           |
+| `audit/impl/auditChain.ts` | **100.00 %** | 293    | 0       | 0        | 0           |
 
 ### Survivors, read
 
-| File | Line | Mutant | Verdict |
-| ---- | ---- | ------ | ------- |
-| `RetentionPolicyEvaluator.ts` | 139 | `const discovered: BackupMetadata[] = []` → `['Stryker was here']` | equivalent: the stray string has no `snapshotId`, `children.get(undefined)` is absent because snapshots without an inventory parent become bases, so `flatMap` yields nothing and the next frontier is unchanged; `members` is filled before `discovered` is used as a frontier source |
-| `RetentionPolicyEvaluator.ts` | 141 | `if (visited.has(current.snapshotId)) continue` → `false` | equivalent for any inventory with unique snapshot ids: each snapshot has one parent, so a child appears in exactly one base's children list and is reached once; self-parent snapshots are made bases, not children, and a cycle has no base to start from |
-| `RetentionPolicyEvaluator.ts` | 224 | `this.snapshotIntervalMs === undefined ? {} : { snapshotIntervalMs }` → `false` | equivalent: spreading `{ snapshotIntervalMs: undefined }` is destructured to undefined by `deriveRetentionWindows`, whose own conditional omits the key from the returned windows |
+| File                          | Line | Mutant                                                                          | Verdict                                                                                                                                                                                                                                                                                |
+| ----------------------------- | ---- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RetentionPolicyEvaluator.ts` | 139  | `const discovered: BackupMetadata[] = []` → `['Stryker was here']`              | equivalent: the stray string has no `snapshotId`, `children.get(undefined)` is absent because snapshots without an inventory parent become bases, so `flatMap` yields nothing and the next frontier is unchanged; `members` is filled before `discovered` is used as a frontier source |
+| `RetentionPolicyEvaluator.ts` | 141  | `if (visited.has(current.snapshotId)) continue` → `false`                       | equivalent for any inventory with unique snapshot ids: each snapshot has one parent, so a child appears in exactly one base's children list and is reached once; self-parent snapshots are made bases, not children, and a cycle has no base to start from                             |
+| `RetentionPolicyEvaluator.ts` | 224  | `this.snapshotIntervalMs === undefined ? {} : { snapshotIntervalMs }` → `false` | equivalent: spreading `{ snapshotIntervalMs: undefined }` is destructured to undefined by `deriveRetentionWindows`, whose own conditional omits the key from the returned windows                                                                                                      |
 
 ### Acceptance
 
-| Criterion | Result |
-| --------- | ------ |
-| targeted mutation (two files) | **100.00 %** — 372 killed, 0 timeout, 0 survived, 0 no coverage |
-| IT-334 case files | 4 passed |
-| node suite | 4 685 cases in 285 files |
-| local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
-| external docs | `packages/node/README.md` (4 685 / 285) |
-| CI run | `49567579954` on `e8bf0d2` — 55 of 55 jobs green; node mutation **98.57 %** (7 209 killed, 35 timeouts, 103 survived, 2 no coverage); node suite 4 685 cases in 285 files |
+| Criterion                     | Result                                                                                                                                                                    |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| targeted mutation (two files) | **100.00 %** — 372 killed, 0 timeout, 0 survived, 0 no coverage                                                                                                           |
+| IT-334 case files             | 4 passed                                                                                                                                                                  |
+| node suite                    | 4 685 cases in 285 files                                                                                                                                                  |
+| local preflight               | 18 / 18 steps on the clean commit (see ROADMAP)                                                                                                                           |
+| external docs                 | `packages/node/README.md` (4 685 / 285)                                                                                                                                   |
+| CI run                        | `49567579954` on `e8bf0d2` — 55 of 55 jobs green; node mutation **98.57 %** (7 209 killed, 35 timeouts, 103 survived, 2 no coverage); node suite 4 685 cases in 285 files |
 
 ## IT-335 — the last importable harness program, measured from a spawned process
 
 The harness ledger carried two `UNMEASURED` entries. `blackhole.mjs` freezes its own event
 loop before any exit hook can run, so no dump can exist; `extension-fixtures.mjs` was the one
-program suites *import* rather than spawn, and its recorded reason said the debt would be paid
+program suites _import_ rather than spawn, and its recorded reason said the debt would be paid
 once a suite spawned it. IT-335 pays it: `fixture-exercise.mjs` is spawned as its own OS
 process, imports the fixture module directly (Node runs the file as it is on disk, so V8's
 byte offsets address the real text), and exercises every export on real `npm pack` /
@@ -8638,19 +8658,19 @@ row.
 
 ### Changes
 
-| Area | Change | Files |
-| ---- | ------ | ----- |
-| Probe | New spawned program exercises every export of the fixture module and prints its evidence as one JSON document; a missing root is a named refusal with exit 2 | `e2e/harness/fixture-exercise.mjs` |
-| Tests | Two cases: the missing-root refusal and the full exercise over real installs (two-copy split, pinned layout, declaration ranges, both `under` placements) | `e2e/tests/fixture-exercise.test.ts` |
-| Ledger | `extension-fixtures.mjs` entry deleted; `UNMEASURED` now holds only the frozen `blackhole.mjs` | `e2e/harness/coverage.ts` |
-| Wiring | New `test:extension-fixtures` script, root `e2e` sequence entry and an explicit `e2e-extension` CI step | `e2e/package.json`, `package.json`, `.github/workflows/ci.yml` |
+| Area   | Change                                                                                                                                                       | Files                                                          |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
+| Probe  | New spawned program exercises every export of the fixture module and prints its evidence as one JSON document; a missing root is a named refusal with exit 2 | `e2e/harness/fixture-exercise.mjs`                             |
+| Tests  | Two cases: the missing-root refusal and the full exercise over real installs (two-copy split, pinned layout, declaration ranges, both `under` placements)    | `e2e/tests/fixture-exercise.test.ts`                           |
+| Ledger | `extension-fixtures.mjs` entry deleted; `UNMEASURED` now holds only the frozen `blackhole.mjs`                                                               | `e2e/harness/coverage.ts`                                      |
+| Wiring | New `test:extension-fixtures` script, root `e2e` sequence entry and an explicit `e2e-extension` CI step                                                      | `e2e/package.json`, `package.json`, `.github/workflows/ci.yml` |
 
 ### Results
 
-| File | Lines | Statements | Functions | Branches |
-| ---- | ----- | ---------- | --------- | -------- |
-| `harness/extension-fixtures.mjs` | 99.28 % | 99.33 % | 100.00 % | 96.77 % |
-| `harness/fixture-exercise.mjs` | 100.00 % | 100.00 % | 100.00 % | 50.00 % (not judged) |
+| File                             | Lines    | Statements | Functions | Branches             |
+| -------------------------------- | -------- | ---------- | --------- | -------------------- |
+| `harness/extension-fixtures.mjs` | 99.28 %  | 99.33 %    | 100.00 %  | 96.77 %              |
+| `harness/fixture-exercise.mjs`   | 100.00 % | 100.00 %   | 100.00 %  | 50.00 % (not judged) |
 
 The only unexecuted lines are `installCopy`'s missing-`dist` refusal: a build present in every
 suite that needs the copy is the precondition of building a fixture at all, and the throw is
@@ -8658,13 +8678,13 @@ the named failure when that precondition is absent.
 
 ### Acceptance
 
-| Criterion | Result |
-| --------- | ------ |
-| `fixture-exercise.test.ts` | 2 passed |
-| harness ledger | 36 programs, 35 measured, 0 below 95 %, 1 unmeasured (`blackhole.mjs`) |
-| extension-fixtures judged coverage | lines 99.28 / statements 99.33 / functions 100.00 |
-| local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
-| CI run | `49595199015` on `73d88ec` — 55 of 55 jobs green; harness ledger 36 programs, 35 measured, 0 below 95 %, 1 unmeasured (`blackhole.mjs`); e2e harness coverage 99.40 / 99.40 / 100.00 / 97.49 |
+| Criterion                          | Result                                                                                                                                                                                       |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fixture-exercise.test.ts`         | 2 passed                                                                                                                                                                                     |
+| harness ledger                     | 36 programs, 35 measured, 0 below 95 %, 1 unmeasured (`blackhole.mjs`)                                                                                                                       |
+| extension-fixtures judged coverage | lines 99.28 / statements 99.33 / functions 100.00                                                                                                                                            |
+| local preflight                    | 18 / 18 steps on the clean commit (see ROADMAP)                                                                                                                                              |
+| CI run                             | `49595199015` on `73d88ec` — 55 of 55 jobs green; harness ledger 36 programs, 35 measured, 0 below 95 %, 1 unmeasured (`blackhole.mjs`); e2e harness coverage 99.40 / 99.40 / 100.00 / 97.49 |
 
 ## IT-336 — the object-store backend judged by its mutants
 
@@ -8689,9 +8709,9 @@ destroys both a connected and an unconnected backend.
 
 ### Results
 
-| File | Score | Killed | Timeout | Survived | No coverage |
-| ---- | ----- | ------ | ------- | -------- | ----------- |
-| `backup/impl/S3StorageBackend.ts` | **99.45 %** | 177 | 4 | 1 | 0 |
+| File                              | Score       | Killed | Timeout | Survived | No coverage |
+| --------------------------------- | ----------- | ------ | ------- | -------- | ----------- |
+| `backup/impl/S3StorageBackend.ts` | **99.45 %** | 177    | 4       | 1        | 0           |
 
 ### Timeout proofs
 
@@ -8704,21 +8724,21 @@ replayed to `stuck` after the per-test hit limit.
 
 ### Survivors, read
 
-| File | Line | Mutant | Verdict |
-| ---- | ---- | ------ | ------- |
-| `S3StorageBackend.ts` | 199 | `if (!this.sdk)` → `if (true)` | equivalent: `loadSdk()` returns the process-wide cached promise, so assigning `this.sdk = await loadSdk()` on every `connection()` stores the same object the field already holds; an awaiting call runs to completion before the next continuation resumes, so the client guard still sees the first client |
+| File                  | Line | Mutant                         | Verdict                                                                                                                                                                                                                                                                                                      |
+| --------------------- | ---- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `S3StorageBackend.ts` | 199  | `if (!this.sdk)` → `if (true)` | equivalent: `loadSdk()` returns the process-wide cached promise, so assigning `this.sdk = await loadSdk()` on every `connection()` stores the same object the field already holds; an awaiting call runs to completion before the next continuation resumes, so the client guard still sees the first client |
 
 ### Acceptance
 
-| Criterion | Result |
-| --------- | ------ |
-| targeted mutation (`S3StorageBackend.ts`) | **99.45 %** — 177 killed, 4 timeout (proofs recorded), 1 survived (equivalent), 0 no coverage |
-| IT-336 case file | 15 passed |
-| node suite | 4 700 cases in 286 files |
-| node timeout proofs | 45 entries; `resolve-timeouts --check --target node --no-probe` reads all 4 timeouts of the targeted report and none is unread |
-| local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
-| external docs | `packages/node/README.md` (4 700 / 286) |
-| CI run | `49595199015` on `73d88ec` — 55 of 55 jobs green; node mutation **98.54 %** (7 928 killed, 38 timeouts, 116 survived, 2 no coverage); node suite 4 744 cases in 287 files; node coverage lines 99.80 / statements 99.80 / functions 100.00 / branches 99.24 |
+| Criterion                                 | Result                                                                                                                                                                                                                                                      |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| targeted mutation (`S3StorageBackend.ts`) | **99.45 %** — 177 killed, 4 timeout (proofs recorded), 1 survived (equivalent), 0 no coverage                                                                                                                                                               |
+| IT-336 case file                          | 15 passed                                                                                                                                                                                                                                                   |
+| node suite                                | 4 700 cases in 286 files                                                                                                                                                                                                                                    |
+| node timeout proofs                       | 45 entries; `resolve-timeouts --check --target node --no-probe` reads all 4 timeouts of the targeted report and none is unread                                                                                                                              |
+| local preflight                           | 18 / 18 steps on the clean commit (see ROADMAP)                                                                                                                                                                                                             |
+| external docs                             | `packages/node/README.md` (4 700 / 286)                                                                                                                                                                                                                     |
+| CI run                                    | `49595199015` on `73d88ec` — 55 of 55 jobs green; node mutation **98.54 %** (7 928 killed, 38 timeouts, 116 survived, 2 no coverage); node suite 4 744 cases in 287 files; node coverage lines 99.80 / statements 99.80 / functions 100.00 / branches 99.24 |
 
 ## IT-337 — the authorization engine's decisions judged by mutants
 
@@ -8746,9 +8766,9 @@ eviction at 500 entries including partial owner eviction; and no-op index drops.
 
 ### Results
 
-| File | Score | Killed | Timeout | Survived | No coverage |
-| ---- | ----- | ------ | ------- | -------- | ----------- |
-| `security/impl/RBACEngine.ts` | **97.83 %** | 539 | 2 | 12 | 0 |
+| File                          | Score       | Killed | Timeout | Survived | No coverage |
+| ----------------------------- | ----------- | ------ | ------- | -------- | ----------- |
+| `security/impl/RBACEngine.ts` | **97.83 %** | 539    | 2       | 12       | 0           |
 
 ### Survivors, read
 
@@ -8757,29 +8777,29 @@ The node proof table now carries **47 entries** (42 `stuck`, 5 `failed`). The tw
 (`visited.add(name)` → no-op): the cycle case in the suite overflows the stack immediately and
 reports a failing test rather than hanging.
 
-| Mutant | Why it is equivalent |
-| ------ | -------------------- |
-| 158:9 `if (identity.attributes)` → true | `_evaluateABAC` returns `allowed: true` when attributes are absent, and its answer is only consulted on a rejection; the final decision is unchanged |
-| 270:11 `ancestors.length > maxDepth` → `>=` | at equality both branches assign the same length; the maximum is unchanged |
-| 354:11 `if (firstKey)` → true | reached only when `resolutionCache.size >= 500`, so `keys().next().value` always exists |
-| 372:9 `if (owner === undefined) return` → false | with no owner the lookup of `undefined` yields no key set and the next guard returns after `cacheKeyOwner` has been deleted either way; identical state |
-| 422:14, 423:9, 423:14 switch labels for `rate_limit`/`audit` | both arms are empty pass-throughs; an unmatched type falls out of the switch to the same allow return |
-| 548:11, 550:7 `visited` in `_hasCycle` | cycle detection is the `stack` set; `visited` only memoizes acyclic paths, so removing or bypassing it changes work, not verdict |
-| 605:9 `range === '0.0.0.0/0'` → false | falls through to CIDR parsing where `bits === 0` returns true |
-| 622:9 `if (bits === 0) return true` → false | `~(2 ** 32 - 1)` is `0` in 32-bit arithmetic, so both sides mask to zero and compare equal |
-| 631:31 `parts.some(isNaN)` → `every(isNaN)` | a mixed invalid address computes `NaN`, whose bitwise mask is 0, identical to the 0 the guard returns; an all-non-numeric address takes both |
+| Mutant                                                       | Why it is equivalent                                                                                                                                    |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 158:9 `if (identity.attributes)` → true                      | `_evaluateABAC` returns `allowed: true` when attributes are absent, and its answer is only consulted on a rejection; the final decision is unchanged    |
+| 270:11 `ancestors.length > maxDepth` → `>=`                  | at equality both branches assign the same length; the maximum is unchanged                                                                              |
+| 354:11 `if (firstKey)` → true                                | reached only when `resolutionCache.size >= 500`, so `keys().next().value` always exists                                                                 |
+| 372:9 `if (owner === undefined) return` → false              | with no owner the lookup of `undefined` yields no key set and the next guard returns after `cacheKeyOwner` has been deleted either way; identical state |
+| 422:14, 423:9, 423:14 switch labels for `rate_limit`/`audit` | both arms are empty pass-throughs; an unmatched type falls out of the switch to the same allow return                                                   |
+| 548:11, 550:7 `visited` in `_hasCycle`                       | cycle detection is the `stack` set; `visited` only memoizes acyclic paths, so removing or bypassing it changes work, not verdict                        |
+| 605:9 `range === '0.0.0.0/0'` → false                        | falls through to CIDR parsing where `bits === 0` returns true                                                                                           |
+| 622:9 `if (bits === 0) return true` → false                  | `~(2 ** 32 - 1)` is `0` in 32-bit arithmetic, so both sides mask to zero and compare equal                                                              |
+| 631:31 `parts.some(isNaN)` → `every(isNaN)`                  | a mixed invalid address computes `NaN`, whose bitwise mask is 0, identical to the 0 the guard returns; an all-non-numeric address takes both            |
 
 ### Acceptance
 
-| Criterion | Result |
-| --------- | ------ |
-| targeted mutation (`RBACEngine.ts`) | **97.83 %** — 539 killed, 2 timeout (proofs recorded), 12 survived (equivalents), 0 no coverage |
-| IT-337 case file | 44 passed |
-| node suite | 4 744 cases in 287 files |
-| node timeout proofs | 47 entries; both timeouts of the targeted report read, none unread |
-| local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
-| external docs | `packages/node/README.md` (4 744 / 287, 35 mutated files) |
-| CI run | `49595199015` on `73d88ec` — 55 of 55 jobs green; node mutation **98.54 %** (7 928 killed, 38 timeouts, 116 survived, 2 no coverage); node suite 4 744 cases in 287 files; node coverage lines 99.80 / statements 99.80 / functions 100.00 / branches 99.24 |
+| Criterion                           | Result                                                                                                                                                                                                                                                      |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| targeted mutation (`RBACEngine.ts`) | **97.83 %** — 539 killed, 2 timeout (proofs recorded), 12 survived (equivalents), 0 no coverage                                                                                                                                                             |
+| IT-337 case file                    | 44 passed                                                                                                                                                                                                                                                   |
+| node suite                          | 4 744 cases in 287 files                                                                                                                                                                                                                                    |
+| node timeout proofs                 | 47 entries; both timeouts of the targeted report read, none unread                                                                                                                                                                                          |
+| local preflight                     | 18 / 18 steps on the clean commit (see ROADMAP)                                                                                                                                                                                                             |
+| external docs                       | `packages/node/README.md` (4 744 / 287, 35 mutated files)                                                                                                                                                                                                   |
+| CI run                              | `49595199015` on `73d88ec` — 55 of 55 jobs green; node mutation **98.54 %** (7 928 killed, 38 timeouts, 116 survived, 2 no coverage); node suite 4 744 cases in 287 files; node coverage lines 99.80 / statements 99.80 / functions 100.00 / branches 99.24 |
 
 ## IT-338 — the directory artefact judged by its mutants, and two path bugs fixed
 
@@ -8812,9 +8832,9 @@ queue depth and final snapshot remain correct.
 
 ### Results
 
-| File | Score | Killed | Timeout | Survived | No coverage |
-| ---- | ----- | ------ | ------- | -------- | ----------- |
-| `backup/impl/backupArtifact.ts` | **100.00 %** | 175 | 4 | 0 | 0 |
+| File                            | Score        | Killed | Timeout | Survived | No coverage |
+| ------------------------------- | ------------ | ------ | ------- | -------- | ----------- |
+| `backup/impl/backupArtifact.ts` | **100.00 %** | 175    | 4       | 0        | 0           |
 
 ### Timeouts, read
 
@@ -8826,15 +8846,15 @@ before the runner cap.
 
 ### Acceptance
 
-| Criterion | Result |
-| --------- | ------ |
-| targeted mutation (`backupArtifact.ts`) | **100.00 %** — 175 killed, 4 timeout (proofs recorded), 0 survived, 0 no coverage |
-| IT-338 case file | 9 passed |
-| node suite | 4 753 cases in 288 files |
-| node timeout proofs | 51 entries; all 4 timeouts of the targeted report read, none unread |
-| local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
-| external docs | `packages/node/README.md` (4 753 / 288, 36 mutated files) |
-| CI run | `49615182418` on `402579e` — 55 of 55 jobs green; node mutation **98.56 %** (8 100 killed, 44 timeouts, 117 survived, 2 no coverage); node suite 4 753 cases in 288 files; node coverage lines 99.80 / statements 99.80 / functions 100.00 / branches 99.26 |
+| Criterion                               | Result                                                                                                                                                                                                                                                      |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| targeted mutation (`backupArtifact.ts`) | **100.00 %** — 175 killed, 4 timeout (proofs recorded), 0 survived, 0 no coverage                                                                                                                                                                           |
+| IT-338 case file                        | 9 passed                                                                                                                                                                                                                                                    |
+| node suite                              | 4 753 cases in 288 files                                                                                                                                                                                                                                    |
+| node timeout proofs                     | 51 entries; all 4 timeouts of the targeted report read, none unread                                                                                                                                                                                         |
+| local preflight                         | 18 / 18 steps on the clean commit (see ROADMAP)                                                                                                                                                                                                             |
+| external docs                           | `packages/node/README.md` (4 753 / 288, 36 mutated files)                                                                                                                                                                                                   |
+| CI run                                  | `49615182418` on `402579e` — 55 of 55 jobs green; node mutation **98.56 %** (8 100 killed, 44 timeouts, 117 survived, 2 no coverage); node suite 4 753 cases in 288 files; node coverage lines 99.80 / statements 99.80 / functions 100.00 / branches 99.26 |
 
 ## IT-339 — the federation conformance suite published
 
@@ -8846,11 +8866,11 @@ section-optional exactly like `runEngineConformance`.
 
 ### What it checks
 
-| Section | Cases |
-| ------- | ----- |
-| **capture (`ICDCEngine`)** | 2 — watched-table set through duplicate/unknown watch and start/stop; three changes delivered through `onChange` in commit order with `lsn`, `txId`, timestamp shape and values; unsubscribe stops further callbacks |
-| **outbox (`IOutboxStore`)** | 6 — assigned id and zeroed attempt state; oldest-first fetch with count and limit; idempotent `markDelivered` and stats; optional `addBatch`; `markFailed`/dead-letter consistency and housekeeping shape; per-target lag; retention containment |
-| **transport (`ITransport`)** | 2 — connected peers, targeted send and absent-peer false, inbound fields, counters and optional epoch; broadcast fan-out, unsubscribe and counter growth |
+| Section                      | Cases                                                                                                                                                                                                                                            |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **capture (`ICDCEngine`)**   | 2 — watched-table set through duplicate/unknown watch and start/stop; three changes delivered through `onChange` in commit order with `lsn`, `txId`, timestamp shape and values; unsubscribe stops further callbacks                             |
+| **outbox (`IOutboxStore`)**  | 6 — assigned id and zeroed attempt state; oldest-first fetch with count and limit; idempotent `markDelivered` and stats; optional `addBatch`; `markFailed`/dead-letter consistency and housekeeping shape; per-target lag; retention containment |
+| **transport (`ITransport`)** | 2 — connected peers, targeted send and absent-peer false, inbound fields, counters and optional epoch; broadcast fan-out, unsubscribe and counter growth                                                                                         |
 
 The suite is covered by `federation-conformance.test.ts` (13 cases): the reference adapters
 (`CDCEngine`, `OutboxStore`, `InProcessTransport`) pass all ten conformance cases; a silent
@@ -8860,22 +8880,22 @@ without `addBatch` exercises the dead-letter and optional-batch shapes. The suit
 
 ### Changes
 
-| Area | Change | Files |
-| ---- | ------ | ----- |
-| Testing API | `runFederationConformance` plus option/result types exported from `./testing` | `packages/federation/src/testing/federation-conformance.ts`, `packages/federation/src/testing/index.ts` |
-| Tests | reference adapters, silent-adapter refusal, optional-shape self-checks (13 cases) | `packages/federation/src/testing/federation-conformance.test.ts` |
-| Docs | test harness page, adapter checklist and federation guide; public API reference names the new symbols; package README table and 2 303 / 175 counts | `packages/federation/docs/testing.md`, `packages/federation/docs/api-reference.md`, `docs/README.md`, `docs/user-guide/engine-adapters.md`, `docs/user-guide/federation.md`, `packages/federation/README.md` |
+| Area        | Change                                                                                                                                             | Files                                                                                                                                                                                                        |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Testing API | `runFederationConformance` plus option/result types exported from `./testing`                                                                      | `packages/federation/src/testing/federation-conformance.ts`, `packages/federation/src/testing/index.ts`                                                                                                      |
+| Tests       | reference adapters, silent-adapter refusal, optional-shape self-checks (13 cases)                                                                  | `packages/federation/src/testing/federation-conformance.test.ts`                                                                                                                                             |
+| Docs        | test harness page, adapter checklist and federation guide; public API reference names the new symbols; package README table and 2 303 / 175 counts | `packages/federation/docs/testing.md`, `packages/federation/docs/api-reference.md`, `docs/README.md`, `docs/user-guide/engine-adapters.md`, `docs/user-guide/federation.md`, `packages/federation/README.md` |
 
 ### Acceptance
 
-| Criterion | Result |
-| --------- | ------ |
-| federation suite | 2 303 cases in 175 files (13 new) |
-| conformance suite coverage | 100 % lines / 100 % statements / 100 % functions / 100 % branches |
-| reference adapters | 10 conformance cases pass; silent adapter fails as expected |
-| `check:docs-api`, `check:english`, `check:gates`, federation lint/typecheck | pass |
-| local preflight | 18 / 18 steps on the clean commit (see ROADMAP) |
-| CI run | `49623148082` on `ca03c67` — 55 of 55 jobs green; federation mutation **99.16 %** (2 211 killed, 25 timeouts, 18 survived, 1 no coverage, 1 runtime error); federation suite 2 303 cases in 175 files; federation coverage lines 99.56 / statements 99.56 / functions 100.00 / branches 98.77; node mutation 98.56 % (8 099 killed, 45 timeouts, 117 survived, 2 no coverage); node suite 4 753 cases in 288 files; node coverage lines 99.80 / statements 99.80 / functions 100.00 / branches 99.26 |
+| Criterion                                                                   | Result                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| federation suite                                                            | 2 303 cases in 175 files (13 new)                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| conformance suite coverage                                                  | 100 % lines / 100 % statements / 100 % functions / 100 % branches                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| reference adapters                                                          | 10 conformance cases pass; silent adapter fails as expected                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `check:docs-api`, `check:english`, `check:gates`, federation lint/typecheck | pass                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| local preflight                                                             | 18 / 18 steps on the clean commit (see ROADMAP)                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| CI run                                                                      | `49623148082` on `ca03c67` — 55 of 55 jobs green; federation mutation **99.16 %** (2 211 killed, 25 timeouts, 18 survived, 1 no coverage, 1 runtime error); federation suite 2 303 cases in 175 files; federation coverage lines 99.56 / statements 99.56 / functions 100.00 / branches 98.77; node mutation 98.56 % (8 099 killed, 45 timeouts, 117 survived, 2 no coverage); node suite 4 753 cases in 288 files; node coverage lines 99.80 / statements 99.80 / functions 100.00 / branches 99.26 |
 
 ## IT-340 — the acceptance surface wired end to end
 
@@ -8888,12 +8908,12 @@ wiring drifts. The audit found seven test files named by no script at all —
 
 ### What the gate enforces
 
-| Rule | Failure |
-| ---- | ------- |
-| every `e2e/tests/**/*.test.ts` is named by a `test:*` script | `named by no test:* script` |
-| every path a script names exists | `names '...', which does not exist` |
-| every `test:*` script names at least one suite | `names no test file` |
-| every `test:*` script runs from the root `e2e` chain | `root package.json 'e2e' script does not run` |
+| Rule                                                         | Failure                                       |
+| ------------------------------------------------------------ | --------------------------------------------- |
+| every `e2e/tests/**/*.test.ts` is named by a `test:*` script | `named by no test:* script`                   |
+| every path a script names exists                             | `names '...', which does not exist`           |
+| every `test:*` script names at least one suite               | `names no test file`                          |
+| every `test:*` script runs from the root `e2e` chain         | `root package.json 'e2e' script does not run` |
 
 `check-e2e-inventory` joins `check:gates`, `preflight` (19 steps) and the CI quality
 job. `check-gates` rule 11 continues to prove that a workflow names each `test:*`
@@ -8901,24 +8921,24 @@ script, so the two together close both halves: file → script → workflow.
 
 ### Changes
 
-| Area | Change | Files |
-| ---- | ------ | ----- |
-| Gate | `check-e2e-inventory` with four structural rules and 12 cases | `scripts/check-e2e-inventory.mjs`, `scripts/check-e2e-inventory.test.mjs` |
-| E2E wiring | seven new scripts: `test:federation-epoch`, `test:reply-void`, `test:host-oidc`, `test:host-rls`, `test:host-differential`, `test:ycsb-report`, `test:ycsb-ledger` | `e2e/package.json` |
-| Root chain | `pnpm e2e` runs all 63 `test:*` scripts; `verify` and `preflight` include the inventory gate | `package.json`, `scripts/preflight.mjs` |
-| CI | dedicated steps for the rolled-back-datacenter epoch suite, the reply relay, the three host-infrastructure suites and the YCSB ledger/label helpers; the inventory gate runs in the quality job | `.github/workflows/ci.yml` |
-| Docs | this section; reproduction command list | `docs/maturity.md` |
+| Area       | Change                                                                                                                                                                                          | Files                                                                     |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Gate       | `check-e2e-inventory` with four structural rules and 12 cases                                                                                                                                   | `scripts/check-e2e-inventory.mjs`, `scripts/check-e2e-inventory.test.mjs` |
+| E2E wiring | seven new scripts: `test:federation-epoch`, `test:reply-void`, `test:host-oidc`, `test:host-rls`, `test:host-differential`, `test:ycsb-report`, `test:ycsb-ledger`                              | `e2e/package.json`                                                        |
+| Root chain | `pnpm e2e` runs all 63 `test:*` scripts; `verify` and `preflight` include the inventory gate                                                                                                    | `package.json`, `scripts/preflight.mjs`                                   |
+| CI         | dedicated steps for the rolled-back-datacenter epoch suite, the reply relay, the three host-infrastructure suites and the YCSB ledger/label helpers; the inventory gate runs in the quality job | `.github/workflows/ci.yml`                                                |
+| Docs       | this section; reproduction command list                                                                                                                                                         | `docs/maturity.md`                                                        |
 
 ### Acceptance
 
-| Criterion | Result |
-| --------- | ------ |
-| `check-e2e-inventory` | pass — 66 test files, 63 `test:*` scripts, 63 in the root `e2e` chain |
-| new script self-tests | 12 passed |
-| `check:e2e-inventory` coverage | lines 96.77 / branches 97.30 / functions 100.00 |
-| `check:gates`, `check:hooks`, `check:english` | pass |
-| local preflight | 19 / 19 steps on the clean commit (see ROADMAP) |
-| CI run | 55 / 55 jobs green — run [49833679034](https://github.com/AgentiX-E/db-stack/actions/runs/49833679034) on `6497836` (`508260c` local tree) |
+| Criterion                                     | Result                                                                                                                                     |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `check-e2e-inventory`                         | pass — 66 test files, 63 `test:*` scripts, 63 in the root `e2e` chain                                                                      |
+| new script self-tests                         | 12 passed                                                                                                                                  |
+| `check:e2e-inventory` coverage                | lines 96.77 / branches 97.30 / functions 100.00                                                                                            |
+| `check:gates`, `check:hooks`, `check:english` | pass                                                                                                                                       |
+| local preflight                               | 19 / 19 steps on the clean commit (see ROADMAP)                                                                                            |
+| CI run                                        | 55 / 55 jobs green — run [49833679034](https://github.com/AgentiX-E/db-stack/actions/runs/49833679034) on `6497836` (`508260c` local tree) |
 
 ## IT-341 — replicated content-addressed artifacts
 
@@ -8930,51 +8950,51 @@ position and a node that never held the artifact answers for its digest after a 
 
 ### What is replicated
 
-| Piece | Contract |
-| ----- | -------- |
+| Piece     | Contract                                                                                                                                                                                                     |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Wire form | `ARTIFACT_ENTRY_TYPE = 'cluster-artifact'`; envelope `{ id, op: 'put', digest, sizeBytes, content }` with canonical base64 and strict shape checks (`decodeArtifact` answers `marker` / `version` / `shape`) |
-| Identity | `computeDigest` — the same SHA-256 the node-side `ArtifactStore` uses; no second content addressing |
-| Register | `ArtifactRegister`: deterministic `absorb`, `store` once per digest, defensive copies, `verify`, sorted `list`, snapshot `encode`/`decode` that re-verifies every entry |
-| Client | `ClusterArtifactStore`: leader-only `put` resolved from this replica's apply, barrier-aware `get`, `verify`, `list`, `state` |
-| Snapshot | `ArtifactReplica` decorator frames the register in front of the inner snapshot (`frameArtifacts` / `unframeArtifacts`, magic `DBAR`); an unframed snapshot passes through |
-| Ports | `ArtifactReplicationPort` (`proposeAt`, `waitForApplied`, `isLeader`, `leaderId`, optional `readBarrier`) with `raftGroupArtifactPort` and `raftAdapterArtifactPort` |
+| Identity  | `computeDigest` — the same SHA-256 the node-side `ArtifactStore` uses; no second content addressing                                                                                                          |
+| Register  | `ArtifactRegister`: deterministic `absorb`, `store` once per digest, defensive copies, `verify`, sorted `list`, snapshot `encode`/`decode` that re-verifies every entry                                      |
+| Client    | `ClusterArtifactStore`: leader-only `put` resolved from this replica's apply, barrier-aware `get`, `verify`, `list`, `state`                                                                                 |
+| Snapshot  | `ArtifactReplica` decorator frames the register in front of the inner snapshot (`frameArtifacts` / `unframeArtifacts`, magic `DBAR`); an unframed snapshot passes through                                    |
+| Ports     | `ArtifactReplicationPort` (`proposeAt`, `waitForApplied`, `isLeader`, `leaderId`, optional `readBarrier`) with `raftGroupArtifactPort` and `raftAdapterArtifactPort`                                         |
 
 ### Failure semantics
 
-| Event | Answer |
-| ----- | ------ |
-| duplicate `put` of identical bytes | `stored: false` with the same manifest, on every replica |
-| `put` on a follower | `ArtifactNotOrderedByMemberError`, `code: 'E_NOT_ORDERED'`, `leaderId` in a field |
-| committed entry whose bytes do not match its digest | `E_DIGEST_MISMATCH` (`ArtifactDigestMismatchError`); state unchanged |
-| committed entry whose size does not match its bytes | `E_ARTIFACT_MALFORMED` (`ArtifactMalformedError`); state unchanged |
-| no answer within the apply deadline | `ArtifactTimeoutError`, `code: 'E_ARTIFACT_TIMEOUT'`; waiter removed |
-| leader killed | every survivor that applied the entry reads the bytes and verifies them |
-| whole cluster restart | the registry is rebuilt from the durable Raft log; `get`/`verify` answer again |
-| artifact entry on apply | consumed by the register and never reaches the engine |
+| Event                                               | Answer                                                                            |
+| --------------------------------------------------- | --------------------------------------------------------------------------------- |
+| duplicate `put` of identical bytes                  | `stored: false` with the same manifest, on every replica                          |
+| `put` on a follower                                 | `ArtifactNotOrderedByMemberError`, `code: 'E_NOT_ORDERED'`, `leaderId` in a field |
+| committed entry whose bytes do not match its digest | `E_DIGEST_MISMATCH` (`ArtifactDigestMismatchError`); state unchanged              |
+| committed entry whose size does not match its bytes | `E_ARTIFACT_MALFORMED` (`ArtifactMalformedError`); state unchanged                |
+| no answer within the apply deadline                 | `ArtifactTimeoutError`, `code: 'E_ARTIFACT_TIMEOUT'`; waiter removed              |
+| leader killed                                       | every survivor that applied the entry reads the bytes and verifies them           |
+| whole cluster restart                               | the registry is rebuilt from the durable Raft log; `get`/`verify` answer again    |
+| artifact entry on apply                             | consumed by the register and never reaches the engine                             |
 
 ### Changes
 
-| Area | Change | Files |
-| ---- | ------ | ----- |
-| Wire and register | `ArtifactCommand`, `ArtifactRegister`, snapshot-verified encode/decode | `packages/cluster/src/tiering/ArtifactCommand.ts`, `ArtifactRegister.ts` |
-| Replica and client | `ArtifactReplica` decorator, `ClusterArtifactStore`, ports and refusals | `packages/cluster/src/tiering/ArtifactReplica.ts`, `ClusterArtifactStore.ts` |
-| Public surface | tiering exports from the package root; `VerificationResult` renamed `ArtifactVerificationResult` to avoid the snapshot type's name | `packages/cluster/src/index.ts`, `ArtifactStore.ts` |
-| Tests | 46 unit cases (100 % lines / branches / functions on the four new files); 7 real-process e2e cases | `packages/cluster/src/__tests__/unit/IT341-*.test.ts`, `e2e/tests/artifact-replication.test.ts` |
-| E2E wiring | harness commands `artifact:put|get|verify|list|state`, apply-path consumption, snapshot framing, `test:artifact-store` in the root chain and CI | `e2e/harness/raft-node.mjs`, `e2e/harness/support.ts`, `e2e/package.json`, `package.json`, `.github/workflows/ci.yml` |
-| Docs and gates | cluster docs page; mutation target includes the four new files; test counts refreshed | `packages/cluster/docs/artifacts.md`, `packages/cluster/docs/README.md`, `packages/cluster/README.md`, `mutation/targets.mjs` |
+| Area               | Change                                                                                                                             | Files                                                                                                                         |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Wire and register  | `ArtifactCommand`, `ArtifactRegister`, snapshot-verified encode/decode                                                             | `packages/cluster/src/tiering/ArtifactCommand.ts`, `ArtifactRegister.ts`                                                      |
+| Replica and client | `ArtifactReplica` decorator, `ClusterArtifactStore`, ports and refusals                                                            | `packages/cluster/src/tiering/ArtifactReplica.ts`, `ClusterArtifactStore.ts`                                                  |
+| Public surface     | tiering exports from the package root; `VerificationResult` renamed `ArtifactVerificationResult` to avoid the snapshot type's name | `packages/cluster/src/index.ts`, `ArtifactStore.ts`                                                                           |
+| Tests              | 46 unit cases (100 % lines / branches / functions on the four new files); 7 real-process e2e cases                                 | `packages/cluster/src/__tests__/unit/IT341-*.test.ts`, `e2e/tests/artifact-replication.test.ts`                               |
+| E2E wiring         | harness commands `artifact:put                                                                                                     | get                                                                                                                           | verify | list | state`, apply-path consumption, snapshot framing, `test:artifact-store` in the root chain and CI | `e2e/harness/raft-node.mjs`, `e2e/harness/support.ts`, `e2e/package.json`, `package.json`, `.github/workflows/ci.yml` |
+| Docs and gates     | cluster docs page; mutation target includes the four new files; test counts refreshed                                              | `packages/cluster/docs/artifacts.md`, `packages/cluster/docs/README.md`, `packages/cluster/README.md`, `mutation/targets.mjs` |
 
 ### Acceptance
 
-| Criterion | Result |
-| --------- | ------ |
-| new unit suites | 46 passed (28 wire/register/replica + 18 store/ports) |
-| new-file coverage | lines 100 / branches 100 / functions 100 |
-| e2e ART1..ART7 (real 3-node Raft over mTLS, leader kill, whole-cluster restart) | 7 passed locally (3.6 s) |
-| cluster suite | 3 549 tests in 269 files (one pre-existing `/nonexistent` environment case differs in the sandbox; CI is the verdict) |
-| mutation targets | the four new files are added to the cluster target; thresholds unchanged (92 / 88 / 86); cluster mutation score 97.64 (new files: `ArtifactCommand` 92.71, `ArtifactRegister` 90.91, `ArtifactReplica` 90.00, `ClusterArtifactStore` 88.30) |
-| `check:gates`, `check:e2e-inventory`, `check:docs-api`, `check:public-types`, `check:doc-examples`, `check:english` | pass |
-| local preflight | 19 / 19 steps on clean commit `e65af9e` (and on `ca40ebf`, the mutation config fix) |
-| CI run | 55 / 55 jobs green — run [49854148315](https://github.com/AgentiX-E/db-stack/actions/runs/49854148315) on `e7097e4`; cluster mutation requires the artifact suites in `vitest.mutation.config.ts`, which the first run caught as four files at 0 % NoCoverage |
+| Criterion                                                                                                           | Result                                                                                                                                                                                                                                                        |
+| ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| new unit suites                                                                                                     | 46 passed (28 wire/register/replica + 18 store/ports)                                                                                                                                                                                                         |
+| new-file coverage                                                                                                   | lines 100 / branches 100 / functions 100                                                                                                                                                                                                                      |
+| e2e ART1..ART7 (real 3-node Raft over mTLS, leader kill, whole-cluster restart)                                     | 7 passed locally (3.6 s)                                                                                                                                                                                                                                      |
+| cluster suite                                                                                                       | 3 549 tests in 269 files (one pre-existing `/nonexistent` environment case differs in the sandbox; CI is the verdict)                                                                                                                                         |
+| mutation targets                                                                                                    | the four new files are added to the cluster target; thresholds unchanged (92 / 88 / 86); cluster mutation score 97.64 (new files: `ArtifactCommand` 92.71, `ArtifactRegister` 90.91, `ArtifactReplica` 90.00, `ClusterArtifactStore` 88.30)                   |
+| `check:gates`, `check:e2e-inventory`, `check:docs-api`, `check:public-types`, `check:doc-examples`, `check:english` | pass                                                                                                                                                                                                                                                          |
+| local preflight                                                                                                     | 19 / 19 steps on clean commit `e65af9e` (and on `ca40ebf`, the mutation config fix)                                                                                                                                                                           |
+| CI run                                                                                                              | 55 / 55 jobs green — run [49854148315](https://github.com/AgentiX-E/db-stack/actions/runs/49854148315) on `e7097e4`; cluster mutation requires the artifact suites in `vitest.mutation.config.ts`, which the first run caught as four files at 0 % NoCoverage |
 
 ## IT-342 — replicated audit trail over Raft
 
@@ -9021,16 +9041,16 @@ same `sealEntry` the node stores use, and an exported trail verifies byte for by
 
 ### Acceptance
 
-| Criterion                                                                                                                                                                                         | Result                                                                                                                |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| new unit suites                                                                                                                                                                                   | 37 passed (25 register/wire/replica/verifier + 12 client/ports)                                                       |
-| new-file coverage                                                                                                                                                                                 | lines 100 / branches 100 / functions 100                                                                              |
-| e2e AUD1..AUD9 (real 3-node Raft over mTLS: three writers, retry, anchors, conflict, stale epoch, missing parent, follower refusal, leader kill with `verifyTrail` export, whole-cluster restart) | 9 passed locally (6.0 s)                                                                                              |
-| cluster suite                                                                                                                                                                                     | 3 586 tests in 271 files (one pre-existing `/nonexistent` environment case differs in the sandbox; CI is the verdict) |
-| mutation targets                                                                                                                                                                                  | the four new files and both suites are added; thresholds unchanged (92 / 88 / 86); cluster mutation score 95.76 (new files: `AuditCommand` 94.67, `AuditRegister` 85.74, `AuditReplica` 83.33, `ClusterAuditTrail` 93.18)                                     |
-| `check:gates`, `check:e2e-inventory` (68 / 65 / 65), `check:docs-api`, `check:public-types`, `check:doc-examples`, `check:english`                                                                | pass                                                                                                                  |
-| local preflight                                                                                                                                                                                   | 19 / 19 steps on clean commit `b055eff`                                                                                           |
-| CI run                                                                                                                                                                                            | 55 / 55 jobs green — run [49934047908](https://github.com/AgentiX-E/db-stack/actions/runs/49934047908) on `1330a60` (`b055eff` local tree)                                                                                           |
+| Criterion                                                                                                                                                                                         | Result                                                                                                                                                                                                                    |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| new unit suites                                                                                                                                                                                   | 37 passed (25 register/wire/replica/verifier + 12 client/ports)                                                                                                                                                           |
+| new-file coverage                                                                                                                                                                                 | lines 100 / branches 100 / functions 100                                                                                                                                                                                  |
+| e2e AUD1..AUD9 (real 3-node Raft over mTLS: three writers, retry, anchors, conflict, stale epoch, missing parent, follower refusal, leader kill with `verifyTrail` export, whole-cluster restart) | 9 passed locally (6.0 s)                                                                                                                                                                                                  |
+| cluster suite                                                                                                                                                                                     | 3 586 tests in 271 files (one pre-existing `/nonexistent` environment case differs in the sandbox; CI is the verdict)                                                                                                     |
+| mutation targets                                                                                                                                                                                  | the four new files and both suites are added; thresholds unchanged (92 / 88 / 86); cluster mutation score 95.76 (new files: `AuditCommand` 94.67, `AuditRegister` 85.74, `AuditReplica` 83.33, `ClusterAuditTrail` 93.18) |
+| `check:gates`, `check:e2e-inventory` (68 / 65 / 65), `check:docs-api`, `check:public-types`, `check:doc-examples`, `check:english`                                                                | pass                                                                                                                                                                                                                      |
+| local preflight                                                                                                                                                                                   | 19 / 19 steps on clean commit `b055eff`                                                                                                                                                                                   |
+| CI run                                                                                                                                                                                            | 55 / 55 jobs green — run [49934047908](https://github.com/AgentiX-E/db-stack/actions/runs/49934047908) on `1330a60` (`b055eff` local tree)                                                                                |
 
 ## IT-343 — federation carriage of audit envelopes and artifacts
 
@@ -9043,51 +9063,51 @@ forking either mirror.
 
 ### What crosses the datacenter
 
-| Piece | Contract |
-| ----- | -------- |
-| Record | `CARRIAGE_MARKER = '__dbCarriage'`, `CARRIAGE_VERSION = 1`, `CARRIAGE_ENTRY_TYPE = 'cluster-carriage'`; `{ kind: 'audit', home, epoch, envelope }` or `{ kind: 'artifact', home, epoch, artifact: { digest, sizeBytes, content } }`; strict codec (`marker` / `version` / `shape` refusals) and canonical base64 only |
-| Fence | `CarriageFence`: `admits` refuses another home (`E_CARRIAGE_NOT_HOME`), a stale epoch (`E_CARRIAGE_EPOCH_STALE`) and an unleased epoch (`E_CARRIAGE_EPOCH_UNLEASED`); `promote` refuses an empty home or non-increasing epoch (`E_CARRIAGE_PROMOTION`) |
+| Piece  | Contract                                                                                                                                                                                                                                                                                                                                                   |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Record | `CARRIAGE_MARKER = '__dbCarriage'`, `CARRIAGE_VERSION = 1`, `CARRIAGE_ENTRY_TYPE = 'cluster-carriage'`; `{ kind: 'audit', home, epoch, envelope }` or `{ kind: 'artifact', home, epoch, artifact: { digest, sizeBytes, content } }`; strict codec (`marker` / `version` / `shape` refusals) and canonical base64 only                                      |
+| Fence  | `CarriageFence`: `admits` refuses another home (`E_CARRIAGE_NOT_HOME`), a stale epoch (`E_CARRIAGE_EPOCH_STALE`) and an unleased epoch (`E_CARRIAGE_EPOCH_UNLEASED`); `promote` refuses an empty home or non-increasing epoch (`E_CARRIAGE_PROMOTION`)                                                                                                     |
 | Mirror | `CarriageInbox`: per-home contiguous audit LSNs (`E_CARRIAGE_AUDIT_ORDER`), conflicting replay of a committed LSN (`E_CARRIAGE_CONFLICT`), artifact size/digest mismatch (`E_CARRIAGE_ARTIFACT_MISMATCH`), identical replays counted as duplicates without a second sink call, optional `CarriageSink` apply hooks, `verify()` per-home continuity summary |
-| Relay | `CarriageRelay`: one outbox entry per target, ordered pump over `ITransport`, acknowledgement wait with unref'd deadline, parked backed-off entries, named transport refusal (`E_CARRIAGE_DELIVERY_REFUSED`) and timeout (`E_CARRIAGE_ACK_TIMEOUT`), peer refusal carried verbatim in the verdict |
+| Relay  | `CarriageRelay`: one outbox entry per target, ordered pump over `ITransport`, acknowledgement wait with unref'd deadline, parked backed-off entries, named transport refusal (`E_CARRIAGE_DELIVERY_REFUSED`) and timeout (`E_CARRIAGE_ACK_TIMEOUT`), peer refusal carried verbatim in the verdict                                                          |
 
 ### Failure semantics
 
-| Event | Answer |
-| ----- | ------ |
-| record from another home | `E_CARRIAGE_NOT_HOME` (`CarriageNotHomeError`), mirror unchanged, counted refused |
-| record epoch below current | `E_CARRIAGE_EPOCH_STALE` (`CarriageEpochStaleError`) |
-| record epoch above current | `E_CARRIAGE_EPOCH_UNLEASED` (`CarriageEpochUnleasedError`) |
-| promotion without a strictly higher epoch | `E_CARRIAGE_PROMOTION` (`CarriagePromotionError`) |
-| audit LSN skipping or rewinding its home | `E_CARRIAGE_AUDIT_ORDER` (`CarriageAuditOrderError`) |
-| same home/LSN with different envelope | `E_CARRIAGE_CONFLICT` (`CarriageConflictError`) |
-| artifact bytes disagree with size or digest | `E_CARRIAGE_ARTIFACT_MISMATCH` (`CarriageArtifactMismatchError`) |
-| malformed record on the wire | `E_CARRIAGE_WIRE` (`CarriageWireError`) with `reason` |
-| transport returns `false` or throws | `E_CARRIAGE_DELIVERY_REFUSED`, outbox entry charged with the reason |
-| no acknowledgement before the deadline | `E_CARRIAGE_ACK_TIMEOUT` |
+| Event                                       | Answer                                                                            |
+| ------------------------------------------- | --------------------------------------------------------------------------------- |
+| record from another home                    | `E_CARRIAGE_NOT_HOME` (`CarriageNotHomeError`), mirror unchanged, counted refused |
+| record epoch below current                  | `E_CARRIAGE_EPOCH_STALE` (`CarriageEpochStaleError`)                              |
+| record epoch above current                  | `E_CARRIAGE_EPOCH_UNLEASED` (`CarriageEpochUnleasedError`)                        |
+| promotion without a strictly higher epoch   | `E_CARRIAGE_PROMOTION` (`CarriagePromotionError`)                                 |
+| audit LSN skipping or rewinding its home    | `E_CARRIAGE_AUDIT_ORDER` (`CarriageAuditOrderError`)                              |
+| same home/LSN with different envelope       | `E_CARRIAGE_CONFLICT` (`CarriageConflictError`)                                   |
+| artifact bytes disagree with size or digest | `E_CARRIAGE_ARTIFACT_MISMATCH` (`CarriageArtifactMismatchError`)                  |
+| malformed record on the wire                | `E_CARRIAGE_WIRE` (`CarriageWireError`) with `reason`                             |
+| transport returns `false` or throws         | `E_CARRIAGE_DELIVERY_REFUSED`, outbox entry charged with the reason               |
+| no acknowledgement before the deadline      | `E_CARRIAGE_ACK_TIMEOUT`                                                          |
 
 ### Changes
 
-| Area | Change | Files |
-| ---- | ------ | ----- |
-| Wire and fence | `CarriedRecord` strict codec, `CarriageFence` with named refusals and promotion | `packages/federation/src/carriage/CarriedRecord.ts`, `CarriageFence.ts` |
-| Mirror and relay | `CarriageInbox` per-home continuity, digest checks and duplicates; `CarriageRelay` outbox pump, acknowledgements and status | `packages/federation/src/carriage/CarriageInbox.ts`, `CarriageRelay.ts` |
-| Public surface | carriage layer exported from the package root | `packages/federation/src/carriage/index.ts`, `packages/federation/src/index.ts` |
-| Tests | 22 unit cases at 100 % lines / branches / functions on the four files; 5 real-process e2e cases | `packages/federation/src/__tests__/unit/IT343-*.test.ts`, `e2e/tests/federation-carriage.test.ts` |
-| E2E wiring | raft-node carriage host (mTLS outbox relay + mirror), carriage IPC commands, `test:federation-carriage` in root chain and CI | `e2e/harness/raft-node.mjs`, `e2e/harness/support.ts`, `e2e/package.json`, `package.json`, `.github/workflows/ci.yml` |
-| Docs and gates | federation carriage page; mutation target and suites include the four files | `packages/federation/docs/audit-artifact-carriage.md`, `mutation/targets.mjs`, `packages/federation/vitest.mutation.config.ts` |
+| Area             | Change                                                                                                                       | Files                                                                                                                          |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Wire and fence   | `CarriedRecord` strict codec, `CarriageFence` with named refusals and promotion                                              | `packages/federation/src/carriage/CarriedRecord.ts`, `CarriageFence.ts`                                                        |
+| Mirror and relay | `CarriageInbox` per-home continuity, digest checks and duplicates; `CarriageRelay` outbox pump, acknowledgements and status  | `packages/federation/src/carriage/CarriageInbox.ts`, `CarriageRelay.ts`                                                        |
+| Public surface   | carriage layer exported from the package root                                                                                | `packages/federation/src/carriage/index.ts`, `packages/federation/src/index.ts`                                                |
+| Tests            | 22 unit cases at 100 % lines / branches / functions on the four files; 5 real-process e2e cases                              | `packages/federation/src/__tests__/unit/IT343-*.test.ts`, `e2e/tests/federation-carriage.test.ts`                              |
+| E2E wiring       | raft-node carriage host (mTLS outbox relay + mirror), carriage IPC commands, `test:federation-carriage` in root chain and CI | `e2e/harness/raft-node.mjs`, `e2e/harness/support.ts`, `e2e/package.json`, `package.json`, `.github/workflows/ci.yml`          |
+| Docs and gates   | federation carriage page; mutation target and suites include the four files                                                  | `packages/federation/docs/audit-artifact-carriage.md`, `mutation/targets.mjs`, `packages/federation/vitest.mutation.config.ts` |
 
 ### Acceptance
 
-| Criterion | Result |
-| --------- | ------ |
-| new unit suites | 22 passed (14 records/fence/mirror + 8 relay) |
-| new-file coverage | lines 100 / branches 100 / functions 100 |
-| e2e CAR1..CAR5 (two real 3-node Raft clusters over TLS 1.3 mTLS) | 5 passed locally (3.4 s) |
-| federation suite | 2 325 tests in 177 files (exit 0 on the full coverage run; 22 new cases) |
-| federation mutation | 96.48 % overall (thresholds unchanged: 85 / 75 / 70); new carriage files 83.24 (CarriedRecord) / 83.02 (CarriageFence) / 85.83 (CarriageInbox) / 85.52 (CarriageRelay), no NoCoverage; timeout ledger passed |
-| `check:gates`, `check:e2e-inventory` (69 / 66 / 66), `check:docs-api`, `check:public-types`, `check:doc-examples`, `check:english` | pass |
-| local preflight | 19 / 19 steps on clean commit `b2a8039` |
-| CI run | 55 / 55 jobs green — run [49953495970](https://github.com/AgentiX-E/db-stack/actions/runs/49953495970) on `66feb69` (`b2a8039` local tree) |
+| Criterion                                                                                                                          | Result                                                                                                                                                                                                       |
+| ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| new unit suites                                                                                                                    | 22 passed (14 records/fence/mirror + 8 relay)                                                                                                                                                                |
+| new-file coverage                                                                                                                  | lines 100 / branches 100 / functions 100                                                                                                                                                                     |
+| e2e CAR1..CAR5 (two real 3-node Raft clusters over TLS 1.3 mTLS)                                                                   | 5 passed locally (3.4 s)                                                                                                                                                                                     |
+| federation suite                                                                                                                   | 2 325 tests in 177 files (exit 0 on the full coverage run; 22 new cases)                                                                                                                                     |
+| federation mutation                                                                                                                | 96.48 % overall (thresholds unchanged: 85 / 75 / 70); new carriage files 83.24 (CarriedRecord) / 83.02 (CarriageFence) / 85.83 (CarriageInbox) / 85.52 (CarriageRelay), no NoCoverage; timeout ledger passed |
+| `check:gates`, `check:e2e-inventory` (69 / 66 / 66), `check:docs-api`, `check:public-types`, `check:doc-examples`, `check:english` | pass                                                                                                                                                                                                         |
+| local preflight                                                                                                                    | 19 / 19 steps on clean commit `b2a8039`                                                                                                                                                                      |
+| CI run                                                                                                                             | 55 / 55 jobs green — run [49953495970](https://github.com/AgentiX-E/db-stack/actions/runs/49953495970) on `66feb69` (`b2a8039` local tree)                                                                   |
 
 ### Residue
 
@@ -9104,52 +9124,52 @@ witness and feed those records back to `verify()` as first-class anchors.
 
 ### Projected labels and anchor records
 
-| Surface | Closed set or shape |
-| ------- | ------------------- |
-| `operations` | `compile`, `freeze`, `propose`, `approve`, `execute`, `replan`, `other` |
-| `results` | `success`, `failure`, `denied`, `other` |
-| `rejectCodes` | `E_AUDIT_KEY_CONFLICT`, `E_AUDIT_EPOCH_STALE`, `E_AUDIT_CAUSAL_MISSING`, `E_AUDIT_NOT_ORDERED`, `E_AUDIT_TIMEOUT`, `other` |
-| `generations` | sorted `{ generation, count }` from non-negative safe-integer `details.generation`; missing or malformed values counted in `ungenerated` |
-| projection digest | SHA-256 over `db-cluster/audit/projection/v1` + newline + canonical JSON of the body (version, lsn, entries, label tables, heads) |
-| anchor record | `{ writer, seq, hash }` (`ChainHead`), stored append-only in memory or as JSON lines at `path` |
+| Surface           | Closed set or shape                                                                                                                      |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `operations`      | `compile`, `freeze`, `propose`, `approve`, `execute`, `replan`, `other`                                                                  |
+| `results`         | `success`, `failure`, `denied`, `other`                                                                                                  |
+| `rejectCodes`     | `E_AUDIT_KEY_CONFLICT`, `E_AUDIT_EPOCH_STALE`, `E_AUDIT_CAUSAL_MISSING`, `E_AUDIT_NOT_ORDERED`, `E_AUDIT_TIMEOUT`, `other`               |
+| `generations`     | sorted `{ generation, count }` from non-negative safe-integer `details.generation`; missing or malformed values counted in `ungenerated` |
+| projection digest | SHA-256 over `db-cluster/audit/projection/v1` + newline + canonical JSON of the body (version, lsn, entries, label tables, heads)        |
+| anchor record     | `{ writer, seq, hash }` (`ChainHead`), stored append-only in memory or as JSON lines at `path`                                           |
 
 ### Failure semantics
 
-| Event | Answer |
-| ----- | ------ |
-| projection `upTo` not a non-negative integer, or beyond the supplied trail | `E_AUDIT_PROJECTION_RANGE` (`AuditProjectionError`) |
-| projection input LSNs not contiguous from 1 | `E_AUDIT_PROJECTION_ORDER` (`AuditProjectionError`) |
-| projection entry without a valid chain link | `E_AUDIT_PROJECTION_ENTRY` (`AuditProjectionError`) |
-| anchor position re-signed to a different hash | `E_ANCHOR_CONFLICT` (`AnchorConflictError`) |
-| anchor position below the writer's anchored head | `E_ANCHOR_ROLLBACK` (`AnchorRollbackError`) |
-| malformed anchor record or witness line | `E_ANCHOR_RECORD` (`AnchorRecordError`) |
-| publishing heads of a trail that did not verify | `E_ANCHOR_TRAIL_INVALID` (`AnchorTrailInvalidError`) |
-| missing anchor for a writer head | `verify()` reports `external.anchored: false`, writer in `headUnanchored`; `ok: false` under `requireAnchors` |
-| mismatched anchor digest | `external.mismatched: [{ writer, seq, hash, reason: 'hash-mismatch' }]`, `ok: false` |
+| Event                                                                      | Answer                                                                                                        |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| projection `upTo` not a non-negative integer, or beyond the supplied trail | `E_AUDIT_PROJECTION_RANGE` (`AuditProjectionError`)                                                           |
+| projection input LSNs not contiguous from 1                                | `E_AUDIT_PROJECTION_ORDER` (`AuditProjectionError`)                                                           |
+| projection entry without a valid chain link                                | `E_AUDIT_PROJECTION_ENTRY` (`AuditProjectionError`)                                                           |
+| anchor position re-signed to a different hash                              | `E_ANCHOR_CONFLICT` (`AnchorConflictError`)                                                                   |
+| anchor position below the writer's anchored head                           | `E_ANCHOR_ROLLBACK` (`AnchorRollbackError`)                                                                   |
+| malformed anchor record or witness line                                    | `E_ANCHOR_RECORD` (`AnchorRecordError`)                                                                       |
+| publishing heads of a trail that did not verify                            | `E_ANCHOR_TRAIL_INVALID` (`AnchorTrailInvalidError`)                                                          |
+| missing anchor for a writer head                                           | `verify()` reports `external.anchored: false`, writer in `headUnanchored`; `ok: false` under `requireAnchors` |
+| mismatched anchor digest                                                   | `external.mismatched: [{ writer, seq, hash, reason: 'hash-mismatch' }]`, `ok: false`                          |
 
 ### Changes
 
-| Area | Change | Files |
-| ---- | ------ | ----- |
-| Projection | `projectAudit`, closed label constants, `AuditProjectionError`; `ClusterAuditTrail.project` after the read barrier | `packages/cluster/src/audit/AuditProjection.ts`, `ClusterAuditTrail.ts` |
-| Anchors | `AnchorWitness` (memory and JSON-lines), `AuditAnchorPublisher`, named anchor refusals | `packages/cluster/src/audit/AuditAnchors.ts` |
-| Public surface | projection and anchor exports from the package root | `packages/cluster/src/index.ts` |
-| Tests | 16 unit cases at 100 % lines / branches / functions on the two new files; 2 new real-process e2e cases | `packages/cluster/src/__tests__/unit/IT344-audit-projection.test.ts`, `IT344-audit-anchors.test.ts`, `e2e/tests/audit-carrier.test.ts` |
-| E2E wiring | harness `audit:project`, `audit:anchor-publish`, `audit:anchor-verify`, `audit:anchor-records` commands | `e2e/harness/raft-node.mjs`, `e2e/harness/support.ts` |
-| Docs and gates | cluster audit page contract tables; mutation targets and suites include both files | `packages/cluster/docs/audit-carrier.md`, `mutation/targets.mjs`, `packages/cluster/vitest.mutation.config.ts` |
+| Area           | Change                                                                                                             | Files                                                                                                                                  |
+| -------------- | ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Projection     | `projectAudit`, closed label constants, `AuditProjectionError`; `ClusterAuditTrail.project` after the read barrier | `packages/cluster/src/audit/AuditProjection.ts`, `ClusterAuditTrail.ts`                                                                |
+| Anchors        | `AnchorWitness` (memory and JSON-lines), `AuditAnchorPublisher`, named anchor refusals                             | `packages/cluster/src/audit/AuditAnchors.ts`                                                                                           |
+| Public surface | projection and anchor exports from the package root                                                                | `packages/cluster/src/index.ts`                                                                                                        |
+| Tests          | 16 unit cases at 100 % lines / branches / functions on the two new files; 2 new real-process e2e cases             | `packages/cluster/src/__tests__/unit/IT344-audit-projection.test.ts`, `IT344-audit-anchors.test.ts`, `e2e/tests/audit-carrier.test.ts` |
+| E2E wiring     | harness `audit:project`, `audit:anchor-publish`, `audit:anchor-verify`, `audit:anchor-records` commands            | `e2e/harness/raft-node.mjs`, `e2e/harness/support.ts`                                                                                  |
+| Docs and gates | cluster audit page contract tables; mutation targets and suites include both files                                 | `packages/cluster/docs/audit-carrier.md`, `mutation/targets.mjs`, `packages/cluster/vitest.mutation.config.ts`                         |
 
 ### Acceptance
 
-| Criterion | Result |
-| --------- | ------ |
-| new unit suites | 16 passed (6 projection + 10 anchors) |
-| new-file coverage | lines 100 / branches 100 / functions 100 |
-| e2e AUD1..AUD11 (three real Raft processes over mTLS) | 11 passed locally (4.4 s); AUD10 and AUD11 new |
-| cluster suite | 3 601 passed, 1 pre-existing `/nonexistent` environment case failed as root; 3 602 tests in 273 files |
-| cluster mutation | 95.43 % overall (thresholds unchanged: 92 / 88 / 86); new files `AuditAnchors.ts` 90.61, `AuditProjection.ts` 91.79, no NoCoverage |
-| public gates | pass (`check:gates`, `check:e2e-inventory` 69 / 66 / 66, `check:docs-api`, `check:public-types`, `check:doc-examples`, `check:english`) |
-| local preflight | 19 / 19 steps on clean commit `d12a985` |
-| CI run | 55 / 55 jobs green — run [49956798543](https://github.com/AgentiX-E/db-stack/actions/runs/49956798543) on `99408bb` (`d12a985` local tree) |
+| Criterion                                             | Result                                                                                                                                     |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| new unit suites                                       | 16 passed (6 projection + 10 anchors)                                                                                                      |
+| new-file coverage                                     | lines 100 / branches 100 / functions 100                                                                                                   |
+| e2e AUD1..AUD11 (three real Raft processes over mTLS) | 11 passed locally (4.4 s); AUD10 and AUD11 new                                                                                             |
+| cluster suite                                         | 3 601 passed, 1 pre-existing `/nonexistent` environment case failed as root; 3 602 tests in 273 files                                      |
+| cluster mutation                                      | 95.43 % overall (thresholds unchanged: 92 / 88 / 86); new files `AuditAnchors.ts` 90.61, `AuditProjection.ts` 91.79, no NoCoverage         |
+| public gates                                          | pass (`check:gates`, `check:e2e-inventory` 69 / 66 / 66, `check:docs-api`, `check:public-types`, `check:doc-examples`, `check:english`)    |
+| local preflight                                       | 19 / 19 steps on clean commit `d12a985`                                                                                                    |
+| CI run                                                | 55 / 55 jobs green — run [49956798543](https://github.com/AgentiX-E/db-stack/actions/runs/49956798543) on `99408bb` (`d12a985` local tree) |
 
 ### Residue
 
@@ -9169,21 +9189,21 @@ same heads and `verify()` ok, and a follower serves the artifact bytes and verif
 
 ### Changes
 
-| Area | Change | Files |
-| ---- | ------ | ----- |
-| Harness | `raft:snapshot` IPC command over `RaftAdapter.requestSnapshot()` and its message type | `e2e/harness/raft-node.mjs`, `e2e/harness/support.ts` |
-| E2E | `AUD12` spawns an isolated three-node cluster, snapshots after compacted entries, restarts, and checks audits and artifacts | `e2e/tests/audit-carrier.test.ts` |
-| Docs | audit carrier page names `AUD12` and the `DBAU`/`DBAR` restoration path | `packages/cluster/docs/audit-carrier.md` |
+| Area    | Change                                                                                                                      | Files                                                 |
+| ------- | --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| Harness | `raft:snapshot` IPC command over `RaftAdapter.requestSnapshot()` and its message type                                       | `e2e/harness/raft-node.mjs`, `e2e/harness/support.ts` |
+| E2E     | `AUD12` spawns an isolated three-node cluster, snapshots after compacted entries, restarts, and checks audits and artifacts | `e2e/tests/audit-carrier.test.ts`                     |
+| Docs    | audit carrier page names `AUD12` and the `DBAU`/`DBAR` restoration path                                                     | `packages/cluster/docs/audit-carrier.md`              |
 
 ### Acceptance
 
-| Criterion | Result |
-| --------- | ------ |
-| e2e AUD1..AUD12 (three real Raft processes over mTLS) | 12 passed locally (6.8 s); AUD12 new |
-| log compaction observed | each node's `wal` reports a snapshot at index ≥ 4 and a retained floor above 1 |
-| post-restart reads | every member returns the same audit heads and `verify().ok`, follower serves and verifies artifact bytes |
-| local preflight | 19 / 19 steps on clean commit `f64e782` |
-| CI run | 55 / 55 jobs green — run [49962560858](https://github.com/AgentiX-E/db-stack/actions/runs/49962560858) on `426a6ad` (`f64e782` local tree) |
+| Criterion                                             | Result                                                                                                                                     |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| e2e AUD1..AUD12 (three real Raft processes over mTLS) | 12 passed locally (6.8 s); AUD12 new                                                                                                       |
+| log compaction observed                               | each node's `wal` reports a snapshot at index ≥ 4 and a retained floor above 1                                                             |
+| post-restart reads                                    | every member returns the same audit heads and `verify().ok`, follower serves and verifies artifact bytes                                   |
+| local preflight                                       | 19 / 19 steps on clean commit `f64e782`                                                                                                    |
+| CI run                                                | 55 / 55 jobs green — run [49962560858](https://github.com/AgentiX-E/db-stack/actions/runs/49962560858) on `426a6ad` (`f64e782` local tree) |
 
 ### Residue
 
@@ -9200,25 +9220,65 @@ behaviour that is actually tested.
 
 ### Changes
 
-| Area | Change | Files |
-| ---- | ------ | ----- |
-| Tests | 18 unit cases covering exact refusal messages, anchor witness validation and caching, frame boundaries, watermarks, fingerprint conflicts, anchor-floor use and sorting, timer cleanup and short deadlines | `packages/cluster/src/__tests__/unit/IT346-audit-hardening.test.ts` |
-| Mutation suite | new suite included in the cluster mutation config | `packages/cluster/vitest.mutation.config.ts` |
-| Docs and counts | audit carrier page names the suite; cluster README test count refreshed | `packages/cluster/docs/audit-carrier.md`, `packages/cluster/README.md` |
+| Area            | Change                                                                                                                                                                                                     | Files                                                                  |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Tests           | 18 unit cases covering exact refusal messages, anchor witness validation and caching, frame boundaries, watermarks, fingerprint conflicts, anchor-floor use and sorting, timer cleanup and short deadlines | `packages/cluster/src/__tests__/unit/IT346-audit-hardening.test.ts`    |
+| Mutation suite  | new suite included in the cluster mutation config                                                                                                                                                          | `packages/cluster/vitest.mutation.config.ts`                           |
+| Docs and counts | audit carrier page names the suite; cluster README test count refreshed                                                                                                                                    | `packages/cluster/docs/audit-carrier.md`, `packages/cluster/README.md` |
 
 ### Acceptance
 
-| Criterion | Result |
-| --------- | ------ |
-| new unit suite | 18 passed |
+| Criterion                         | Result                                                                                                                                                                                                                                           |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| new unit suite                    | 18 passed                                                                                                                                                                                                                                        |
 | targeted cluster mutation (local) | `AuditProjection.ts` 98.51 %, `AuditAnchors.ts` 97.79 %, `AuditCommand.ts` 96.67 %, `ClusterAuditTrail.ts` 98.88 %, `AuditReplica.ts` 96.67 %, `AuditRegister.ts` 96.20 %, no NoCoverage — up from 91.79 / 90.61 / 94.67 / 93.26 / 83.33 / 85.74 |
-| cluster suite | 3 619 passed, 1 pre-existing `/nonexistent` environment case failed as root; 3 620 tests in 274 files |
-| public gates | pass (`check:gates`, `check:e2e-inventory` 69 / 66 / 66, `check:docs-api`, `check:public-types`, `check:doc-examples`, `check:english`) |
-| local preflight | 19 / 19 steps on clean commit `5294e8a` |
-| CI run | 55 / 55 jobs green — run [49973556737](https://github.com/AgentiX-E/db-stack/actions/runs/49973556737) on `34dc397` (`5294e8a` local tree); cluster mutation job passed with thresholds unchanged (92 / 88 / 86) |
+| cluster suite                     | 3 619 passed, 1 pre-existing `/nonexistent` environment case failed as root; 3 620 tests in 274 files                                                                                                                                            |
+| public gates                      | pass (`check:gates`, `check:e2e-inventory` 69 / 66 / 66, `check:docs-api`, `check:public-types`, `check:doc-examples`, `check:english`)                                                                                                          |
+| local preflight                   | 19 / 19 steps on clean commit `5294e8a`                                                                                                                                                                                                          |
+| CI run                            | 55 / 55 jobs green — run [49973556737](https://github.com/AgentiX-E/db-stack/actions/runs/49973556737) on `34dc397` (`5294e8a` local tree); cluster mutation job passed with thresholds unchanged (92 / 88 / 86)                                 |
 
 ### Residue
 
 The remaining survivors in the six files are defensive type checks whose guards are
 redundant with a downstream integer/regex/probe check, or the equivalent boundary operators
 `>=`/`<=` in the anchor witness and replica watermarks.
+
+## IT-347 — bound the TLA+ models and gate TLC in CI
+
+The TLA+ directory claimed formal verification of joint consensus, but nothing checked the
+specifications. Running TLC on them exposed two defects in the models themselves: the
+`RequestVote` action in `JointConsensus.tla` had no term cap, so `currentTerm` grew without
+bound and the state graph never closed (a 10-minute run had found 29 million distinct states
+with half a million still queued); and `JointConsensusElectionMC.cfg` asserted a liveness
+property that the bounded model cannot satisfy, because the term cap forces terminal deadlock
+states and the specification has no fairness constraint over stuttering steps. The election
+config now checks `SafetyInvariant` exhaustively, `JointConsensus.tla` carries the same term
+cap as the election model, and `tla-check.sh` runs both models under TLC with `-deadlock`,
+verifies a pinned `tla2tools.jar` checksum, enforces a distinct-state floor so a vacuous
+exploration cannot pass, and fails unless TLC reports no error.
+
+### Changes
+
+| Area    | Change                                                                                                                                                                 | Files                                                                                                   |
+| ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Specs   | `RequestVote` term cap in the joint-consensus model; election config is safety-only with the liveness limitation stated; comments name the invariants actually checked | `packages/cluster/tla/JointConsensus.tla`, `JointConsensusElection.tla`, `JointConsensusElectionMC.cfg` |
+| Runner  | pinned `tla2tools.jar` 1.8.0 with SHA-256 check, `-deadlock`, per-model PASS/FAIL summary, state-count floors, temp metadata directory                                 | `packages/cluster/tla/tla-check.sh`                                                                     |
+| CI gate | new `tla-model-check` job with Java 17, wired into `ci-summary` needs, table and failure loop                                                                          | `.github/workflows/ci.yml`                                                                              |
+| Docs    | READMEs name the two real specs and the CI gate                                                                                                                        | `README.md`, `packages/cluster/README.md`                                                               |
+
+### Acceptance
+
+| Criterion                              | Result                                                                                                                                          |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `JointConsensus` bounded model         | TLC passed, 4 033 states generated / 706 distinct in < 1 s (floor 700)                                                                          |
+| `JointConsensusElection` bounded model | TLC passed, 985 states generated / 238 distinct in < 1 s (floor 230)                                                                            |
+| `pnpm tla-check`                       | passes with pinned checksum, state-count floors, no `Error:` in TLC output                                                                      |
+| public gates                           | pass (`check:gates`, `check:e2e-inventory`, `check:docs-api`, `check:public-types`, `check:doc-examples`, `check:english`, `check:test-counts`) |
+| local preflight                        | pending                                                                                                                                         |
+| CI run                                 | pending                                                                                                                                         |
+
+### Residue
+
+P3-50's rewrite (a model that carries a log and a joint configuration with a dual-majority
+commit rule) remains open; the liveness property of the election model remains outside the
+bounded check.
