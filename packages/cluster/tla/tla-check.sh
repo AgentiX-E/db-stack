@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # tla-check.sh — run TLC over every bounded Raft specification.
 #
-# The specifications are bounded by MaxTerm so their state graphs are finite.
+# The specifications are bounded by MaxTerm and MaxLog so their state graphs
+# are finite; JointConfig additionally bounds Values to one symbol.
 # `-deadlock` is required: a bounded run always ends in a state where no term
 # can be incremented further, and that terminal state is the boundary of the
 # explored space rather than a failure. A run passes only when TLC reports
@@ -56,14 +57,16 @@ min_states_for() {
     JointConsensus) echo 700 ;;
     JointConsensusElection) echo 230 ;;
     LogReplication) echo 10000 ;;
+    JointConfig) echo 500000 ;;
     *) echo 0 ;;
   esac
 }
 
 MODELS=("$@")
 if [ "${#MODELS[@]}" -eq 0 ]; then
-  MODELS=("$SCRIPT_DIR/JointConsensus.tla" "$SCRIPT_DIR/JointConsensusElection.tla" "$SCRIPT_DIR/LogReplication.tla")
+  MODELS=("$SCRIPT_DIR/JointConsensus.tla" "$SCRIPT_DIR/JointConsensusElection.tla" "$SCRIPT_DIR/LogReplication.tla" "$SCRIPT_DIR/JointConfig.tla")
 fi
+WORKERS="${TLA_WORKERS:-4}"
 
 WORKDIR="$(mktemp -d)"
 trap 'rm -rf "$WORKDIR"' EXIT
@@ -76,12 +79,12 @@ for model in "${MODELS[@]}"; do
   echo "Model checking ${name} (config $(basename "$cfg"))..."
   if [ -f "$cfg" ]; then
     rc=0
-    java -XX:+UseParallelGC -cp "$TLA_JAR" tlc2.TLC -modelcheck -deadlock \
-      -workers 1 -metadir "$WORKDIR/states-${name}" -config "$cfg" "$model" >"$log" 2>&1 || rc=$?
+    java -Xmx2g -XX:+UseParallelGC -cp "$TLA_JAR" tlc2.TLC -modelcheck -deadlock \
+      -workers "$WORKERS" -metadir "$WORKDIR/states-${name}" -config "$cfg" "$model" >"$log" 2>&1 || rc=$?
   else
     rc=0
-    java -XX:+UseParallelGC -cp "$TLA_JAR" tlc2.TLC -modelcheck -deadlock \
-      -workers 1 -metadir "$WORKDIR/states-${name}" "$model" >"$log" 2>&1 || rc=$?
+    java -Xmx2g -XX:+UseParallelGC -cp "$TLA_JAR" tlc2.TLC -modelcheck -deadlock \
+      -workers "$WORKERS" -metadir "$WORKDIR/states-${name}" "$model" >"$log" 2>&1 || rc=$?
   fi
   if [ "$rc" -ne 0 ] || ! grep -q "Model checking completed. No error has been found." "$log"; then
     echo "FAIL: ${name} (exit ${rc})"

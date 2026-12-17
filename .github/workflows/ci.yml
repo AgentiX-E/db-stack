@@ -133,8 +133,8 @@ jobs:
   # ── Formal verification ────────────────────────────────────────────
   # The TLA+ specifications were checked by hand, which is how a model whose
   # state graph never closed (RequestVote had no term cap) kept the status
-  # "manual" for years. TLC now runs the two bounded models on every push: the
-  # JointConsensus safety model and the election safety model.
+  # "manual" for years. TLC now runs all four bounded models on every push:
+  # JointConsensus, JointConsensusElection, LogReplication and JointConfig.
   tla-model-check:
     name: TLA+ model checking (bounded TLC)
     runs-on: ubuntu-latest
@@ -145,7 +145,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Bounded TLC over JointConsensus, JointConsensusElection and LogReplication
+      - name: Bounded TLC over JointConsensus, JointConsensusElection, LogReplication and JointConfig
         run: bash packages/cluster/tla/tla-check.sh
 
   # ── Unit tests (fast, isolated) ────────────────────────────────────

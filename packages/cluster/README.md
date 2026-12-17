@@ -54,20 +54,20 @@ scalable across shards. db-cluster provides the consensus and cluster orchestrat
 layer that sits beneath your storage engine, giving you production-grade Raft consensus
 without reinventing it.
 
-| Feature                 | db-cluster                                                                                                      |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------- |
-| **Consensus**           | Raft with joint consensus (safe membership changes)                                                             |
-| **Durability**          | SQLite-backed WAL with automatic log compaction                                                                 |
-| **Sharding**            | Multi-RaftGroup per node, online resharding, strategy-based placement                                           |
-| **High Availability**   | Automatic failover, fencing tokens, adaptive election timeouts                                                  |
-| **Linearizable Reads**  | LeaseRead + ReadIndex dual-path for consistent reads                                                            |
-| **Ordered Decisions**   | A decision is a log entry: `RaftDecisionLog` + `DecisionRegister`, engine-agnostic, snapshotted with the engine |
-| **Snapshots**           | InstallSnapshot RPC with chunked streaming                                                                      |
-| **Leadership Transfer** | Graceful handoff with NOOP barrier and drain phase                                                              |
-| **Formal Verification** | TLA+ safety specs for joint consensus and leader election, checked by TLC in CI                                 |
-| **Security**            | mTLS transport, circuit-breaker protection, connection pooling                                                  |
-| **Observability**       | OTEL distributed tracing, structured logging, Prometheus metrics                                                |
-| **Testing**             | Chaos engineering, Jepsen-style validation, LTS soak tests — the totals in [Testing](#testing) are the run's    |
+| Feature                 | db-cluster                                                                                                                    |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| **Consensus**           | Raft with joint consensus (safe membership changes)                                                                           |
+| **Durability**          | SQLite-backed WAL with automatic log compaction                                                                               |
+| **Sharding**            | Multi-RaftGroup per node, online resharding, strategy-based placement                                                         |
+| **High Availability**   | Automatic failover, fencing tokens, adaptive election timeouts                                                                |
+| **Linearizable Reads**  | LeaseRead + ReadIndex dual-path for consistent reads                                                                          |
+| **Ordered Decisions**   | A decision is a log entry: `RaftDecisionLog` + `DecisionRegister`, engine-agnostic, snapshotted with the engine               |
+| **Snapshots**           | InstallSnapshot RPC with chunked streaming                                                                                    |
+| **Leadership Transfer** | Graceful handoff with NOOP barrier and drain phase                                                                            |
+| **Formal Verification** | TLA+ safety specs for joint consensus, leader election, log replication and joint-configuration changes, checked by TLC in CI |
+| **Security**            | mTLS transport, circuit-breaker protection, connection pooling                                                                |
+| **Observability**       | OTEL distributed tracing, structured logging, Prometheus metrics                                                              |
+| **Testing**             | Chaos engineering, Jepsen-style validation, LTS soak tests — the totals in [Testing](#testing) are the run's                  |
 
 ### What db-cluster is NOT
 
@@ -117,24 +117,24 @@ without reinventing it.
 │                                                                   │
 │  ┌─────────────────────────────────────────────────────┐      │
 │  │  TLA+ Formal Verification                            │      │
-│  │  JointConsensus + Election + LogReplication (.tla)   │      │
+│  │  JointConsensus + Election + Replication + Config    │      │
 │  └─────────────────────────────────────────────────────┘      │
 └───────────────────────────────────────────────────────────┘
 ```
 
 ### Module Map
 
-| Module                   | Path                             | Role                                                                |
-| ------------------------ | -------------------------------- | ------------------------------------------------------------------- |
-| **RaftAdapter**          | `src/consensus/core/`            | Raft consensus adapter wrapping @maboke123/raft-core                |
-| **RaftGroupManager**     | `src/consensus/core/`            | Multi-RaftGroup lifecycle and message routing                       |
-| **JointConsensusEngine** | `src/consensus/joint-consensus/` | Two-phase membership change (C_old → C_joint → C_new)               |
-| **Transport**            | `src/consensus/transport/`       | TCP/mTLS/Batched/Shared transport with circuit breaker              |
-| **Storage**              | `src/consensus/storage/`         | SQLite-backed WAL with log compaction                               |
-| **HA**                   | `src/ha/`                        | Failover detection, coordination, fencing, consistency verification |
-| **Sharding**             | `src/interfaces/shard/`          | Shard strategy, reshard planning, online migration                  |
-| **Extensions**           | `src/consensus/extensions/`      | InstallSnapshot, LeaderTransfer, LeaseRead, ReadIndex               |
-| **TLA+**                 | `tla/`                           | Formal safety specs for JointConsensus and leader election          |
+| Module                   | Path                             | Role                                                                                 |
+| ------------------------ | -------------------------------- | ------------------------------------------------------------------------------------ |
+| **RaftAdapter**          | `src/consensus/core/`            | Raft consensus adapter wrapping @maboke123/raft-core                                 |
+| **RaftGroupManager**     | `src/consensus/core/`            | Multi-RaftGroup lifecycle and message routing                                        |
+| **JointConsensusEngine** | `src/consensus/joint-consensus/` | Two-phase membership change (C_old → C_joint → C_new)                                |
+| **Transport**            | `src/consensus/transport/`       | TCP/mTLS/Batched/Shared transport with circuit breaker                               |
+| **Storage**              | `src/consensus/storage/`         | SQLite-backed WAL with log compaction                                                |
+| **HA**                   | `src/ha/`                        | Failover detection, coordination, fencing, consistency verification                  |
+| **Sharding**             | `src/interfaces/shard/`          | Shard strategy, reshard planning, online migration                                   |
+| **Extensions**           | `src/consensus/extensions/`      | InstallSnapshot, LeaderTransfer, LeaseRead, ReadIndex                                |
+| **TLA+**                 | `tla/`                           | Formal safety specs for consensus, election, log replication and joint configuration |
 
 ---
 
@@ -490,7 +490,7 @@ pnpm tla-check             # bounded TLC model check (runs in CI)
 
 - **274 test files, 3 620 tests** — unit, integration, boundary, chaos, LTS — 99.37 % lines,
   99.67 % functions, 98.41 % branches, with a per-file floor of 95 %
-- **TLA+ formal verification** — joint consensus, election and log-replication safety
+- **TLA+ formal verification** — joint consensus, election, log-replication and joint-configuration safety
   models, bounded TLC check gated on every push
 - **Jepsen-style validation** — fuzzy register checker + end-state scanning
 - **LTS soak tests** — 5-minute adaptive stability cycles, 0 leader changes
