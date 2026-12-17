@@ -92,7 +92,8 @@
     "@agentix-e/db-federation": "workspace:*",
     "@agentix-e/db-node": "workspace:*",
     "better-sqlite3": "^12.11.1",
-    "@agentix-e/db-extension": "workspace:*"
+    "@agentix-e/db-extension": "workspace:*",
+    "@agentix-e/db-adapters": "workspace:*"
   },
   "devDependencies": {
     "@agentix-e/db-specs": "workspace:*",

@@ -106,6 +106,7 @@ export function workspaceDirs(root = ROOT) {
     "packages/federation",
     "packages/specs",
     "packages/extension",
+    "packages/adapters",
     "e2e",
   ];
   return dirs.filter((dir) => existsSync(join(root, dir, "package.json")));

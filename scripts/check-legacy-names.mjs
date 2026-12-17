@@ -40,6 +40,7 @@ const CODE_ROOTS = [
   "packages/federation/src",
   "packages/specs/src",
   "packages/extension/src",
+  "packages/adapters/src",
   "e2e/tests",
   "e2e/harness",
   "scripts",

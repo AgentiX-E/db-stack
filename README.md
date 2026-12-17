@@ -2,14 +2,15 @@
 
 One monorepo for the three layers of the AgentiX-E database platform:
 
-| Package                    | Directory                                          | Role                                                                                                          |
-| -------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `@agentix-e/db-node`       | [`./packages/node/`](./packages/node/)             | Everything one node needs — audit, backup, security, health, metrics, logging, observability: 25 modules      |
-| `@agentix-e/db-cluster`    | [`./packages/cluster/`](./packages/cluster/)       | One datacenter: Raft consensus, membership, scaling, rollout, chaos translation, HA/fencing, WAL + PITR, mTLS |
-| `@agentix-e/db-federation` | [`./packages/federation/`](./packages/federation/) | Several datacenters: CDC, outbox, conflict resolution, anti-entropy, identity, query and schema federation    |
-| `@agentix-e/db-specs`      | [`./packages/specs/`](./packages/specs/)           | Type-only contract layer: shared aliases and interfaces, zero runtime dependencies (private)                  |
-| `@agentix-e/db-extension`  | [`./packages/extension/`](./packages/extension/)   | Optional extension registry, type-only over db-specs (private)                                                |
-| `@agentix-e/db-e2e`        | `e2e/`                                             | End-to-end acceptance suites + benchmarks (private, not published)                                            |
+| Package                    | Directory                                          | Role                                                                                                                |
+| -------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `@agentix-e/db-node`       | [`./packages/node/`](./packages/node/)             | Everything one node needs — audit, backup, security, health, metrics, logging, observability: 25 modules            |
+| `@agentix-e/db-cluster`    | [`./packages/cluster/`](./packages/cluster/)       | One datacenter: Raft consensus, membership, scaling, rollout, chaos translation, HA/fencing, WAL + PITR, mTLS       |
+| `@agentix-e/db-federation` | [`./packages/federation/`](./packages/federation/) | Several datacenters: CDC, outbox, conflict resolution, anti-entropy, identity, query and schema federation          |
+| `@agentix-e/db-specs`      | [`./packages/specs/`](./packages/specs/)           | Type-only contract layer: shared aliases and interfaces, zero runtime dependencies (private)                        |
+| `@agentix-e/db-extension`  | [`./packages/extension/`](./packages/extension/)   | Optional extension registry, type-only over db-specs (private)                                                      |
+| `@agentix-e/db-adapters`   | [`./packages/adapters/`](./packages/adapters/)     | Reference `IStorageEngine` adapters for PostgreSQL, MySQL and MongoDB, each passing the published conformance suite |
+| `@agentix-e/db-e2e`        | `e2e/`                                             | End-to-end acceptance suites + benchmarks (private, not published)                                                  |
 
 The three publishable packages are divided by the deployment a consumer has, not by a
 control-plane/data-plane split: a single node needs `db-node` and nothing else, one

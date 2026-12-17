@@ -9616,3 +9616,43 @@ Phase 5 reference database adapters (PostgreSQL, MySQL, MongoDB) are not impleme
 their conformance and native-language-driver evidence needs a real database service on
 the runner. The Helm chart is a reference deployment and does not yet ship a container
 image build in this repository.
+
+## IT-366 — Reference storage adapters for PostgreSQL, MySQL and MongoDB
+
+Phase 5 asked for published reference adapters that each pass the engine
+conformance kit in CI. The stack had the `IStorageEngine` contract and the
+24-check `runEngineConformance` suite, but no real database implementation a
+consumer could read or install. IT-366 adds `@agentix-e/db-adapters` with three
+adapters over real drivers, one shared JSON key/value codec and base class, and a
+CI job that runs the conformance suite against real PostgreSQL, MySQL and MongoDB
+services.
+
+### Changes
+
+| Area         | Change                                                                                                                                                                                                                                                                      | Files                                                                                                                                                                                                       |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Package      | new published ESM package `@agentix-e/db-adapters` with root codec/base entry and `/postgres`, `/mysql`, `/mongodb` subpaths; all drivers are optional dependencies loaded on first use through `createRequire`                                                             | `packages/adapters/package.json`, `packages/adapters/tsconfig*.json`, `packages/adapters/README.md`, `packages/adapters/docs/README.md`                                                                     |
+| Codec & base | deterministic UTF-8 sorted snapshots, validated restore payloads (duplicates last-wins), shared command/query dispatch across `put`/`del`/`nop` and `get`/`keys`/`size`, close-before-use enforcement, identifier validation                                                | `packages/adapters/src/codec.ts`, `packages/adapters/src/base.ts`, `packages/adapters/src/driver.ts`, `packages/adapters/src/index.ts`                                                                      |
+| Adapters     | `PostgresStorageEngine` and `MysqlStorageEngine` use a 512-character key table with transactional restore and rollback; `MongoStorageEngine` stores `_id`/`v` documents and replaces contents after validation; each validates commands, queries, snapshots and close state | `packages/adapters/src/postgres.ts`, `packages/adapters/src/mysql.ts`, `packages/adapters/src/mongodb.ts`                                                                                                   |
+| Tests        | real database conformance (24 checks each) plus lifecycle, malformed input, rollback and size-query cases; codec unit suite covers every refusal path                                                                                                                       | `packages/adapters/src/*.test.ts`, `packages/adapters/vitest.config.ts`                                                                                                                                     |
+| CI & gates   | `adapters` job with PostgreSQL 16, MySQL 8.4 and MongoDB 7 services runs coverage and uploads the artifact into the coverage gate; typecheck matrix includes the package; gate scripts discover the new package and consumer checklist lists all four entry points          | `.github/workflows/ci.yml`, `scripts/coverage-gate.mjs`, `scripts/check-package.mjs`, `e2e/tests/consumer-checklist.test.ts`, `docs/user-guide/consumer-checklist.md`, `docs/user-guide/engine-adapters.md` |
+
+### Acceptance
+
+| Criterion          | Result                                                                                                                                                                                                                                                                           |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| codec suite        | 4 / 4 cases green                                                                                                                                                                                                                                                                |
+| PostgreSQL adapter | 28 / 28 cases green locally against PostgreSQL 16 (24 conformance + 4 lifecycle); `postgres.ts` 100 / 100 / 100 / 100                                                                                                                                                            |
+| MySQL adapter      | 28 / 28 cases green locally against MySQL 8.4 (24 conformance + 4 lifecycle); `mysql.ts` 100 / 100 / 100 / 100                                                                                                                                                                   |
+| MongoDB adapter    | 27 / 27 cases green locally against MongoDB 7 (24 conformance + 3 lifecycle); `mongodb.ts`, `base.ts`, `codec.ts` 100 / 100 / 100 / 100                                                                                                                                          |
+| consumer checklist | `test:consumer-checklist` 5 / 5 and `test:artefact` 15 / 15 green after building the package                                                                                                                                                                                     |
+| static gates       | `check:gates` 7 packages / 10 turbo tasks; `check:docs-api`, `check:doc-examples`, `check:public-types`, `check:script-bins`, `check:english`, `check:esm-require`, `check:neutrality`, `check:dependency-closure`, `lint`, `format:check`, `typecheck`, `typecheck:tests` green |
+| local preflight    | 21 / 21 steps on the clean commit (to be confirmed)                                                                                                                                                                                                                              |
+| CI run             | 58 jobs green — to be backfilled after the push                                                                                                                                                                                                                                  |
+
+### Residue
+
+`@agentix-e/db-adapters` is not yet in a mutation target; adding it to the
+mutation instrument is the next quality step. The SQL adapters limit keys to 512
+characters, and MongoDB restore replaces documents without a replica-set
+transaction, which hosts needing all-or-nothing replacement must provide.

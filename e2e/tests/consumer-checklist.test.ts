@@ -134,6 +134,12 @@ describe('external consumer checklist', () => {
     expect(clusterDrivers).toEqual(['better-sqlite3']);
     expect(Object.keys(cluster.optionalDependencies ?? {})).toContain('pg');
     expect(cluster.optionalDependencies?.['pg']).toBeDefined();
+    const adapters = byDir.get('adapters')!;
+    expect(
+      Object.keys(adapters.dependencies ?? {}).filter((name) => drivers.includes(name)),
+      'reference adapters must keep every database driver optional',
+    ).toEqual([]);
+    expect(Object.keys(adapters.optionalDependencies ?? {}).sort()).toEqual(['mongodb', 'mysql2', 'pg']);
   });
 
   it('CC-4: published packages declare ESM, Node >= 20.11, MIT and ship docs in the files list', () => {

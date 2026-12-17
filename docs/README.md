@@ -78,6 +78,7 @@ its public surface in [`cluster/docs/api-reference.md`](../packages/cluster/docs
 | `@agentix-e/db-node`       | 2.0.0   | ≥ 20.11 | ESM (NodeNext) |
 | `@agentix-e/db-cluster`    | 2.1.0   | ≥ 20.11 | ESM (NodeNext) |
 | `@agentix-e/db-federation` | 2.0.0   | ≥ 20.11 | ESM (NodeNext) |
+| `@agentix-e/db-adapters`   | 0.1.0   | ≥ 20.11 | ESM (NodeNext) |
 
 The three are versioned independently: they ship on their own cadence, and a change to
 `cluster` does not force a release of `node`.
@@ -94,4 +95,6 @@ seam they implement against the published contract.
 All packages are MIT licensed. The stack has no runtime dependency on any specific
 database engine: SQLite is the default _reference_ storage for the Raft log, and every
 engine-facing seam is an interface you can implement (see
-[engine adapters](user-guide/engine-adapters.md)).
+[engine adapters](user-guide/engine-adapters.md)). `@agentix-e/db-adapters` publishes
+reference `IStorageEngine` implementations for PostgreSQL, MySQL and MongoDB so a
+deployment can start with a real database and run the published conformance suite.

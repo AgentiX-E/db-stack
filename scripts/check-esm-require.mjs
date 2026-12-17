@@ -53,6 +53,7 @@ const PACKAGE_ROOTS = [
   "packages/node",
   "packages/cluster",
   "packages/federation",
+  "packages/adapters",
   "e2e",
 ];
 

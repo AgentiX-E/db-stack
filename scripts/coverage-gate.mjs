@@ -33,6 +33,7 @@ export const PACKAGES = [
   { name: "@agentix-e/db-cluster", dir: "packages/cluster" },
   { name: "@agentix-e/db-federation", dir: "packages/federation" },
   { name: "@agentix-e/db-node", dir: "packages/node" },
+  { name: "@agentix-e/db-adapters", dir: "packages/adapters" },
   // The end-to-end harness is production code by any useful definition: it
   // starts real processes, mints certificates and drives the TLS handshakes the
   // acceptance results depend on. Leaving it out of the gate meant its coverage

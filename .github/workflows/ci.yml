@@ -49,6 +49,7 @@ jobs:
           - package: packages/node
           - package: packages/cluster # needs the node build: the assemblers import its autoscaler types
           - package: packages/federation # needs both builds
+          - package: packages/adapters # reference storage adapters; needs the cluster build
           # The e2e harness is 22 TypeScript files importing every package's
           # public surface. Until it joined this matrix its type errors were
           # invisible to CI: the e2e jobs transpile on demand and a broken
@@ -167,6 +168,81 @@ jobs:
           version: v3.16.4
       - name: Helm chart contract (CH-1..CH-5)
         run: node scripts/check-helm.mjs
+
+  # ── Reference storage adapters (real PostgreSQL, MySQL and MongoDB) ──
+  #
+  # Each adapter is an `IStorageEngine` for one real database. The published
+  # 24-check conformance suite runs against three real services here, and the
+  # coverage gate enforces ≥95% for every dimension of the package.
+  adapters:
+    name: Reference adapters (PostgreSQL, MySQL, MongoDB)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: dbstack
+          POSTGRES_PASSWORD: dbstack
+          POSTGRES_DB: dbstack_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dbstack -d dbstack_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_USER: dbstack
+          MYSQL_PASSWORD: dbstack
+          MYSQL_DATABASE: dbstack_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -u dbstack -pdbstack --silent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      mongodb:
+        image: mongo:7
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 })'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      DBSTACK_PG_URL: postgres://dbstack:dbstack@127.0.0.1:5432/dbstack_test
+      DBSTACK_MYSQL_URL: mysql://dbstack:dbstack@127.0.0.1:3306/dbstack_test
+      DBSTACK_MONGO_URL: mongodb://127.0.0.1:27017
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Conformance and coverage against real databases
+        run: pnpm --filter @agentix-e/db-adapters run coverage
+      - name: Enforce per-dimension threshold (95%)
+        run: |
+          node -e "
+            const summary = require('./packages/adapters/coverage/coverage-summary.json');
+            const dims = ['lines','statements','functions','branches'];
+            const bad = dims.filter(d => summary.total[d].pct < 95);
+            for (const d of dims) console.log('TOTAL'.padEnd(11), d.padEnd(11), summary.total[d].pct + '%');
+            if (bad.length) { console.error('FAILED dimensions: ' + bad.join(', ')); process.exit(1); }
+          "
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-packages__adapters
+          path: packages/adapters/coverage/
+          retention-days: 14
 
   # ── Unit tests (fast, isolated) ────────────────────────────────────
   unit:
@@ -1427,6 +1503,7 @@ jobs:
         quality,
         tla-model-check,
         helm-chart,
+        adapters,
         unit,
         control-plane,
         projection-contract,
@@ -1465,6 +1542,7 @@ jobs:
           echo "| quality | ${{ needs.quality.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| tla-model-check | ${{ needs.tla-model-check.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| helm-chart | ${{ needs.helm-chart.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| adapters | ${{ needs.adapters.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| unit | ${{ needs.unit.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| control-plane | ${{ needs.control-plane.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| projection-contract | ${{ needs.projection-contract.result }} |" >> $GITHUB_STEP_SUMMARY
@@ -1493,6 +1571,7 @@ jobs:
           echo "| security | ${{ needs.security.result }} |" >> $GITHUB_STEP_SUMMARY
           for r in "${{ needs.typecheck.result }}" "${{ needs.quality.result }}" \
                    "${{ needs.tla-model-check.result }}" "${{ needs.helm-chart.result }}" \
+                   "${{ needs.adapters.result }}" \
                    "${{ needs.unit.result }}" \
                    "${{ needs.control-plane.result }}" "${{ needs.projection-contract.result }}" \
                    "${{ needs.audit-acceptance.result }}" \

@@ -52,6 +52,31 @@ const ROOT = resolve(import.meta.dirname, "..");
  */
 export const TARGETS = [
   {
+    dir: "packages/adapters",
+    entry: ".",
+    expect: [
+      "keyValueCodec",
+      "KeyValueStorageEngine",
+      "decodeSnapshot",
+      "encodeSnapshot",
+    ],
+  },
+  {
+    dir: "packages/adapters",
+    entry: "./postgres",
+    expect: ["PostgresStorageEngine"],
+  },
+  {
+    dir: "packages/adapters",
+    entry: "./mysql",
+    expect: ["MysqlStorageEngine"],
+  },
+  {
+    dir: "packages/adapters",
+    entry: "./mongodb",
+    expect: ["MongoStorageEngine"],
+  },
+  {
     dir: "packages/cluster",
     entry: ".",
     expect: [

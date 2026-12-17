@@ -247,13 +247,14 @@ test("a failing run says what failed and answers 1, quietly when asked", () => {
   }
 });
 
-test("the real repository publishes four packages, and this gate knows all of them", () => {
+test("the real repository publishes five packages, and this gate knows all of them", () => {
   // Derived, which is the point: `packages/extension` is a published package that no
   // hand-kept list in this repository's gates had ever named. The assertion is exact so a
   // fifth package is a decision somebody makes here rather than a gap nobody sees.
   assert.deepEqual(
     publishedPackages().map((pkg) => pkg.name),
     [
+      "@agentix-e/db-adapters",
       "@agentix-e/db-cluster",
       "@agentix-e/db-extension",
       "@agentix-e/db-federation",
