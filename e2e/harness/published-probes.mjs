@@ -158,6 +158,7 @@ export const PROBES = [
       registry.register(iface, provider);
       assert.equal(registry.has(iface), true, 'a registered token must be visible to has()');
       assert.equal(registry.get(iface), provider, 'get() must return the registered provider');
+      assert.equal(provider.getHealth(), null, 'a healthy provider reports no health problem');
       await registry.start();
       // Starting an already-started registry is a no-op: a provider that opened a
       // connection twice would double-count every metric and re-register every listener.
@@ -183,6 +184,7 @@ export const PROBES = [
         startup: () => ({ ok: true }),
       };
       orchestrator.registerComponent(probe);
+      assert.deepEqual(await probe.startup(), { ok: true }, 'startup reports ready');
       assert.deepEqual(await orchestrator.readiness(), { ok: true, errors: [] });
 
       ready = false;
