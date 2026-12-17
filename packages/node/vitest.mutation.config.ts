@@ -260,6 +260,8 @@ export default defineConfig({
       'src/auth/__tests__/IT352-sso-audit-identity.test.ts',
       // IT-353: the refusal details and TTL/grace boundaries the first SSO mutation run left alive.
       'src/auth/__tests__/IT353-sso-mutation-residuals.test.ts',
+      // IT-358: the second SSO survivor pass (shape guards, cache boundaries, pins).
+      'src/auth/__tests__/IT358-sso-mutation-convergence.test.ts',
       // IT-183: the decision engine's identity boundary. It imports DecisionEngine, which
       // now carries subject-attribute conditions, so its mutants must have a suite behind them.
       'src/auth/__tests__/IT183-identity-boundary.test.ts',

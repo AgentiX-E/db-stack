@@ -109,6 +109,8 @@ export default defineConfig({
       // reported NoCoverage — a verdict that is "no test was asked", not "no test objected".
       'src/__tests__/unit/IT341-artifact-replication.test.ts',
       'src/__tests__/unit/IT341-cluster-artifact-store.test.ts',
+      // IT-359: the artifact survivor pass (canonical base64, snapshot edges, watermarks).
+      'src/__tests__/unit/IT359-cluster-artifact-mutation-convergence.test.ts',
       // IT-342: the audit carrier, judged by its wire/register/replica and client/port suites.
       'src/__tests__/unit/IT342-audit-register.test.ts',
       'src/__tests__/unit/IT342-cluster-audit-trail.test.ts',

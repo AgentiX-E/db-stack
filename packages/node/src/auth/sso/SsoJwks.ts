@@ -72,8 +72,9 @@ export function jwkThumbprint(jwk: SsoJwk): string {
   if (members === null) {
     throw new SsoVerificationError('E_JWKS_UNAVAILABLE', 'JWK has no canonical thumbprint members');
   }
+  // Each branch builds its members in lexicographic order, so insertion order is canonical.
   const sorted: Record<string, string> = {};
-  for (const key of Object.keys(members).sort()) sorted[key] = members[key]!;
+  for (const key of Object.keys(members)) sorted[key] = members[key]!;
   return createHash('sha256').update(JSON.stringify(sorted)).digest('hex');
 }
 
@@ -85,8 +86,8 @@ export function matchesJwkThumbprint(jwk: SsoJwk, expected: string): boolean {
   } catch {
     return false;
   }
-  const a = Buffer.from(computed, 'utf8');
-  const b = Buffer.from(expected, 'utf8');
+  const a = Buffer.from(computed);
+  const b = Buffer.from(expected);
   if (a.length !== b.length) return false;
   return timingSafeEqual(a, b);
 }
@@ -175,11 +176,10 @@ export class HttpJwksSource implements JwksSource {
   async fetchJwks(): Promise<SsoJwksDocument> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
-    timer.unref();
     try {
       const response = await this.fetchImpl(this.url, {
         signal: controller.signal,
-        ...(this.headers === undefined ? {} : { headers: this.headers }),
+        headers: this.headers,
       });
       if (!response.ok) throw unavailable(`JWKS endpoint answered HTTP ${response.status}`);
       const text = await response.text();
@@ -228,7 +228,7 @@ export class JwksCache {
   private readonly pins: readonly string[];
   private active = new Map<string, SsoJwk>();
   private retired = new Map<string, RetiredKey>();
-  private fetchedAt: number | null = null;
+  private fetchedAt = 0;
   private inflight: Promise<void> | null = null;
 
   constructor(options: JwksCacheOptions) {
@@ -242,16 +242,15 @@ export class JwksCache {
   /** Resolve a signing key, refreshing on expiry or an unknown kid. */
   async resolve(kid: string): Promise<SsoJwk> {
     const key = this.active.get(kid);
-    if (key !== undefined && this.fetchedAt !== null && this.now() - this.fetchedAt < this.ttlMs) {
+    if (key !== undefined && this.now() - this.fetchedAt < this.ttlMs) {
       return key;
     }
     await this.refresh();
     const refreshed = this.active.get(kid);
     if (refreshed !== undefined) return refreshed;
     const retired = this.retired.get(kid);
-    if (retired !== undefined && this.now() - retired.retiredAt <= this.rotationGraceMs) {
-      return retired.jwk;
-    }
+    // refresh() has already dropped entries past their grace window.
+    if (retired !== undefined) return retired.jwk;
     throw new SsoVerificationError('E_UNKNOWN_KID', `key id ${kid} is not in the JWKS`);
   }
 

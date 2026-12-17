@@ -72,11 +72,15 @@ export function artifactPayload(proposed: string): string | null {
 /** Why an entry that carries the marker was not an artifact command after all. */
 export type ArtifactDecodeFailure = 'marker' | 'version' | 'shape';
 
-/** Whether a string is canonical base64: alphabet, padding and a round-trip agree. */
-function isCanonicalBase64(text: string): boolean {
-  if (text.length % 4 !== 0) return false;
-  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(text)) return false;
-  return Buffer.from(text, 'base64').toString('base64') === text;
+/**
+ * Whether a value is canonical base64.
+ *
+ * Re-encoding is the whole test: `Buffer.from(..., 'base64')` ignores characters it
+ * does not recognise and normalises padding, so only the original spelling survives a
+ * decode/encode round trip. That one predicate covers the alphabet, padding and length.
+ */
+function isCanonicalBase64(value: unknown): value is string {
+  return typeof value === 'string' && Buffer.from(value, 'base64').toString('base64') === value;
 }
 
 /**
@@ -101,7 +105,7 @@ export function decodeArtifact(data: string): ArtifactCommand | ArtifactDecodeFa
   if (marker !== ARTIFACT_VERSION) return 'version';
   const { id, op, digest, sizeBytes, content } = record;
   if (typeof id !== 'string' || op !== 'put' || typeof digest !== 'string') return 'shape';
-  if (typeof sizeBytes !== 'number' || !Number.isInteger(sizeBytes) || sizeBytes < 0) return 'shape';
-  if (typeof content !== 'string' || !isCanonicalBase64(content)) return 'shape';
-  return { id, op, digest, sizeBytes, content };
+  if (!Number.isInteger(sizeBytes) || (sizeBytes as number) < 0) return 'shape';
+  if (!isCanonicalBase64(content)) return 'shape';
+  return { id, op, digest, sizeBytes: sizeBytes as number, content };
 }

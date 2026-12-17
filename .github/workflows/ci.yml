@@ -580,6 +580,11 @@ jobs:
       # filter if nothing else on the runner is competing for the same two seconds.
       - name: Partition injection over mTLS (C-17/C-18)
         run: pnpm --filter @agentix-e/db-e2e run test:partition
+      # SOAK.1..SOAK.5: a bounded mixed-fault soak on one real cluster — a symmetric
+      # partition, a SIGKILL of the leader, a graceful stop, and snapshot catch-up —
+      # while writes continue over real mTLS.
+      - name: Compressed soak and chaos (SOAK.1..SOAK.5)
+        run: pnpm --filter @agentix-e/db-e2e run test:cluster-soak
       # C-06 … C-10 driven over a real HTTP socket by a real client, against a face
       # the control plane ends and replaces. A face running inside the control
       # plane's own process could not be restarted by it, so C-09 has no meaning
