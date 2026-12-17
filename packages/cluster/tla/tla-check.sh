@@ -55,13 +55,14 @@ min_states_for() {
   case "$(basename "$1" .tla)" in
     JointConsensus) echo 700 ;;
     JointConsensusElection) echo 230 ;;
+    LogReplication) echo 10000 ;;
     *) echo 0 ;;
   esac
 }
 
 MODELS=("$@")
 if [ "${#MODELS[@]}" -eq 0 ]; then
-  MODELS=("$SCRIPT_DIR/JointConsensus.tla" "$SCRIPT_DIR/JointConsensusElection.tla")
+  MODELS=("$SCRIPT_DIR/JointConsensus.tla" "$SCRIPT_DIR/JointConsensusElection.tla" "$SCRIPT_DIR/LogReplication.tla")
 fi
 
 WORKDIR="$(mktemp -d)"

@@ -117,7 +117,7 @@ without reinventing it.
 │                                                                   │
 │  ┌─────────────────────────────────────────────────────┐      │
 │  │  TLA+ Formal Verification                            │      │
-│  │  JointConsensus.tla + JointConsensusElection.tla     │      │
+│  │  JointConsensus + Election + LogReplication (.tla)   │      │
 │  └─────────────────────────────────────────────────────┘      │
 └───────────────────────────────────────────────────────────┘
 ```
@@ -490,8 +490,8 @@ pnpm tla-check             # bounded TLC model check (runs in CI)
 
 - **274 test files, 3 620 tests** — unit, integration, boundary, chaos, LTS — 99.37 % lines,
   99.67 % functions, 98.41 % branches, with a per-file floor of 95 %
-- **TLA+ formal verification** — JointConsensus and election safety models, bounded TLC
-  check gated on every push
+- **TLA+ formal verification** — joint consensus, election and log-replication safety
+  models, bounded TLC check gated on every push
 - **Jepsen-style validation** — fuzzy register checker + end-state scanning
 - **LTS soak tests** — 5-minute adaptive stability cycles, 0 leader changes
 

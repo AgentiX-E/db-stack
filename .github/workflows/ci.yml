@@ -145,7 +145,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Bounded TLC over JointConsensus and JointConsensusElection
+      - name: Bounded TLC over JointConsensus, JointConsensusElection and LogReplication
         run: bash packages/cluster/tla/tla-check.sh
 
   # ── Unit tests (fast, isolated) ────────────────────────────────────
