@@ -166,7 +166,7 @@ jobs:
         with:
           version: v3.16.4
       - name: Helm chart contract (CH-1..CH-5)
-        run: pnpm check:helm
+        run: node scripts/check-helm.mjs
 
   # ── Unit tests (fast, isolated) ────────────────────────────────────
   unit:
@@ -1087,6 +1087,8 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Build workspace packages for the e2e benchmark helpers
+        run: pnpm build
       - name: Cluster performance budgets
         run: pnpm --filter @agentix-e/db-cluster run test:perf
       # The reporting helpers the YCSB runner and the nightly benchmark workflow
