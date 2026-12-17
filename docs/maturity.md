@@ -9274,8 +9274,8 @@ exploration cannot pass, and fails unless TLC reports no error.
 | `JointConsensusElection` bounded model | TLC passed, 985 states generated / 238 distinct in < 1 s (floor 230)                                                                            |
 | `pnpm tla-check`                       | passes with pinned checksum, state-count floors, no `Error:` in TLC output                                                                      |
 | public gates                           | pass (`check:gates`, `check:e2e-inventory`, `check:docs-api`, `check:public-types`, `check:doc-examples`, `check:english`, `check:test-counts`) |
-| local preflight                        | pending                                                                                                                                         |
-| CI run                                 | pending                                                                                                                                         |
+| local preflight | 19 / 19 steps on clean commit `db8e968` |
+| CI run | 56 / 56 jobs green — run [49982428929](https://github.com/AgentiX-E/db-stack/actions/runs/49982428929) on `298f85a` (`db8e968` local tree); `tla-model-check` 14 s |
 
 ### Residue
 
@@ -9313,8 +9313,8 @@ is not vacuous.
 | negative run (truncation guard removed) | `Safety` invariant violated at state 4 320 distinct — the model catches the defect |
 | `pnpm tla-check` | all three models pass with pinned checksum |
 | public gates | pass (`check:gates`, `check:english`, `check:test-counts`) |
-| local preflight | pending |
-| CI run | pending |
+| local preflight | 19 / 19 steps on clean commit `f90d791` |
+| CI run | 56 / 56 jobs green — run [49984938866](https://github.com/AgentiX-E/db-stack/actions/runs/49984938866) on `50908ed` (`f90d791` local tree) |
 
 ### Residue
 
