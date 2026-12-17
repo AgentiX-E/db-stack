@@ -192,6 +192,11 @@ export default defineConfig({
       'src/replication/MultiLeaderReplication.ack.test.ts',
       'src/replication/MultiLeaderReplication.restart.test.ts',
       'src/storage/OutboxStore.monotonic.test.ts',
+      // IT-343: the carriage codec, fence, mirror and outbox relay. The two unit suites
+      // drive every refusal and delivery branch, and they are the only suites that can
+      // judge the new files' mutants — without them Stryker reports NoCoverage.
+      'src/__tests__/unit/IT343-carriage-records.test.ts',
+      'src/__tests__/unit/IT343-carriage-relay.test.ts',
     ],
     exclude: [],
     // Derived from this suite's own measurement (2026-11-18): 90 cases in four

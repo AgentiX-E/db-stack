@@ -72,6 +72,8 @@ export interface NodeMessage {
     | 'membership'
     | 'written'
     | 'done'
+    // A carriage command's answer: publish verdicts, mirror state, or a named refusal.
+    | 'carriage'
     // The CDC relay's answer to `release`, which lifts the receiver's `applyLimit`.
     | 'released'
     // The CDC relay's answer to `send`: the id of the probe frame and whether the
@@ -785,6 +787,22 @@ export interface ClusterNodeSpec {
    * here is measuring the fast path, not asking for an unsafe one.
    */
   readLeaseMs?: number;
+  /**
+   * Cross-datacenter carriage of this cluster's audit envelopes and artifacts through a
+   * federation outbox over mTLS. Present on the node that represents its datacenter's
+   * home; absent on nodes that only participate in the local Raft group.
+   */
+  carriage?: {
+    nodeId: string;
+    transportNodeId: number;
+    listen: { host: string; port: number };
+    peers: Array<{ nodeId: string; host: string; port: number; transportNodeId: number }>;
+    cert: { cert: string; key: string; ca: string };
+    outboxDir: string;
+    home: string;
+    epoch: number;
+    ackTimeoutMs?: number;
+  };
 }
 
 /** Spawn one Raft node process. */

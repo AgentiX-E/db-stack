@@ -9031,3 +9031,65 @@ same `sealEntry` the node stores use, and an exported trail verifies byte for by
 | `check:gates`, `check:e2e-inventory` (68 / 65 / 65), `check:docs-api`, `check:public-types`, `check:doc-examples`, `check:english`                                                                | pass                                                                                                                  |
 | local preflight                                                                                                                                                                                   | 19 / 19 steps on clean commit `b055eff`                                                                                           |
 | CI run                                                                                                                                                                                            | 55 / 55 jobs green — run [49934047908](https://github.com/AgentiX-E/db-stack/actions/runs/49934047908) on `1330a60` (`b055eff` local tree)                                                                                           |
+
+## IT-343 — federation carriage of audit envelopes and artifacts
+
+The audit trail and artifact store lived inside one cluster's Raft group; another
+datacenter could not receive either. The federation outbox now carries committed audit
+envelopes and content-addressed artifacts as self-describing records stamped with the
+home and epoch that produced them, a receiving mirror fences them and keeps each home's
+audit sequence contiguous, and promoting a new home retires the old one by name without
+forking either mirror.
+
+### What crosses the datacenter
+
+| Piece | Contract |
+| ----- | -------- |
+| Record | `CARRIAGE_MARKER = '__dbCarriage'`, `CARRIAGE_VERSION = 1`, `CARRIAGE_ENTRY_TYPE = 'cluster-carriage'`; `{ kind: 'audit', home, epoch, envelope }` or `{ kind: 'artifact', home, epoch, artifact: { digest, sizeBytes, content } }`; strict codec (`marker` / `version` / `shape` refusals) and canonical base64 only |
+| Fence | `CarriageFence`: `admits` refuses another home (`E_CARRIAGE_NOT_HOME`), a stale epoch (`E_CARRIAGE_EPOCH_STALE`) and an unleased epoch (`E_CARRIAGE_EPOCH_UNLEASED`); `promote` refuses an empty home or non-increasing epoch (`E_CARRIAGE_PROMOTION`) |
+| Mirror | `CarriageInbox`: per-home contiguous audit LSNs (`E_CARRIAGE_AUDIT_ORDER`), conflicting replay of a committed LSN (`E_CARRIAGE_CONFLICT`), artifact size/digest mismatch (`E_CARRIAGE_ARTIFACT_MISMATCH`), identical replays counted as duplicates without a second sink call, optional `CarriageSink` apply hooks, `verify()` per-home continuity summary |
+| Relay | `CarriageRelay`: one outbox entry per target, ordered pump over `ITransport`, acknowledgement wait with unref'd deadline, parked backed-off entries, named transport refusal (`E_CARRIAGE_DELIVERY_REFUSED`) and timeout (`E_CARRIAGE_ACK_TIMEOUT`), peer refusal carried verbatim in the verdict |
+
+### Failure semantics
+
+| Event | Answer |
+| ----- | ------ |
+| record from another home | `E_CARRIAGE_NOT_HOME` (`CarriageNotHomeError`), mirror unchanged, counted refused |
+| record epoch below current | `E_CARRIAGE_EPOCH_STALE` (`CarriageEpochStaleError`) |
+| record epoch above current | `E_CARRIAGE_EPOCH_UNLEASED` (`CarriageEpochUnleasedError`) |
+| promotion without a strictly higher epoch | `E_CARRIAGE_PROMOTION` (`CarriagePromotionError`) |
+| audit LSN skipping or rewinding its home | `E_CARRIAGE_AUDIT_ORDER` (`CarriageAuditOrderError`) |
+| same home/LSN with different envelope | `E_CARRIAGE_CONFLICT` (`CarriageConflictError`) |
+| artifact bytes disagree with size or digest | `E_CARRIAGE_ARTIFACT_MISMATCH` (`CarriageArtifactMismatchError`) |
+| malformed record on the wire | `E_CARRIAGE_WIRE` (`CarriageWireError`) with `reason` |
+| transport returns `false` or throws | `E_CARRIAGE_DELIVERY_REFUSED`, outbox entry charged with the reason |
+| no acknowledgement before the deadline | `E_CARRIAGE_ACK_TIMEOUT` |
+
+### Changes
+
+| Area | Change | Files |
+| ---- | ------ | ----- |
+| Wire and fence | `CarriedRecord` strict codec, `CarriageFence` with named refusals and promotion | `packages/federation/src/carriage/CarriedRecord.ts`, `CarriageFence.ts` |
+| Mirror and relay | `CarriageInbox` per-home continuity, digest checks and duplicates; `CarriageRelay` outbox pump, acknowledgements and status | `packages/federation/src/carriage/CarriageInbox.ts`, `CarriageRelay.ts` |
+| Public surface | carriage layer exported from the package root | `packages/federation/src/carriage/index.ts`, `packages/federation/src/index.ts` |
+| Tests | 22 unit cases at 100 % lines / branches / functions on the four files; 5 real-process e2e cases | `packages/federation/src/__tests__/unit/IT343-*.test.ts`, `e2e/tests/federation-carriage.test.ts` |
+| E2E wiring | raft-node carriage host (mTLS outbox relay + mirror), carriage IPC commands, `test:federation-carriage` in root chain and CI | `e2e/harness/raft-node.mjs`, `e2e/harness/support.ts`, `e2e/package.json`, `package.json`, `.github/workflows/ci.yml` |
+| Docs and gates | federation carriage page; mutation target and suites include the four files | `packages/federation/docs/audit-artifact-carriage.md`, `mutation/targets.mjs`, `packages/federation/vitest.mutation.config.ts` |
+
+### Acceptance
+
+| Criterion | Result |
+| --------- | ------ |
+| new unit suites | 22 passed (14 records/fence/mirror + 8 relay) |
+| new-file coverage | lines 100 / branches 100 / functions 100 |
+| e2e CAR1..CAR5 (two real 3-node Raft clusters over TLS 1.3 mTLS) | 5 passed locally (3.4 s) |
+| federation suite | 2 325 tests in 177 files (exit 0 on the full coverage run; 22 new cases) |
+| mutation targets | the four carriage files and both unit suites are added; thresholds unchanged (85 / 75 / 70); federation mutation score pending |
+| `check:gates`, `check:e2e-inventory` (69 / 66 / 66), `check:docs-api`, `check:public-types`, `check:doc-examples`, `check:english` | pass |
+| local preflight | pending |
+| CI run | pending |
+
+### Residue
+
+`projectAudit` read model and external anchor publication (IT-344), the compaction-before-restart
+snapshot e2e case, and the docs issue #3 contract convergence remain open.

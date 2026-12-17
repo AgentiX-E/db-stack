@@ -47,6 +47,7 @@ import {
   unframeAudits,
   unframeDecisions,
 } from '@agentix-e/db-cluster';
+import { CarriageInbox, CarriageRelay, HLC, OutboxStore, TcpSecureTransport } from '@agentix-e/db-federation';
 
 const RAW = process.env.RAFT_NODE_CONFIG;
 if (!RAW) {
@@ -210,6 +211,54 @@ async function main() {
     port: raftAdapterAuditPort(adapter),
     register: audits,
   });
+
+  // Cross-datacenter carriage of this cluster's audit envelopes and artifacts through a
+  // federation outbox over mTLS. The mirror lives in this process; the relay publishes
+  // from this cluster's committed log and receives the peer's committed records.
+  let carriageInbox;
+  let carriageRelay;
+  let carriageOutbox;
+  let carriageTransport;
+  if (cfg.carriage) {
+    mkdirSync(cfg.carriage.outboxDir, { recursive: true });
+    carriageInbox = new CarriageInbox({ home: cfg.carriage.home, epoch: cfg.carriage.epoch });
+    carriageOutbox = new OutboxStore({
+      dataDir: cfg.carriage.outboxDir,
+      ttlMs: 300_000,
+      maxRetries: 5,
+      deadLetterTtlMs: 300_000,
+      mapSize: 16 * 1024 * 1024,
+    });
+    carriageTransport = new TcpSecureTransport({
+      nodeId: cfg.carriage.nodeId,
+      transportNodeId: cfg.carriage.transportNodeId,
+      listen: { host: cfg.carriage.listen.host, port: cfg.carriage.listen.port },
+      peers: cfg.carriage.peers.map((peer) => ({
+        nodeId: peer.nodeId,
+        host: peer.host,
+        port: peer.port,
+        transportNodeId: peer.transportNodeId,
+      })),
+      tls: cfg.carriage.cert,
+      connectTimeoutMs: 5000,
+      initialRetryMs: 100,
+      maxRetryMs: 5000,
+    });
+    await carriageTransport.start();
+    carriageRelay = new CarriageRelay({
+      transport: carriageTransport,
+      outbox: carriageOutbox,
+      nodeId: cfg.carriage.nodeId,
+      targets: cfg.carriage.peers.map((peer) => peer.nodeId),
+      inbox: carriageInbox,
+      hlc: new HLC(cfg.carriage.nodeId),
+      home: cfg.carriage.home,
+      epoch: cfg.carriage.epoch,
+      tickMs: 20,
+      ackTimeoutMs: cfg.carriage.ackTimeoutMs ?? 3000,
+    });
+    carriageRelay.start();
+  }
 
   // The engine's applied state, not the log, is what has to survive a restart.
   adapter.setApplicationSnapshotHandlers({
@@ -629,6 +678,74 @@ async function main() {
             request: msg.request,
           },
         });
+      } else if (msg.cmd === 'carriage:publish') {
+        try {
+          let payload;
+          if (msg.kind === 'audit') {
+            const envelope = await auditTrail.entry(msg.lsn);
+            if (envelope === undefined) throw new Error(`audit lsn ${msg.lsn} is not committed on this node`);
+            payload = { kind: 'audit', envelope };
+          } else if (msg.kind === 'artifact') {
+            const bytes = await artifactStore.get(msg.digest);
+            if (bytes === undefined) throw new Error(`artifact ${msg.digest} is not stored on this node`);
+            payload = {
+              kind: 'artifact',
+              artifact: {
+                digest: msg.digest,
+                sizeBytes: bytes.byteLength,
+                content: Buffer.from(bytes).toString('base64'),
+              },
+            };
+          } else {
+            throw new Error(`unknown carriage kind ${String(msg.kind)}`);
+          }
+          const result = await carriageRelay.publish(payload, msg.targets ? { targets: msg.targets } : undefined);
+          send({ type: 'carriage', nodeId: cfg.id, data: { ok: true, ...result, request: msg.request } });
+        } catch (error) {
+          send({
+            type: 'carriage',
+            nodeId: cfg.id,
+            data: {
+              ok: false,
+              code: error?.code ?? null,
+              error: String(error?.message ?? error),
+              request: msg.request,
+            },
+          });
+        }
+      } else if (msg.cmd === 'carriage:state') {
+        send({
+          type: 'carriage',
+          nodeId: cfg.id,
+          data: {
+            ok: true,
+            relay: carriageRelay ? carriageRelay.status() : null,
+            inbox: carriageInbox ? carriageInbox.state() : null,
+            verify: carriageInbox ? carriageInbox.verify() : null,
+            audits: carriageInbox ? carriageInbox.auditEntries() : [],
+            artifacts: carriageInbox ? carriageInbox.artifacts() : [],
+            request: msg.request,
+          },
+        });
+      } else if (msg.cmd === 'carriage:set-home') {
+        carriageRelay?.setHome(msg.home, msg.epoch);
+        send({ type: 'carriage', nodeId: cfg.id, data: { ok: true, request: msg.request } });
+      } else if (msg.cmd === 'carriage:promote') {
+        try {
+          carriageInbox.promote(msg.home, msg.epoch);
+          send({ type: 'carriage', nodeId: cfg.id, data: { ok: true, request: msg.request } });
+        } catch (error) {
+          send({
+            type: 'carriage',
+            nodeId: cfg.id,
+            data: {
+              ok: false,
+              code: error?.code ?? null,
+              error: String(error?.message ?? error),
+              request: msg.request,
+            },
+          });
+        }
       } else if (msg.cmd === 'status') {
         // `getStatus` refreshes the snapshot view along the way; `getSnapshotMeta`
         // alone is a cache.
@@ -724,6 +841,9 @@ async function main() {
         });
       } else if (msg.cmd === 'stop') {
         stopped = true;
+        carriageRelay?.stop();
+        carriageTransport?.stop();
+        carriageOutbox?.close();
         adapter.stop();
         send({ type: 'stopped', nodeId: cfg.id });
         setTimeout(() => process.exit(0), 50);

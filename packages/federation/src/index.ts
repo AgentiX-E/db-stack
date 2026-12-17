@@ -307,3 +307,7 @@ export * from './schema/index.js';
 // these modules route a key to the site that owns it and put the question on a wire the
 // deployment controls, so "60" is one order rather than three converged opinions.
 export * from './decisions/index.js';
+
+// Audit envelopes and artifacts carried across datacenters through the outbox, fenced
+// by home and epoch.
+export * from './carriage/index.js';

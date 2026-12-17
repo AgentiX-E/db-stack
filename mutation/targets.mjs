@@ -317,6 +317,14 @@ export const TARGETS = {
       // simulator through, or a refusal that names the wrong engine, is a silent
       // deployment that replicates nothing — exactly the bug P3-84 closes.
       "packages/federation/src/composition/createCDCPipeline.ts",
+      // IT-343: the carriage of audit envelopes and artifacts across datacenters. A mutant
+      // here accepts a stale home or epoch, lets a forked LSN into the mirror, treats a
+      // refused send as delivered, or drops the strict wire validation that keeps a
+      // malformed record out of the mirror.
+      "packages/federation/src/carriage/CarriedRecord.ts",
+      "packages/federation/src/carriage/CarriageFence.ts",
+      "packages/federation/src/carriage/CarriageInbox.ts",
+      "packages/federation/src/carriage/CarriageRelay.ts",
     ],
     testConfig: "packages/federation/vitest.mutation.config.ts",
     concurrency: 2,
