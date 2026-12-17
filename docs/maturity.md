@@ -9212,9 +9212,10 @@ behaviour that is actually tested.
 | --------- | ------ |
 | new unit suite | 18 passed |
 | targeted cluster mutation (local) | `AuditProjection.ts` 98.51 %, `AuditAnchors.ts` 97.79 %, `AuditCommand.ts` 96.67 %, `ClusterAuditTrail.ts` 98.88 %, `AuditReplica.ts` 96.67 %, `AuditRegister.ts` 96.20 %, no NoCoverage — up from 91.79 / 90.61 / 94.67 / 93.26 / 83.33 / 85.74 |
-| public gates | pending |
-| local preflight | pending |
-| CI run | pending |
+| cluster suite | 3 619 passed, 1 pre-existing `/nonexistent` environment case failed as root; 3 620 tests in 274 files |
+| public gates | pass (`check:gates`, `check:e2e-inventory` 69 / 66 / 66, `check:docs-api`, `check:public-types`, `check:doc-examples`, `check:english`) |
+| local preflight | 19 / 19 steps on clean commit `5294e8a` |
+| CI run | 55 / 55 jobs green — run [49973556737](https://github.com/AgentiX-E/db-stack/actions/runs/49973556737) on `34dc397` (`5294e8a` local tree); cluster mutation job passed with thresholds unchanged (92 / 88 / 86) |
 
 ### Residue
 
