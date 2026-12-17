@@ -9189,3 +9189,35 @@ same heads and `verify()` ok, and a follower serves the artifact bytes and verif
 
 The remaining docs issue #3 cross-verification checklist and residual cluster mutation
 survivors remain open.
+
+## IT-346 — audit module mutation hardening
+
+The audit carrier suites proved the paths and the named refusals, but their assertions stopped
+at "it threw": most refusal message templates, timer cleanups, framing boundaries and
+verifier invariants survived mutation. IT-346 adds one focused unit suite that pins those
+sharp edges, without changing production code, so the cluster mutation score reflects
+behaviour that is actually tested.
+
+### Changes
+
+| Area | Change | Files |
+| ---- | ------ | ----- |
+| Tests | 18 unit cases covering exact refusal messages, anchor witness validation and caching, frame boundaries, watermarks, fingerprint conflicts, anchor-floor use and sorting, timer cleanup and short deadlines | `packages/cluster/src/__tests__/unit/IT346-audit-hardening.test.ts` |
+| Mutation suite | new suite included in the cluster mutation config | `packages/cluster/vitest.mutation.config.ts` |
+| Docs and counts | audit carrier page names the suite; cluster README test count refreshed | `packages/cluster/docs/audit-carrier.md`, `packages/cluster/README.md` |
+
+### Acceptance
+
+| Criterion | Result |
+| --------- | ------ |
+| new unit suite | 18 passed |
+| targeted cluster mutation (local) | `AuditProjection.ts` 98.51 %, `AuditAnchors.ts` 97.79 %, `AuditCommand.ts` 96.67 %, `ClusterAuditTrail.ts` 98.88 %, `AuditReplica.ts` 96.67 %, `AuditRegister.ts` 96.20 %, no NoCoverage — up from 91.79 / 90.61 / 94.67 / 93.26 / 83.33 / 85.74 |
+| public gates | pending |
+| local preflight | pending |
+| CI run | pending |
+
+### Residue
+
+The remaining survivors in the six files are defensive type checks whose guards are
+redundant with a downstream integer/regex/probe check, or the equivalent boundary operators
+`>=`/`<=` in the anchor witness and replica watermarks.

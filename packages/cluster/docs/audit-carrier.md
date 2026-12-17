@@ -152,8 +152,10 @@ section (`anchored`, `matched`, `unanchored`, `mismatched`, `headAnchored`,
 - Unit: `src/__tests__/unit/IT342-audit-register.test.ts`,
   `src/__tests__/unit/IT342-cluster-audit-trail.test.ts`,
   `src/__tests__/unit/IT344-audit-projection.test.ts`,
-  `src/__tests__/unit/IT344-audit-anchors.test.ts` (53 cases, 100 % per dimension on the
-  six files).
+  `src/__tests__/unit/IT344-audit-anchors.test.ts`,
+  `src/__tests__/unit/IT346-audit-hardening.test.ts` (71 cases across five suites, 100 % per
+  dimension on the six files; IT-346 pins exact refusal messages, timer cleanup, framing
+  boundaries and verifier invariants).
 - E2E: `e2e/tests/audit-carrier.test.ts` (`AUD1..AUD12`) on three real Raft processes over
   mTLS: append and seal, retry, three writers' order and heads, verification and anchors,
   conflict, stale epoch, missing parent, follower refusal, leader kill with a

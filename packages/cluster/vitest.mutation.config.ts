@@ -117,6 +117,9 @@ export default defineConfig({
       // question instead of reporting NoCoverage.
       'src/__tests__/unit/IT344-audit-projection.test.ts',
       'src/__tests__/unit/IT344-audit-anchors.test.ts',
+      // IT-346: the sharp edges of the same audit modules — exact refusal messages,
+      // timer cleanup, framing boundaries and verifier invariants.
+      'src/__tests__/unit/IT346-audit-hardening.test.ts',
       'src/__tests__/unit/IT281-the-lease-expires-before-the-election.test.ts',
       // IT-284: the resolver and the three absences it names. One suite, because the
       // file has one job: answer "which dialect does this shard speak" the same way for
