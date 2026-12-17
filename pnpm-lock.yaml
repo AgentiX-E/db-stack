@@ -71,6 +71,9 @@ importers:
       '@agentix-e/db-cluster':
         specifier: workspace:*
         version: link:../packages/cluster
+      '@agentix-e/db-extension':
+        specifier: workspace:*
+        version: link:../packages/extension
       '@agentix-e/db-federation':
         specifier: workspace:*
         version: link:../packages/federation

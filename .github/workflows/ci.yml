@@ -137,8 +137,9 @@ jobs:
   # ── Formal verification ────────────────────────────────────────────
   # The TLA+ specifications were checked by hand, which is how a model whose
   # state graph never closed (RequestVote had no term cap) kept the status
-  # "manual" for years. TLC now runs all four bounded models on every push:
-  # JointConsensus, JointConsensusElection, LogReplication and JointConfig.
+  # "manual" for years. TLC now runs all five bounded models on every push:
+  # JointConsensus, JointConsensusElection, LogReplication, JointConfig and
+  # CommitLiveness (the temporal progress property checked via PROPERTY).
   tla-model-check:
     name: TLA+ model checking (bounded TLC)
     runs-on: ubuntu-latest
@@ -149,8 +150,23 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Bounded TLC over JointConsensus, JointConsensusElection, LogReplication and JointConfig
+      - name: Bounded TLC over JointConsensus, JointConsensusElection, LogReplication, JointConfig and CommitLiveness
         run: bash packages/cluster/tla/tla-check.sh
+
+  # The reference Helm chart is executable configuration: lint and render it with
+  # five configurations and assert the invariants (three zones, quorum-safe PDB,
+  # mTLS secret, rotation checksum, read-only root filesystem).
+  helm-chart:
+    name: Helm chart (lint, render, rotation)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.16.4
+      - name: Helm chart contract (CH-1..CH-5)
+        run: pnpm check:helm
 
   # ── Unit tests (fast, isolated) ────────────────────────────────────
   unit:
@@ -585,6 +601,11 @@ jobs:
       # while writes continue over real mTLS.
       - name: Compressed soak and chaos (SOAK.1..SOAK.5)
         run: pnpm --filter @agentix-e/db-e2e run test:cluster-soak
+      # UPG.1..UPG.3: a real three-process mTLS cluster frozen at the N-1 on-disk
+      # shape (four-column raft_log and unframed DBSE snapshots) upgraded one node
+      # at a time while the remaining majority keeps committing writes.
+      - name: Rolling upgrade from N-1 on-disk shape (UPG.1..UPG.3)
+        run: pnpm --filter @agentix-e/db-e2e run test:cluster-upgrade
       # C-06 … C-10 driven over a real HTTP socket by a real client, against a face
       # the control plane ends and replaces. A face running inside the control
       # plane's own process could not be restarted by it, so C-09 has no meaning
@@ -642,6 +663,11 @@ jobs:
       # resolves the package by name, which is one step further than the gate goes.
       - name: Published artefacts behave (AC-P1..P2)
         run: pnpm --filter @agentix-e/db-e2e run test:artefact
+      # Every declared entry point resolved by name in a plain Node process, the
+      # consumer checklist kept in step with the exports map, and the dependency
+      # direction and driver boundaries checked from the manifests.
+      - name: External consumer checklist (CC-1..CC-5)
+        run: pnpm --filter @agentix-e/db-e2e run test:consumer-checklist
       # Five voters, six processes, real signals. A configuration change is the one
       # operation whose answer depends on how the *other* processes reply, so it is
       # the one operation no single-node test can judge.
@@ -1070,6 +1096,7 @@ jobs:
         run: |
           pnpm --filter @agentix-e/db-e2e run test:ycsb-report
           pnpm --filter @agentix-e/db-e2e run test:ycsb-ledger
+          pnpm --filter @agentix-e/db-e2e run test:benchmark-corpus
 
   # ── Mutation testing ──────────────────────────────────────────────
   #
@@ -1397,6 +1424,7 @@ jobs:
         typecheck,
         quality,
         tla-model-check,
+        helm-chart,
         unit,
         control-plane,
         projection-contract,
@@ -1434,6 +1462,7 @@ jobs:
           echo "| typecheck | ${{ needs.typecheck.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| quality | ${{ needs.quality.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| tla-model-check | ${{ needs.tla-model-check.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| helm-chart | ${{ needs.helm-chart.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| unit | ${{ needs.unit.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| control-plane | ${{ needs.control-plane.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| projection-contract | ${{ needs.projection-contract.result }} |" >> $GITHUB_STEP_SUMMARY
@@ -1461,7 +1490,8 @@ jobs:
           echo "| mutation | ${{ needs.mutation.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| security | ${{ needs.security.result }} |" >> $GITHUB_STEP_SUMMARY
           for r in "${{ needs.typecheck.result }}" "${{ needs.quality.result }}" \
-                   "${{ needs.tla-model-check.result }}" "${{ needs.unit.result }}" \
+                   "${{ needs.tla-model-check.result }}" "${{ needs.helm-chart.result }}" \
+                   "${{ needs.unit.result }}" \
                    "${{ needs.control-plane.result }}" "${{ needs.projection-contract.result }}" \
                    "${{ needs.audit-acceptance.result }}" \
                    "${{ needs.engine-conformance.result }}" "${{ needs.integration.result }}" \

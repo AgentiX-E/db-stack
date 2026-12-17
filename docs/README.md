@@ -17,6 +17,7 @@ Pick the path that matches what you are doing.
 | Operate the database (health, backup, metrics, security) | [Operations guide](user-guide/operations.md)                                        |
 | Plug in **your own** database engine                     | [Engine adapters](user-guide/engine-adapters.md)                                    |
 | Put a protocol face in front of the cluster              | [Access layer guide](user-guide/access-layer.md)                                    |
+| Integrate the stack **from another repository**          | [Consumer checklist](user-guide/consumer-checklist.md)                              |
 | Run it in production                                     | [Production runbook](user-guide/production-runbook.md)                              |
 | Decide whether it is mature enough for my use case       | [Maturity and coverage](maturity.md)                                                |
 | Look up a term                                           | [Glossary](glossary.md)                                                             |
@@ -62,6 +63,7 @@ deployment installs `db-node` and never loads the other two.
 | [user-guide/federation.md](user-guide/federation.md)                 | backend engineer          | Cross-DC replication, conflict resolution, anti-entropy            |
 | [user-guide/operations.md](user-guide/operations.md)                 | SRE / platform            | Health, backup, metrics, security, maintenance, upgrades           |
 | [user-guide/engine-adapters.md](user-guide/engine-adapters.md)       | database vendor, platform | Which contract must my engine implement?                           |
+| [user-guide/consumer-checklist.md](user-guide/consumer-checklist.md) | integrator, platform      | How do I verify an integration across a repository boundary?       |
 | [user-guide/production-runbook.md](user-guide/production-runbook.md) | on-call                   | Certificates, capacity, monitoring, failure handling, upgrades     |
 | [maturity.md](maturity.md)                                           | evaluator, architect      | What is verified, how, with which numbers — and what is **not**    |
 

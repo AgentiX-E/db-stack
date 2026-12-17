@@ -1,0 +1,36 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "db-stack.headlessName" . }}
+  labels:
+    {{- include "db-stack.labels" . | nindent 4 }}
+  {{- with .Values.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "db-stack.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: raft
+      port: {{ int .Values.raftNode.port }}
+      targetPort: raft
+      protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "db-stack.fullname" . }}-metrics
+  labels:
+    {{- include "db-stack.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "db-stack.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: metrics
+      port: {{ int .Values.raftNode.metricsPort }}
+      targetPort: metrics
+      protocol: TCP

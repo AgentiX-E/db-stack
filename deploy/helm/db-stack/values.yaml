@@ -1,0 +1,105 @@
+# Defaults describe a three-voter, three-zone cluster. The container image must
+# implement the node contract in deploy/helm/db-stack/README.md: read
+# DBSTACK_PEERS/DBSTACK_NODE_* from the environment and node.json, serve the peer
+# protocol on raftNode.port, and answer /health/live, /health/ready and /metrics
+# on raftNode.metricsPort.
+
+replicaCount: 3
+
+image:
+  # Replace with the image that embeds your application and @agentix-e/db-cluster.
+  repository: ghcr.io/agentix-e/db-stack-node
+  tag: "2.1.0"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+raftNode:
+  # Leave empty to use the image's ENTRYPOINT. Set args/command to override.
+  command: []
+  args: []
+  port: 7001
+  metricsPort: 9090
+  dataDir: /var/lib/db-stack
+  shardId: 0
+  extraEnv: []
+  resources:
+    requests:
+      cpu: 500m
+      memory: 512Mi
+    limits:
+      cpu: "2"
+      memory: 2Gi
+
+persistence:
+  enabled: true
+  storageClass: ""
+  accessMode: ReadWriteOnce
+  size: 20Gi
+
+tls:
+  # Name of an existing Secret holding ca.crt, ca.key and node-<n>.crt / node-<n>.key.
+  # When empty, the chart generates a self-signed bundle on install.
+  existingSecret: ""
+  # Bump this integer to rotate the chart-generated bundle. The checksum annotation
+  # on the StatefulSet changes, so Kubernetes rolls the voters one at a time.
+  generation: 1
+  # Used when existingSecret is set: change it after updating the Secret to roll pods.
+  secretRevision: ""
+  caDays: 3650
+  nodeDays: 365
+
+podDisruptionBudget:
+  enabled: true
+  # One voter may be drained at a time; a three-voter cluster keeps quorum (2/3).
+  maxUnavailable: 1
+
+topologySpread:
+  enabled: true
+  topologyKey: topology.kubernetes.io/zone
+  maxSkew: 1
+  whenUnsatisfiable: DoNotSchedule
+
+networkPolicy:
+  enabled: true
+  # Extra egress rules for reaching your database engine. DNS and peer traffic are
+  # always allowed.
+  extraEgress: []
+
+service:
+  annotations: {}
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+serviceMonitor:
+  enabled: false
+  interval: 30s
+  scrapeTimeout: 10s
+  labels: {}
+
+podAnnotations: {}
+
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+  seccompProfile:
+    type: RuntimeDefault
+
+terminationGracePeriodSeconds: 60
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

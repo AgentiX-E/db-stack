@@ -44,6 +44,7 @@ import {
   type Workload,
   type YcsbResultRow,
 } from './ycsb-report.js';
+import { evaluateCorpus, loadCorpus, renderCorpusGate, type BenchmarkCorpus } from './corpus.js';
 
 const MIX: Record<Workload, Array<{ op: 'read' | 'update' | 'insert' | 'rmw' | 'scan'; weight: number }>> = {
   A: [
@@ -109,6 +110,8 @@ interface Options {
   ops: number;
   threads: number;
   nodes: number;
+  /** PRNG seed shared by the workload mix, fixed by the corpus for comparability. */
+  seed: number;
   /** Optional health threshold; when set, a run above it is marked invalid. */
   maxFailureRate?: number;
 }
@@ -192,7 +195,7 @@ async function runWorkload(options: Options): Promise<
   const cluster = await startCluster(options.nodes);
   try {
     const leader = cluster.leader();
-    const random = mulberry32(0x5eed);
+    const random = mulberry32(options.seed);
 
     // ── Load phase ──
     const loadStart = Date.now();
@@ -281,14 +284,30 @@ async function runWorkload(options: Options): Promise<
 }
 
 async function main(): Promise<void> {
-  const workloads = arg('workload', 'A').split(',') as Workload[];
+  const corpusPath = arg('corpus', '');
+  const corpus: BenchmarkCorpus | undefined = corpusPath === '' ? undefined : loadCorpus(corpusPath);
+  const gateRequested = process.argv.includes('--gate');
+  if (gateRequested && corpus === undefined) {
+    process.stderr.write('--gate requires --corpus <path>\n');
+    process.exit(2);
+  }
+
+  const workloadArg = arg('workload', '');
+  const workloads = (workloadArg === '' ? (corpus ? corpus.workloads.join(',') : 'A') : workloadArg).split(
+    ',',
+  ) as Workload[];
   const rawThreshold = arg('max-failure-rate', '');
-  const maxFailureRate = rawThreshold === '' ? undefined : Number(rawThreshold);
+  const parsedThreshold = rawThreshold === '' ? undefined : Number(rawThreshold);
+  const maxFailureRate =
+    parsedThreshold !== undefined && Number.isFinite(parsedThreshold)
+      ? parsedThreshold
+      : corpus?.thresholds.maxFailureRate;
   const options: Omit<Options, 'workload'> = {
-    records: Number(arg('records', '200')),
-    ops: Number(arg('ops', '600')),
-    threads: Number(arg('threads', '4')),
-    nodes: Number(arg('nodes', '3')),
+    records: Number(arg('records', String(corpus?.records ?? 200))),
+    ops: Number(arg('ops', String(corpus?.operations ?? 600))),
+    threads: Number(arg('threads', String(corpus?.threads ?? 4))),
+    nodes: Number(arg('nodes', String(corpus?.nodes ?? 3))),
+    seed: Number(arg('seed', String(corpus?.seed ?? 0x5eed))),
     ...(maxFailureRate !== undefined && Number.isFinite(maxFailureRate) ? { maxFailureRate } : {}),
   };
 
@@ -301,15 +320,45 @@ async function main(): Promise<void> {
     results.push(await runWorkload({ ...options, workload }));
   }
 
+  const gate = corpus !== undefined && gateRequested ? evaluateCorpus(corpus, results) : undefined;
   const outDir = join(process.cwd(), 'bench-results');
   mkdirSync(outDir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const file = join(outDir, `real-ycsb-${stamp}.json`);
-  writeFileSync(file, JSON.stringify({ generatedAt: new Date().toISOString(), options, results }, null, 2));
+  writeFileSync(
+    file,
+    JSON.stringify(
+      {
+        generatedAt: new Date().toISOString(),
+        options,
+        ...(corpus !== undefined
+          ? {
+              corpus: {
+                name: corpus.name,
+                version: corpus.version,
+                seed: corpus.seed,
+                thresholds: corpus.thresholds,
+              },
+            }
+          : {}),
+        ...(gate !== undefined ? { gate } : {}),
+        results,
+      },
+      null,
+      2,
+    ),
+  );
 
   console.log('\n## Real YCSB against a 3-node Raft cluster (mTLS)\n');
   console.log(renderYcsbTable(results));
+  if (gate !== undefined) {
+    console.log('');
+    console.log(renderCorpusGate(gate, corpus));
+  }
   console.log(`\nRaw results: ${file}`);
+  if (gate !== undefined && !gate.ok) {
+    process.exitCode = 1;
+  }
 }
 
 await main();

@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "name": "db-stack-ycsb-core-v1",
+  "description": "Canonical nightly YCSB core corpus against a real three-node mTLS Raft cluster.",
+  "seed": 24301,
+  "nodes": 3,
+  "records": 300,
+  "operations": 900,
+  "threads": 4,
+  "workloads": ["A", "B", "C", "D", "E", "F"],
+  "thresholds": {
+    "maxFailureRate": 0.01,
+    "workloads": {
+      "A": { "minThroughputOpsPerSec": 50, "maxP95LatencyMs": 1000 },
+      "B": { "minThroughputOpsPerSec": 50, "maxP95LatencyMs": 1000 },
+      "C": { "minThroughputOpsPerSec": 50, "maxP95LatencyMs": 1000 },
+      "D": { "minThroughputOpsPerSec": 50, "maxP95LatencyMs": 1000 },
+      "E": { "minThroughputOpsPerSec": 50, "maxP95LatencyMs": 1000 },
+      "F": { "minThroughputOpsPerSec": 50, "maxP95LatencyMs": 1000 }
+    }
+  }
+}

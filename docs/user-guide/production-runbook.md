@@ -6,15 +6,16 @@ Operating the stack: what to configure, what to watch, what to do when something
 
 ## 1. Before the first deploy
 
-| Item | Decision | Why it cannot be deferred |
-|---|---|---|
-| Failure domains | Which racks/AZs/regions hold each voter | Quorum placement determines what outage you survive |
-| Cluster size | 3 voters (1 failure) or 5 voters (2 failures) | You cannot change it later without joint consensus |
-| Storage class | Local NVMe SSD per node | The log is fsync-bound; network storage multiplies write latency |
-| Certificate authority | Your PKI, not the test helper | Node identity is the security boundary |
-| Clock policy | NTP/chrony on every node | Raft safety does not need clocks; lease reads and HLC do |
-| Backup target | Object storage + retention policy | A backup you cannot restore is not a backup |
-| Federation topology | Active–active vs active–passive | Determines your conflict strategy up front |
+| Item                  | Decision                                      | Why it cannot be deferred                                                            |
+| --------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Failure domains       | Which racks/AZs/regions hold each voter       | Quorum placement determines what outage you survive                                  |
+| Cluster size          | 3 voters (1 failure) or 5 voters (2 failures) | You cannot change it later without joint consensus                                   |
+| Storage class         | Local NVMe SSD per node                       | The log is fsync-bound; network storage multiplies write latency                     |
+| Certificate authority | Your PKI, not the test helper                 | Node identity is the security boundary                                               |
+| Clock policy          | NTP/chrony on every node                      | Raft safety does not need clocks; lease reads and HLC do                             |
+| Backup target         | Object storage + retention policy             | A backup you cannot restore is not a backup                                          |
+| Federation topology   | Active–active vs active–passive               | Determines your conflict strategy up front                                           |
+| Consumer sign-off     | [Consumer checklist](consumer-checklist.md)   | An integration that only compiles has not been exercised across the package boundary |
 
 ---
 
@@ -31,10 +32,10 @@ ca.pem
 
 **Verification rules**
 
-* The CA bundle must contain only the issuers you intend to trust.
-* Certificate identity must match the peer's declared id (`raft-node-<id>` by default, or an
+- The CA bundle must contain only the issuers you intend to trust.
+- Certificate identity must match the peer's declared id (`raft-node-<id>` by default, or an
   explicit `tls.verify.serverName`).
-* A certificate from an unknown CA fails the handshake. It never falls back to plaintext.
+- A certificate from an unknown CA fails the handshake. It never falls back to plaintext.
 
 **Rotation with zero downtime:** add the new CA to every node's trust bundle, roll the
 certificates node by node (never two voters at once), then remove the old CA. Verify with
@@ -48,13 +49,13 @@ openssl s_client -connect node-2:7001 -cert node-1.pem -key node-1.key -CAfile c
 
 ## 3. Capacity planning
 
-| Resource | Rule of thumb | Symptom when exhausted |
-|---|---|---|
-| Disk | Log + snapshots + 30 % headroom; growth ≈ write rate × retention | `SQLITE_FULL`, then a node that cannot vote |
-| IOPS | ≥ 2 × (write rate) sustained fsyncs | Election storms, apply lag |
-| Memory | Snapshot of largest shard × 2 + page cache | OOM during snapshot install |
-| Network | Majority RTT drives write latency; keep voters within one region unless RPO 0 is required | p99 write latency climbing without CPU pressure |
-| File descriptors | ≥ 1024 per node plus one per peer connection | Handshake failures under load |
+| Resource         | Rule of thumb                                                                             | Symptom when exhausted                          |
+| ---------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| Disk             | Log + snapshots + 30 % headroom; growth ≈ write rate × retention                          | `SQLITE_FULL`, then a node that cannot vote     |
+| IOPS             | ≥ 2 × (write rate) sustained fsyncs                                                       | Election storms, apply lag                      |
+| Memory           | Snapshot of largest shard × 2 + page cache                                                | OOM during snapshot install                     |
+| Network          | Majority RTT drives write latency; keep voters within one region unless RPO 0 is required | p99 write latency climbing without CPU pressure |
+| File descriptors | ≥ 1024 per node plus one per peer connection                                              | Handshake failures under load                   |
 
 Watch `commit_index − applied_index`: persistent divergence is an **apply** bottleneck
 (engine too slow, lock contention), not a network problem.
@@ -65,15 +66,15 @@ Watch `commit_index − applied_index`: persistent divergence is an **apply** bo
 
 Minimum dashboard:
 
-| Panel | Metric | Alert threshold |
-|---|---|---|
-| Leadership | term, leader per shard | Term changes > 3 per hour |
-| Replication | `commit_index − applied_index` per node | > 10 000 for 5 min |
-| Peer health | RTT, reconnect count | RTT > 100 ms or reconnects > 10 per hour |
-| Disk | free space, fsync latency | < 20 % free, p99 fsync > 20 ms |
-| Snapshots | count, bytes, duration | Duration > 60 s |
-| Federation | outbox depth, per-channel lag, channel health | Depth growing for 10 min, health < 80 |
-| HA | failover count, verification result | Any verification failure |
+| Panel       | Metric                                        | Alert threshold                          |
+| ----------- | --------------------------------------------- | ---------------------------------------- |
+| Leadership  | term, leader per shard                        | Term changes > 3 per hour                |
+| Replication | `commit_index − applied_index` per node       | > 10 000 for 5 min                       |
+| Peer health | RTT, reconnect count                          | RTT > 100 ms or reconnects > 10 per hour |
+| Disk        | free space, fsync latency                     | < 20 % free, p99 fsync > 20 ms           |
+| Snapshots   | count, bytes, duration                        | Duration > 60 s                          |
+| Federation  | outbox depth, per-channel lag, channel health | Depth growing for 10 min, health < 80    |
+| HA          | failover count, verification result           | Any verification failure                 |
 
 Structured logs carry `nodeId`, `shardId`, `term`, `index` — join on those, not on free text.
 
@@ -113,8 +114,8 @@ epoch mismatch in federation.
 Both DCs keep accepting local writes; the outbox grows. When the link returns, delivery
 resumes and anti-entropy repairs divergence.
 
-* Size `dedupTtlMs` above the longest outage you expect.
-* If the outbox hits `maxSizeMB`, the pipeline applies backpressure — local writes
+- Size `dedupTtlMs` above the longest outage you expect.
+- If the outbox hits `maxSizeMB`, the pipeline applies backpressure — local writes
   continue, cross-DC lag grows. Alert on growth rate, not just depth.
 
 ### 5.5 Node restart
@@ -135,16 +136,26 @@ prefix, the leader streams a snapshot (`InstallSnapshotHandler`). No manual step
 
 `RollingUpgradeOrchestrator` implements 2–3 with an abort on the first unhealthy node.
 
+**Cross-version upgrade.** UPG.1..UPG.3 exercise the N-1 on-disk shape over three real mTLS
+processes: the four-column `raft_log` is migrated on startup and an unframed `DBSE` snapshot is
+restored while the remaining majority keeps committing. For Kubernetes, the reference chart in
+`deploy/helm/db-stack` renders a three-zone StatefulSet with anti-affinity, a `PodDisruptionBudget`
+that drains one voter at a time, and certificate rotation through `tls.generation` (same CA, new
+leaf certificates, ordered rolling restart). Run `node scripts/check-helm.mjs` after chart changes.
+
+**Benchmark corpus.** The nightly YCSB run consumes `e2e/bench/corpus.json`; `--gate` fails when
+any workload misses its failure-rate, p95 or throughput threshold or drops its degradation marker.
+
 ---
 
 ## 7. Disaster recovery
 
-| Scenario | RPO | Procedure |
-|---|---|---|
-| Single node lost | 0 | Replace, join as learner, promote |
-| Whole AZ lost (3 voters, 1 per AZ) | 0 | Cluster continues; replace the AZ's node |
-| Region lost, federation deployed | Outbox lag | Promote the surviving DC; re-point clients |
-| Region lost, no federation | Time of last backup | Restore backup + replay WAL to the desired timestamp (PITR) |
+| Scenario                           | RPO                 | Procedure                                                   |
+| ---------------------------------- | ------------------- | ----------------------------------------------------------- |
+| Single node lost                   | 0                   | Replace, join as learner, promote                           |
+| Whole AZ lost (3 voters, 1 per AZ) | 0                   | Cluster continues; replace the AZ's node                    |
+| Region lost, federation deployed   | Outbox lag          | Promote the surviving DC; re-point clients                  |
+| Region lost, no federation         | Time of last backup | Restore backup + replay WAL to the desired timestamp (PITR) |
 
 **Restore drill (run quarterly):** restore the latest backup into an isolated environment,
 verify the checksum with `BackupVerifier`, start a single-node cluster from it, and run a
@@ -168,16 +179,16 @@ read-only query set. A drill that has never been executed is a plan, not a capab
 
 ## 9. On-call quick reference
 
-| Symptom | First check | Command / signal |
-|---|---|---|
-| Control call answered `400 E_PROTOCOL` | the request, not the node | `detail` names the value that was refused — a cursor this node never issued, a body field of the wrong type. Do not page on it |
-| Control call answered `404` / `405` | the path or the method, not the node | `405` carries an `allow` header listing the methods the path serves |
-| Control call answered `501 E_CAPABILITY_GAP` | what this deployment loaded | `detail` names the callback the host did not supply |
-| Writes rejected | `isLeader()`, `getLeader()` | Client should retry on the leader |
-| Writes slow | fsync latency, peer RTT | `RaftMetricsCollector` |
-| Reads stale | read mode used | `readBarrier()` answers `null` when it cannot prove freshness — a locally-served read that ignored that is the stale read |
-| Cluster unreachable | process, ports, certificates | Handshake test from §2 |
-| Disk filling | log growth vs snapshots | `snapshotInterval`, `maxLogEntries` |
-| Elections looping | election timeout vs GC pause | Increase `tickIntervalMs` |
-| Federation lag | channel health, outbox depth | `HealthMonitor`, `getStats()` |
-| Duplicate effects | `dedupTtlMs` | Increase to cover the outage window |
+| Symptom                                      | First check                          | Command / signal                                                                                                               |
+| -------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| Control call answered `400 E_PROTOCOL`       | the request, not the node            | `detail` names the value that was refused — a cursor this node never issued, a body field of the wrong type. Do not page on it |
+| Control call answered `404` / `405`          | the path or the method, not the node | `405` carries an `allow` header listing the methods the path serves                                                            |
+| Control call answered `501 E_CAPABILITY_GAP` | what this deployment loaded          | `detail` names the callback the host did not supply                                                                            |
+| Writes rejected                              | `isLeader()`, `getLeader()`          | Client should retry on the leader                                                                                              |
+| Writes slow                                  | fsync latency, peer RTT              | `RaftMetricsCollector`                                                                                                         |
+| Reads stale                                  | read mode used                       | `readBarrier()` answers `null` when it cannot prove freshness — a locally-served read that ignored that is the stale read      |
+| Cluster unreachable                          | process, ports, certificates         | Handshake test from §2                                                                                                         |
+| Disk filling                                 | log growth vs snapshots              | `snapshotInterval`, `maxLogEntries`                                                                                            |
+| Elections looping                            | election timeout vs GC pause         | Increase `tickIntervalMs`                                                                                                      |
+| Federation lag                               | channel health, outbox depth         | `HealthMonitor`, `getStats()`                                                                                                  |
+| Duplicate effects                            | `dedupTtlMs`                         | Increase to cover the outage window                                                                                            |

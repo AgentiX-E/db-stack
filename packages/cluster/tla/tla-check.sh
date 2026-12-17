@@ -58,13 +58,14 @@ min_states_for() {
     JointConsensusElection) echo 230 ;;
     LogReplication) echo 300000 ;;
     JointConfig) echo 500000 ;;
+    CommitLiveness) echo 8 ;;
     *) echo 0 ;;
   esac
 }
 
 MODELS=("$@")
 if [ "${#MODELS[@]}" -eq 0 ]; then
-  MODELS=("$SCRIPT_DIR/JointConsensus.tla" "$SCRIPT_DIR/JointConsensusElection.tla" "$SCRIPT_DIR/LogReplication.tla" "$SCRIPT_DIR/JointConfig.tla")
+  MODELS=("$SCRIPT_DIR/JointConsensus.tla" "$SCRIPT_DIR/JointConsensusElection.tla" "$SCRIPT_DIR/LogReplication.tla" "$SCRIPT_DIR/JointConfig.tla" "$SCRIPT_DIR/CommitLiveness.tla")
 fi
 WORKERS="${TLA_WORKERS:-4}"
 

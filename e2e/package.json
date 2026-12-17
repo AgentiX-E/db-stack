@@ -35,6 +35,7 @@
     "test:cluster-control-plane": "vitest run tests/cluster-control-plane.test.ts",
     "test:cluster-drills": "vitest run tests/cluster-drills.test.ts",
     "test:cluster-soak": "vitest run tests/cluster-soak-chaos.test.ts",
+    "test:cluster-upgrade": "vitest run tests/cluster-upgrade.test.ts",
     "test:cluster-observability": "vitest run tests/cluster-control-observability.test.ts",
     "test:scaling": "vitest run tests/cluster-scaling.test.ts",
     "test:membership": "vitest run tests/cluster-membership.test.ts",
@@ -58,6 +59,7 @@
     "test:extension-federation": "vitest run tests/extension-federation.test.ts",
     "test:contract-cluster": "vitest run tests/contract-cluster.test.ts",
     "test:contract-federation": "vitest run tests/contract-federation.test.ts",
+    "test:consumer-checklist": "vitest run tests/consumer-checklist.test.ts",
     "lint": "eslint .",
     "format:check": "prettier --check \"harness/**/*.{ts,mjs}\" \"tests/**/*.ts\" \"bench/**/*.ts\" \"*.ts\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
@@ -81,6 +83,7 @@
     "test:ycsb-ledger": "vitest run tests/IT183-ycsb-failure-ledger.test.ts",
     "test:artifact-store": "vitest run tests/artifact-replication.test.ts",
     "test:audit-carrier": "vitest run tests/audit-carrier.test.ts",
+    "test:benchmark-corpus": "vitest run tests/benchmark-corpus.test.ts",
     "test:sso-identity": "vitest run tests/sso-identity-carriers.test.ts",
     "test:federation-carriage": "vitest run tests/federation-carriage.test.ts"
   },
@@ -88,7 +91,8 @@
     "@agentix-e/db-cluster": "workspace:*",
     "@agentix-e/db-federation": "workspace:*",
     "@agentix-e/db-node": "workspace:*",
-    "better-sqlite3": "^12.11.1"
+    "better-sqlite3": "^12.11.1",
+    "@agentix-e/db-extension": "workspace:*"
   },
   "devDependencies": {
     "@agentix-e/db-specs": "workspace:*",

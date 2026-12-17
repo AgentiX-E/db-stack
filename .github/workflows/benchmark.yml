@@ -11,9 +11,9 @@ on:
   workflow_dispatch:
     inputs:
       workloads:
-        description: "Comma separated YCSB workloads (A,B,C,D,F; E is a degraded scan-as-read measure)"
+        description: "Comma separated YCSB workloads (A,B,C,D,E,F; E is a degraded scan-as-read measure; the regression gate requires the full corpus)"
         required: false
-        default: "A,B,C,D,F"
+        default: "A,B,C,D,E,F"
       records:
         description: "Records to load"
         required: false
@@ -52,22 +52,56 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
 
-      - name: Run YCSB workloads
+      - name: Restore benchmark history
+        if: always()
+        uses: actions/cache/restore@v4
+        with:
+          path: e2e/bench-results/ycsb-history.json
+          key: ycsb-history-${{ github.run_id }}
+          restore-keys: ycsb-history-
+
+      - name: Run YCSB workloads against the public corpus
         working-directory: e2e
         env:
-          WORKLOADS: ${{ inputs.workloads || 'A,B,C,D,F' }}
+          WORKLOADS: ${{ inputs.workloads || 'A,B,C,D,E,F' }}
           RECORDS: ${{ inputs.records || '300' }}
           OPS: ${{ inputs.ops || '900' }}
           THREADS: ${{ inputs.threads || '4' }}
           TMPDIR: ${{ github.workspace }}/.tmp
         run: |
           set -o pipefail
-          mkdir -p "$TMPDIR"
+          mkdir -p "$TMPDIR" bench-results
+          GATE=""
+          if [ "$WORKLOADS" = "A,B,C,D,E,F" ]; then GATE="--gate"; fi
           npx tsx bench/real-ycsb.ts \
+            --corpus bench/corpus.json \
             --workload "$WORKLOADS" \
             --records "$RECORDS" \
             --ops "$OPS" \
-            --threads "$THREADS" | tee ycsb-report.md
+            --threads "$THREADS" $GATE | tee ycsb-report.md
+
+      - name: Append to benchmark history and render threshold chart
+        if: always()
+        working-directory: e2e
+        run: |
+          if ls bench-results/real-ycsb-*.json >/dev/null 2>&1; then
+            npx tsx bench/history-cli.ts \
+              --history bench-results/ycsb-history.json \
+              --chart bench-results/ycsb-history.svg \
+              --summary bench-results/ycsb-history.md \
+              --corpus bench/corpus.json \
+              --run-id "${{ github.run_id }}"
+            cat bench-results/ycsb-history.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No benchmark result to append to history." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Save benchmark history
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: e2e/bench-results/ycsb-history.json
+          key: ycsb-history-${{ github.run_id }}
 
       - name: Publish benchmark summary
         if: always()

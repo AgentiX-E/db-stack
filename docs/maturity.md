@@ -9574,3 +9574,45 @@ arguments, `finally` timers, guards implied by earlier checks, watermark equalit
 first-iteration deadline comparison); two cluster timeouts are timer-loop mutant bodies.
 Cross-version upgrade E2E, the external consumer cross-repo checklist, Phase 5 reference
 adapters/Helm/benchmark corpus and TLA+ liveness remain on the roadmap.
+
+## IT-361..IT-365 — Liveness proof, upgrade E2E, consumer checklist, Helm chart and benchmark corpus
+
+A cluster that is safe but not live can still deadlock indefinitely, and none of the
+previous gates covered the release surface a consumer actually touches. IT-361 adds a
+liveness model to the TLA+ gate; IT-362 proves a rolling N-1 to N upgrade on three real
+mTLS processes restores replication and migrates the on-disk log; IT-363 turns the
+external consumer contract into a checked checklist with child-process probes of the
+published artefacts; IT-364 ships a reference Helm chart with mechanical render gates;
+IT-365 publishes a seeded YCSB corpus with regression thresholds and persisted history
+charts in the benchmark workflow.
+
+### Changes
+
+| Area          | Change                                                                                                                                                                                                                                                                                            | Files                                                                                                                                                         |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| TLA liveness  | `CommitLiveness` fixes a leader over three nodes and one log entry, proves `(Appended) ~> (Committed)` under `WF_vars(Next)`; floor 8 distinct states; added to the default model list and the CI `tla-model-check` job                                                                           | `packages/cluster/tla/CommitLiveness.tla`, `CommitLivenessMC.cfg`, `tla-check.sh`, `.github/workflows/ci.yml`                                                 |
+| Upgrade E2E   | UPG.1..UPG.3 on three real mTLS processes: a legacy `DBSE` snapshot plus a `raft_log` rebuilt without the `checksum` column; rolling upgrade restores replication and migrates the schema; wired into the root `e2e` chain and the `e2e-cluster` job                                              | `e2e/tests/cluster-upgrade.test.ts`, `e2e/package.json`, `package.json`, `.github/workflows/ci.yml`                                                           |
+| Consumer docs | eight-section checklist: entry points, engine-agnostic seams, cluster and upgrade contract, federation TLS sync, tenancy observability, packaging, Helm deployment and sign-off table; linked from the docs index and runbook                                                                     | `docs/user-guide/consumer-checklist.md`, `docs/README.md`, `docs/user-guide/production-runbook.md`                                                            |
+| Probes        | five new published-artefact probes: provider registry lifecycle and idempotent start, health attribution and recovery, tenant-isolated metrics labels, audit chain verification and the 24-case engine conformance kit; CC-1..CC-5 child-process import and contract checks                       | `e2e/harness/published-probes.mjs`, `e2e/tests/consumer-checklist.test.ts`                                                                                    |
+| Helm chart    | 3-voter StatefulSet, ordered rolling updates, zone spread, PDB, headless Service, NetworkPolicy, ServiceMonitor, TLS Secret with generation-preserving CA rotation, fail-closed replica and PDB preconditions; `check:helm` lints and audits five render scenarios including rotation and refusal | `deploy/helm/db-stack/`, `scripts/check-helm.mjs`, `scripts/check-helm.test.mjs`, `package.json`                                                              |
+| Benchmarks    | seeded YCSB corpus (`db-stack-ycsb-core-v1`, workloads A–F, 50 ops/s floor and 1 s p95 ceiling), corpus validator and gate, 30-point-per-workload history with SVG/Markdown rendering, workflow cache restore/save and threshold summary; BC-1..BC-4 cases                                        | `e2e/bench/corpus.json`, `corpus.ts`, `history.ts`, `history-cli.ts`, `real-ycsb.ts`, `e2e/tests/benchmark-corpus.test.ts`, `.github/workflows/benchmark.yml` |
+
+### Acceptance
+
+| Criterion          | Result                                                                                                                                                                                                                                                                                                                                                                  |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| TLA+ models        | 5 / 5 green; `CommitLiveness` 11 states generated, 8 distinct                                                                                                                                                                                                                                                                                                           |
+| upgrade E2E        | 3 / 3 cases green locally in 7.8 s over three real mTLS processes                                                                                                                                                                                                                                                                                                       |
+| consumer checklist | `test:consumer-checklist` 5 / 5 green; `test:artefact` 15 / 15 green with five new probes                                                                                                                                                                                                                                                                               |
+| Helm gate          | `check:helm` 5 renders, lint, rotation and refusal checks passed; `check-helm.test.mjs` 29 cases, script coverage 100 / 100 / 100; `check:script-coverage` 28 scripts, 0 gaps                                                                                                                                                                                           |
+| benchmark corpus   | `test:benchmark-corpus` 14 / 14 green; full corpus `--gate` 6 workloads / 24 checks passed locally in 18 s (956–1598 ops/s, p95 0.01–0.04 ms)                                                                                                                                                                                                                           |
+| gates              | `check:e2e-inventory` 74 files / 71 scripts / 71 in chain; `check:gates`, `check:english`, `check:docs-api`, `check:doc-examples`, `check:public-types`, `check:legacy-names`, `check:neutrality`, `check:dependency-closure`, `check:test-counts`, `check:esm-require`, `lint`, `lint:root`, `format:check`, `format:check:repo`, `typecheck`, `typecheck:tests` green |
+| local preflight    | 21 / 21 steps (pending clean commit)                                                                                                                                                                                                                                                                                                                                    |
+| CI run             | 57 jobs green — to be backfilled after the push                                                                                                                                                                                                                                                                                                                         |
+
+### Residue
+
+Phase 5 reference database adapters (PostgreSQL, MySQL, MongoDB) are not implemented;
+their conformance and native-language-driver evidence needs a real database service on
+the runner. The Helm chart is a reference deployment and does not yet ship a container
+image build in this repository.

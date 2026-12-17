@@ -135,6 +135,139 @@ export const PROBES = [
       await healthy.disconnect();
     },
   },
+  {
+    name: 'node/core: a provider registers under a token and the registry drives its lifecycle once',
+    specifier: '@agentix-e/db-node/core',
+    expect: ['ProviderRegistry', 'token'],
+    behaviour: async ({ loaded, assert }) => {
+      const events = [];
+      const registry = new loaded.ProviderRegistry();
+      const iface = loaded.token('probe.lifecycle');
+      const provider = {
+        providerId: 'probe.lifecycle',
+        phase: 'created',
+        start: async () => {
+          events.push('start');
+        },
+        stop: async () => {
+          events.push('stop');
+        },
+        getHealth: () => null,
+      };
+
+      registry.register(iface, provider);
+      assert.equal(registry.has(iface), true, 'a registered token must be visible to has()');
+      assert.equal(registry.get(iface), provider, 'get() must return the registered provider');
+      await registry.start();
+      // Starting an already-started registry is a no-op: a provider that opened a
+      // connection twice would double-count every metric and re-register every listener.
+      await registry.start();
+      await registry.stop();
+      assert.deepEqual(events, ['start', 'stop'], 'start/stop must run once each');
+      registry.unregister(iface);
+      assert.equal(registry.has(iface), false, 'unregister must remove the token');
+    },
+  },
+  {
+    name: 'node/health: readiness reports a failing component and recovers when it is unregistered',
+    specifier: '@agentix-e/db-node/health',
+    expect: ['HealthOrchestrator'],
+    behaviour: async ({ loaded, assert }) => {
+      const orchestrator = new loaded.HealthOrchestrator();
+      let ready = true;
+      const probe = {
+        probeId: 'probe.storage',
+        componentName: 'storage',
+        liveness: () => ({ ok: true }),
+        readiness: () => (ready ? { ok: true } : { ok: false, message: 'peer quorum lost' }),
+        startup: () => ({ ok: true }),
+      };
+      orchestrator.registerComponent(probe);
+      assert.deepEqual(await orchestrator.readiness(), { ok: true, errors: [] });
+
+      ready = false;
+      const failed = await orchestrator.readiness();
+      assert.equal(failed.ok, false, 'a failing readiness probe must make the aggregate fail');
+      assert.ok(
+        failed.errors.some((line) => line.includes('probe.storage') && line.includes('peer quorum lost')),
+        'the aggregate must name the component and its reason',
+      );
+
+      orchestrator.unregisterComponent('probe.storage');
+      assert.deepEqual(await orchestrator.readiness(), { ok: true, errors: [] });
+    },
+  },
+  {
+    name: 'node/metrics: labels separate tenant counters and a snapshot exposes every series',
+    specifier: '@agentix-e/db-node/metrics',
+    expect: ['MetricsRegistry'],
+    behaviour: ({ loaded, assert }) => {
+      const registry = new loaded.MetricsRegistry();
+      const writes = registry.counter('writes_total', { tenant: 'acme' });
+      const other = registry.counter('writes_total', { tenant: 'globex' });
+      writes.inc();
+      writes.incBy(3);
+      other.incBy(7);
+      assert.equal(writes.get(), 4, 'a tenant counter must sum its own increments');
+      assert.equal(other.get(), 7, 'labels must isolate tenants from each other');
+
+      const snapshot = registry.snapshot();
+      assert.ok(
+        JSON.stringify(snapshot).includes('writes_total') && JSON.stringify(snapshot).includes('acme'),
+        'a snapshot must carry the metric name and its tenant label',
+      );
+    },
+  },
+  {
+    name: 'node/audit: an in-memory trail chains entries and verifies them',
+    specifier: '@agentix-e/db-node/audit',
+    expect: ['InMemoryAuditStore'],
+    behaviour: async ({ loaded, assert }) => {
+      const store = new loaded.InMemoryAuditStore('probe-writer');
+      await store.write({ operation: 'put', actor: 'tenant:acme', resource: 'row/1', result: 'success' });
+      await store.write({ operation: 'delete', actor: 'tenant:acme', resource: 'row/1', result: 'denied' });
+      assert.equal(await store.count(), 2, 'both writes must be retained');
+      const verified = await store.verify();
+      assert.equal(verified.ok, true, 'a freshly written trail must verify');
+      assert.equal(verified.entries, 2, 'verification must count both entries');
+    },
+  },
+  {
+    name: 'cluster/testing: the published conformance kit runs its full suite against the published engine',
+    specifier: '@agentix-e/db-cluster/testing',
+    expect: ['runEngineConformance'],
+    behaviour: async ({ loaded, assert }) => {
+      const cluster = await import('@agentix-e/db-cluster');
+      const encode = (body) => Buffer.from(JSON.stringify(body), 'utf8');
+      const codec = {
+        put: (key, value) => encode({ op: 'put', key, value }),
+        del: (key) => encode({ op: 'del', key }),
+        get: (key) => encode({ op: 'get', key }),
+        keys: () => encode({ op: 'keys' }),
+        decodeGet: (response) => JSON.parse(response.toString('utf8')).value ?? null,
+        decodeKeys: (response) => JSON.parse(response.toString('utf8')).keys,
+      };
+      const cases = [];
+      let describes = 0;
+      loaded.runEngineConformance({
+        label: 'published-memory',
+        create: () => new cluster.MemoryStorageEngine(),
+        codec,
+        framework: {
+          describe(_name, fn) {
+            describes += 1;
+            fn();
+          },
+          it(name, fn) {
+            cases.push({ name, fn });
+          },
+        },
+      });
+      assert.equal(describes, 1, 'the kit must register one describe block');
+      assert.equal(cases.length, 24, 'the published kit must register its 24 contract cases');
+      for (const entry of cases) await entry.fn();
+    },
+  },
 ];
 
 /**
