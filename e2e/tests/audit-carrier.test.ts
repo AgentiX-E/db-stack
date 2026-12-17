@@ -22,7 +22,9 @@
  *         prefix cut at an earlier LSN produces the same digest on every replica;
  *   AUD11 heads are published to an append-only witness with idempotent re-publication,
  *         missing anchors report `anchored: false`, and a tampered witness record fails
- *         verification with the mismatched head named.
+ *         verification with the mismatched head named;
+ *   AUD12 explicit snapshots frame audits (`DBAU`) and artifacts (`DBAR`) over a compacted
+ *         log and a whole-cluster restart restores both without replaying the log.
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -125,6 +127,12 @@ interface AuditAnswer {
   projection?: ProjectionShape;
   publication?: AnchorPublicationShape;
   records?: ChainHeadShape[];
+  stored?: boolean;
+  manifest?: { digest: string; sizeBytes: number };
+  manifests?: Array<{ digest: string }>;
+  bytes?: string | null;
+  valid?: boolean;
+  snapshot?: { lastIncludedIndex?: number; lastIncludedTerm?: number; observedAt?: number } | null;
   entries?: number;
   appliedIndex?: number;
   discarded?: number;
@@ -728,4 +736,106 @@ describe('audit trail on a real cluster of processes', () => {
       headUnanchored: ['platform'],
     });
   }, 120_000);
+
+  it('AUD12: DBAU/DBAR snapshot frames restore audits and artifacts across a compacted log', async () => {
+    const localCerts = makeCertificates(NODE_COUNT);
+    const localPorts = await getFreePorts(NODE_COUNT);
+    const localDir = join(baseDir, 'compaction');
+    const localSpecs: ClusterNodeSpec[] = Array.from({ length: NODE_COUNT }, (_, i) => ({
+      id: i + 1,
+      host: '127.0.0.1',
+      port: localPorts[i]!,
+      dataDir: join(localDir, `node-${i + 1}`),
+      cert: localCerts.nodes[i]!,
+      peers: [],
+      electionTick: 10,
+      heartbeatTick: 3,
+    }));
+    for (const spec of localSpecs) {
+      spec.peers = localSpecs
+        .filter((peer) => peer.id !== spec.id)
+        .map((peer) => ({ id: peer.id, host: peer.host, port: peer.port }));
+    }
+    const nodes2: ChildNode[] = localSpecs.map((spec) => spawnRaftNode(spec));
+    try {
+      await Promise.all(nodes2.map((node) => node.waitForType('ready', 60_000)));
+      const leader2 = await findLeader(nodes2);
+      for (const [index, operation] of ['freeze', 'approve', 'execute'].entries()) {
+        const appended = await appendOn(leader2, {
+          writer: 'platform',
+          idempotencyKey: `compact-${index}`,
+          entry: draft(`compact-${index}`, operation, { details: { generation: 1 } }),
+          epoch: 1,
+        });
+        expect(appended.envelope).toMatchObject({ lsn: index + 1 });
+      }
+      const content = Buffer.from('content-addressed artifact across compaction');
+      const put = await ask<AuditAnswer>(
+        leader2,
+        { cmd: 'artifact:put', content: content.toString('base64') },
+        'artifact:put',
+        nextId('compact-put'),
+      );
+      expect(put.stored).toBe(true);
+      const digest = put.manifest!.digest;
+      for (const node of nodes2) {
+        await waitForEntries(node, 3);
+        await waitUntil(
+          async () => {
+            const listed = await ask<AuditAnswer>(
+              node,
+              { cmd: 'artifact:list' },
+              'artifact:list',
+              nextId('compact-list'),
+            ).catch(() => null);
+            return (listed?.manifests ?? []).some((manifest) => manifest.digest === digest);
+          },
+          30_000,
+          'artifact manifest to apply',
+          200,
+        );
+      }
+      for (const node of nodes2) {
+        const answer = await ask<AuditAnswer>(
+          node,
+          { cmd: 'raft:snapshot' },
+          'raft:snapshot',
+          nextId('compact-snapshot'),
+        );
+        expect(answer.snapshot?.lastIncludedIndex).toBeGreaterThanOrEqual(4);
+        const wal = await node.request<{ first: number | null; snapshot: unknown }>('wal', {}, 'wal', 20_000);
+        expect(wal.snapshot).not.toBeNull();
+        expect(wal.first === null || wal.first > 1).toBe(true);
+      }
+      const headsBefore = await headsOf(leader2);
+
+      await Promise.all(nodes2.map((node) => node.terminate()));
+      const restarted = localSpecs.map((spec) => spawnRaftNode(spec));
+      nodes2.splice(0, nodes2.length, ...restarted);
+      await Promise.all(restarted.map((node) => node.waitForType('ready', 60_000)));
+      const leader3 = await findLeader(restarted);
+      for (const node of restarted) {
+        await waitForEntries(node, 3);
+        expect(await headsOf(node)).toEqual(headsBefore);
+        expect((await verifyOn(node)).ok).toBe(true);
+      }
+      const follower = restarted.find((node) => node !== leader3)!;
+      const got = await ask<AuditAnswer>(
+        follower,
+        { cmd: 'artifact:get', digest },
+        'artifact:get',
+        nextId('compact-get'),
+      );
+      expect(got.bytes).toBe(content.toString('base64'));
+      const verified = await ask<AuditAnswer>(
+        follower,
+        { cmd: 'artifact:verify', digest, content: content.toString('base64') },
+        'artifact:verify',
+        nextId('compact-verify'),
+      );
+      expect(verified).toMatchObject({ valid: true });
+    } finally {
+      await Promise.all(nodes2.map((node) => node.terminate()));
+    }
+  }, 240_000);
 });

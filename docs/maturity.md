@@ -9156,3 +9156,36 @@ witness and feed those records back to `verify()` as first-class anchors.
 The compaction-before-restart snapshot e2e case (`DBAU`/`DBAR` across a truncated log), the
 remaining docs issue #3 cross-verification checklist, and the residual cluster mutation survivors
 remain open.
+
+## IT-345 — snapshot framing across Raft log compaction (audit and artifacts)
+
+The `DBAU` and `DBAR` snapshot frames were written and unit-tested with IT-341/IT-342, but
+no acceptance case ran an explicit snapshot, let a node compact the log it covers, and then
+restarted the cluster to prove the restored state came from the frames rather than from
+log replay. `AUD12` does that in a separate three-process cluster: three audit appends and
+one artifact put, `raft:snapshot` on every member, `wal` shows a snapshot and a retained
+floor above index 1, then every process is terminated and restarted; each member reports the
+same heads and `verify()` ok, and a follower serves the artifact bytes and verifies them.
+
+### Changes
+
+| Area | Change | Files |
+| ---- | ------ | ----- |
+| Harness | `raft:snapshot` IPC command over `RaftAdapter.requestSnapshot()` and its message type | `e2e/harness/raft-node.mjs`, `e2e/harness/support.ts` |
+| E2E | `AUD12` spawns an isolated three-node cluster, snapshots after compacted entries, restarts, and checks audits and artifacts | `e2e/tests/audit-carrier.test.ts` |
+| Docs | audit carrier page names `AUD12` and the `DBAU`/`DBAR` restoration path | `packages/cluster/docs/audit-carrier.md` |
+
+### Acceptance
+
+| Criterion | Result |
+| --------- | ------ |
+| e2e AUD1..AUD12 (three real Raft processes over mTLS) | 12 passed locally (6.8 s); AUD12 new |
+| log compaction observed | each node's `wal` reports a snapshot at index ≥ 4 and a retained floor above 1 |
+| post-restart reads | every member returns the same audit heads and `verify().ok`, follower serves and verifies artifact bytes |
+| local preflight | pending |
+| CI run | pending |
+
+### Residue
+
+The remaining docs issue #3 cross-verification checklist and residual cluster mutation
+survivors remain open.

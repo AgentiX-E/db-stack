@@ -138,6 +138,9 @@ export interface NodeMessage {
     | 'audit:anchor-verify'
     | 'audit:anchor-records'
     | 'audit:refused'
+    // The Raft adapter's explicit snapshot request: the snapshot metadata after the call,
+    // or null when the node had nothing applied.
+    | 'raft:snapshot'
     // The stand-alone face's answers to its supervisor: a drain's verdict, and a reload
     // that was applied. Both are the face's own words, so the harness has to know them.
     | 'drained'

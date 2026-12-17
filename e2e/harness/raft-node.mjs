@@ -768,6 +768,9 @@ async function main() {
             },
           });
         }
+      } else if (msg.cmd === 'raft:snapshot') {
+        const snapshot = await adapter.requestSnapshot();
+        send({ type: 'raft:snapshot', nodeId: cfg.id, data: { snapshot, request: msg.request } });
       } else if (msg.cmd === 'status') {
         // `getStatus` refreshes the snapshot view along the way; `getSnapshotMeta`
         // alone is a cache.

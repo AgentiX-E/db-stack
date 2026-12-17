@@ -154,9 +154,10 @@ section (`anchored`, `matched`, `unanchored`, `mismatched`, `headAnchored`,
   `src/__tests__/unit/IT344-audit-projection.test.ts`,
   `src/__tests__/unit/IT344-audit-anchors.test.ts` (53 cases, 100 % per dimension on the
   six files).
-- E2E: `e2e/tests/audit-carrier.test.ts` (`AUD1..AUD11`) on three real Raft processes over
+- E2E: `e2e/tests/audit-carrier.test.ts` (`AUD1..AUD12`) on three real Raft processes over
   mTLS: append and seal, retry, three writers' order and heads, verification and anchors,
   conflict, stale epoch, missing parent, follower refusal, leader kill with a
   `verifyTrail` export, whole-cluster restart, byte-identical projections at the same LSN
-  across replicas, and anchor publication, idempotent re-publication and tamper detection
-  through a witness file.
+  across replicas, anchor publication, idempotent re-publication and tamper detection
+  through a witness file, and snapshot-framed audits and artifacts surviving explicit
+  Raft log compaction and a full-cluster restart (`DBAU`/`DBAR`).
