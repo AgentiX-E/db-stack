@@ -94,7 +94,7 @@ describe('IT-322.1 — the standard resource-type table', () => {
       operations: ['invoke'],
       attributes: { modality: ['text', 'image'] },
     });
-    expect(Object.keys(STANDARD_RESOURCE_TYPES)).toHaveLength(9);
+    expect(Object.keys(STANDARD_RESOURCE_TYPES)).toHaveLength(11);
     expect(SHARED_ATTRIBUTES).toEqual({
       classification: ['public', 'internal', 'confidential', 'restricted'],
       region: ['cn', 'eu', 'us'],

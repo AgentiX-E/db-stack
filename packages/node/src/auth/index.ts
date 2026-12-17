@@ -7,3 +7,4 @@ export * from './identity/DecisionEngine.js';
 export * from './identity/Catalog.js';
 export * from './identity/SuperAdminGate.js';
 export * from './identity/StandardTenancy.js';
+export * from './sso/index.js';

@@ -457,6 +457,16 @@ jobs:
       - name: Audit and artifact carriage across two datacenters (CAR1..CAR5)
         run: pnpm --filter @agentix-e/db-e2e run test:federation-carriage
 
+      # SSO-E1..E4: the shared OIDC conformance vectors agree between the product
+      # verifier, the independent harness oracle and a child process; a real Raft
+      # cluster replicates typed identity blocks with all 14 claims intact and the
+      # node-side verifyTrail accepts the exported trail; editing any identity field
+      # breaks the existing chain check; two clusters carry an identity envelope
+      # across the mTLS carriage mirror where it still verifies and still detects
+      # tampering.
+      - name: SSO identity blocks across real clusters and carriage (SSO-E1..E4)
+        run: pnpm --filter @agentix-e/db-e2e run test:sso-identity
+
       # S50/S51: the read path. A lease read that commits nothing, and a leader whose
       # majority is gone refusing to answer from its own register. The second case kills two
       # processes, so it owns an invocation: a sibling cluster competing for the same two

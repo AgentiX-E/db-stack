@@ -14,6 +14,13 @@ This package provides a complete audit trail system. Components can write struct
 - **JSON export** — Export to file or string, pretty-printed JSON array format
 - **In-memory store** — Fast Map-based storage with ordered traversal for testing and development
 
+`details` is covered by the frozen 13-element audit pre-image, so typed identity
+blocks live under `details.identity` without changing the chain format: see
+[SSO / OIDC Verification](../auth/api/sso.md) for `AuditIdentityBlock`, the
+strict validator, the five named identity audit operations and the carrier
+preservation guarantees from this store through cluster replication and
+federation carriage.
+
 ---
 
 ## Installation
@@ -71,48 +78,48 @@ console.log(json);
 
 #### `IAuditStore`
 
-| Method | Return | Description |
-|---|---|---|
-| `write(options)` | `Promise<string>` | Write an audit entry, returns entry ID |
-| `query(filter)` | `Promise<AuditEntry[]>` | Query entries with filters |
-| `get(id)` | `Promise<AuditEntry \| null>` | Get entry by ID |
-| `count(filter?)` | `Promise<number>` | Count entries matching filter |
-| `pruneOlderThan(timestamp)` | `Promise<number>` | Give up closed segments last written before the timestamp, recording what each held, and return how many went |
-| `verify()` | `Promise<AuditTrailVerification>` | Walk the whole trail, check it against the anchor, and report the first break |
+| Method                      | Return                            | Description                                                                                                   |
+| --------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `write(options)`            | `Promise<string>`                 | Write an audit entry, returns entry ID                                                                        |
+| `query(filter)`             | `Promise<AuditEntry[]>`           | Query entries with filters                                                                                    |
+| `get(id)`                   | `Promise<AuditEntry \| null>`     | Get entry by ID                                                                                               |
+| `count(filter?)`            | `Promise<number>`                 | Count entries matching filter                                                                                 |
+| `pruneOlderThan(timestamp)` | `Promise<number>`                 | Give up closed segments last written before the timestamp, recording what each held, and return how many went |
+| `verify()`                  | `Promise<AuditTrailVerification>` | Walk the whole trail, check it against the anchor, and report the first break                                 |
 
 #### `IAuditExporter`
 
-| Method | Return | Description |
-|---|---|---|
+| Method                              | Return            | Description                         |
+| ----------------------------------- | ----------------- | ----------------------------------- |
 | `exportToFile(outputPath, options)` | `Promise<number>` | Export to file, returns entry count |
-| `exportToString(options)` | `Promise<string>` | Export as string |
+| `exportToString(options)`           | `Promise<string>` | Export as string                    |
 
 ### Types
 
 #### `WriteAuditEntryOptions`
 
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `operation` | `string` | Yes | Operation being audited |
-| `actor` | `string` | Yes | Who performed the operation |
-| `resource` | `string` | Yes | Resource acted upon |
-| `result` | `'success' \| 'failure' \| 'denied'` | Yes | Operation result |
-| `severity?` | `AuditSeverity` | No | Severity level (default: `'info'`) |
-| `details?` | `Record<string, unknown>` | No | Optional details |
-| `traceId?` | `string` | No | Trace ID for correlation |
+| Field       | Type                                 | Required | Description                        |
+| ----------- | ------------------------------------ | -------- | ---------------------------------- |
+| `operation` | `string`                             | Yes      | Operation being audited            |
+| `actor`     | `string`                             | Yes      | Who performed the operation        |
+| `resource`  | `string`                             | Yes      | Resource acted upon                |
+| `result`    | `'success' \| 'failure' \| 'denied'` | Yes      | Operation result                   |
+| `severity?` | `AuditSeverity`                      | No       | Severity level (default: `'info'`) |
+| `details?`  | `Record<string, unknown>`            | No       | Optional details                   |
+| `traceId?`  | `string`                             | No       | Trace ID for correlation           |
 
 #### `AuditQueryFilter`
 
-| Field | Type | Description |
-|---|---|---|
-| `startTime?` | `Date` | Filter by start time (inclusive) |
-| `endTime?` | `Date` | Filter by end time (inclusive) |
-| `operation?` | `string` | Filter by operation name |
-| `actor?` | `string` | Filter by actor |
-| `result?` | `'success' \| 'failure' \| 'denied'` | Filter by result |
-| `severity?` | `AuditSeverity` | Filter by severity level |
-| `limit?` | `number` | Max results (default: 100) |
-| `offset?` | `number` | Pagination offset |
+| Field        | Type                                 | Description                      |
+| ------------ | ------------------------------------ | -------------------------------- |
+| `startTime?` | `Date`                               | Filter by start time (inclusive) |
+| `endTime?`   | `Date`                               | Filter by end time (inclusive)   |
+| `operation?` | `string`                             | Filter by operation name         |
+| `actor?`     | `string`                             | Filter by actor                  |
+| `result?`    | `'success' \| 'failure' \| 'denied'` | Filter by result                 |
+| `severity?`  | `AuditSeverity`                      | Filter by severity level         |
+| `limit?`     | `number`                             | Max results (default: 100)       |
+| `offset?`    | `number`                             | Pagination offset                |
 
 ---
 
@@ -155,14 +162,14 @@ other is still appending, and the reader (which prefers an archive over the plai
 of the same name) stops seeing everything written after the archive was taken. So the
 name is created with `O_CREAT | O_EXCL` first; a refusal means somebody else has it,
 and the store re-scans rather than guessing an offset. Two processes starting together
-therefore get different segments, and concurrent writers of one *trail* never append to
-one *segment* by accident.
+therefore get different segments, and concurrent writers of one _trail_ never append to
+one _segment_ by accident.
 
 **An archive is published only if it is the whole segment.** If the segment grew while
 it was being compressed — a second writer, in the window between rotation and the end
 of a gzip — the archive is a prefix, and publishing it would hide every line appended
 after it. The partial is discarded and the plain segment stays as the single readable
-name. A segment that is *gone* is a different answer: the archive holds every byte that
+name. A segment that is _gone_ is a different answer: the archive holds every byte that
 was in it, so it is published, because it is now the only copy.
 
 **One sync acknowledges a turn's worth of appends.** The append stays synchronous;
@@ -170,15 +177,15 @@ the sync moved to the end of the event-loop turn, and a file sync covers every b
 appended before it, so callers that arrive together share one round trip to the
 medium. Measured on the same disk (500 entries, `O_APPEND` + `fsync`):
 
-| Callers | Entries | `fsync` | Throughput |
-|---|---|---|---|
-| one at a time (serial) | 500 | 500 | 101 entries/s |
-| 10 in flight, continuous | 500 | 50 | 981 entries/s |
-| a burst of 500 at once | 500 | 1 | 20 646 entries/s |
+| Callers                  | Entries | `fsync` | Throughput       |
+| ------------------------ | ------- | ------- | ---------------- |
+| one at a time (serial)   | 500     | 500     | 101 entries/s    |
+| 10 in flight, continuous | 500     | 50      | 981 entries/s    |
+| a burst of 500 at once   | 500     | 1       | 20 646 entries/s |
 
 A caller who waits for each write pays exactly what it paid before — one sync — so
 the serial figure is unchanged and the gain belongs to concurrency. A write is
-acknowledged only after the sync that covers it: a line appended *while* a flush is
+acknowledged only after the sync that covers it: a line appended _while_ a flush is
 running belongs to the next flush, never to the one in flight.
 
 ```typescript
@@ -187,7 +194,7 @@ import { FileAuditStore } from '@agentix-e/db-node/audit';
 const store = new FileAuditStore({
   dataDir: '/var/lib/db/audit',
   maxFileSize: 50 * 1024 * 1024, // rotate at 50 MB
-  retentionDays: 90,             // expire closed segments older than this
+  retentionDays: 90, // expire closed segments older than this
 });
 
 const id = await store.write({
@@ -197,23 +204,23 @@ const id = await store.write({
   result: 'success',
 });
 
-await store.query({ actor: 'alice' });   // reads the newest segment first
+await store.query({ actor: 'alice' }); // reads the newest segment first
 await store.count({ result: 'failure' }); // a fact, not a page
 await store.pruneOlderThan(new Date(Date.now() - 30 * 24 * 3600 * 1000));
-await store.close();                     // waits for background compression
+await store.close(); // waits for background compression
 ```
 
-| Config | Default | Meaning |
-|---|---|---|
-| `dataDir` | — | Directory the store owns; created if absent |
-| `maxFileSize` | 50 MB | Rotate when the live segment reaches this |
-| `maxAgeMs` | 24 h | Rotate when the live segment is this old |
-| `retentionDays` | 90 | Expire closed segments older than this; `0` disables the sweep |
-| `filePrefix` | `audit` | Segment name prefix (`<prefix>-YYYYMMDD-NNNN.ndjson[.gz]`) |
-| `maxScanLines` | 10 000 | Bound on what `query()` *reads and returns*; `get()`/`count()` are unbounded |
-| `segmentReader` | `readSegmentFromDisk` | Read port: `(path, compressed) => string \| null` |
-| `fileSystem` | `nodeDurableFileSystem` | Write port: `append`, `syncFile`, `syncDirectory`, `needsSeparator` |
-| `claim` | `O_CREAT \| O_EXCL` | How a segment name is taken; injectable so both answers (taken, failed) are assertable |
+| Config          | Default                 | Meaning                                                                                |
+| --------------- | ----------------------- | -------------------------------------------------------------------------------------- |
+| `dataDir`       | —                       | Directory the store owns; created if absent                                            |
+| `maxFileSize`   | 50 MB                   | Rotate when the live segment reaches this                                              |
+| `maxAgeMs`      | 24 h                    | Rotate when the live segment is this old                                               |
+| `retentionDays` | 90                      | Expire closed segments older than this; `0` disables the sweep                         |
+| `filePrefix`    | `audit`                 | Segment name prefix (`<prefix>-YYYYMMDD-NNNN.ndjson[.gz]`)                             |
+| `maxScanLines`  | 10 000                  | Bound on what `query()` _reads and returns_; `get()`/`count()` are unbounded           |
+| `segmentReader` | `readSegmentFromDisk`   | Read port: `(path, compressed) => string \| null`                                      |
+| `fileSystem`    | `nodeDurableFileSystem` | Write port: `append`, `syncFile`, `syncDirectory`, `needsSeparator`                    |
+| `claim`         | `O_CREAT \| O_EXCL`     | How a segment name is taken; injectable so both answers (taken, failed) are assertable |
 
 A custom write port must be durable when each method returns — that is the whole
 contract, and it is the caller's to keep:
@@ -224,7 +231,7 @@ import { FileAuditStore, type DurableFileSystem } from '@agentix-e/db-node/audit
 const objectStore: DurableFileSystem = {
   append: (path, data) => bucket.appendObject(path, data),
   syncFile: (path) => bucket.commitObject(path),
-  syncDirectory: () => {},                        // object stores have no directory entries
+  syncDirectory: () => {}, // object stores have no directory entries
   needsSeparator: (path) => bucket.endsWithNewline(path),
 };
 
@@ -285,19 +292,19 @@ hand breaks the chain at that point, and `verify()` names where.
 
 The pieces are published because the rule has to be checkable by someone who does not trust the store:
 
-| Export | Meaning |
-|---|---|
-| `CHAIN_DOMAIN` | `"db-node/audit/chain/v1"` — the domain separator, so this digest can never be confused with another protocol's |
-| `GENESIS_DIGEST` | 64 zeros — `prev` for the first entry of a writer |
-| `canonicalJson(value)` | JSON with keys sorted at every depth, the exact pre-image |
-| `chainPreimage(entry, writer, seq, prev)` | The 13-element positional array that gets hashed |
-| `chainDigest(preimage)` | SHA-256 hex |
-| `sealEntry(entry, writer, seq, prev)` | The `AuditChainLink` a writer attaches |
-| `recomputeDigest(entry)` | The digest an entry *claims*, recomputed from its content |
-| `verifyTrail(entries, options?)` | Verify a sequence; returns `AuditTrailVerification` |
-| `verifyPairedTrails(chains)` | Verify each named chain and pair ops by `traceId`; returns `PairedAuditVerification` |
-| `parseSegmentText(text)` | One segment's bytes as `{ entries, unparsable, tornTail }` — the reader `verify()` and the prune share |
-| `describeVerification(result)` | One sentence for an operator |
+| Export                                    | Meaning                                                                                                         |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `CHAIN_DOMAIN`                            | `"db-node/audit/chain/v1"` — the domain separator, so this digest can never be confused with another protocol's |
+| `GENESIS_DIGEST`                          | 64 zeros — `prev` for the first entry of a writer                                                               |
+| `canonicalJson(value)`                    | JSON with keys sorted at every depth, the exact pre-image                                                       |
+| `chainPreimage(entry, writer, seq, prev)` | The 13-element positional array that gets hashed                                                                |
+| `chainDigest(preimage)`                   | SHA-256 hex                                                                                                     |
+| `sealEntry(entry, writer, seq, prev)`     | The `AuditChainLink` a writer attaches                                                                          |
+| `recomputeDigest(entry)`                  | The digest an entry _claims_, recomputed from its content                                                       |
+| `verifyTrail(entries, options?)`          | Verify a sequence; returns `AuditTrailVerification`                                                             |
+| `verifyPairedTrails(chains)`              | Verify each named chain and pair ops by `traceId`; returns `PairedAuditVerification`                            |
+| `parseSegmentText(text)`                  | One segment's bytes as `{ entries, unparsable, tornTail }` — the reader `verify()` and the prune share          |
+| `describeVerification(result)`            | One sentence for an operator                                                                                    |
 
 The report itself is a type a consumer can write down: `AuditTrailVerification` names `ChainHead`
 (`{ writer, seq, hash }`) for the head of each chain and for the floors an anchor records, and
@@ -317,15 +324,15 @@ if (!result.ok) {
 
 Seven failure reasons, each a different sentence to an operator:
 
-| Reason | What it means |
-|---|---|
-| `content` | The entry's content changed after it was sealed |
-| `link` | `prev` does not name the previous entry of this writer |
-| `sequence-gap` | The sequence numbers skip — an entry was deleted |
-| `anchor-gap` | The trail resumes *above* the position the anchor says was pruned |
-| `anchor-link` | The trail resumes at the anchor's position but does not name the digest it recorded |
-| `unchained` | The entry carries no link at all (written before this version, or appended by hand) |
-| `unparsable` | The line is not an audit entry |
+| Reason         | What it means                                                                       |
+| -------------- | ----------------------------------------------------------------------------------- |
+| `content`      | The entry's content changed after it was sealed                                     |
+| `link`         | `prev` does not name the previous entry of this writer                              |
+| `sequence-gap` | The sequence numbers skip — an entry was deleted                                    |
+| `anchor-gap`   | The trail resumes _above_ the position the anchor says was pruned                   |
+| `anchor-link`  | The trail resumes at the anchor's position but does not name the digest it recorded |
+| `unchained`    | The entry carries no link at all (written before this version, or appended by hand) |
+| `unparsable`   | The line is not an audit entry                                                      |
 
 **Verification is unbounded, and that is deliberate.** `query()` honours `maxScanLines` because a search
 answers a question about a page; a verification capped the same way would answer "intact" about the part
@@ -349,16 +356,16 @@ Four properties worth knowing before you rely on it:
   unpaired.
 - **A pruned prefix is not a broken link.** Retention removes whole segments from the front; the first
   surviving entry of a writer may legitimately name a `prev` that is gone. That is why the reason is
-  `sequence-gap` only for a gap *inside* what is present.
+  `sequence-gap` only for a gap _inside_ what is present.
 - **It is an unkeyed digest, not a signature.** It detects an edit that was not followed by a recompute.
-  An administrator who can rewrite the whole file *and* the chain defeats it. Closing that requires a key
+  An administrator who can rewrite the whole file _and_ the chain defeats it. Closing that requires a key
   the administrator does not hold, which is a decision about the deployment's threat model rather than a
   missing feature of this module.
 - **A torn final line is reported, not hidden, and it is not a break.** A crash mid-append leaves an
-  unterminated last line. If what landed parses, the entry is counted *and* `tornTail` is `true`: the
+  unterminated last line. If what landed parses, the entry is counted _and_ `tornTail` is `true`: the
   bytes are demonstrably there, and the segment was cut. If it does not parse, the fragment is
   `tornTail` again rather than an `unparsable` line — nobody promised that line, so accusing the file of
-  damage would be wrong about the one thing an operator acts on. `unparsable` is for a line *between*
+  damage would be wrong about the one thing an operator acts on. `unparsable` is for a line _between_
   others, which is a rewrite or a truncation by somebody else.
 - **A segment that cannot be read makes the trail not intact.** `tornTail`, `unparsable` and
   `firstFailure` describe damage that was read; `unreadable: true` describes damage that could not be —
@@ -368,7 +375,7 @@ Four properties worth knowing before you rely on it:
 
 ### The anchor: a deleted prefix is a finding
 
-A chain proves what is *present*. Delete the beginning of a trail and every remaining link still holds —
+A chain proves what is _present_. Delete the beginning of a trail and every remaining link still holds —
 the first survivor names a `prev` nobody can see, which is exactly what a pruned trail looks like. That
 forgiveness is necessary (retention prunes) and it is the one deletion the digest cannot report.
 
@@ -387,13 +394,13 @@ or the new one and never a torn one.
 
 `verify()` reads it and compares:
 
-| What the trail says | What it means |
-|---|---|
-| first entry is `seq` 41, anchor says 40, `prev` names the anchored hash | anchored — the record accounts for the missing forty |
-| first entry is `seq` 43, anchor says 40 | `anchor-gap` — 41 and 42 are gone and nothing recorded giving them up |
-| first entry is `seq` 41, `prev` names something else | `anchor-link` — the entry that survived does not continue the entry that was pruned |
-| first entry is `seq` 41, no anchor at all | `unanchored` — reported, not a failure |
-| the anchor exists and cannot be read | `ok: false`, `anchorUnreadable: true` |
+| What the trail says                                                     | What it means                                                                       |
+| ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| first entry is `seq` 41, anchor says 40, `prev` names the anchored hash | anchored — the record accounts for the missing forty                                |
+| first entry is `seq` 43, anchor says 40                                 | `anchor-gap` — 41 and 42 are gone and nothing recorded giving them up               |
+| first entry is `seq` 41, `prev` names something else                    | `anchor-link` — the entry that survived does not continue the entry that was pruned |
+| first entry is `seq` 41, no anchor at all                               | `unanchored` — reported, not a failure                                              |
+| the anchor exists and cannot be read                                    | `ok: false`, `anchorUnreadable: true`                                               |
 
 The last two rows are the honest limits, and they are stated here rather than implied away:
 
@@ -402,7 +409,7 @@ The last two rows are the honest limits, and they are stated here rather than im
   is counted in `unanchored` so a reader sees it.
 - **The anchor is unkeyed, like the chain it anchors.** An attacker with write access to the directory
   can delete the anchor as well as the segments, and then the trail is `unanchored` again. What the
-  anchor makes possible is *accountable* deletion: every prune the store performs is a fact a later
+  anchor makes possible is _accountable_ deletion: every prune the store performs is a fact a later
   verification reads, so a hand-deletion after one is a break. A trail that must resist its own
   administrator needs an external witness — the daily digest from `JsonAuditExporter`, a WORM bucket, a
   remote log — and no local file can be one.
@@ -414,7 +421,7 @@ Two rules keep the record true:
   record is a prune that would make the hole wider.
 - **It only ever rises.** Floors are per writer and monotone, so two prunes and two processes converge on
   the highest position each writer has lost. A floor for a writer whose entries are still present is not
-  a lie that matters — the check is "the trail does not start *above* the record", and a trail that
+  a lie that matters — the check is "the trail does not start _above_ the record", and a trail that
   starts below it is a restored copy.
 
 Two things follow for operators:
@@ -482,8 +489,20 @@ const store = new InMemoryAuditStore();
 const exporter = new JsonAuditExporter(store);
 
 // Add some entries
-await store.write({ operation: 'DATA_EXPORT', actor: 'admin', resource: 'users.csv', result: 'success', severity: 'info' });
-await store.write({ operation: 'USER_DELETE', actor: 'admin', resource: 'users/123', result: 'success', severity: 'warning' });
+await store.write({
+  operation: 'DATA_EXPORT',
+  actor: 'admin',
+  resource: 'users.csv',
+  result: 'success',
+  severity: 'info',
+});
+await store.write({
+  operation: 'USER_DELETE',
+  actor: 'admin',
+  resource: 'users/123',
+  result: 'success',
+  severity: 'warning',
+});
 
 // Export for compliance
 const count = await exporter.exportToFile('/audit/compliance-2026-07-12.json', {

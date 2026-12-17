@@ -99,6 +99,20 @@ refuses a bad `upTo` (`E_AUDIT_PROJECTION_RANGE`), a non-contiguous trail
 (`E_AUDIT_PROJECTION_ORDER`) and an entry without a valid chain link
 (`E_AUDIT_PROJECTION_ENTRY`), all as `AuditProjectionError`.
 
+## Identity blocks in `details`
+
+The sealed entry is carried unchanged: an `AuditEntry` whose `details.identity`
+holds the typed SSO identity block (`@agentix-e/db-node/auth`) replicates through
+`AuditRegister` and `ClusterAuditTrail` byte for byte, every replica's `verify()`
+checks the same pre-image, and `AuditEntry` exports still verify with node
+`verifyTrail`. Identity audit operations (`identity.verify.success`,
+`identity.verify.failure`, `identity.authorize`, `identity.attribute.changed`,
+`identity.key.rotated`) are outside the projection's closed tag set and fold into
+`operations.other`; the projection stays at `AUDIT_PROJECTION_VERSION` 1 and its
+digest covers only the documented body. See
+[SSO / OIDC Verification](../../../node/docs/auth/api/sso.md) for the block schema
+and the five refusal/storage rules.
+
 ## External anchors
 
 An anchor record is the chain head `{ writer, seq, hash }`. `IAnchorWitness` is the

@@ -146,4 +146,60 @@ describe('OIDC/JWKS verification (pure logic, real crypto)', () => {
     expect(jwkThumbprint({ ...jwk, n: 'different' })).not.toBe(thumb);
     expect(createPrivateKey(privateKey.export({ format: 'pem', type: 'pkcs8' })).asymmetricKeyType).toBe('rsa');
   });
+
+  it('verifies ES256 and PS256 tokens and refuses a key of the wrong type', () => {
+    const ec = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    const ecJwk = ec.publicKey.export({ format: 'jwk' }) as Jwk;
+    const ecHeader = b64url(JSON.stringify({ alg: 'ES256', kid: 'ec-key' }));
+    const ecPayload = b64url(JSON.stringify(baseClaims));
+    const ecInput = `${ecHeader}.${ecPayload}`;
+    const ecSig = sign('SHA256', Buffer.from(ecInput), { key: ec.privateKey, dsaEncoding: 'ieee-p1363' }).toString(
+      'base64url',
+    );
+    const ecToken = `${ecInput}.${ecSig}`;
+    const ecKeys = { 'ec-key': { ...ecJwk, kid: 'ec-key' } };
+    const opts = { issuer: 'https://idp.example', audience: 'db-stack', nowMs: NOW };
+    expect(verifyJwt(ecToken, ecKeys, { ...opts, algorithms: ['ES256'] })).toEqual({ valid: true });
+    expect(verifyJwt(ecToken, ecKeys, { ...opts, algorithms: ['RS256'] }).reason).toBe('E_ALGORITHM_NOT_ALLOWED');
+    expect(verifyJwt(ecToken, { 'ec-key': { ...jwk, kid: 'ec-key' } }, { ...opts, algorithms: ['ES256'] }).reason).toBe(
+      'E_BAD_SIGNATURE',
+    );
+
+    const psHeader = b64url(JSON.stringify({ alg: 'PS256', kid: 'test-key' }));
+    const psInput = `${psHeader}.${ecPayload}`;
+    const psSig = sign('SHA256', Buffer.from(psInput), {
+      key: privateKey,
+      padding: 6,
+      saltLength: 32,
+    }).toString('base64url');
+    const psToken = `${psInput}.${psSig}`;
+    expect(verifyJwt(psToken, { 'test-key': jwk }, { ...opts, algorithms: ['PS256'] })).toEqual({ valid: true });
+    expect(verifySignature(psToken, pem)).toBe(false);
+    expect(verifySignature(makeJwt(baseClaims), pem, 'HS256')).toBe(false);
+  });
+
+  it('accepts an audience array, tolerates skew and refuses missing exp/sub and bad nbf', () => {
+    const opts = { issuer: 'https://idp.example', audience: 'db-stack', nowMs: NOW };
+    expect(validateClaims({ ...baseClaims, aud: ['other', 'db-stack'] }, opts)).toEqual({ ok: true });
+    expect(validateClaims({ ...baseClaims, aud: ['other'] }, opts).reason).toBe('E_AUDIENCE_MISMATCH');
+    const noExp = { ...baseClaims } as Record<string, unknown>;
+    delete noExp.exp;
+    expect(validateClaims(noExp, opts).reason).toBe('E_MALFORMED_TOKEN');
+    expect(validateClaims({ ...baseClaims, exp: 'soon' }, opts).reason).toBe('E_MALFORMED_TOKEN');
+    expect(validateClaims({ ...baseClaims, nbf: 'soon' }, opts).reason).toBe('E_MALFORMED_TOKEN');
+    expect(validateClaims({ ...baseClaims, sub: '' }, opts).reason).toBe('E_MISSING_SUBJECT');
+    const expired = { ...baseClaims, exp: NOW / 1000 - 2 };
+    expect(validateClaims(expired, opts).reason).toBe('E_TOKEN_EXPIRED');
+    expect(validateClaims(expired, { ...opts, clockSkewSeconds: 5 })).toEqual({ ok: true });
+  });
+
+  it('computes an EC thumbprint over the EC canonical members', () => {
+    const ec = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    const ecJwk = ec.publicKey.export({ format: 'jwk' }) as Jwk;
+    expect(jwkThumbprint(ecJwk)).toBe(
+      createHash('sha256')
+        .update(JSON.stringify({ crv: ecJwk.crv, kty: ecJwk.kty, x: ecJwk.x, y: ecJwk.y }))
+        .digest('hex'),
+    );
+  });
 });

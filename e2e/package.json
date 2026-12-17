@@ -80,6 +80,7 @@
     "test:ycsb-ledger": "vitest run tests/IT183-ycsb-failure-ledger.test.ts",
     "test:artifact-store": "vitest run tests/artifact-replication.test.ts",
     "test:audit-carrier": "vitest run tests/audit-carrier.test.ts",
+    "test:sso-identity": "vitest run tests/sso-identity-carriers.test.ts",
     "test:federation-carriage": "vitest run tests/federation-carriage.test.ts"
   },
   "dependencies": {

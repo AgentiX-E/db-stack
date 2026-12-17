@@ -257,6 +257,9 @@ export default defineConfig({
       // joined the node target. This is the one unit-level suite that imports the
       // mutated module, so `check:gates`' import derivation names it here.
       'src/auth/__tests__/IT322-standard-tenancy.test.ts',
+      // IT-351: the two additive virtualization rows keep the same closed table and
+      // condition language as the mutated StandardTenancy module.
+      'src/auth/__tests__/IT351-virtualization-vocabulary.test.ts',
       // IT-324: the rehearsal order, the horizon's inclusive boundary and the decimal
       // branch of `compareLsn`. The suite imports `BackupManager` directly and spawns
       // nothing, so `check:gates` expects it here.

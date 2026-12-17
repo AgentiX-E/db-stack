@@ -34,7 +34,9 @@ export type StandardResourceType =
   | 'novadb.ontology.projection'
   | 'novadb.ontology.grounding'
   | 'novadb.ontology.binding'
-  | 'novadb.ai.provider';
+  | 'novadb.ai.provider'
+  | 'novadb.virtualization.catalog'
+  | 'novadb.virtualization.connector';
 
 export type ConditionOperator =
   'eq' | 'ne' | 'in' | 'nin' | 'exists' | 'prefix' | 'lt' | 'lte' | 'gt' | 'gte' | 'all' | 'any' | 'not';
@@ -140,6 +142,19 @@ export const STANDARD_RESOURCE_TYPES: Readonly<Record<StandardResourceType, Reso
   'novadb.ontology.grounding': schema(['read', 'ground', 'resolve'], { vocabulary: 'string' }),
   'novadb.ontology.binding': schema(['read', 'propose', 'approve', 'publish'], { table: 'string' }),
   'novadb.ai.provider': schema(['invoke', 'read'], { capability: ['llm', 'embedding'] }),
+  // The virtualization extension's two tenant-scoped resources (issue #20):
+  // a federated catalog and a data-source connector registered for it. `read`
+  // and `query` are distinct verbs on purpose so metadata discovery can be
+  // granted without row access.
+  'novadb.virtualization.catalog': schema(['read', 'query'], {
+    catalog: 'string' as const,
+    kind: 'string' as const,
+    workspace: 'string' as const,
+  }),
+  'novadb.virtualization.connector': schema(['read', 'configure', 'invoke'], {
+    catalog: 'string' as const,
+    kind: 'string' as const,
+  }),
 });
 
 function deriveOperations(): readonly string[] {

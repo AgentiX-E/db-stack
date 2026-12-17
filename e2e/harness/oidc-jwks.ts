@@ -3,18 +3,22 @@
  *
  * The engine-agnostic packages do not verify token signatures: that needs a
  * host IdP. These functions are the verifier a host would call, built from
- * node:crypto with real RSA keys. They are kept in the harness so the product
- * boundary stays intact while the Runner can still prove, with real JWTs, that
- * verification fails closed. No fixtures, no mocks, no product imports.
+ * node:crypto with real RSA and P-256 keys. They are kept in the harness so the
+ * product boundary stays intact while the Runner can still prove, with real
+ * JWTs, that verification fails closed. No fixtures, no mocks, no product
+ * imports: the shared conformance vectors are data passed in by the caller.
  */
 
 import { createHash, createPublicKey, verify } from 'node:crypto';
 
-/** The subset of a JSON Web Key this host verifier needs (RSA public key). */
+/** The subset of a JSON Web Key this host verifier needs (RSA or EC public key). */
 export interface Jwk {
   kty: string;
-  n: string;
-  e: string;
+  n?: string;
+  e?: string;
+  crv?: string;
+  x?: string;
+  y?: string;
   kid?: string;
   alg?: string;
   use?: string;
@@ -31,6 +35,8 @@ export interface ClaimOptions {
   issuer: string;
   audience: string;
   nowMs: number;
+  /** Clock skew tolerated for exp/nbf, in seconds (default 0). */
+  clockSkewSeconds?: number;
 }
 
 export interface VerifyOptions extends ClaimOptions {
@@ -38,7 +44,13 @@ export interface VerifyOptions extends ClaimOptions {
 }
 
 export type ClaimResult = { ok: boolean; reason?: ClaimFailure };
-export type ClaimFailure = 'E_TOKEN_EXPIRED' | 'E_TOKEN_NOT_YET_VALID' | 'E_ISSUER_MISMATCH' | 'E_AUDIENCE_MISMATCH';
+export type ClaimFailure =
+  | 'E_MALFORMED_TOKEN'
+  | 'E_TOKEN_EXPIRED'
+  | 'E_TOKEN_NOT_YET_VALID'
+  | 'E_ISSUER_MISMATCH'
+  | 'E_AUDIENCE_MISMATCH'
+  | 'E_MISSING_SUBJECT';
 
 export type VerifyResult = { valid: boolean; reason?: VerifyFailure };
 export type VerifyFailure =
@@ -57,38 +69,73 @@ export function parseJwt(token: string): ParsedJwt | null {
   try {
     const header = JSON.parse(Buffer.from(headerPart, 'base64url').toString('utf8')) as ParsedJwt['header'];
     const payload = JSON.parse(Buffer.from(payloadPart, 'base64url').toString('utf8')) as Record<string, unknown>;
-    if (typeof header.alg !== 'string' || typeof payload !== 'object' || payload === null) return null;
+    if (header === null || typeof header !== 'object' || Array.isArray(header)) return null;
+    if (typeof header.alg !== 'string' || typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
+      return null;
+    }
     return { header, payload, signature: signaturePart, signingInput: `${headerPart}.${payloadPart}` };
   } catch {
     return null;
   }
 }
 
-/** Convert an RSA JWK to a SPKI PEM public key a verifier can load. */
+/** Convert an RSA or EC JWK to a SPKI PEM public key a verifier can load. */
 export function jwkToPem(jwk: Jwk): string {
-  return createPublicKey({ key: { kty: jwk.kty, n: jwk.n, e: jwk.e }, format: 'jwk' })
-    .export({ format: 'pem', type: 'spki' })
-    .toString();
+  const key =
+    jwk.kty === 'EC' ? { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y } : { kty: jwk.kty, n: jwk.n, e: jwk.e };
+  return createPublicKey({ key, format: 'jwk' }).export({ format: 'pem', type: 'spki' }).toString();
 }
 
-/** Verify the RS256 signature over the signing input. Never trusts claims here. */
-export function verifySignature(token: string, pem: string): boolean {
+/**
+ * Verify the signature over the signing input for the named algorithm (default
+ * RS256). Never trusts claims here, and never throws on malformed input.
+ */
+export function verifySignature(token: string, pem: string, alg = 'RS256'): boolean {
   const parsed = parseJwt(token);
   if (parsed === null || parsed.signature.length === 0) return false;
-  if (parsed.header.alg !== 'RS256') return false;
+  if (parsed.header.alg !== alg) return false;
+  const data = Buffer.from(parsed.signingInput, 'utf8');
   const signature = Buffer.from(parsed.signature, 'base64url');
-  return verify('RSA-SHA256', Buffer.from(parsed.signingInput), createPublicKey(pem), signature);
+  try {
+    const key = createPublicKey(pem);
+    if (alg === 'RS256') return verify('RSA-SHA256', data, key, signature);
+    if (alg === 'PS256') return verify('RSA-SHA256', data, { key, padding: 6, saltLength: 32 }, signature);
+    if (alg === 'ES256') return verify('SHA256', data, { key, dsaEncoding: 'ieee-p1363' }, signature);
+    return false;
+  } catch {
+    return false;
+  }
 }
 
-/** Enforce exp / nbf / iss / aud against a caller-supplied clock. */
+/** Enforce exp / nbf / iss / aud / sub against a caller-supplied clock. */
 export function validateClaims(payload: Record<string, unknown>, options: ClaimOptions): ClaimResult {
+  if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp)) {
+    return { ok: false, reason: 'E_MALFORMED_TOKEN' };
+  }
+  const skew =
+    typeof options.clockSkewSeconds === 'number' &&
+    Number.isFinite(options.clockSkewSeconds) &&
+    options.clockSkewSeconds > 0
+      ? options.clockSkewSeconds
+      : 0;
   const nowSeconds = options.nowMs / 1000;
-  if (typeof payload.exp === 'number' && nowSeconds >= payload.exp) return { ok: false, reason: 'E_TOKEN_EXPIRED' };
-  if (typeof payload.nbf === 'number' && nowSeconds < payload.nbf) {
-    return { ok: false, reason: 'E_TOKEN_NOT_YET_VALID' };
+  if (nowSeconds >= payload.exp + skew) return { ok: false, reason: 'E_TOKEN_EXPIRED' };
+  if (payload.nbf !== undefined) {
+    if (typeof payload.nbf !== 'number' || !Number.isFinite(payload.nbf)) {
+      return { ok: false, reason: 'E_MALFORMED_TOKEN' };
+    }
+    if (nowSeconds + skew < payload.nbf) return { ok: false, reason: 'E_TOKEN_NOT_YET_VALID' };
   }
   if (payload.iss !== options.issuer) return { ok: false, reason: 'E_ISSUER_MISMATCH' };
-  if (payload.aud !== options.audience) return { ok: false, reason: 'E_AUDIENCE_MISMATCH' };
+  const audience = payload.aud;
+  const audienceOk =
+    typeof audience === 'string'
+      ? audience === options.audience
+      : Array.isArray(audience) && audience.some((entry) => entry === options.audience);
+  if (!audienceOk) return { ok: false, reason: 'E_AUDIENCE_MISMATCH' };
+  if (typeof payload.sub !== 'string' || payload.sub.length === 0) {
+    return { ok: false, reason: 'E_MISSING_SUBJECT' };
+  }
   return { ok: true };
 }
 
@@ -105,15 +152,20 @@ export function verifyJwt(token: string, keys: Record<string, Jwk>, options: Ver
   }
   const kid = parsed.header.kid;
   if (typeof kid !== 'string' || keys[kid] === undefined) return { valid: false, reason: 'E_UNKNOWN_KID' };
-  if (!verifySignature(token, jwkToPem(keys[kid]!))) return { valid: false, reason: 'E_BAD_SIGNATURE' };
+  if (!verifySignature(token, jwkToPem(keys[kid]!), parsed.header.alg)) {
+    return { valid: false, reason: 'E_BAD_SIGNATURE' };
+  }
 
   const claims = validateClaims(parsed.payload, options);
   if (!claims.ok) return { valid: false, reason: claims.reason };
   return { valid: true };
 }
 
-/** RFC 7638-style thumbprint over the required RSA members, for key pinning. */
+/** RFC 7638-style thumbprint over the required public members, for key pinning. */
 export function jwkThumbprint(jwk: Jwk): string {
-  const canonical = JSON.stringify({ e: jwk.e, kty: jwk.kty, n: jwk.n });
+  const canonical =
+    jwk.kty === 'EC'
+      ? JSON.stringify({ crv: jwk.crv, kty: jwk.kty, x: jwk.x, y: jwk.y })
+      : JSON.stringify({ e: jwk.e, kty: jwk.kty, n: jwk.n });
   return createHash('sha256').update(canonical).digest('hex');
 }

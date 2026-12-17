@@ -8,10 +8,12 @@ them; a host that does supplies its own consensus log, token verifier and
 principal projection through the documented ports.
 
 These primitives realize contracts C-70, C-71, C-72, C-73, C-74, C-76, C-77
-and C-81. They intentionally stop short of external infrastructure: signature
-verification (OIDC/JWKS), real PostgreSQL RLS enforcement and cross-tool
-differential suites require a host environment and are not part of this
-engine-agnostic package.
+and C-81. They stop short of external infrastructure: real PostgreSQL RLS
+enforcement and cross-tool differential suites require a host environment and
+remain outside this engine-agnostic package. Token verification now ships as a
+separate opt-in surface over a host-supplied JWKS port, documented in
+[SSO / OIDC Verification](sso.md); authorization-code/PKCE flows and session
+cookies stay with the host IdP.
 
 ## Bootstrap configuration (C-70)
 
@@ -81,19 +83,22 @@ it, or moving a principal out of it — without enumerating and revoking each on
 Absent on either side, no comparison is made.
 
 ```typescript
-import {
-  AccessContextVerdict,
-  MAX_CONTEXT_TTL_SECONDS,
-  mintAccessContext,
-} from '@agentix-e/db-node/auth';
+import { AccessContextVerdict, MAX_CONTEXT_TTL_SECONDS, mintAccessContext } from '@agentix-e/db-node/auth';
 
 MAX_CONTEXT_TTL_SECONDS; // 300
 const context = mintAccessContext({
-  principalId: 'u1', tenant: 't1', digest: 'sha256:abc',
-  issuedAtMs: 1_000, ttlSeconds: 300, epoch: 7,
+  principalId: 'u1',
+  tenant: 't1',
+  digest: 'sha256:abc',
+  issuedAtMs: 1_000,
+  ttlSeconds: 300,
+  epoch: 7,
 });
 const verdict = AccessContextVerdict({
-  ...context, revoked: false, nowMs: 2_000, currentEpoch: 7,
+  ...context,
+  revoked: false,
+  nowMs: 2_000,
+  currentEpoch: 7,
 });
 // A tenant suspended since mint: { decision: 'deny', reason: 'E_CONTEXT_EPOCH_MISMATCH' }
 ```
@@ -156,23 +161,40 @@ import { registerResource, judgeOperationSet, assignOperationSets } from '@agent
 registerResource({ resourceId: 'relation.orders', operations: ['read'], source: 'host', integrity: 'sha256:abc' });
 judgeOperationSet(['read', 'write'], ['delete'], { contiguous: false }); // E_UNKNOWN_UNIT
 
-assignOperationSets([{
-  roleId: 'tenant-editor', resourceId: 'relation.orders',
-  operationSet: ['read'], registered: ['read', 'grant'],
-  forRole: true, nonDelegable: ['grant'], grantorOperations: ['read', 'grant'],
-}]); // OK
+assignOperationSets([
+  {
+    roleId: 'tenant-editor',
+    resourceId: 'relation.orders',
+    operationSet: ['read'],
+    registered: ['read', 'grant'],
+    forRole: true,
+    nonDelegable: ['grant'],
+    grantorOperations: ['read', 'grant'],
+  },
+]); // OK
 
-assignOperationSets([{
-  roleId: 'tenant-editor', resourceId: 'relation.orders',
-  operationSet: ['read', 'grant'], registered: ['read', 'grant'],
-  forRole: true, nonDelegable: ['grant'], grantorOperations: ['read', 'grant'],
-}]); // { code: 'E_TENANT_ADMIN_ONLY', materialized: 0, units: ['grant'] }
+assignOperationSets([
+  {
+    roleId: 'tenant-editor',
+    resourceId: 'relation.orders',
+    operationSet: ['read', 'grant'],
+    registered: ['read', 'grant'],
+    forRole: true,
+    nonDelegable: ['grant'],
+    grantorOperations: ['read', 'grant'],
+  },
+]); // { code: 'E_TENANT_ADMIN_ONLY', materialized: 0, units: ['grant'] }
 
-assignOperationSets([{
-  roleId: 'tenant-admin', resourceId: 'relation.orders',
-  operationSet: ['read'], registered: ['read'],
-  reservedRole: true, grantorOperations: ['read'],
-}]); // { code: 'E_TENANT_ADMIN_ONLY', materialized: 0 }
+assignOperationSets([
+  {
+    roleId: 'tenant-admin',
+    resourceId: 'relation.orders',
+    operationSet: ['read'],
+    registered: ['read'],
+    reservedRole: true,
+    grantorOperations: ['read'],
+  },
+]); // { code: 'E_TENANT_ADMIN_ONLY', materialized: 0 }
 ```
 
 ## Superadmin gate (C-77)
@@ -196,15 +218,31 @@ table every tenant shares. Besides the base rows (`novadb.table`,
 `novadb.extension.embedding`), it carries the five rows introduced by the third
 projection and the unified AI extension:
 
-| type                         | operations                                 | type attributes                          |
-| ---------------------------- | ------------------------------------------ | ---------------------------------------- |
-| `novadb.ontology.document`   | `read` / `propose` / `approve` / `publish` | `domain` (string)                        |
-| `novadb.ontology.projection` | `read` / `query` / `entail` / `validate`   | `face` ∈ `{query, grounding, reasoning}` |
-| `novadb.ontology.grounding`  | `read` / `ground` / `resolve`              | `vocabulary` (string)                    |
-| `novadb.ontology.binding`    | `read` / `propose` / `approve` / `publish` | `table` (string)                         |
-| `novadb.ai.provider`         | `invoke` / `read`                          | `capability` ∈ `{llm, embedding}`        |
+| type                              | operations                                 | type attributes                                           |
+| --------------------------------- | ------------------------------------------ | --------------------------------------------------------- |
+| `novadb.ontology.document`        | `read` / `propose` / `approve` / `publish` | `domain` (string)                                         |
+| `novadb.ontology.projection`      | `read` / `query` / `entail` / `validate`   | `face` ∈ `{query, grounding, reasoning}`                  |
+| `novadb.ontology.grounding`       | `read` / `ground` / `resolve`              | `vocabulary` (string)                                     |
+| `novadb.ontology.binding`         | `read` / `propose` / `approve` / `publish` | `table` (string)                                          |
+| `novadb.ai.provider`              | `invoke` / `read`                          | `capability` ∈ `{llm, embedding}`                         |
+| `novadb.virtualization.catalog`   | `read` / `query`                           | `catalog` (string), `kind` (string), `workspace` (string) |
+| `novadb.virtualization.connector` | `read` / `configure` / `invoke`            | `catalog` (string), `kind` (string)                       |
 
 Every row shares `SHARED_ATTRIBUTES` (`classification` and `region`).
+The two virtualization rows are additive: the nine earlier types, their
+attributes and their derived operations are unchanged. `read` and `query` on the
+catalog are distinct operations on purpose — metadata discovery
+(`SHOW`/`DESCRIBE`) must be grantable without row access — and a connector
+carries `read`, `configure` and `invoke`. The exact operation strings are:
+
+- `novadb.virtualization.catalog:read`
+- `novadb.virtualization.catalog:query`
+- `novadb.virtualization.connector:read`
+- `novadb.virtualization.connector:configure`
+- `novadb.virtualization.connector:invoke`
+
+A condition over either type uses the same condition language, 64-node budget,
+depth-8 nesting limit and thirteen operators as every other type.
 `STANDARD_OPERATIONS` is derived from the table as namespaced operation ids
 (`novadb.ontology.projection:query`) with no duplicates; role definitions are
 validated against it with `validateRoleOperations`, which refuses an unknown
@@ -258,6 +296,14 @@ CONDITION_OPERATORS.includes('eq'); // true
 
 validateResourceAttributes('novadb.ontology.document', { classification: 'internal', domain: 'retail' });
 validateRoleOperations(['novadb.ontology.document:read']);
+validateRoleOperations(['novadb.virtualization.catalog:query', 'novadb.virtualization.connector:invoke']);
+validateResourceAttributes('novadb.virtualization.catalog', {
+  catalog: 'sales',
+  kind: 'federated',
+  workspace: 'analytics',
+  classification: 'internal',
+  region: 'cn',
+});
 validateCondition({ eq: ['context.purpose', 'audit'] }, 'novadb.ontology.document');
 evaluateCondition({ eq: ['context.purpose', 'audit'] }, { context: { purpose: 'audit' } }); // true
 

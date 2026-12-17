@@ -44,10 +44,10 @@ export interface DecisionRequest {
     type: string;
     id: string;
     groups: string[];
-    attributes: Record<string, string>;
+    attributes: Record<string, unknown>;
     tenant?: string;
   };
-  resource: { type: string; id: string; attributes: Record<string, string> };
+  resource: { type: string; id: string; attributes: Record<string, unknown> };
   action: string;
   context: Record<string, string>;
 }
