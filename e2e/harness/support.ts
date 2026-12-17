@@ -133,6 +133,10 @@ export interface NodeMessage {
     | 'audit:heads'
     | 'audit:verify'
     | 'audit:state'
+    | 'audit:project'
+    | 'audit:anchor-publish'
+    | 'audit:anchor-verify'
+    | 'audit:anchor-records'
     | 'audit:refused'
     // The stand-alone face's answers to its supervisor: a drain's verdict, and a reload
     // that was applied. Both are the face's own words, so the harness has to know them.

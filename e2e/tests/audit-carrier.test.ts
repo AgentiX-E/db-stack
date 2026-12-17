@@ -17,10 +17,16 @@
  *   AUD8  after the leader is killed survivors read every entry, agree on the heads, and
  *         the exported entries verify with the node-side `verifyTrail` byte for byte;
  *   AUD9  a whole-cluster restart rebuilds LSN order, heads and idempotency answers from
- *         the durable log.
+ *         the durable log;
+ *   AUD10 every replica projects the same closed-label digest at the same LSN, and a
+ *         prefix cut at an earlier LSN produces the same digest on every replica;
+ *   AUD11 heads are published to an append-only witness with idempotent re-publication,
+ *         missing anchors report `anchored: false`, and a tampered witness record fails
+ *         verification with the mismatched head named.
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { GENESIS_DIGEST, chainPreimage, sealEntry, verifyTrail } from '@agentix-e/db-node/audit';
@@ -91,12 +97,34 @@ interface CarrierReportShape {
   };
 }
 
+interface ProjectionShape {
+  version: number;
+  lsn: number;
+  entries: number;
+  operations: Record<string, number>;
+  results: Record<string, number>;
+  rejectCodes: Record<string, number>;
+  generations: Array<{ generation: number; count: number }>;
+  ungenerated: number;
+  heads: ChainHeadShape[];
+  digest: string;
+}
+
+interface AnchorPublicationShape {
+  heads: ChainHeadShape[];
+  written: number;
+  existing: number;
+}
+
 interface AuditAnswer {
   envelope?: EnvelopeShape;
   duplicate?: boolean;
   envelopes?: EnvelopeShape[];
   heads?: ChainHeadShape[];
   report?: CarrierReportShape;
+  projection?: ProjectionShape;
+  publication?: AnchorPublicationShape;
+  records?: ChainHeadShape[];
   entries?: number;
   appliedIndex?: number;
   discarded?: number;
@@ -230,6 +258,46 @@ async function verifyOn(
     nextId('audit-verify'),
   );
   return answer.report!;
+}
+
+async function projectOn(node: ChildNode, upTo?: number): Promise<ProjectionShape> {
+  const answer = await ask<AuditAnswer>(
+    node,
+    { cmd: 'audit:project', ...(upTo === undefined ? {} : { upTo }) },
+    'audit:project',
+    nextId('audit-project'),
+  );
+  return answer.projection!;
+}
+
+async function anchorPublishOn(node: ChildNode, path: string): Promise<AnchorPublicationShape> {
+  const answer = await ask<AuditAnswer>(
+    node,
+    { cmd: 'audit:anchor-publish', path },
+    'audit:anchor-publish',
+    nextId('audit-anchor-publish'),
+  );
+  return answer.publication!;
+}
+
+async function anchorVerifyOn(node: ChildNode, path: string, requireAnchors: boolean): Promise<CarrierReportShape> {
+  const answer = await ask<AuditAnswer>(
+    node,
+    { cmd: 'audit:anchor-verify', path, requireAnchors },
+    'audit:anchor-verify',
+    nextId('audit-anchor-verify'),
+  );
+  return answer.report!;
+}
+
+async function anchorRecordsOn(node: ChildNode, path: string): Promise<ChainHeadShape[]> {
+  const answer = await ask<AuditAnswer>(
+    node,
+    { cmd: 'audit:anchor-records', path },
+    'audit:anchor-records',
+    nextId('audit-anchor-records'),
+  );
+  return answer.records ?? [];
 }
 
 const firstDraft = draft('evt-1', 'kernel.freeze');
@@ -539,4 +607,125 @@ describe('audit trail on a real cluster of processes', () => {
     const report = await verifyOn(leader);
     expect(report).toMatchObject({ ok: true, entries: 6, firstLsn: 1, lastLsn: 6, causalGaps: 0 });
   }, 180_000);
+
+  it('AUD10: every replica projects the same closed-label digest at the same LSN', async () => {
+    const leader = await findLeader(active());
+    const seventh = await appendOn(leader, {
+      writer: 'platform',
+      idempotencyKey: 'key-10',
+      entry: draft('evt-10', 'freeze', { details: { generation: 2 } }),
+      epoch: 2,
+    });
+    expect(seventh.envelope).toMatchObject({ lsn: 7 });
+    const eighth = await appendOn(leader, {
+      writer: 'platform',
+      idempotencyKey: 'key-11',
+      entry: draft('evt-11', 'execute', {
+        result: 'failure',
+        details: { generation: 2, rejectCode: 'E_AUDIT_EPOCH_STALE' },
+      }),
+      epoch: 2,
+    });
+    expect(eighth.envelope).toMatchObject({ lsn: 8 });
+    for (const node of active()) await waitForEntries(node, 8);
+
+    const atEight = await Promise.all(nodes.map((node) => projectOn(node, 8)));
+    expect(new Set(atEight.map((projection) => JSON.stringify(projection))).size).toBe(1);
+    const projection = atEight[0]!;
+    expect(projection).toMatchObject({
+      version: 1,
+      lsn: 8,
+      entries: 8,
+      operations: {
+        compile: 0,
+        freeze: 1,
+        propose: 0,
+        approve: 0,
+        execute: 1,
+        replan: 0,
+        other: 6,
+      },
+      results: { success: 7, failure: 1, denied: 0, other: 0 },
+      rejectCodes: {
+        E_AUDIT_KEY_CONFLICT: 0,
+        E_AUDIT_EPOCH_STALE: 1,
+        E_AUDIT_CAUSAL_MISSING: 0,
+        E_AUDIT_NOT_ORDERED: 0,
+        E_AUDIT_TIMEOUT: 0,
+        other: 0,
+      },
+      generations: [{ generation: 2, count: 2 }],
+      ungenerated: 6,
+    });
+    expect(projection.digest).toMatch(/^[0-9a-f]{64}$/);
+    expect(projection.heads).toEqual(await headsOf(leader));
+    expect(Object.keys(projection.operations).sort()).toEqual([
+      'approve',
+      'compile',
+      'execute',
+      'freeze',
+      'other',
+      'propose',
+      'replan',
+    ]);
+
+    const atFive = await Promise.all(nodes.map((node) => projectOn(node, 5)));
+    expect(new Set(atFive.map((entry) => entry.digest)).size).toBe(1);
+    expect(atFive[0]).toMatchObject({ lsn: 5, entries: 5, operations: { freeze: 0, other: 5 } });
+    expect(atFive[0]!.digest).not.toBe(projection.digest);
+  }, 150_000);
+
+  it('AUD11: heads are anchored to an append-only witness and mismatches fail verification', async () => {
+    const leader = await findLeader(active());
+    const path = join(baseDir, 'anchors.jsonl');
+
+    const missing = await anchorVerifyOn(leader, path, true);
+    expect(missing.ok).toBe(false);
+    expect(missing.external).toMatchObject({
+      provided: 0,
+      matched: 0,
+      anchored: false,
+      headAnchored: [],
+      headUnanchored: ['platform', 'tenant/acme', 'tenant/beta'],
+    });
+
+    const heads = await headsOf(leader);
+    const publication = await anchorPublishOn(leader, path);
+    expect(publication).toMatchObject({ written: 3, existing: 0 });
+    expect(publication.heads).toEqual(heads);
+    expect(await anchorRecordsOn(leader, path)).toEqual(heads);
+    expect(await anchorPublishOn(leader, path)).toMatchObject({ written: 0, existing: 3 });
+
+    const anchored = await anchorVerifyOn(leader, path, true);
+    expect(anchored.ok).toBe(true);
+    expect(anchored.external).toMatchObject({
+      provided: 3,
+      matched: 3,
+      unanchored: 0,
+      mismatched: [],
+      anchored: true,
+      headAnchored: ['platform', 'tenant/acme', 'tenant/beta'],
+      headUnanchored: [],
+    });
+
+    const lines = readFileSync(path, 'utf8')
+      .trimEnd()
+      .split('\n')
+      .map((line) => JSON.parse(line) as ChainHeadShape);
+    lines[0]!.hash = 'a'.repeat(64);
+    writeFileSync(path, `${lines.map((line) => JSON.stringify(line)).join('\n')}\n`);
+
+    const tampered = await anchorVerifyOn(leader, path, true);
+    expect(tampered.ok).toBe(false);
+    expect(tampered.external.mismatched).toEqual([
+      { writer: 'platform', seq: 6, hash: 'a'.repeat(64), reason: 'hash-mismatch' },
+    ]);
+    expect(tampered.external).toMatchObject({
+      provided: 3,
+      matched: 2,
+      anchored: false,
+      headAnchored: ['tenant/acme', 'tenant/beta'],
+      headUnanchored: ['platform'],
+    });
+  }, 120_000);
 });

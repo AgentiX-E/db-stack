@@ -23,6 +23,7 @@ import type { RaftAdapter, ReadProof } from '../consensus/core/RaftAdapter';
 import type { RaftGroup } from '../consensus/core/RaftGroup';
 
 import { AUDIT_ENTRY_TYPE, encodeAudit, type AuditEntryDraft } from './AuditCommand';
+import { projectAudit, type AuditProjection, type AuditProjectionOptions } from './AuditProjection';
 import {
   AuditRegister,
   type AuditCarrierVerification,
@@ -149,6 +150,8 @@ export interface IAuditCarrier {
   head(writer: string): Promise<ChainHead | undefined>;
   heads(): Promise<ChainHead[]>;
   verify(options?: AuditVerifyOptions): Promise<AuditCarrierVerification>;
+  /** Deterministic read-model projection through an LSN, answered after the barrier. */
+  project(options?: AuditProjectionOptions): Promise<AuditProjection>;
   state(): AuditRegisterState;
 }
 
@@ -251,6 +254,12 @@ export class ClusterAuditTrail implements IAuditCarrier {
   async verify(options?: AuditVerifyOptions): Promise<AuditCarrierVerification> {
     await this.#barrier();
     return this.#register.verify(options);
+  }
+
+  /** Project the committed envelopes through an LSN; every replica answers the same digest. */
+  async project(options: AuditProjectionOptions = {}): Promise<AuditProjection> {
+    await this.#barrier();
+    return projectAudit(this.#register.range(1), options);
   }
 
   /** What this replica's register has consumed. */

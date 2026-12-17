@@ -228,6 +228,13 @@ export const TARGETS = {
       "packages/cluster/src/audit/AuditRegister.ts",
       "packages/cluster/src/audit/AuditReplica.ts",
       "packages/cluster/src/audit/ClusterAuditTrail.ts",
+      // IT-344: the read-model projection and the external anchor witness. A mutant here
+      // is an unknown operation that creates its own label instead of folding into
+      // `other`, a projection that skips the barrier, a digest that leaves out the
+      // domain separator, a witness that accepts a re-signed position or a rollback, or
+      // a publisher that writes a head from a trail that did not verify.
+      "packages/cluster/src/audit/AuditProjection.ts",
+      "packages/cluster/src/audit/AuditAnchors.ts",
       // IT-281: the record a leader lease is argued from. `quorumWithin` is the same
       // arithmetic as `hasQuorum` with the window as an argument, and the argument is the
       // whole safety property: a `>=` that becomes `>` counts an answer at exactly the

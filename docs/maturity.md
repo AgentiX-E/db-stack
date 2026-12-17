@@ -9093,3 +9093,66 @@ forking either mirror.
 
 `projectAudit` read model and external anchor publication (IT-344), the compaction-before-restart
 snapshot e2e case, and the docs issue #3 contract convergence remain open.
+
+## IT-344 — deterministic audit projection and external anchors
+
+A control plane needs counts and heads at an LSN, not another scan of the trail, and an auditor
+needs a record that lives where the cluster cannot rewrite it. `projectAudit` folds committed
+envelopes into closed-label counts and a domain-separated digest without reading a clock or a
+random source; `AnchorWitness` and `AuditAnchorPublisher` publish writer heads to an append-only
+witness and feed those records back to `verify()` as first-class anchors.
+
+### Projected labels and anchor records
+
+| Surface | Closed set or shape |
+| ------- | ------------------- |
+| `operations` | `compile`, `freeze`, `propose`, `approve`, `execute`, `replan`, `other` |
+| `results` | `success`, `failure`, `denied`, `other` |
+| `rejectCodes` | `E_AUDIT_KEY_CONFLICT`, `E_AUDIT_EPOCH_STALE`, `E_AUDIT_CAUSAL_MISSING`, `E_AUDIT_NOT_ORDERED`, `E_AUDIT_TIMEOUT`, `other` |
+| `generations` | sorted `{ generation, count }` from non-negative safe-integer `details.generation`; missing or malformed values counted in `ungenerated` |
+| projection digest | SHA-256 over `db-cluster/audit/projection/v1` + newline + canonical JSON of the body (version, lsn, entries, label tables, heads) |
+| anchor record | `{ writer, seq, hash }` (`ChainHead`), stored append-only in memory or as JSON lines at `path` |
+
+### Failure semantics
+
+| Event | Answer |
+| ----- | ------ |
+| projection `upTo` not a non-negative integer, or beyond the supplied trail | `E_AUDIT_PROJECTION_RANGE` (`AuditProjectionError`) |
+| projection input LSNs not contiguous from 1 | `E_AUDIT_PROJECTION_ORDER` (`AuditProjectionError`) |
+| projection entry without a valid chain link | `E_AUDIT_PROJECTION_ENTRY` (`AuditProjectionError`) |
+| anchor position re-signed to a different hash | `E_ANCHOR_CONFLICT` (`AnchorConflictError`) |
+| anchor position below the writer's anchored head | `E_ANCHOR_ROLLBACK` (`AnchorRollbackError`) |
+| malformed anchor record or witness line | `E_ANCHOR_RECORD` (`AnchorRecordError`) |
+| publishing heads of a trail that did not verify | `E_ANCHOR_TRAIL_INVALID` (`AnchorTrailInvalidError`) |
+| missing anchor for a writer head | `verify()` reports `external.anchored: false`, writer in `headUnanchored`; `ok: false` under `requireAnchors` |
+| mismatched anchor digest | `external.mismatched: [{ writer, seq, hash, reason: 'hash-mismatch' }]`, `ok: false` |
+
+### Changes
+
+| Area | Change | Files |
+| ---- | ------ | ----- |
+| Projection | `projectAudit`, closed label constants, `AuditProjectionError`; `ClusterAuditTrail.project` after the read barrier | `packages/cluster/src/audit/AuditProjection.ts`, `ClusterAuditTrail.ts` |
+| Anchors | `AnchorWitness` (memory and JSON-lines), `AuditAnchorPublisher`, named anchor refusals | `packages/cluster/src/audit/AuditAnchors.ts` |
+| Public surface | projection and anchor exports from the package root | `packages/cluster/src/index.ts` |
+| Tests | 16 unit cases at 100 % lines / branches / functions on the two new files; 2 new real-process e2e cases | `packages/cluster/src/__tests__/unit/IT344-audit-projection.test.ts`, `IT344-audit-anchors.test.ts`, `e2e/tests/audit-carrier.test.ts` |
+| E2E wiring | harness `audit:project`, `audit:anchor-publish`, `audit:anchor-verify`, `audit:anchor-records` commands | `e2e/harness/raft-node.mjs`, `e2e/harness/support.ts` |
+| Docs and gates | cluster audit page contract tables; mutation targets and suites include both files | `packages/cluster/docs/audit-carrier.md`, `mutation/targets.mjs`, `packages/cluster/vitest.mutation.config.ts` |
+
+### Acceptance
+
+| Criterion | Result |
+| --------- | ------ |
+| new unit suites | 16 passed (6 projection + 10 anchors) |
+| new-file coverage | lines 100 / branches 100 / functions 100 |
+| e2e AUD1..AUD11 (three real Raft processes over mTLS) | 11 passed locally (4.4 s); AUD10 and AUD11 new |
+| cluster suite | 3 601 passed, 1 pre-existing `/nonexistent` environment case failed as root; 3 602 tests in 273 files |
+| mutation targets | `AuditProjection.ts` and `AuditAnchors.ts` added with both unit suites; thresholds unchanged (85 / 75 / 70); cluster mutation score pending |
+| public gates | pending |
+| local preflight | pending |
+| CI run | pending |
+
+### Residue
+
+The compaction-before-restart snapshot e2e case (`DBAU`/`DBAR` across a truncated log), the
+remaining docs issue #3 cross-verification checklist, and the residual cluster mutation survivors
+remain open.

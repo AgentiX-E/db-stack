@@ -28,7 +28,9 @@ import {
   BatchedRaftTransport,
   MemoryStorageEngine,
   EngineBackedReplica,
+  AnchorWitness,
   ArtifactRegister,
+  AuditAnchorPublisher,
   AuditRegister,
   ClusterArtifactStore,
   ClusterAuditTrail,
@@ -604,6 +606,26 @@ async function main() {
           ...(msg.requireAnchors === true ? { requireAnchors: true } : {}),
         });
         send({ type: 'audit:verify', nodeId: cfg.id, data: { report, request: msg.request } });
+      } else if (msg.cmd === 'audit:project') {
+        const projection = await auditTrail.project(msg.upTo === undefined ? {} : { upTo: msg.upTo });
+        send({ type: 'audit:project', nodeId: cfg.id, data: { projection, request: msg.request } });
+      } else if (msg.cmd === 'audit:anchor-publish') {
+        const publisher = new AuditAnchorPublisher({
+          trail: auditTrail,
+          witness: new AnchorWitness({ path: msg.path }),
+        });
+        const publication = await publisher.publish();
+        send({ type: 'audit:anchor-publish', nodeId: cfg.id, data: { publication, request: msg.request } });
+      } else if (msg.cmd === 'audit:anchor-verify') {
+        const publisher = new AuditAnchorPublisher({
+          trail: auditTrail,
+          witness: new AnchorWitness({ path: msg.path }),
+        });
+        const report = await publisher.verify(msg.requireAnchors === true ? { requireAnchors: true } : {});
+        send({ type: 'audit:anchor-verify', nodeId: cfg.id, data: { report, request: msg.request } });
+      } else if (msg.cmd === 'audit:anchor-records') {
+        const records = await new AnchorWitness({ path: msg.path }).records();
+        send({ type: 'audit:anchor-records', nodeId: cfg.id, data: { records, request: msg.request } });
       } else if (msg.cmd === 'audit:state') {
         send({
           type: 'audit:state',

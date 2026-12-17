@@ -10,17 +10,17 @@ exported from a cluster verifies byte for byte with `verifyTrail` from
 
 ## Wire form
 
-| Field | Meaning |
-| ----- | ------- |
-| `AUDIT_MARKER = '__dbAudit'`, `AUDIT_VERSION = 1` | Envelope marker and layout version |
-| `AUDIT_ENTRY_TYPE = 'cluster-audit'` | Entry type proposed to the log |
-| `id` | Request id the proposing member waits on |
-| `op: 'append'` | The one operation |
-| `writer` | Chain name (`platform`, `tenant/<id>`, ...) |
-| `idempotencyKey` | Retry identity; same key + same draft = same event |
-| `causalParentHash` | Chain hash of an earlier committed entry, or `null` |
-| `epoch` | Leadership epoch; below the register watermark is stale |
-| `entry` | Entry fields without a chain link; the register seals at apply |
+| Field                                             | Meaning                                                        |
+| ------------------------------------------------- | -------------------------------------------------------------- |
+| `AUDIT_MARKER = '__dbAudit'`, `AUDIT_VERSION = 1` | Envelope marker and layout version                             |
+| `AUDIT_ENTRY_TYPE = 'cluster-audit'`              | Entry type proposed to the log                                 |
+| `id`                                              | Request id the proposing member waits on                       |
+| `op: 'append'`                                    | The one operation                                              |
+| `writer`                                          | Chain name (`platform`, `tenant/<id>`, ...)                    |
+| `idempotencyKey`                                  | Retry identity; same key + same draft = same event             |
+| `causalParentHash`                                | Chain hash of an earlier committed entry, or `null`            |
+| `epoch`                                           | Leadership epoch; below the register watermark is stale        |
+| `entry`                                           | Entry fields without a chain link; the register seals at apply |
 
 `decodeAudit` answers `marker` (not ours), `version` (unknown layout) or `shape`
 (unreadable). A marker-bearing unreadable entry is consumed and counted as discarded; it
@@ -38,19 +38,20 @@ never reaches the engine.
   snapshot under magic `DBAU` (`frameAudits` / `unframeAudits`). An unframed snapshot
   passes through.
 - `ClusterAuditTrail` implements `IAuditCarrier`: leader-only `append`, barrier-aware
-  reads (`entry`, `range`, `entries`, `head`, `heads`, `verify`), and named refusals.
+  reads (`entry`, `range`, `entries`, `head`, `heads`, `verify`, `project`), and named
+  refusals.
 
 ## Failure semantics
 
-| Event | Answer |
-| ----- | ------ |
-| duplicate key, identical draft | original envelope, `duplicate: true`, no second entry |
-| duplicate key, different draft | `E_AUDIT_KEY_CONFLICT` (`AuditKeyConflictError`), state unchanged |
-| command epoch below the watermark | `E_AUDIT_EPOCH_STALE` (`AuditEpochStaleError`), state unchanged |
-| causal parent not an earlier committed hash | `E_AUDIT_CAUSAL_MISSING` (`AuditCausalParentError`) |
-| `append` on a follower | `E_AUDIT_NOT_ORDERED` (`AuditNotOrderedByMemberError`), `leaderId` in a field |
-| no answer within the apply deadline | `E_AUDIT_TIMEOUT` (`AuditTimeoutError`), waiter removed |
-| audit entry on apply | consumed by the register, never reaches the engine |
+| Event                                       | Answer                                                                        |
+| ------------------------------------------- | ----------------------------------------------------------------------------- |
+| duplicate key, identical draft              | original envelope, `duplicate: true`, no second entry                         |
+| duplicate key, different draft              | `E_AUDIT_KEY_CONFLICT` (`AuditKeyConflictError`), state unchanged             |
+| command epoch below the watermark           | `E_AUDIT_EPOCH_STALE` (`AuditEpochStaleError`), state unchanged               |
+| causal parent not an earlier committed hash | `E_AUDIT_CAUSAL_MISSING` (`AuditCausalParentError`)                           |
+| `append` on a follower                      | `E_AUDIT_NOT_ORDERED` (`AuditNotOrderedByMemberError`), `leaderId` in a field |
+| no answer within the apply deadline         | `E_AUDIT_TIMEOUT` (`AuditTimeoutError`), waiter removed                       |
+| audit entry on apply                        | consumed by the register, never reaches the engine                            |
 
 ## Verification
 
@@ -59,20 +60,67 @@ recomputes every chain link with `verifyTrail`, checks LSN continuity, idempoten
 uniqueness, epoch monotonicity and causal-parent existence, and compares external anchor
 records against committed positions and writer heads.
 
-| Report field | Meaning |
-| ------------ | ------- |
-| `globalOrder` | LSNs are `1..n` with no hole or duplicate |
-| `epochOk` | Envelope epochs never decrease along the log |
-| `causalGaps` | Non-null parents naming no earlier committed hash |
-| `duplicateKeys` | Keys repeated across envelopes |
-| `trail` | The node-side `AuditTrailVerification` (chains, anchor floor accounting) |
-| `chains` | Writer heads in writer order |
-| `anchorFloor` | The supplied anchor floor, sorted by writer |
-| `external.anchored` | True when every writer head is covered and no record failed |
-| `external.mismatched` / `unanchored` | Records with a wrong digest / naming no committed position |
+| Report field                         | Meaning                                                                  |
+| ------------------------------------ | ------------------------------------------------------------------------ |
+| `globalOrder`                        | LSNs are `1..n` with no hole or duplicate                                |
+| `epochOk`                            | Envelope epochs never decrease along the log                             |
+| `causalGaps`                         | Non-null parents naming no earlier committed hash                        |
+| `duplicateKeys`                      | Keys repeated across envelopes                                           |
+| `trail`                              | The node-side `AuditTrailVerification` (chains, anchor floor accounting) |
+| `chains`                             | Writer heads in writer order                                             |
+| `anchorFloor`                        | The supplied anchor floor, sorted by writer                              |
+| `external.anchored`                  | True when every writer head is covered and no record failed              |
+| `external.mismatched` / `unanchored` | Records with a wrong digest / naming no committed position               |
 
 `requireAnchors: true` makes an uncovered head fail `ok`; without it a missing anchor
 record is still reported as `anchored: false`.
+
+## Read-model projection
+
+`projectAudit(envelopes, { upTo })` is a pure fold over committed envelopes through an
+LSN. It reads no clock, no random value and no I/O, and every string label belongs to a
+closed set — an unexpected operation, result or refusal code folds into `other` rather
+than extending the key space:
+
+| Label set     | Values (every one always present in the output)                                                                                         |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `operations`  | `compile`, `freeze`, `propose`, `approve`, `execute`, `replan`, `other`                                                                 |
+| `results`     | `success`, `failure`, `denied`, `other`                                                                                                 |
+| `rejectCodes` | `E_AUDIT_KEY_CONFLICT`, `E_AUDIT_EPOCH_STALE`, `E_AUDIT_CAUSAL_MISSING`, `E_AUDIT_NOT_ORDERED`, `E_AUDIT_TIMEOUT`, `other`              |
+| `generations` | Sorted `{ generation, count }` pairs from `details.generation` (non-negative safe integers); entries without one count in `ungenerated` |
+
+The output carries `version`, `lsn`, `entries`, the four label tables, `heads`
+(each writer's chain head, writer-sorted) and `digest`. The digest is SHA-256 over
+`AUDIT_PROJECTION_DOMAIN + "\n" + canonicalJson(body)` (domain
+`db-cluster/audit/projection/v1`), so two nodes at the same LSN with the same history
+produce byte-identical projections and different history produces a different digest.
+`ClusterAuditTrail.project({ upTo? })` answers after the read barrier; `projectAudit`
+refuses a bad `upTo` (`E_AUDIT_PROJECTION_RANGE`), a non-contiguous trail
+(`E_AUDIT_PROJECTION_ORDER`) and an entry without a valid chain link
+(`E_AUDIT_PROJECTION_ENTRY`), all as `AuditProjectionError`.
+
+## External anchors
+
+An anchor record is the chain head `{ writer, seq, hash }`. `IAnchorWitness` is the
+append-only port (`publish(record) -> Promise<boolean>`, `records()`); `AnchorWitness`
+implements it in memory or as JSON lines at `path`. Both the live witness and its load
+path enforce the same rules:
+
+| Event                                            | Answer                                      |
+| ------------------------------------------------ | ------------------------------------------- |
+| same writer, seq and hash already recorded       | idempotent, `publish` returns `false`       |
+| same writer and seq anchored to a different hash | `E_ANCHOR_CONFLICT` (`AnchorConflictError`) |
+| a position below the writer's anchored head      | `E_ANCHOR_ROLLBACK` (`AnchorRollbackError`) |
+| malformed record or witness line                 | `E_ANCHOR_RECORD` (`AnchorRecordError`)     |
+
+`AuditAnchorPublisher({ trail, witness })` confirms the trail before publishing:
+`publish()` reads the heads and `verify()` through the barrier, refuses a trail whose
+verification failed with `E_ANCHOR_TRAIL_INVALID` (`AnchorTrailInvalidError`), then
+publishes each head and reports `{ heads, written, existing }`. Its `verify(options?)`
+supplies the witness records to the trail as `anchors`, so the report's `external`
+section (`anchored`, `matched`, `unanchored`, `mismatched`, `headAnchored`,
+`headUnanchored`) is where a missing or mismatched anchor shows up;
+`requireAnchors: true` makes an uncovered head fail `ok`.
 
 ## Ports
 
@@ -82,26 +130,33 @@ record is still reported as `anchored: false`.
 
 ## Public surface
 
-| Export | Kind | Purpose |
-| ------ | ---- | ------- |
-| `AUDIT_MARKER`, `AUDIT_VERSION`, `AUDIT_ENTRY_TYPE` | const | Envelope marker `__dbAudit`, layout version 1, entry type `cluster-audit` |
-| `encodeAudit`, `decodeAudit`, `auditPayload` | function | Wire encode, strict decode, inner payload extraction |
-| `AuditRegister`, `AuditTimeoutError`, `verifyAuditEnvelopes` | class / function | Deterministic apply side, timeout error, pure trail verifier |
-| `AuditReplica`, `withAudits`, `frameAudits`, `unframeAudits` | class / function | Replica decorator, snapshot framing (`DBAU`) |
-| `ClusterAuditTrail`, `IAuditCarrier` | class / interface | Leader append client and carrier contract |
-| `AuditNotOrderedByMemberError` | class | Follower refusal, `AUDIT_NOT_ORDERED` (`E_AUDIT_NOT_ORDERED`) |
-| `AuditKeyConflictError` | class | Same key different draft, `AUDIT_KEY_CONFLICT` (`E_AUDIT_KEY_CONFLICT`) |
-| `AuditEpochStaleError` | class | Epoch below watermark, `AUDIT_EPOCH_STALE` (`E_AUDIT_EPOCH_STALE`) |
-| `AuditCausalParentError` | class | Parent not committed earlier, `AUDIT_CAUSAL_MISSING` (`E_AUDIT_CAUSAL_MISSING`) |
-| `DEFAULT_AUDIT_TIMEOUT_MS` | const | Default apply deadline (5 000 ms) |
-| `raftGroupAuditPort`, `raftAdapterAuditPort` | function | Ports over `RaftGroup` and `RaftAdapter` |
+| Export                                                                                                                                                                      | Kind                     | Purpose                                                                         |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ | ------------------------------------------------------------------------------- |
+| `AUDIT_MARKER`, `AUDIT_VERSION`, `AUDIT_ENTRY_TYPE`                                                                                                                         | const                    | Envelope marker `__dbAudit`, layout version 1, entry type `cluster-audit`       |
+| `encodeAudit`, `decodeAudit`, `auditPayload`                                                                                                                                | function                 | Wire encode, strict decode, inner payload extraction                            |
+| `AuditRegister`, `AuditTimeoutError`, `verifyAuditEnvelopes`                                                                                                                | class / function         | Deterministic apply side, timeout error, pure trail verifier                    |
+| `AuditReplica`, `withAudits`, `frameAudits`, `unframeAudits`                                                                                                                | class / function         | Replica decorator, snapshot framing (`DBAU`)                                    |
+| `ClusterAuditTrail`, `IAuditCarrier`                                                                                                                                        | class / interface        | Leader append client and carrier contract                                       |
+| `AuditNotOrderedByMemberError`                                                                                                                                              | class                    | Follower refusal, `AUDIT_NOT_ORDERED` (`E_AUDIT_NOT_ORDERED`)                   |
+| `AuditKeyConflictError`                                                                                                                                                     | class                    | Same key different draft, `AUDIT_KEY_CONFLICT` (`E_AUDIT_KEY_CONFLICT`)         |
+| `AuditEpochStaleError`                                                                                                                                                      | class                    | Epoch below watermark, `AUDIT_EPOCH_STALE` (`E_AUDIT_EPOCH_STALE`)              |
+| `AuditCausalParentError`                                                                                                                                                    | class                    | Parent not committed earlier, `AUDIT_CAUSAL_MISSING` (`E_AUDIT_CAUSAL_MISSING`) |
+| `DEFAULT_AUDIT_TIMEOUT_MS`                                                                                                                                                  | const                    | Default apply deadline (5 000 ms)                                               |
+| `raftGroupAuditPort`, `raftAdapterAuditPort`                                                                                                                                | function                 | Ports over `RaftGroup` and `RaftAdapter`                                        |
+| `projectAudit`, `AuditProjectionError`, `PROJECTION_OPERATIONS`, `PROJECTION_RESULTS`, `PROJECTION_REJECT_CODES`, `AUDIT_PROJECTION_VERSION`, `AUDIT_PROJECTION_DOMAIN`     | function / class / const | Deterministic read-model projection and its closed label sets                   |
+| `AnchorWitness`, `IAnchorWitness`, `AuditAnchorPublisher`                                                                                                                   | class / interface        | Append-only anchor witness and confirm-then-publish path                        |
+| `AnchorConflictError`, `AnchorRollbackError`, `AnchorRecordError`, `AnchorTrailInvalidError`, `ANCHOR_CONFLICT`, `ANCHOR_ROLLBACK`, `ANCHOR_RECORD`, `ANCHOR_TRAIL_INVALID` | class / const            | Named anchor refusals and codes                                                 |
 
 ## Tests
 
 - Unit: `src/__tests__/unit/IT342-audit-register.test.ts`,
-  `src/__tests__/unit/IT342-cluster-audit-trail.test.ts` (37 cases, 100 % per dimension
-  on the four files).
-- E2E: `e2e/tests/audit-carrier.test.ts` (`AUD1..AUD9`) on three real Raft processes over
+  `src/__tests__/unit/IT342-cluster-audit-trail.test.ts`,
+  `src/__tests__/unit/IT344-audit-projection.test.ts`,
+  `src/__tests__/unit/IT344-audit-anchors.test.ts` (53 cases, 100 % per dimension on the
+  six files).
+- E2E: `e2e/tests/audit-carrier.test.ts` (`AUD1..AUD11`) on three real Raft processes over
   mTLS: append and seal, retry, three writers' order and heads, verification and anchors,
   conflict, stale epoch, missing parent, follower refusal, leader kill with a
-  `verifyTrail` export, and whole-cluster restart.
+  `verifyTrail` export, whole-cluster restart, byte-identical projections at the same LSN
+  across replicas, and anchor publication, idempotent re-publication and tamper detection
+  through a witness file.

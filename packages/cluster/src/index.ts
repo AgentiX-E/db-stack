@@ -485,3 +485,42 @@ export type {
   ClusterAuditTrailOptions,
   IAuditCarrier,
 } from './audit/ClusterAuditTrail';
+export {
+  AUDIT_PROJECTION_DOMAIN,
+  AUDIT_PROJECTION_VERSION,
+  AuditProjectionError,
+  PROJECTION_OPERATIONS,
+  PROJECTION_REJECT_CODES,
+  PROJECTION_RESULTS,
+  projectAudit,
+} from './audit/AuditProjection';
+export type {
+  AuditGenerationCount,
+  AuditProjection,
+  AuditProjectionFailure,
+  AuditProjectionOptions,
+  ProjectionOperation,
+  ProjectionOperationLabel,
+  ProjectionRejectCode,
+  ProjectionRejectLabel,
+  ProjectionResult,
+  ProjectionResultLabel,
+} from './audit/AuditProjection';
+export {
+  ANCHOR_CONFLICT,
+  ANCHOR_RECORD,
+  ANCHOR_ROLLBACK,
+  ANCHOR_TRAIL_INVALID,
+  AnchorConflictError,
+  AnchorRecordError,
+  AnchorRollbackError,
+  AnchorTrailInvalidError,
+  AnchorWitness,
+  AuditAnchorPublisher,
+} from './audit/AuditAnchors';
+export type {
+  AnchorWitnessOptions,
+  AuditAnchorPublication,
+  AuditAnchorPublisherOptions,
+  IAnchorWitness,
+} from './audit/AuditAnchors';

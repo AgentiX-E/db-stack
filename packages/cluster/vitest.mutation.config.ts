@@ -112,6 +112,11 @@ export default defineConfig({
       // IT-342: the audit carrier, judged by its wire/register/replica and client/port suites.
       'src/__tests__/unit/IT342-audit-register.test.ts',
       'src/__tests__/unit/IT342-cluster-audit-trail.test.ts',
+      // IT-344: the projection and anchor witness, judged by their two suites. Both
+      // import `AuditProjection.ts`/`AuditAnchors.ts`, so a mutant there is asked a
+      // question instead of reporting NoCoverage.
+      'src/__tests__/unit/IT344-audit-projection.test.ts',
+      'src/__tests__/unit/IT344-audit-anchors.test.ts',
       'src/__tests__/unit/IT281-the-lease-expires-before-the-election.test.ts',
       // IT-284: the resolver and the three absences it names. One suite, because the
       // file has one job: answer "which dialect does this shard speak" the same way for
