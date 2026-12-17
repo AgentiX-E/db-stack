@@ -94,6 +94,14 @@ export const STEPS = [
   },
   { script: "check:legacy-names", why: "no source imports a retired name" },
   {
+    script: "check:neutrality",
+    why: "no consumer lexicon in product sources, tests or docs",
+  },
+  {
+    script: "check:dependency-closure",
+    why: "no cloud-vendor SDK in base manifests or product sources",
+  },
+  {
     script: "check:test-counts",
     why: "the counts the docs state are the counts that ran",
   },

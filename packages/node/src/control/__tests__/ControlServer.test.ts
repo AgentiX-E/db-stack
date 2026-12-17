@@ -453,10 +453,9 @@ describe('the built-in endpoints', () => {
     expect(rows.length).toBeGreaterThan(0);
     // Read from the real manifest, so a dependency added without a note shows up
     // here as `purpose: null` rather than silently.
-    const s3 = rows.find((row) => row.name === '@aws-sdk/client-s3');
-    expect(s3).toMatchObject({ kind: 'optional', required: false, purpose: 'Backup object storage' });
-    const staging = rows.find((row) => row.name === '@aws-sdk/lib-storage');
-    expect(staging).toMatchObject({ kind: 'optional', required: false });
+    const contract = rows.find((row) => row.name === '@agentix-e/db-extension');
+    expect(contract).toMatchObject({ kind: 'runtime', required: true });
+    expect(rows.some((row) => row.name.startsWith('@aws-sdk/'))).toBe(false);
     expect(rows).toEqual([...rows].sort((a, b) => (a.name < b.name ? -1 : 1)));
   });
 

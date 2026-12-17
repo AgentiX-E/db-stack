@@ -125,6 +125,82 @@ HOST_CAPABILITIES.includes('mask'); // true
 `AuthZEngine` is the compact role/action/resource decision engine used by the
 host authorization adapter; it also fails closed by default.
 
+### Subject-attribute conditions
+
+A rule may carry an optional `subjectCondition` over the request subject and
+context. It is evaluated with the closed condition language shared with the
+tenancy bindings: the thirteen operators (`eq`, `ne`, `in`, `nin`, `exists`,
+`prefix`, `lt`, `lte`, `gt`, `gte`, `all`, `any`, `not`), a 64-node budget and
+depth 8. References are `subject.<claim>`, `subject.groups`, `subject.roles`,
+`subject.tenant` and `context.<key>`. Claim types are preserved from
+`principalToSubject`: strings, numbers, booleans, arrays and objects. Evaluation
+is total — a missing attribute or a wrong type is false for `eq`/`in`/`nin` and
+the numeric and prefix comparisons — and structural for arrays: `eq`/`ne`
+compare arrays element by element in order, while `in`/`nin` test scalar
+membership and, for an array-valued claim, share at least one element with the
+list. `subject.roles` reads the top-level roles list and falls back to the
+`roles` claim.
+
+`compilePolicySet` validates every condition once and throws
+`DecisionConditionError` with a named code: `E_CONDITION_OPERATOR_UNKNOWN`,
+`E_CONDITION_REFERENCE_UNKNOWN`, `E_CONDITION_SHAPE_INVALID`,
+`E_CONDITION_BUDGET` or `E_CONDITION_DEPTH`. `validateSubjectCondition` exposes
+the same validation on its own. Deny-overrides and default-deny are unchanged,
+a rule without a `subjectCondition` behaves exactly as before, and the
+deterministic `requestDigest` covers the subject, resource, action, context and
+each rule's condition result. Evaluation is O(rules × condition nodes) with no
+I/O, clock or randomness.
+
+```typescript
+import {
+  DecisionConditionError,
+  DecisionEngine,
+  validateSubjectCondition,
+} from '@agentix-e/db-node/auth';
+
+const engine = new DecisionEngine();
+const compiled = engine.compilePolicySet({
+  id: 'finance-read',
+  rules: [
+    {
+      effect: 'permit',
+      subjectMatch: { type: 'principal' },
+      actionMatch: 'ledger.entry:read',
+      subjectCondition: {
+        all: [
+          { eq: ['subject.department', 'finance'] },
+          { gte: ['subject.clearance', 3] },
+          { in: ['subject.groups', ['auditors']] },
+        ],
+      },
+    },
+  ],
+});
+const decision = engine.evaluate(
+  {
+    subject: {
+      type: 'principal',
+      id: 'https://idp|alice',
+      groups: ['auditors'],
+      roles: ['reader'],
+      tenant: 'tenant-1',
+      attributes: { department: 'finance', clearance: 4, mfa: true },
+    },
+    resource: { type: 'ledger.entry', id: 'e-1', attributes: {} },
+    action: 'ledger.entry:read',
+    context: { purpose: 'audit' },
+  },
+  compiled,
+);
+decision.decision; // 'permit'
+validateSubjectCondition({ eq: ['subject.department', 'finance'] });
+try {
+  validateSubjectCondition({ eq: ['resource.type', 'record'] });
+} catch (error) {
+  if (error instanceof DecisionConditionError) error.code; // 'E_CONDITION_REFERENCE_UNKNOWN'
+}
+```
+
 ## Catalog and operation sets (C-74 / C-76)
 
 `registerResource` runs the six named registration validations.
@@ -210,10 +286,45 @@ const gate = new SuperAdminGate(root);
 gate.requireSuperAdmin('https://idp|root', 'DEFINE_ROLE'); // allowed
 ```
 
-## Standard resource-type table, conditions and binding masks (C-85)
+## Host-supplied tenancy vocabulary, conditions and binding masks (C-85)
 
-`STANDARD_RESOURCE_TYPES` is the one definition of the standard resource-type
-table every tenant shares. Besides the base rows (`novadb.table`,
+The tenancy primitive owns no host name. A host declares its resource types with
+`defineTenancyVocabulary({ resourceTypes })`, which validates, freezes and
+derives the namespaced operation table, then passes the returned
+`TenancyVocabulary` to `validateResourceAttributes`, `validateRoleOperations`,
+`validateCondition`, `validateBinding` and `checkTenancyAccess` as their last
+argument. The condition language (thirteen operators, 64-node budget, depth 8),
+binding masks, deny precedence, tenant-state check, derived operation naming and
+error codes are the primitive's; only the closed rows are host data. A malformed
+vocabulary definition (empty or duplicate verbs, invalid attribute domain,
+hostile type name) is refused at definition time as `E_VOCABULARY_INVALID`.
+
+```typescript
+import {
+  checkTenancyAccess,
+  defineTenancyVocabulary,
+  validateResourceAttributes,
+  validateRoleOperations,
+} from '@agentix-e/db-node/auth';
+
+const acme = defineTenancyVocabulary({
+  resourceTypes: {
+    'acme.ledger.entry': {
+      operations: ['read', 'post'],
+      attributes: { account: 'string', currency: ['USD', 'EUR'], sealed: 'boolean' },
+    },
+  },
+});
+acme.operations; // ['acme.ledger.entry:read', 'acme.ledger.entry:post']
+validateRoleOperations(['acme.ledger.entry:read'], acme);
+validateResourceAttributes('acme.ledger.entry', { account: 'a-1', currency: 'USD' }, acme);
+```
+
+`STANDARD_RESOURCE_TYPES`, `STANDARD_OPERATIONS` and `STANDARD_VOCABULARY` are the
+legacy compatibility view of one host's eleven rows, wired as the default
+argument so every existing call keeps byte-identical results; new code should
+pass its own vocabulary explicitly. The legacy table carries the base rows
+(`novadb.table`,
 `novadb.extension.ontology`, `novadb.extension.llm`,
 `novadb.extension.embedding`), it carries the five rows introduced by the third
 projection and the unified AI extension:

@@ -483,6 +483,22 @@ export async function audit(root, options = {}) {
   if (packages.length === 0)
     failures.push("workspace discovery found no packages");
 
+  for (const pkg of packages) {
+    if (
+      pkg.manifest?.stack !== undefined &&
+      pkg.manifest?.novadb !== undefined
+    ) {
+      if (
+        JSON.stringify(pkg.manifest.stack) !==
+        JSON.stringify(pkg.manifest.novadb)
+      ) {
+        failures.push(
+          `${pkg.name}: the stack block and its legacy novadb alias differ — keep one declaration`,
+        );
+      }
+    }
+  }
+
   const turbo = readJson(resolve(root, "turbo.json"));
   const turboTasks = new Set(Object.keys(turbo.tasks ?? {}));
 
@@ -1280,7 +1296,7 @@ export async function audit(root, options = {}) {
   /** @type {Map<string, string[]>} */
   const moduleScopeDeclarations = new Map();
   for (const pkg of packages) {
-    const declared = pkg.manifest?.novadb?.moduleScopeState;
+    const declared = declarationBlock(pkg.manifest).moduleScopeState;
     if (!Array.isArray(declared) || declared.length === 0) continue;
     moduleScopeDeclarations.set(pkg.name, declared.map(String));
   }
@@ -1441,7 +1457,7 @@ export async function audit(root, options = {}) {
   ]);
   const CONTRACT_SCOPES = new Set(["process", "shared"]);
   for (const pkg of packages) {
-    const novadb = pkg.manifest.novadb ?? {};
+    const novadb = declarationBlock(pkg.manifest);
     const contract = novadb.contract;
     if (novadb.typeOnly === true) {
       if (contract !== undefined)
@@ -1779,6 +1795,23 @@ export function report({ failures, notes, packages, turboTasks }, options) {
     `check-gates: ${packages.length} packages, ${turboTasks.size} turbo tasks — every gate is wired`,
   );
   return 0;
+}
+
+/**
+ * The package declaration block a manifest carries.
+ *
+ * `stack` is the host-neutral field; `novadb` remains accepted as a legacy alias so
+ * existing manifests and consumers keep working. A manifest that carries both must
+ * carry the same block twice (checked where packages are read).
+ */
+export function declarationBlock(manifest) {
+  const stack = manifest?.stack;
+  if (stack !== undefined && stack !== null && typeof stack === "object")
+    return stack;
+  const novadb = manifest?.novadb;
+  if (novadb !== undefined && novadb !== null && typeof novadb === "object")
+    return novadb;
+  return {};
 }
 
 export async function run(root = ROOT, options) {

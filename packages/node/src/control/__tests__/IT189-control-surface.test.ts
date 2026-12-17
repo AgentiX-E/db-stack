@@ -608,7 +608,7 @@ const EXPECTED: Readonly<Record<string, unknown>> = {
     allGreen: true,
     metrics: { p99Ms: 3 },
   },
-  'C-36': expect.arrayContaining([expect.objectContaining({ name: '@aws-sdk/client-s3' })]),
+  'C-36': expect.arrayContaining([expect.objectContaining({ name: '@agentix-e/db-extension' })]),
   'C-37': [
     expect.objectContaining({
       contractId: 'db-node.host',

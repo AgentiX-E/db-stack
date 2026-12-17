@@ -120,7 +120,7 @@ function draft(id: string, operation: string): Record<string, unknown> {
     timestamp: '2026-12-17T00:00:00.000Z',
     operation,
     actor: 'control-plane',
-    resource: `kernel/${id}`,
+    resource: `record/${id}`,
     result: 'success',
     severity: 'info',
   };
@@ -303,7 +303,7 @@ describe('federation carriage of audit envelopes and artifacts over mTLS', () =>
     const appended = await appendOn(eastLeader, {
       writer: 'platform',
       idempotencyKey: 'car-east-1',
-      entry: draft('evt-east-1', 'kernel.freeze'),
+      entry: draft('evt-east-1', 'record.store'),
     });
     expect(appended.code).toBeUndefined();
     committedEnvelope = appended.envelope!;
@@ -378,7 +378,7 @@ describe('federation carriage of audit envelopes and artifacts over mTLS', () =>
     await appendOn(eastLeader, {
       writer: 'platform',
       idempotencyKey: 'car-east-2',
-      entry: draft('evt-east-2', 'kernel.thaw'),
+      entry: draft('evt-east-2', 'record.update'),
     });
     const refused = await carriage(eastCarriage, 'carriage:publish', { kind: 'audit', lsn: 2 });
     expect(refused.ok).toBe(true);
@@ -419,7 +419,7 @@ describe('federation carriage of audit envelopes and artifacts over mTLS', () =>
     const appended = await appendOn(westLeader, {
       writer: 'platform',
       idempotencyKey: 'car-west-1',
-      entry: draft('evt-west-1', 'kernel.freeze'),
+      entry: draft('evt-west-1', 'record.store'),
     });
     expect(appended.code).toBeUndefined();
     expect(appended.envelope).toMatchObject({ lsn: 1, idempotencyKey: 'car-west-1' });

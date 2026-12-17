@@ -70,7 +70,6 @@ export const TARGETS = {
       // with the right checksum, retried on a transient refusal, refused on a permanent
       // one, and read back across pages. Its tests stubbed `send`, so the defaults handed
       // to the SDK and the edges of the response were judged by no mutant until now.
-      "packages/node/src/backup/impl/S3StorageBackend.ts",
       // IT-338: the directory artefact decides what a backup contains, refuses changed files
       // and escapes, and serializes restores into one directory. Its writer and reader were
       // exercised by round-trips; the failure arms and orderings are its real contract.
@@ -143,6 +142,17 @@ export const TARGETS = {
       // unknown verb at role-definition time. Coverage executes the branches; the
       // mutants are what turns them into judged answers.
       "packages/node/src/auth/identity/StandardTenancy.ts",
+      // IT-354..IT-357: the audit projection vocabulary port, the shared condition
+      // language, the host-supplied tenancy vocabulary primitive and the storage
+      // backend conformance suite. A mutant here is a projection digest that ignores
+      // a vocabulary change, a condition comparator that flips a missing attribute to
+      // true, a host vocabulary that accepts a malformed row, or a conformance check
+      // that passes a backend which drops a prefix or fails to replace bytes.
+      "packages/node/src/auth/identity/ConditionLanguage.ts",
+      "packages/node/src/auth/identity/TenancyVocabulary.ts",
+      "packages/node/src/auth/identity/LegacyHostVocabulary.ts",
+      "packages/node/src/auth/identity/DecisionEngine.ts",
+      "packages/node/src/backup/conformance/StorageBackendConformance.ts",
       // IT-328: the tenant observability projections the control plane answers
       // from. A filter that drops a status case or a summary that miscounts is a
       // management-plane answer that looks plausible and is wrong, which is what

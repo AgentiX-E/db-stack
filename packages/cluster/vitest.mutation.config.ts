@@ -117,6 +117,8 @@ export default defineConfig({
       // question instead of reporting NoCoverage.
       'src/__tests__/unit/IT344-audit-projection.test.ts',
       'src/__tests__/unit/IT344-audit-anchors.test.ts',
+      // IT-354: the caller-supplied projection vocabulary, folding and digest binding.
+      'src/__tests__/unit/IT354-audit-projection-vocabulary.test.ts',
       // IT-346: the sharp edges of the same audit modules — exact refusal messages,
       // timer cleanup, framing boundaries and verifier invariants.
       'src/__tests__/unit/IT346-audit-hardening.test.ts',

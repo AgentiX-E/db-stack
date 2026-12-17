@@ -140,5 +140,20 @@
     "typescript-eslint": "^8.63.0",
     "vitest": "3.2.6",
     "@agentix-e/db-specs": "workspace:*"
+  },
+  "stack": {
+    "moduleScopeState": [
+      "LoggingAdapter",
+      "createLogger",
+      "traceContext"
+    ],
+    "singleton": true,
+    "contract": {
+      "contractId": "db-cluster.raft",
+      "contractVersion": "2.1.0",
+      "compatibilityLevel": "exact",
+      "scope": "shared",
+      "ownedBy": "@agentix-e/db-cluster"
+    }
   }
 }

@@ -62,7 +62,7 @@ Import the module, not the package root: `@agentix-e/db-node/audit`.
 | `circuitbreaker` | Failure isolation with half-open probing                                 | breaker factory, state listeners                                                                              |
 | `memoryguard`    | Heap pressure detection and shedding                                     | guard policies                                                                                                |
 | `chaosengine`    | Fault definitions for your own test suites                               | fault schedules                                                                                               |
-| `backup`         | Full/incremental backup abstractions, integrity verification             | `BackupManager`, `S3StorageBackend`, `InMemoryStorageBackend`, `BackupVerifier`                               |
+| `backup`         | Full/incremental backup abstractions, integrity verification             | `BackupManager`, `FileSystemStorageBackend`, `InMemoryStorageBackend`, `runStorageBackendConformance`          |
 | `maintenance`    | VACUUM/ANALYZE/REINDEX windows and scheduling                            | `MaintenanceWindowScheduler`                                                                                  |
 | `security`       | TLS, key management, encryption at rest, RBAC, rate limiting, compliance | `KeyManager`, `KeyRotationManager`, `EnvelopeEncryptionProvider`, `AES256GCMEncryptionProvider`, `RBACEngine` |
 | `auth`           | Authentication interfaces — `security` implements them                   | provider interfaces, JWT/static providers                                                                     |
@@ -172,13 +172,14 @@ import {
   DirectoryBackupSource,
   FileSystemStorageBackend,
   RetentionPolicyEvaluator,
-  S3StorageBackend,
   BackupVerifier,
 } from "@agentix-e/db-node/backup";
+import type { IStorageBackend } from "@agentix-e/db-node/backup";
 
+declare const hostBackend: IStorageBackend; // supplied by the host extension
 const backups = new BackupManager(
   new DirectoryBackupSource("/var/lib/db/data"), // the engine: how a cut is taken
-  new S3StorageBackend({ bucket: "db-backups", region: "eu-west-1" }),
+  hostBackend,
   new RetentionPolicyEvaluator({
     maxFullSnapshots: 7,
     maxTotalBytes: 5e11,
@@ -238,9 +239,10 @@ console.log(recovered.inventoryProblems());
 ```
 
 `FileSystemStorageBackend` is the backend for a directory (an NFS mount, a SAN volume, a backup host's
-disk); `S3StorageBackend` is the bucket in the cloud; `InMemoryStorageBackend` is for tests, and its
-objects are gone when the process is — which is the property that made the old manager impossible to
-recover from.
+disk); `InMemoryStorageBackend` is for tests, and its objects are gone when the process is — which is
+the property that made the old manager impossible to recover from. Cloud object stores are supplied
+by the host extension implementing `IStorageBackend`; `runStorageBackendConformance` checks any
+implementation against the six-method contract.
 
 Verify on creation **and** on a schedule — a backup that was never restored is a hypothesis,
 not a backup.
@@ -287,20 +289,20 @@ changed in between. A slow capture fails; a silently wrong artefact cannot be pr
 `restore` **replaces**, it does not merge. A merge leaves keys the snapshot never had, which is how a
 restored replica diverges from the cluster it is about to rejoin.
 
-#### The S3 backend needs two optional peers
+#### Cloud storage belongs to the host extension
 
-`S3StorageBackend` speaks S3 through `@aws-sdk/client-s3` and `@aws-sdk/lib-storage`, which are
-optional peer dependencies of the package rather than dependencies of it:
+The base package declares no cloud-vendor SDK. A host that backs up to a cloud object store
+implements `IStorageBackend` in the extension that owns its credentials, regions and SDK version,
+injects the instance into `BackupManager`, and checks it with the conformance suite:
 
-```bash
-npm install @aws-sdk/client-s3 @aws-sdk/lib-storage
+```ts
+import { runStorageBackendConformance } from "@agentix-e/db-node/backup";
+import type { IStorageBackend } from "@agentix-e/db-node/backup";
+
+declare const backend: IStorageBackend;
+const report = await runStorageBackendConformance(backend);
+if (!report.ok) throw new Error(report.checks.filter((c) => !c.ok).map((c) => `${c.name}: ${c.detail}`).join("\n"));
 ```
-
-That is why the snippet above imports and constructs the backend without them being installed
-anywhere in the other twelve storage paths. The import is resolved on first use, so constructing a
-backend resolves nothing; the first request without the SDK is refused with a message that names
-both packages, and `health()` reports the same sentence as `{ ok: false }` so a readiness probe
-fails for the reason a reader can act on.
 
 #### Retention: floors are floors
 

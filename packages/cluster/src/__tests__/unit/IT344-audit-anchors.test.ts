@@ -58,7 +58,7 @@ function draft(overrides: Partial<AuditEntryDraft> = {}): AuditEntryDraft {
     timestamp: '2026-12-17T00:00:00.000Z',
     operation: 'freeze',
     actor: 'control-plane',
-    resource: 'kernel/k-1',
+    resource: 'record/k-1',
     result: 'success',
     severity: 'info',
     ...overrides,

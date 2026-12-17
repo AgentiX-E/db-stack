@@ -38,8 +38,6 @@ export const DEPENDENCY_NOTES: Readonly<Record<string, string>> = {
   '@mongodb-js/zstd': 'Snapshot shard compression',
   pg: 'Wire-protocol forwarding to a PostgreSQL endpoint',
   pino: 'Structured logging',
-  '@aws-sdk/client-s3': 'Backup object storage',
-  '@aws-sdk/lib-storage': 'Multipart upload for backups',
   '@agentix-e/db-specs': 'Type-only contract leaf',
   '@agentix-e/db-extension': 'Type-only contract an extension author codes against',
 };

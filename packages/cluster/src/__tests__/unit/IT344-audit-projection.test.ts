@@ -16,11 +16,12 @@ import {
   AUDIT_PROJECTION_VERSION,
   AuditProjectionError,
   ClusterAuditTrail,
-  PROJECTION_OPERATIONS,
+  DEFAULT_PROJECTION_VOCABULARY,
   PROJECTION_REJECT_CODES,
   PROJECTION_RESULTS,
   projectAudit,
   type AuditProjection,
+  type AuditProjectionVocabulary,
   type AuditProposal,
   type AuditReplicationPort,
 } from '../../index';
@@ -32,9 +33,9 @@ function draft(overrides: Partial<AuditEntryDraft> = {}): AuditEntryDraft {
   return {
     id: 'entry-1',
     timestamp: '2026-12-17T00:00:00.000Z',
-    operation: 'freeze',
+    operation: 'record.create',
     actor: 'control-plane',
-    resource: 'kernel/k-1',
+    resource: 'record/r-1',
     result: 'success',
     severity: 'info',
     ...overrides,
@@ -76,6 +77,13 @@ class Loop implements AuditReplicationPort {
   }
 }
 
+/** A caller vocabulary: neutral record labels and one numeric selector. */
+const RECORD_VOCABULARY: AuditProjectionVocabulary = {
+  id: 'records',
+  operations: ['record.create', 'record.approve', 'record.execute', 'record.retire'],
+  numericFields: [{ name: 'generation', path: 'details.generation' }],
+};
+
 async function trailWithEntries(): Promise<{
   trail: ClusterAuditTrail;
   loop: Loop;
@@ -87,14 +95,14 @@ async function trailWithEntries(): Promise<{
   await trail.append({
     writer: 'platform',
     idempotencyKey: 'k-1',
-    entry: draft({ id: 'a', operation: 'freeze', result: 'success', details: { generation: 1 } }),
+    entry: draft({ id: 'a', operation: 'record.create', result: 'success', details: { generation: 1 } }),
   });
   await trail.append({
     writer: 'platform',
     idempotencyKey: 'k-2',
     entry: draft({
       id: 'b',
-      operation: 'approve',
+      operation: 'record.approve',
       result: 'denied',
       details: { generation: 1, rejectCode: 'E_AUDIT_EPOCH_STALE' },
     }),
@@ -102,12 +110,12 @@ async function trailWithEntries(): Promise<{
   await trail.append({
     writer: 'tenant/t-1',
     idempotencyKey: 'k-3',
-    entry: draft({ id: 'c', operation: 'execute', result: 'failure', details: { rejectCode: 'CUSTOM_CODE' } }),
+    entry: draft({ id: 'c', operation: 'record.execute', result: 'failure', details: { rejectCode: 'CUSTOM_CODE' } }),
   });
   await trail.append({
     writer: 'platform',
     idempotencyKey: 'k-4',
-    entry: draft({ id: 'd', operation: 'replan', result: 'success', details: { generation: 2 } }),
+    entry: draft({ id: 'd', operation: 'record.retire', result: 'success', details: { generation: 2 } }),
   });
   await trail.append({
     writer: 'platform',
@@ -119,39 +127,40 @@ async function trailWithEntries(): Promise<{
 }
 
 describe('projectAudit', () => {
-  it('projects an empty trail at LSN 0 with zeroed closed sets and a stable digest', () => {
+  it('projects an empty trail at LSN 0 with the domain-neutral vocabulary and a stable digest', () => {
     const projection = projectAudit([]);
     expect(projection.version).toBe(AUDIT_PROJECTION_VERSION);
+    expect(projection.vocabulary).toMatchObject({ id: DEFAULT_PROJECTION_VOCABULARY.id });
+    expect(projection.vocabulary.digest).toMatch(/^[0-9a-f]{64}$/);
+    expect(projection.operations).toEqual({ other: 0 });
+    expect(projection.results).toEqual({ success: 0, failure: 0, denied: 0, other: 0 });
+    expect(projection.rejectCodes).toEqual({
+      E_AUDIT_KEY_CONFLICT: 0,
+      E_AUDIT_EPOCH_STALE: 0,
+      E_AUDIT_CAUSAL_MISSING: 0,
+      E_AUDIT_NOT_ORDERED: 0,
+      E_AUDIT_TIMEOUT: 0,
+      other: 0,
+    });
+    expect(projection.numeric).toEqual([]);
     expect(projection.lsn).toBe(0);
     expect(projection.entries).toBe(0);
     expect(projection.heads).toEqual([]);
-    expect(projection.generations).toEqual([]);
-    expect(projection.ungenerated).toBe(0);
-    for (const operation of [...PROJECTION_OPERATIONS, 'other'] as const) {
-      expect(projection.operations[operation]).toBe(0);
-    }
-    for (const result of [...PROJECTION_RESULTS, 'other'] as const) {
-      expect(projection.results[result]).toBe(0);
-    }
-    for (const code of [...PROJECTION_REJECT_CODES, 'other'] as const) {
-      expect(projection.rejectCodes[code]).toBe(0);
-    }
     expect(projection.digest).toMatch(/^[0-9a-f]{64}$/);
     expect(projection.digest).toBe(projectAudit([], { upTo: 0 }).digest);
   });
 
-  it('counts closed labels, generations, heads and refuses wall-clock drift in the digest', async () => {
+  it('counts the supplied vocabulary, numeric selectors, heads and refuses wall-clock drift in the digest', async () => {
     const { envelopes } = await trailWithEntries();
-    const projection = projectAudit(envelopes);
+    const projection = projectAudit(envelopes, { vocabulary: RECORD_VOCABULARY });
     expect(projection.lsn).toBe(5);
     expect(projection.entries).toBe(5);
+    expect(projection.vocabulary).toMatchObject({ id: 'records' });
     expect(projection.operations).toEqual({
-      compile: 0,
-      freeze: 1,
-      propose: 0,
-      approve: 1,
-      execute: 1,
-      replan: 1,
+      'record.create': 1,
+      'record.approve': 1,
+      'record.execute': 1,
+      'record.retire': 1,
       other: 1,
     });
     expect(projection.results).toEqual({ success: 3, failure: 1, denied: 1, other: 0 });
@@ -163,22 +172,26 @@ describe('projectAudit', () => {
       E_AUDIT_TIMEOUT: 0,
       other: 1,
     });
-    expect(projection.generations).toEqual([
-      { generation: 0, count: 1 },
-      { generation: 1, count: 2 },
-      { generation: 2, count: 1 },
+    expect(projection.numeric).toEqual([
+      {
+        name: 'generation',
+        rows: [
+          { value: 0, count: 1 },
+          { value: 1, count: 2 },
+          { value: 2, count: 1 },
+        ],
+      },
     ]);
-    expect(projection.ungenerated).toBe(1);
     expect(projection.heads.map((head) => ({ writer: head.writer, seq: head.seq }))).toEqual([
       { writer: 'platform', seq: 4 },
       { writer: 'tenant/t-1', seq: 1 },
     ]);
     const { digest: _digest, ...body } = projection;
     expect(projection.digest).toBe(chainDigest(`${AUDIT_PROJECTION_DOMAIN}\n${canonicalJson(body)}`));
-    expect(projectAudit(envelopes).digest).toBe(projection.digest);
+    expect(projectAudit(envelopes, { vocabulary: RECORD_VOCABULARY }).digest).toBe(projection.digest);
   });
 
-  it('folds an unexpected runtime result into other and ignores a malformed generation and code', async () => {
+  it('folds an unexpected runtime result into other and ignores a malformed code and numeric value', async () => {
     const { envelopes } = await trailWithEntries();
     const base = envelopes[0]!;
     const weird: AuditEnvelope = {
@@ -190,30 +203,34 @@ describe('projectAudit', () => {
         details: { generation: 'two', rejectCode: 7 },
       },
     };
-    const projection = projectAudit([weird]);
+    const projection = projectAudit([weird], { vocabulary: RECORD_VOCABULARY });
     expect(projection.results.other).toBe(1);
     expect(projection.rejectCodes.other).toBe(0);
-    expect(projection.ungenerated).toBe(1);
+    expect(projection.numeric).toEqual([{ name: 'generation', rows: [] }]);
 
-    for (const generation of ['two', 1.5, -1]) {
-      const badGeneration = projectAudit([{ ...base, lsn: 1, entry: { ...base.entry, details: { generation } } }]);
-      expect(badGeneration.ungenerated).toBe(1);
+    for (const generation of ['two', null]) {
+      const bad = projectAudit([{ ...base, lsn: 1, entry: { ...base.entry, details: { generation } } }], {
+        vocabulary: RECORD_VOCABULARY,
+      });
+      expect(bad.numeric).toEqual([{ name: 'generation', rows: [] }]);
     }
-    const bare = projectAudit([{ ...base, lsn: 1, entry: { ...base.entry, details: undefined } }]);
-    expect(bare.ungenerated).toBe(1);
+    const bare = projectAudit([{ ...base, lsn: 1, entry: { ...base.entry, details: undefined } }], {
+      vocabulary: RECORD_VOCABULARY,
+    });
+    expect(bare.numeric).toEqual([{ name: 'generation', rows: [] }]);
     expect(bare.rejectCodes.other).toBe(0);
   });
 
   it('cuts at upTo and matches projecting the prefix alone', async () => {
     const { envelopes } = await trailWithEntries();
-    const atThree = projectAudit(envelopes, { upTo: 3 });
+    const atThree = projectAudit(envelopes, { upTo: 3, vocabulary: RECORD_VOCABULARY });
     expect(atThree.lsn).toBe(3);
     expect(atThree.entries).toBe(3);
-    expect(atThree.operations.execute).toBe(1);
-    expect(atThree.operations.replan).toBe(0);
+    expect(atThree.operations['record.execute']).toBe(1);
+    expect(atThree.operations['record.retire']).toBe(0);
     expect(atThree.heads.map((head) => head.writer)).toEqual(['platform', 'tenant/t-1']);
     expect(atThree.heads[0]!.seq).toBe(2);
-    const prefix = projectAudit(envelopes.slice(0, 3));
+    const prefix = projectAudit(envelopes.slice(0, 3), { vocabulary: RECORD_VOCABULARY });
     expect(atThree.digest).toBe(prefix.digest);
     const atOne = projectAudit(envelopes, { upTo: 1 });
     expect(atOne.digest).not.toBe(atThree.digest);
@@ -268,13 +285,13 @@ describe('projectAudit', () => {
   it('answers through the carrier after the read barrier and at a requested LSN', async () => {
     const { trail, loop } = await trailWithEntries();
     loop.arm({ proven: true, index: 5 } as ReadProof);
-    const projection: AuditProjection = await trail.project();
+    const projection: AuditProjection = await trail.project({ vocabulary: RECORD_VOCABULARY });
     expect(loop.barrierCalls).toBe(1);
     expect(projection.lsn).toBe(5);
-    expect(projection.operations.freeze).toBe(1);
-    const atTwo = await trail.project({ upTo: 2 });
+    expect(projection.operations['record.create']).toBe(1);
+    const atTwo = await trail.project({ upTo: 2, vocabulary: RECORD_VOCABULARY });
     expect(atTwo.lsn).toBe(2);
     expect(atTwo.results.denied).toBe(1);
-    expect(atTwo.operations.execute).toBe(0);
+    expect(atTwo.operations['record.execute']).toBe(0);
   });
 });

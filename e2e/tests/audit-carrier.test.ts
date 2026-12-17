@@ -101,15 +101,22 @@ interface CarrierReportShape {
 
 interface ProjectionShape {
   version: number;
+  vocabulary: { id: string; digest: string };
   lsn: number;
   entries: number;
   operations: Record<string, number>;
   results: Record<string, number>;
   rejectCodes: Record<string, number>;
-  generations: Array<{ generation: number; count: number }>;
-  ungenerated: number;
+  numeric: Array<{ name: string; rows: Array<{ value: number; count: number }> }>;
   heads: ChainHeadShape[];
   digest: string;
+}
+
+interface ProjectionVocabularyShape {
+  id: string;
+  operations?: string[];
+  results?: string[];
+  numericFields?: Array<{ name: string; path: string }>;
 }
 
 interface AnchorPublicationShape {
@@ -191,7 +198,7 @@ function draft(id: string, operation: string, overrides: Record<string, unknown>
     timestamp: '2026-12-17T00:00:00.000Z',
     operation,
     actor: 'control-plane',
-    resource: `kernel/${id}`,
+    resource: `record/${id}`,
     result: 'success',
     severity: 'info',
     ...overrides,
@@ -268,10 +275,18 @@ async function verifyOn(
   return answer.report!;
 }
 
-async function projectOn(node: ChildNode, upTo?: number): Promise<ProjectionShape> {
+async function projectOn(
+  node: ChildNode,
+  upTo?: number,
+  vocabulary?: ProjectionVocabularyShape,
+): Promise<ProjectionShape> {
   const answer = await ask<AuditAnswer>(
     node,
-    { cmd: 'audit:project', ...(upTo === undefined ? {} : { upTo }) },
+    {
+      cmd: 'audit:project',
+      ...(upTo === undefined ? {} : { upTo }),
+      ...(vocabulary === undefined ? {} : { vocabulary }),
+    },
     'audit:project',
     nextId('audit-project'),
   );
@@ -308,7 +323,7 @@ async function anchorRecordsOn(node: ChildNode, path: string): Promise<ChainHead
   return answer.records ?? [];
 }
 
-const firstDraft = draft('evt-1', 'kernel.freeze');
+const firstDraft = draft('evt-1', 'record.store');
 let firstHash = '';
 let secondPlatformHash = '';
 
@@ -377,7 +392,7 @@ describe('audit trail on a real cluster of processes', () => {
     const second = await appendOn(leader, {
       writer: 'platform',
       idempotencyKey: 'key-2',
-      entry: draft('evt-2', 'kernel.execute'),
+      entry: draft('evt-2', 'record.execute'),
       causalParentHash: firstHash,
       epoch: 1,
     });
@@ -388,7 +403,7 @@ describe('audit trail on a real cluster of processes', () => {
     const tenant = await appendOn(leader, {
       writer: 'tenant/acme',
       idempotencyKey: 'key-3',
-      entry: draft('evt-3', 'kernel.freeze', { actor: 'tenant:acme' }),
+      entry: draft('evt-3', 'record.store', { actor: 'tenant:acme' }),
       epoch: 1,
     });
     expect(tenant.envelope).toMatchObject({ lsn: 3 });
@@ -397,7 +412,7 @@ describe('audit trail on a real cluster of processes', () => {
     const beta = await appendOn(leader, {
       writer: 'tenant/beta',
       idempotencyKey: 'key-4',
-      entry: draft('evt-4', 'kernel.freeze', { actor: 'tenant:beta' }),
+      entry: draft('evt-4', 'record.store', { actor: 'tenant:beta' }),
       epoch: 1,
     });
     expect(beta.envelope).toMatchObject({ lsn: 4 });
@@ -478,7 +493,7 @@ describe('audit trail on a real cluster of processes', () => {
     const refused = await appendOn(leader, {
       writer: 'platform',
       idempotencyKey: 'key-1',
-      entry: draft('evt-1', 'kernel.replan'),
+      entry: draft('evt-1', 'record.retire'),
       epoch: 1,
     });
     expect(refused.code).toBe('E_AUDIT_KEY_CONFLICT');
@@ -491,7 +506,7 @@ describe('audit trail on a real cluster of processes', () => {
     const refused = await appendOn(leader, {
       writer: 'platform',
       idempotencyKey: 'key-5',
-      entry: draft('evt-5', 'kernel.freeze'),
+      entry: draft('evt-5', 'record.store'),
       epoch: 0,
     });
     expect(refused).toMatchObject({ code: 'E_AUDIT_EPOCH_STALE', currentEpoch: 1 });
@@ -503,7 +518,7 @@ describe('audit trail on a real cluster of processes', () => {
     const refused = await appendOn(leader, {
       writer: 'platform',
       idempotencyKey: 'key-6',
-      entry: draft('evt-6', 'kernel.freeze'),
+      entry: draft('evt-6', 'record.store'),
       causalParentHash: 'f'.repeat(64),
       epoch: 1,
     });
@@ -519,7 +534,7 @@ describe('audit trail on a real cluster of processes', () => {
     const refused = await appendOn(follower, {
       writer: 'platform',
       idempotencyKey: 'key-7',
-      entry: draft('evt-7', 'kernel.freeze'),
+      entry: draft('evt-7', 'record.store'),
       epoch: 1,
     });
     expect(refused).toMatchObject({ code: 'E_AUDIT_NOT_ORDERED', leaderId });
@@ -548,7 +563,7 @@ describe('audit trail on a real cluster of processes', () => {
     const appended = await appendOn(nextLeader, {
       writer: 'platform',
       idempotencyKey: 'key-8',
-      entry: draft('evt-8', 'kernel.approve'),
+      entry: draft('evt-8', 'record.approve'),
       causalParentHash: secondPlatformHash,
       epoch: 2,
     });
@@ -606,7 +621,7 @@ describe('audit trail on a real cluster of processes', () => {
     const appended = await appendOn(leader, {
       writer: 'platform',
       idempotencyKey: 'key-9',
-      entry: draft('evt-9', 'kernel.replan'),
+      entry: draft('evt-9', 'record.retire'),
       epoch: 2,
     });
     expect(appended.envelope).toMatchObject({ lsn: 6, epoch: 2 });
@@ -637,22 +652,20 @@ describe('audit trail on a real cluster of processes', () => {
     expect(eighth.envelope).toMatchObject({ lsn: 8 });
     for (const node of active()) await waitForEntries(node, 8);
 
-    const atEight = await Promise.all(nodes.map((node) => projectOn(node, 8)));
+    const vocabulary: ProjectionVocabularyShape = {
+      id: 'audit-fixture',
+      operations: ['freeze', 'execute'],
+      numericFields: [{ name: 'generation', path: 'details.generation' }],
+    };
+    const atEight = await Promise.all(nodes.map((node) => projectOn(node, 8, vocabulary)));
     expect(new Set(atEight.map((projection) => JSON.stringify(projection))).size).toBe(1);
     const projection = atEight[0]!;
     expect(projection).toMatchObject({
-      version: 1,
+      version: 2,
+      vocabulary: { id: 'audit-fixture' },
       lsn: 8,
       entries: 8,
-      operations: {
-        compile: 0,
-        freeze: 1,
-        propose: 0,
-        approve: 0,
-        execute: 1,
-        replan: 0,
-        other: 6,
-      },
+      operations: { freeze: 1, execute: 1, other: 6 },
       results: { success: 7, failure: 1, denied: 0, other: 0 },
       rejectCodes: {
         E_AUDIT_KEY_CONFLICT: 0,
@@ -662,25 +675,20 @@ describe('audit trail on a real cluster of processes', () => {
         E_AUDIT_TIMEOUT: 0,
         other: 0,
       },
-      generations: [{ generation: 2, count: 2 }],
-      ungenerated: 6,
+      numeric: [{ name: 'generation', rows: [{ value: 2, count: 2 }] }],
     });
     expect(projection.digest).toMatch(/^[0-9a-f]{64}$/);
     expect(projection.heads).toEqual(await headsOf(leader));
-    expect(Object.keys(projection.operations).sort()).toEqual([
-      'approve',
-      'compile',
-      'execute',
-      'freeze',
-      'other',
-      'propose',
-      'replan',
-    ]);
+    expect(Object.keys(projection.operations).sort()).toEqual(['execute', 'freeze', 'other']);
 
-    const atFive = await Promise.all(nodes.map((node) => projectOn(node, 5)));
+    const atFive = await Promise.all(nodes.map((node) => projectOn(node, 5, vocabulary)));
     expect(new Set(atFive.map((entry) => entry.digest)).size).toBe(1);
     expect(atFive[0]).toMatchObject({ lsn: 5, entries: 5, operations: { freeze: 0, other: 5 } });
     expect(atFive[0]!.digest).not.toBe(projection.digest);
+
+    const neutral = await projectOn(leader, 8);
+    expect(neutral).toMatchObject({ version: 2, vocabulary: { id: 'default' }, operations: { other: 8 } });
+    expect(neutral.digest).not.toBe(projection.digest);
   }, 150_000);
 
   it('AUD11: heads are anchored to an append-only witness and mismatches fail verification', async () => {

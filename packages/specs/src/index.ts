@@ -78,7 +78,9 @@ export interface SharedPackageContract {
 export interface ExtensionDescriptor {
   readonly name: string;
   readonly version: string;
-  /** The package's own declarations, mirrored from `novadb` in its manifest. */
+  /** The package's own declarations, mirrored from the neutral `stack` block in its manifest. */
+  readonly stack?: SharedPackageContract;
+  /** Legacy alias for `stack`, mirrored from the `novadb` block where a manifest still carries it. */
   readonly novadb?: SharedPackageContract;
 }
 

@@ -51,12 +51,7 @@ export default defineConfig({
       'src/backup/__tests__/IT338-artifact-residuals.test.ts',
       'src/backup/__tests__/AC62-backup-store-surface.test.ts',
       'src/backup/__tests__/AC65-retention-order-independence.test.ts',
-      // IT-336: the S3 backend's retry, pagination, prefix and optional-peer decisions.
-      'src/backup/__tests__/S3StorageBackend.test.ts',
-      'src/backup/__tests__/S3StorageBackend.chaos.test.ts',
-      'src/backup/__tests__/S3StorageBackend.optional-peer.test.ts',
       // IT-336: the configuration capture, checksum, backoff schedule, threshold and listing edges.
-      'src/backup/__tests__/IT336-s3-residuals.test.ts',
       'src/security/__tests__/i28-key-rotation.test.ts',
       'src/security/__tests__/i28-rotation-failure-modes.test.ts',
       'src/security/__tests__/InMemoryImpls.test.ts',
@@ -265,6 +260,15 @@ export default defineConfig({
       'src/auth/__tests__/IT352-sso-audit-identity.test.ts',
       // IT-353: the refusal details and TTL/grace boundaries the first SSO mutation run left alive.
       'src/auth/__tests__/IT353-sso-mutation-residuals.test.ts',
+      // IT-183: the decision engine's identity boundary. It imports DecisionEngine, which
+      // now carries subject-attribute conditions, so its mutants must have a suite behind them.
+      'src/auth/__tests__/IT183-identity-boundary.test.ts',
+      // IT-355: subject-attribute conditions over typed claims and named compile refusals.
+      'src/auth/__tests__/IT355-subject-conditions.test.ts',
+      // IT-356: the IStorageBackend conformance suite and cloud-vendor-free manifest.
+      'src/backup/__tests__/IT356-storage-backend-conformance.test.ts',
+      // IT-357: host-supplied tenancy vocabulary, legacy compatibility and neutral manifest block.
+      'src/auth/__tests__/IT357-host-tenancy-vocabulary.test.ts',
       // IT-324: the rehearsal order, the horizon's inclusive boundary and the decimal
       // branch of `compareLsn`. The suite imports `BackupManager` directly and spawns
       // nothing, so `check:gates` expects it here.

@@ -100,5 +100,14 @@
       "scope": "shared",
       "ownedBy": "@agentix-e/db-federation"
     }
+  },
+  "stack": {
+    "contract": {
+      "contractId": "db-federation.cross-dc",
+      "contractVersion": "2.0.0",
+      "compatibilityLevel": "exact",
+      "scope": "shared",
+      "ownedBy": "@agentix-e/db-federation"
+    }
   }
 }

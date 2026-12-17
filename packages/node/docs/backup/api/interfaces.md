@@ -97,7 +97,7 @@ floor has to say so rather than silently return fewer deletions.
   retention, all positional.
 - **`DirectoryBackupSource`** — the reference `IBackupSource`; `name` is `DIRECTORY_SOURCE_NAME`.
 - **`InMemoryStorageBackend`** — `Map<string, Buffer>` blobs, for tests and for a node with no bucket.
-- **`S3StorageBackend`** — S3 through optional peer dependencies, resolved on first use.
+- **`FileSystemStorageBackend`** — a directory on a mounted volume; atomic upload via `.partial` rename.
 - **`RetentionPolicyEvaluator`** — ISO-8601 durations via `parseDurationToMs`, set-aware rules, and the
   windows it derives from `keepRecent` and the snapshot interval.
 - **`deriveRetentionWindows`, `RetentionWindowError`** — the pure derivation and its named refusals.

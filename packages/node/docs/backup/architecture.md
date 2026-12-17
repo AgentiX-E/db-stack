@@ -19,7 +19,7 @@ to take a backup would be a manager nobody could run during an incident.
 │        └─ BackupVerifier   the scheduled drill               │
 ├──────────────────────────────────────────────────────────────┤
 │  Dependencies: @agentix-e/db-node/core (types), pino          │
-│  Optional peers: @aws-sdk/client-s3, @aws-sdk/lib-storage     │
+│  No cloud SDK: host injects an IStorageBackend through the port │
 └──────────────────────────────────────────────────────────────┘
 ```
 

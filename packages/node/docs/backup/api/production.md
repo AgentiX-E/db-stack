@@ -45,58 +45,43 @@ and cannot observe is a promise about a mechanism that does not exist.
 
 ## Storage
 
-### `S3StorageBackend`
+### The `IStorageBackend` port and its conformance suite
 
-An `IStorageBackend` over AWS S3 or anything that speaks its API (MinIO, Ceph,
-DigitalOcean Spaces).
+`@agentix-e/db-node` ships the six-method `IStorageBackend` port, two neutral
+backends (`FileSystemStorageBackend`, `InMemoryStorageBackend`) and
+`runStorageBackendConformance(backend)`, a framework-agnostic suite that returns
+`{ ok, checks }` for any implementation. Cloud-backed storage belongs to the
+host extension that owns credentials, regions and vendor SDK versions; the host
+constructs its backend and injects it through the port into `BackupManager`.
 
-```ts
-const backend = new S3StorageBackend({
-  bucket: "db-backups",
-  region: "eu-central-1",
-  endpoint: "http://minio.internal:9000",
-  forcePathStyle: true,       // required for MinIO
-  sse: "kms",
-  sseKmsKeyId: "alias/db-backups",
-});
+```typescript
+import {
+  BackupManager,
+  DirectoryBackupSource,
+  RetentionPolicyEvaluator,
+  runStorageBackendConformance,
+} from '@agentix-e/db-node/backup';
+import type { IStorageBackend } from '@agentix-e/db-node/backup';
+
+declare const hostBackend: IStorageBackend;
+const report = await runStorageBackendConformance(hostBackend);
+if (!report.ok) throw new Error(JSON.stringify(report.checks.filter((check) => !check.ok)));
+const backups = new BackupManager(
+  new DirectoryBackupSource('/var/lib/db/data'),
+  hostBackend,
+  new RetentionPolicyEvaluator({ maxFullSnapshots: 7, maxTotalBytes: 5e11, keepRecent: 'P7D' }),
+);
 ```
 
-`S3StorageBackendConfig`:
+The suite creates a temporary staging directory, exercises `name`, `health`,
+upload/list/download, prefix filtering, overwrite, missing-key refusal,
+idempotent delete and `getUsageBytes`, then removes the objects it wrote. Run it
+in the host extension's tests against its SDK-backed backend so every backend
+answers the same contract.
 
-| Field | Default | Meaning |
-|---|---|---|
-| `bucket` | — | Required |
-| `region` | — | Required by the SDK even for MinIO |
-| `endpoint` | AWS | Point at an S3-compatible store |
-| `accessKeyId` / `secretAccessKey` | SDK chain | Omit to use the ambient credentials (instance role, `AWS_PROFILE`) |
-| `keyPrefix` | — | Prefix every object, e.g. `"backups/production/"` |
-| `multipartThreshold` | 10 MB | Above this a backup is uploaded in parts |
-| `partSize` | 5 MB | Part size; S3 requires ≥ 5 MB for all but the last |
-| `sse` | — | `"s3"`, `"kms"` or `"c"` |
-| `sseKmsKeyId` | — | Required when `sse` is `"kms"` |
-| `sseCustomerKey` | — | Base64 key, required when `sse` is `"c"` |
-| `forcePathStyle` | `false` | Required for MinIO |
-| connect/request timeouts | SDK | Milliseconds |
-
-A multipart upload is aborted on failure rather than left incomplete: an
-incomplete upload is billed storage that no listing shows and no restore can use.
-
-**The SDK is an optional peer.** `@aws-sdk/client-s3` and `@aws-sdk/lib-storage`
-are in `peerDependencies` with `optional: true`, because a deployment that backs
-up to a filesystem should not carry them, and because the umbrella entry point
-re-exports this module: a static import would have made both mandatory for every
-consumer of `@agentix-e/db-node`. Install them where the backup target
-runs:
-
-```bash
-npm install @aws-sdk/client-s3 @aws-sdk/lib-storage
-```
-
-The import is resolved on first use, so constructing the backend costs nothing and
-never touches the SDK. A request made without it is refused with a message naming
-both packages and that command — `health()` returns `{ ok: false }` with the same
-sentence rather than throwing, so a readiness probe reports the missing peer the
-way it reports any other unreachable target.
+The base packages declare no cloud-vendor SDK in any dependency family
+(`@aws-sdk/*`, `@google-cloud/*`, `@smithy/*`, `google-auth-library` are
+refused by the dependency-closure gate).
 
 ## The backup chain
 

@@ -121,6 +121,10 @@ jobs:
         run: pnpm check:script-bins
       - name: No source imports a retired 1.x name, and the migration page matches the exports
         run: pnpm check:legacy-names
+      - name: No consumer lexicon in product sources, tests or docs
+        run: pnpm check:neutrality
+      - name: No cloud-vendor SDK in base manifests or product sources
+        run: pnpm check:dependency-closure
       - name: ESLint (one shared config for the whole workspace)
         run: pnpm lint
       - name: ESLint on scripts and root configs (no package owns them)

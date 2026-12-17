@@ -421,13 +421,14 @@ from a parallel mechanism:
   envelope and `ClusterAuditTrail.append`/`range`/`verify` replicate and check
   the same sealed entry, so all replicas agree on the identity block byte for
   byte and a tampered envelope fails verification on every replica.
-- **projection**: `projectAudit` keeps its closed operation tag set
-  (`compile`, `freeze`, `propose`, `approve`, `execute`, `replan`, `other`) and
-  layout version 1: the five identity audit operations fold into
-  `operations.other` unless the projection's tag set is extended in a later
-  version, while the typed identity block itself stays in the entry and is read
-  with `readAuditIdentity` from a trail query. The projection digest remains a
-  pure function of the envelopes through the chosen LSN.
+- **projection**: `projectAudit` takes a caller-supplied vocabulary
+  (`{ id, operations?, results?, numericFields? }`) and counts only the labels
+  declared there; the five identity audit operations fold into `operations.other`
+  unless the caller declares them, and the vocabulary identity is part of the
+  projection body and digest (layout version 2). The typed identity block itself
+  stays in the entry and is read with `readAuditIdentity` from a trail query. The
+  projection digest remains a pure function of the envelopes through the chosen
+  LSN and the vocabulary.
 - **federation**: the carriage `CarriedRecord` carries the sealed envelope
   (`entry`) inside the JSON carriage frame; `CarriageInbox` verifies and
   mirrors it, and the west mirror's exported entries verify with node

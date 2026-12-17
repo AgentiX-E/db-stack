@@ -47,5 +47,8 @@
   },
   "novadb": {
     "typeOnly": true
+  },
+  "stack": {
+    "typeOnly": true
   }
 }

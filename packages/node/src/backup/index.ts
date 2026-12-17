@@ -63,8 +63,11 @@ export {
 } from './impl/backupArtifact.js';
 export type { ArtifactEntry, ArtifactManifest, CaptureOutcome, RestoreOutcome } from './impl/backupArtifact.js';
 export { InMemoryStorageBackend } from './impl/InMemoryStorageBackend.js';
-export { S3StorageBackend } from './impl/S3StorageBackend.js';
-export type { S3StorageBackendConfig } from './impl/S3StorageBackend.js';
+export { runStorageBackendConformance } from './conformance/StorageBackendConformance.js';
+export type {
+  StorageBackendConformanceCheck,
+  StorageBackendConformanceReport,
+} from './conformance/StorageBackendConformance.js';
 export { RetentionPolicyEvaluator, parseDurationToMs } from './impl/RetentionPolicyEvaluator.js';
 export { createRetentionForSchedule } from './impl/retentionComposition.js';
 export type { RetentionOutcome } from './impl/RetentionPolicyEvaluator.js';

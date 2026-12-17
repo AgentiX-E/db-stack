@@ -61,7 +61,7 @@ function draft(overrides: Partial<AuditEntryDraft> = {}): AuditEntryDraft {
     timestamp: '2026-12-17T00:00:00.000Z',
     operation: 'freeze',
     actor: 'control-plane',
-    resource: 'kernel/k-1',
+    resource: 'record/k-1',
     result: 'success',
     severity: 'info',
     ...overrides,
@@ -323,7 +323,7 @@ describe('audit register verification edges', () => {
         writer: 'zeta',
         idempotencyKey: 'k2',
         epoch: 1,
-        entry: draft({ id: 'entry-2', operation: 'kernel.execute' }),
+        entry: draft({ id: 'entry-2', operation: 'record.execute' }),
       }),
       2,
     );
@@ -345,7 +345,7 @@ describe('audit register verification edges', () => {
         writer: 'platform',
         idempotencyKey: 'k4',
         epoch: 1,
-        entry: draft({ id: 'entry-4', operation: 'kernel.replan' }),
+        entry: draft({ id: 'entry-4', operation: 'record.retire' }),
       }),
       4,
     );
@@ -476,7 +476,7 @@ describe('audit register verification edges', () => {
     }
 
     const broken = clone();
-    const brokenFields = draft({ id: 'entry-4', operation: 'kernel.replan' });
+    const brokenFields = draft({ id: 'entry-4', operation: 'record.retire' });
     entryAt(broken, 3)['chain'] = sealEntry(brokenFields, 'platform', 4, GENESIS_DIGEST);
     expect(() => new AuditRegister().decode(JSON.stringify(broken))).toThrow(
       'audit snapshot: chain for writer platform breaks at seq 4',
@@ -496,7 +496,7 @@ describe('audit register verification edges', () => {
         writer: 'zeta',
         idempotencyKey: 'k2',
         epoch: 1,
-        entry: draft({ id: 'entry-2', operation: 'kernel.execute' }),
+        entry: draft({ id: 'entry-2', operation: 'record.execute' }),
       }),
       99,
     );

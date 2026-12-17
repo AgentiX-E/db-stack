@@ -27,6 +27,7 @@ import { dirname, join, resolve } from "node:path";
 import {
   audit,
   declaredJobs,
+  declarationBlock,
   expandMatrix,
   expandWorkflow,
   isEntryPoint,
@@ -2586,4 +2587,69 @@ test("an error class in one package only is not a finding", async () => {
     !result.failures.some((failure) => failure.includes("SharedRefusalError")),
     result.failures.join("\n"),
   );
+});
+
+test("the neutral stack block is read and the legacy novadb alias keeps working", async () => {
+  const neutral = await withTree(
+    {
+      ...FILES,
+      "one/package.json": JSON.stringify({
+        ...JSON.parse(FILES["one/package.json"]),
+        version: "1.0.0",
+        stack: { contract: CONTRACT_BLOCK },
+      }),
+    },
+    (dir) => audit(dir),
+  );
+  assert.deepEqual(contractFailures(neutral), []);
+
+  const both = await withTree(
+    {
+      ...FILES,
+      "one/package.json": JSON.stringify({
+        ...JSON.parse(FILES["one/package.json"]),
+        version: "1.0.0",
+        stack: { contract: CONTRACT_BLOCK },
+        novadb: { contract: CONTRACT_BLOCK },
+      }),
+    },
+    (dir) => audit(dir),
+  );
+  assert.deepEqual(contractFailures(both), []);
+
+  const divergent = await withTree(
+    {
+      ...FILES,
+      "one/package.json": JSON.stringify({
+        ...JSON.parse(FILES["one/package.json"]),
+        version: "1.0.0",
+        stack: { contract: CONTRACT_BLOCK },
+        novadb: { typeOnly: true },
+      }),
+    },
+    (dir) => audit(dir),
+  );
+  assert.match(
+    divergent.failures.join("\n"),
+    /stack block and its legacy novadb alias differ/,
+  );
+});
+
+test("declarationBlock prefers stack, falls back to novadb and tolerates malformed input", () => {
+  assert.deepEqual(
+    declarationBlock({
+      stack: { singleton: true },
+      novadb: { singleton: false },
+    }),
+    { singleton: true },
+  );
+  assert.deepEqual(declarationBlock({ novadb: { singleton: false } }), {
+    singleton: false,
+  });
+  assert.deepEqual(
+    declarationBlock({ stack: null, novadb: { singleton: true } }),
+    { singleton: true },
+  );
+  assert.deepEqual(declarationBlock({}), {});
+  assert.deepEqual(declarationBlock(null), {});
 });

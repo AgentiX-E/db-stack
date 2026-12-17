@@ -348,7 +348,8 @@ describe('InstallSnapshotHandler - Unit', () => {
   //
   it('AC 20.10: sendSnapshot returns false for missing file', async () => {
     const raft = createMockRaft(1);
-    const result = await handler.sendSnapshot(raft as any, '2', '/nonexistent/path.dat', {
+    const missingPath = path.join(SNAPSHOT_DIR, 'missing-snapshot.dat');
+    const result = await handler.sendSnapshot(raft as any, '2', missingPath, {
       lastIncludedIndex: 1,
       lastIncludedTerm: 1,
       nodeId: 1,
@@ -416,9 +417,12 @@ describe('InstallSnapshotHandler - Unit', () => {
   // AC 20.16: createChunks fails for missing file
   //
   it('AC 20.16: createChunks throws for missing file', async () => {
+    // A per-run missing path: absolute sentinels like /nonexistent can exist on
+    // some hosts and turn "missing file" into "not a regular file".
+    const missingPath = path.join(SNAPSHOT_DIR, 'missing-chunks-source.dat');
     await expect(async () => {
       for await (const _chunk of handler.createChunks(
-        '/nonexistent',
+        missingPath,
         {
           lastIncludedIndex: 1,
           lastIncludedTerm: 1,

@@ -607,7 +607,10 @@ async function main() {
         });
         send({ type: 'audit:verify', nodeId: cfg.id, data: { report, request: msg.request } });
       } else if (msg.cmd === 'audit:project') {
-        const projection = await auditTrail.project(msg.upTo === undefined ? {} : { upTo: msg.upTo });
+        const projection = await auditTrail.project({
+          ...(msg.upTo === undefined ? {} : { upTo: msg.upTo }),
+          ...(msg.vocabulary === undefined ? {} : { vocabulary: msg.vocabulary }),
+        });
         send({ type: 'audit:project', nodeId: cfg.id, data: { projection, request: msg.request } });
       } else if (msg.cmd === 'audit:anchor-publish') {
         const publisher = new AuditAnchorPublisher({

@@ -77,27 +77,65 @@ record is still reported as `anchored: false`.
 
 ## Read-model projection
 
-`projectAudit(envelopes, { upTo })` is a pure fold over committed envelopes through an
-LSN. It reads no clock, no random value and no I/O, and every string label belongs to a
-closed set — an unexpected operation, result or refusal code folds into `other` rather
-than extending the key space:
+`projectAudit(envelopes, { vocabulary, upTo })` is a pure fold over committed envelopes
+through an LSN. It reads no clock, no random value and no I/O. The caller supplies a
+vocabulary — the labels the projection counts — and every label outside that
+declaration folds into `other`, so the key space is bounded by the declaration and
+never by the data:
 
-| Label set     | Values (every one always present in the output)                                                                                         |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `operations`  | `compile`, `freeze`, `propose`, `approve`, `execute`, `replan`, `other`                                                                 |
-| `results`     | `success`, `failure`, `denied`, `other`                                                                                                 |
-| `rejectCodes` | `E_AUDIT_KEY_CONFLICT`, `E_AUDIT_EPOCH_STALE`, `E_AUDIT_CAUSAL_MISSING`, `E_AUDIT_NOT_ORDERED`, `E_AUDIT_TIMEOUT`, `other`              |
-| `generations` | Sorted `{ generation, count }` pairs from `details.generation` (non-negative safe integers); entries without one count in `ungenerated` |
+| Vocabulary field | Meaning                                                                                                                               |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`             | Stable vocabulary identifier, recorded in the projection body                                                                         |
+| `operations`     | Operation labels counted by name; default `[]` (every operation folds into `other`)                                                   |
+| `results`        | Result labels counted by name; default `success`, `failure`, `denied`                                                                |
+| `numericFields`  | `{ name, path }` selectors over `details`; each becomes a field with sorted `{ value, count }` rows (finite numbers only)             |
 
-The output carries `version`, `lsn`, `entries`, the four label tables, `heads`
-(each writer's chain head, writer-sorted) and `digest`. The digest is SHA-256 over
+`rejectCodes` keeps the fixed carrier set (`E_AUDIT_KEY_CONFLICT`, `E_AUDIT_EPOCH_STALE`,
+`E_AUDIT_CAUSAL_MISSING`, `E_AUDIT_NOT_ORDERED`, `E_AUDIT_TIMEOUT`, `other`). The default
+vocabulary is `DEFAULT_PROJECTION_VOCABULARY` (`id: 'default'`, no operations, no numeric
+fields); the product owns no domain operation labels. A numeric `path` is a dot path into
+`details`; the leading segment `details` is optional, so `details.generation` and
+`generation` select the same field. Nested objects are walked; missing, non-numeric and
+non-finite values are ignored.
+
+The output carries `version` (`AUDIT_PROJECTION_VERSION` = 2), `vocabulary` (`id` plus a
+domain-separated digest of the normalized definition under `AUDIT_VOCABULARY_DOMAIN`),
+`lsn`, `entries`, `operations`, `results`, `rejectCodes`, `numeric`, `heads` (each
+writer's chain head, writer-sorted) and `digest`. The digest is SHA-256 over
 `AUDIT_PROJECTION_DOMAIN + "\n" + canonicalJson(body)` (domain
-`db-cluster/audit/projection/v1`), so two nodes at the same LSN with the same history
-produce byte-identical projections and different history produces a different digest.
-`ClusterAuditTrail.project({ upTo? })` answers after the read barrier; `projectAudit`
-refuses a bad `upTo` (`E_AUDIT_PROJECTION_RANGE`), a non-contiguous trail
-(`E_AUDIT_PROJECTION_ORDER`) and an entry without a valid chain link
-(`E_AUDIT_PROJECTION_ENTRY`), all as `AuditProjectionError`.
+`db-cluster/audit/projection/v2`), so two nodes at the same LSN with the same history and
+the same vocabulary produce byte-identical projections, while different history **or a
+different vocabulary** produces a different digest. `normalizeProjectionVocabulary`
+validates and normalizes a declaration and `projectVocabularyIdentity` derives its
+identity without projecting a trail.
+
+Layout migration: version 1 had a hardcoded six-label operation set and a
+`details.generation` histogram (`generations` / `ungenerated`). Version 2 replaces both
+with the vocabulary port and `numericFields`; the version and domain were bumped so two
+nodes with different layouts can never claim agreement. A version 1 body is not read as
+version 2 and the old fields no longer exist.
+
+`ClusterAuditTrail.project({ vocabulary?, upTo? })` answers after the read barrier;
+`projectAudit` refuses a bad `upTo` (`E_AUDIT_PROJECTION_RANGE`), a non-contiguous trail
+(`E_AUDIT_PROJECTION_ORDER`), an entry without a valid chain link
+(`E_AUDIT_PROJECTION_ENTRY`) and a malformed vocabulary
+(`E_AUDIT_PROJECTION_VOCABULARY`), all as `AuditProjectionError`.
+
+```typescript
+import { DEFAULT_PROJECTION_VOCABULARY, projectAudit } from '@agentix-e/db-cluster';
+
+const projection = projectAudit(envelopes, {
+  vocabulary: {
+    id: 'records',
+    operations: ['record.create', 'record.store'],
+    numericFields: [{ name: 'revision', path: 'details.revision' }],
+  },
+});
+projection.vocabulary.id; // 'records'
+projection.operations['record.create']; // count; unknown labels fold into operations.other
+projection.numeric[0]?.rows; // sorted [{ value, count }]
+DEFAULT_PROJECTION_VOCABULARY.operations; // []
+```
 
 ## Identity blocks in `details`
 
@@ -107,9 +145,10 @@ holds the typed SSO identity block (`@agentix-e/db-node/auth`) replicates throug
 checks the same pre-image, and `AuditEntry` exports still verify with node
 `verifyTrail`. Identity audit operations (`identity.verify.success`,
 `identity.verify.failure`, `identity.authorize`, `identity.attribute.changed`,
-`identity.key.rotated`) are outside the projection's closed tag set and fold into
-`operations.other`; the projection stays at `AUDIT_PROJECTION_VERSION` 1 and its
-digest covers only the documented body. See
+`identity.key.rotated`) are not part of the neutral default vocabulary and fold into
+`operations.other` unless a caller declares them in its vocabulary; the projection is
+at `AUDIT_PROJECTION_VERSION` 2 and its digest covers the vocabulary identity and the
+documented body. See
 [SSO / OIDC Verification](../../../node/docs/auth/api/sso.md) for the block schema
 and the five refusal/storage rules.
 
@@ -157,7 +196,7 @@ section (`anchored`, `matched`, `unanchored`, `mismatched`, `headAnchored`,
 | `AuditCausalParentError`                                                                                                                                                    | class                    | Parent not committed earlier, `AUDIT_CAUSAL_MISSING` (`E_AUDIT_CAUSAL_MISSING`) |
 | `DEFAULT_AUDIT_TIMEOUT_MS`                                                                                                                                                  | const                    | Default apply deadline (5 000 ms)                                               |
 | `raftGroupAuditPort`, `raftAdapterAuditPort`                                                                                                                                | function                 | Ports over `RaftGroup` and `RaftAdapter`                                        |
-| `projectAudit`, `AuditProjectionError`, `PROJECTION_OPERATIONS`, `PROJECTION_RESULTS`, `PROJECTION_REJECT_CODES`, `AUDIT_PROJECTION_VERSION`, `AUDIT_PROJECTION_DOMAIN`     | function / class / const | Deterministic read-model projection and its closed label sets                   |
+| `projectAudit`, `normalizeProjectionVocabulary`, `projectVocabularyIdentity`, `AuditProjectionError`, `DEFAULT_PROJECTION_VOCABULARY`, `PROJECTION_RESULTS`, `PROJECTION_REJECT_CODES`, `AUDIT_PROJECTION_VERSION`, `AUDIT_PROJECTION_DOMAIN`, `AUDIT_VOCABULARY_DOMAIN` | function / class / const | Deterministic read-model projection, vocabulary port and its identity           |
 | `AnchorWitness`, `IAnchorWitness`, `AuditAnchorPublisher`                                                                                                                   | class / interface        | Append-only anchor witness and confirm-then-publish path                        |
 | `AnchorConflictError`, `AnchorRollbackError`, `AnchorRecordError`, `AnchorTrailInvalidError`, `ANCHOR_CONFLICT`, `ANCHOR_ROLLBACK`, `ANCHOR_RECORD`, `ANCHOR_TRAIL_INVALID` | class / const            | Named anchor refusals and codes                                                 |
 

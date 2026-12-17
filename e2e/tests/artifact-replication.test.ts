@@ -139,7 +139,7 @@ afterAll(async () => {
 });
 
 describe('artifacts on a real cluster of processes', () => {
-  const content = Buffer.from('kernel: frozen OaK bytes\n', 'utf8');
+  const content = Buffer.from('kernel: artifact payload 0001\n', 'utf8');
 
   it('ART1: a leader stores bytes and answers with the digest', async () => {
     const leader = await findLeader(active());

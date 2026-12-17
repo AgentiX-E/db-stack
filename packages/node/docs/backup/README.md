@@ -305,11 +305,12 @@ class rather than a default: an engine whose `capture` writes a delta has to say
 | `health()`                      | `Promise<{ ok, message? }>`                   | Accessibility probe        |
 | `getUsageBytes()`               | `Promise<number>`                             | Total usage                |
 
-Three backends ship: `InMemoryStorageBackend` keeps blobs in a `Map<string, Buffer>` (tests and
-simulation — its objects are gone when the process is), `FileSystemStorageBackend` is a directory
-(an NFS mount, a SAN volume, a backup host's disk), and `S3StorageBackend` speaks S3 through the
-optional peers `@aws-sdk/client-s3` and `@aws-sdk/lib-storage` (see
-[`api/production.md`](./api/production.md)).
+Two neutral backends ship: `InMemoryStorageBackend` keeps blobs in a `Map<string, Buffer>` (tests
+and simulation — its objects are gone when the process is) and `FileSystemStorageBackend` is a
+directory (an NFS mount, a SAN volume, a backup host's disk). A host supplies any cloud or remote
+backend through `IStorageBackend`; `runStorageBackendConformance(backend)` returns a check report
+that any host backend can run (see [`api/production.md`](./api/production.md)). No cloud-vendor SDK
+is declared by the base package or any package manifest in this repository.
 
 `FileSystemStorageBackend` writes every object to `<key>${PARTIAL_SUFFIX}` and renames it into place,
 so an object either exists whole or does not exist — a process killed mid-copy leaves a file `list`
@@ -588,5 +589,4 @@ pnpm coverage                        # whole package, per-dimension gates
 ## Dependencies
 
 - `pino` (`^9.0.0`) — logging (runtime)
-- `@aws-sdk/client-s3`, `@aws-sdk/lib-storage` — **optional peers**, resolved on first use by
-  `S3StorageBackend`
+- no cloud-vendor SDK: cloud backends are supplied by the host through `IStorageBackend`

@@ -31,9 +31,9 @@ function draft(overrides: Partial<AuditEntryDraft> = {}): AuditEntryDraft {
   return {
     id: 'entry-1',
     timestamp: '2026-12-17T00:00:00.000Z',
-    operation: 'kernel.freeze',
+    operation: 'record.store',
     actor: 'control-plane',
-    resource: 'kernel/k-1',
+    resource: 'record/k-1',
     result: 'success',
     severity: 'info',
     ...overrides,
@@ -143,7 +143,7 @@ describe('audit register', () => {
       command({
         id: 'req-2',
         idempotencyKey: 'key-2',
-        entry: draft({ id: 'entry-2', operation: 'kernel.execute', traceId: 'trace-7' }),
+        entry: draft({ id: 'entry-2', operation: 'record.execute', traceId: 'trace-7' }),
       }),
       2,
     );
@@ -236,7 +236,7 @@ describe('audit register', () => {
         idempotencyKey: 'key-2',
         epoch: 3,
         causalParentHash: parent,
-        entry: draft({ id: 'entry-2', operation: 'kernel.execute' }),
+        entry: draft({ id: 'entry-2', operation: 'record.execute' }),
       }),
       2,
     );
@@ -331,7 +331,7 @@ describe('audit verification over stored and damaged trails', () => {
         id: 'v2',
         writer: 'platform',
         idempotencyKey: 'k2',
-        entry: draft({ id: 'entry-2', operation: 'kernel.execute' }),
+        entry: draft({ id: 'entry-2', operation: 'record.execute' }),
       }),
       2,
     );
@@ -456,7 +456,7 @@ describe('audit verification over stored and damaged trails', () => {
       i === 0
         ? {
             ...envelope,
-            entry: { ...envelope.entry, operation: 'kernel.tampered' } as AuditEntry,
+            entry: { ...envelope.entry, operation: 'record.tampered' } as AuditEntry,
           }
         : envelope,
     );
@@ -495,7 +495,7 @@ describe('audit snapshot encoding', () => {
         idempotencyKey: 'key-2',
         epoch: 3,
         causalParentHash: register.envelope(1)!.entry.chain!.hash,
-        entry: draft({ id: 'entry-2', operation: 'kernel.execute' }),
+        entry: draft({ id: 'entry-2', operation: 'record.execute' }),
       }),
       2,
     );
