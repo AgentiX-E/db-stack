@@ -9407,3 +9407,88 @@ explores the re-election paths it previously missed.
 
 Liveness remains outside the bounded check.
 
+
+## IT-351 — virtualization resource types in the tenancy vocabulary
+
+`StandardTenancy` described nine resource types and had no virtualization entry points,
+so a host could only express `novadb.virtualization.*` grants by leaving the standard
+table. IT-351 adds two additive rows — `novadb.virtualization.catalog` and
+`novadb.virtualization.connector` — and derives their five operations from the existing
+mapping rules (`read`, `write`, `execute`, `*` and the connector binding). The nine earlier
+rows are pinned byte for byte, so existing policies and fingerprints do not move. Ten unit
+cases pin the rows, masks, operation strings and an additive JSON policy; `workspace`
+remains unknown to the connector (`E_ATTRIBUTE_UNKNOWN`) and every other
+`novadb.virtualization.*` name is refused as `E_OPERATION_UNKNOWN`.
+
+### Changes
+
+| Area | Change | Files |
+| ---- | ------ | ----- |
+| Vocabulary | two virtualization rows and derived operations in `StandardTenancy` | `packages/node/src/auth/identity/StandardTenancy.ts` |
+| Tests | 10 cases pinning rows, operations, masks and policies | `packages/node/src/auth/__tests__/IT351-virtualization-vocabulary.test.ts` |
+| Design | additive table, five operation strings and layer refusals | `db-stack-docs/design/TENANCY-SEAM-DESIGN.md` |
+
+### Acceptance
+
+| Criterion | Result |
+| --------- | ------ |
+| IT-351 suite | 10 / 10 cases green |
+| IT-322 suite | 33 / 33 cases green, earlier rows unchanged |
+| public gates | pass (`check:gates`, `check:docs-api`, `check:english`) |
+| local preflight | 19 / 19 steps on clean commit `092a698` |
+| CI run | 56 / 56 jobs green — run [50024973242](https://github.com/AgentiX-E/db-stack/actions/runs/50024973242) on `83f9305` (`c2b61d9` local tree) |
+
+### Residue
+
+No operation-level behavior is attached to the two rows beyond the declarative table;
+the control plane resolves the names through its own catalog.
+
+## IT-352 — product SSO/OIDC verification and audited identity carriers
+
+The auth package refused to verify tokens: each consumer brought its own JWT library, and
+a verified principal had no typed route into a `DecisionRequest.subject`, no named audit
+operation, and no sealed place inside an audit entry's `details` that could survive the
+frozen thirteen-element pre-image, Raft audit replication, projection and federation
+carriage unchanged. IT-352 adds a fail-closed verification surface with one owner for the
+contract: a twelve-code taxonomy; `SsoVerifier` over an injected `JwksSource` port with a
+mandatory default-deny algorithm allow-list (`RS256`/`ES256`/`PS256`), strict
+`exp`/`nbf`/`iss`/`aud`/`sub` checks, a frozen principal and a canonical `claimsDigest`;
+`JwksCache` with TTL, unknown-kid refresh, rotation grace that preserves the original
+`retiredAt`, re-admission, single-flight refresh and construction-time thumbprint pinning;
+`HttpJwksSource` and `StaticJwksSource`; constant-time JWK thumbprints; optional
+fail-closed `SsoRevocationHook`; `principalToSubject` projection; and the strict,
+versioned `AuditIdentityBlock` attached to `AuditEntry.details.identity` with five named
+identity operations. Twenty-two shared conformance vectors are checked three ways — the
+product, an independent harness oracle upgraded to the three algorithms, and a child
+process importing the built package — and six real-process E2E cases prove the identity
+block survives three-process mTLS Raft audit replication and two-cluster mTLS federation
+carriage while tampering is detected at every carrier.
+
+### Changes
+
+| Area | Change | Files |
+| ---- | ------ | ----- |
+| Verifier | twelve refusal codes, `SsoVerifier`, `SsoErrors`, `SsoJwks` (`JwksSource`, `JwksCache`, `HttpJwksSource`, `StaticJwksSource`, thumbprints, optional revocation), shared vectors | `packages/node/src/auth/sso/` |
+| Projection | `principalToSubject` over non-reserved claims; decision attributes keep their JSON types | `packages/node/src/auth/sso/ClaimProjection.ts`, `DecisionEngine.ts` |
+| Audit | typed identity block, strict whitelist validation, redaction keeping digest equivalence, five named operations and builders | `packages/node/src/auth/sso/AuditIdentity.ts` |
+| E2E harness | oracle supports RS256/ES256/PS256, audience arrays, skew and EC thumbprints, compared against all 22 vectors | `e2e/harness/oidc-jwks.ts`, `e2e/tests/oidc-jwks.test.ts` |
+| E2E carriers | SSO-E1..SSO-E4 over real mTLS Raft and federation clusters | `e2e/tests/sso-identity-carriers.test.ts`, `.github/workflows/ci.yml`, `package.json` |
+| Docs | public contract and pointers across auth, audit and cluster carrier pages; internal design record | `packages/node/docs/auth/api/sso.md`, `db-stack-docs/design/SSO-IDENTITY-DESIGN.md` |
+
+### Acceptance
+
+| Criterion | Result |
+| --------- | ------ |
+| IT-352 unit suites | 76 verifier cases + 28 audit-identity cases green |
+| Harness oracle | 13 / 13 cases green |
+| E2E (`sso-identity-carriers`) | 6 / 6 cases green locally; child process imports the built package against the shared vectors |
+| Coverage | `packages/node` total 99.81 / 99.81 / 100 / 99.28; `SsoVerifier.ts` 100 per dimension; `SsoJwks.ts` branches 99.13 % |
+| Docs gates | `check:docs-api`, `check:doc-examples`, `check:public-types`, `check:english` green |
+| local preflight | 19 / 19 steps on clean commit `092a698`; second commit `c2b61d9` preflight 19 / 19 |
+| CI run | 56 / 56 jobs green — run [50024973242](https://github.com/AgentiX-E/db-stack/actions/runs/50024973242) on `83f9305` (`c2b61d9` local tree) |
+
+### Residue
+
+The new SSO files are not yet in `mutation/targets.mjs`; adding them with killer cases
+against the first run's survivors is the next step. No authorization-code/PKCE browser
+flow is implemented in the product; that remains the host IdP's responsibility.

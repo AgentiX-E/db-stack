@@ -148,6 +148,15 @@ export const TARGETS = {
       // management-plane answer that looks plausible and is wrong, which is what
       // the mutant is here to notice.
       "packages/node/src/control/tenancy.ts",
+      // IT-352: the fail-closed SSO verification surface. Each of these files decides
+      // whether a token is accepted, which key signed it, when a JWKS refresh happens,
+      // what a claim becomes in a decision subject, and whether an identity block is
+      // valid before it enters an audit entry. A mutant that flips a comparison is an
+      // authentication bypass or a silent identity change, not a wrong sentence.
+      "packages/node/src/auth/sso/SsoVerifier.ts",
+      "packages/node/src/auth/sso/SsoJwks.ts",
+      "packages/node/src/auth/sso/ClaimProjection.ts",
+      "packages/node/src/auth/sso/AuditIdentity.ts",
     ],
     testConfig: "packages/node/vitest.mutation.config.ts",
     concurrency: 4,

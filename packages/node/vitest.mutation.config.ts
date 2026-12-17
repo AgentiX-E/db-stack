@@ -260,6 +260,11 @@ export default defineConfig({
       // IT-351: the two additive virtualization rows keep the same closed table and
       // condition language as the mutated StandardTenancy module.
       'src/auth/__tests__/IT351-virtualization-vocabulary.test.ts',
+      // IT-352: SSO verifier, JWKS lifecycle, claim projection and audited identity blocks.
+      'src/auth/__tests__/IT352-sso-verifier.test.ts',
+      'src/auth/__tests__/IT352-sso-audit-identity.test.ts',
+      // IT-353: the refusal details and TTL/grace boundaries the first SSO mutation run left alive.
+      'src/auth/__tests__/IT353-sso-mutation-residuals.test.ts',
       // IT-324: the rehearsal order, the horizon's inclusive boundary and the decimal
       // branch of `compareLsn`. The suite imports `BackupManager` directly and spawns
       // nothing, so `check:gates` expects it here.
