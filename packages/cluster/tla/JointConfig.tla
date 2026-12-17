@@ -179,6 +179,8 @@ AppendEntries ==
     /\ currentTerm[leader] >= currentTerm[follower]
     /\ Len(log[leader]) >= k
     /\ k >= commitIndex[follower]
+    /\ (k > commitIndex[follower]
+        \/ (Len(log[follower]) >= k /\ log[follower][k] = log[leader][k]))
     /\ IF k = 1 THEN TRUE
        ELSE IF Len(log[follower]) >= k - 1
          THEN log[follower][k - 1].term = log[leader][k - 1].term

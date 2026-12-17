@@ -56,7 +56,7 @@ min_states_for() {
   case "$(basename "$1" .tla)" in
     JointConsensus) echo 700 ;;
     JointConsensusElection) echo 230 ;;
-    LogReplication) echo 10000 ;;
+    LogReplication) echo 300000 ;;
     JointConfig) echo 500000 ;;
     *) echo 0 ;;
   esac
