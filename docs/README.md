@@ -78,7 +78,7 @@ its public surface in [`cluster/docs/api-reference.md`](../packages/cluster/docs
 | `@agentix-e/db-node`       | 2.0.0   | ≥ 20.11 | ESM (NodeNext) |
 | `@agentix-e/db-cluster`    | 2.1.0   | ≥ 20.11 | ESM (NodeNext) |
 | `@agentix-e/db-federation` | 2.0.0   | ≥ 20.11 | ESM (NodeNext) |
-| `@agentix-e/db-adapters`   | 0.1.0   | ≥ 20.11 | ESM (NodeNext) |
+| `@agentix-e/db-adapters`   | 0.1.0   | ≥ 20.19 | ESM (NodeNext) |
 
 The three are versioned independently: they ship on their own cadence, and a change to
 `cluster` does not force a release of `node`.
