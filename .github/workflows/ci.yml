@@ -124,6 +124,8 @@ jobs:
         run: pnpm check:legacy-names
       - name: No consumer lexicon in product sources, tests or docs
         run: pnpm check:neutrality
+      - name: No host coupling in the tenancy primitive, and the gate is wired
+        run: pnpm check:host-coupling
       - name: No cloud-vendor SDK in base manifests or product sources
         run: pnpm check:dependency-closure
       - name: ESLint (one shared config for the whole workspace)

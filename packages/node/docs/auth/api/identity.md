@@ -152,11 +152,7 @@ each rule's condition result. Evaluation is O(rules × condition nodes) with no
 I/O, clock or randomness.
 
 ```typescript
-import {
-  DecisionConditionError,
-  DecisionEngine,
-  validateSubjectCondition,
-} from '@agentix-e/db-node/auth';
+import { DecisionConditionError, DecisionEngine, validateSubjectCondition } from '@agentix-e/db-node/auth';
 
 const engine = new DecisionEngine();
 const compiled = engine.compilePolicySet({
@@ -288,23 +284,29 @@ gate.requireSuperAdmin('https://idp|root', 'DEFINE_ROLE'); // allowed
 
 ## Host-supplied tenancy vocabulary, conditions and binding masks (C-85)
 
-The tenancy primitive owns no host name. A host declares its resource types with
-`defineTenancyVocabulary({ resourceTypes })`, which validates, freezes and
-derives the namespaced operation table, then passes the returned
-`TenancyVocabulary` to `validateResourceAttributes`, `validateRoleOperations`,
-`validateCondition`, `validateBinding` and `checkTenancyAccess` as their last
-argument. The condition language (thirteen operators, 64-node budget, depth 8),
-binding masks, deny precedence, tenant-state check, derived operation naming and
-error codes are the primitive's; only the closed rows are host data. A malformed
-vocabulary definition (empty or duplicate verbs, invalid attribute domain,
-hostile type name) is refused at definition time as `E_VOCABULARY_INVALID`.
+The tenancy primitive owns no host name. `TenancyVocabulary` and `Catalog` are the
+only tenancy entry points, and every validation and access call requires an
+explicit `TenancyVocabulary` as its first argument. A host declares its resource
+types with `defineTenancyVocabulary({ resourceTypes })`, which validates, freezes
+and derives the namespaced operation table, then passes the returned vocabulary to
+`validateResourceAttributesWith`, `validateRoleOperationsWith`,
+`validateConditionWith`, `validateBindingWith` and `checkTenancyAccessWith`. The
+condition language (thirteen operators, 64-node budget, depth 8), binding masks,
+deny precedence, tenant-state check, derived operation naming and error codes are
+the primitive's; only the closed rows are host data. A malformed vocabulary
+definition (empty or duplicate verbs, invalid attribute domain, hostile type name)
+is refused at definition time as `E_VOCABULARY_INVALID`.
+
+No resource vocabulary ships with the package: there is no default vocabulary, no
+built-in host table and no compatibility wrapper that omits the vocabulary argument.
 
 ```typescript
 import {
-  checkTenancyAccess,
+  checkTenancyAccessWith,
   defineTenancyVocabulary,
-  validateResourceAttributes,
-  validateRoleOperations,
+  validateConditionWith,
+  validateResourceAttributesWith,
+  validateRoleOperationsWith,
 } from '@agentix-e/db-node/auth';
 
 const acme = defineTenancyVocabulary({
@@ -316,66 +318,36 @@ const acme = defineTenancyVocabulary({
   },
 });
 acme.operations; // ['acme.ledger.entry:read', 'acme.ledger.entry:post']
-validateRoleOperations(['acme.ledger.entry:read'], acme);
-validateResourceAttributes('acme.ledger.entry', { account: 'a-1', currency: 'USD' }, acme);
+validateRoleOperationsWith(acme, ['acme.ledger.entry:read']);
+validateResourceAttributesWith(acme, 'acme.ledger.entry', { account: 'a-1', currency: 'USD' });
+validateConditionWith(acme, { eq: ['context.purpose', 'audit'] }, 'acme.ledger.entry');
 ```
 
-`STANDARD_RESOURCE_TYPES`, `STANDARD_OPERATIONS` and `STANDARD_VOCABULARY` are the
-legacy compatibility view of one host's eleven rows, wired as the default
-argument so every existing call keeps byte-identical results; new code should
-pass its own vocabulary explicitly. The legacy table carries the base rows
-(`novadb.table`,
-`novadb.extension.ontology`, `novadb.extension.llm`,
-`novadb.extension.embedding`), it carries the five rows introduced by the third
-projection and the unified AI extension:
-
-| type                              | operations                                 | type attributes                                           |
-| --------------------------------- | ------------------------------------------ | --------------------------------------------------------- |
-| `novadb.ontology.document`        | `read` / `propose` / `approve` / `publish` | `domain` (string)                                         |
-| `novadb.ontology.projection`      | `read` / `query` / `entail` / `validate`   | `face` ∈ `{query, grounding, reasoning}`                  |
-| `novadb.ontology.grounding`       | `read` / `ground` / `resolve`              | `vocabulary` (string)                                     |
-| `novadb.ontology.binding`         | `read` / `propose` / `approve` / `publish` | `table` (string)                                          |
-| `novadb.ai.provider`              | `invoke` / `read`                          | `capability` ∈ `{llm, embedding}`                         |
-| `novadb.virtualization.catalog`   | `read` / `query`                           | `catalog` (string), `kind` (string), `workspace` (string) |
-| `novadb.virtualization.connector` | `read` / `configure` / `invoke`            | `catalog` (string), `kind` (string)                       |
-
-Every row shares `SHARED_ATTRIBUTES` (`classification` and `region`).
-The two virtualization rows are additive: the nine earlier types, their
-attributes and their derived operations are unchanged. `read` and `query` on the
-catalog are distinct operations on purpose — metadata discovery
-(`SHOW`/`DESCRIBE`) must be grantable without row access — and a connector
-carries `read`, `configure` and `invoke`. The exact operation strings are:
-
-- `novadb.virtualization.catalog:read`
-- `novadb.virtualization.catalog:query`
-- `novadb.virtualization.connector:read`
-- `novadb.virtualization.connector:configure`
-- `novadb.virtualization.connector:invoke`
-
-A condition over either type uses the same condition language, 64-node budget,
-depth-8 nesting limit and thirteen operators as every other type.
-`STANDARD_OPERATIONS` is derived from the table as namespaced operation ids
-(`novadb.ontology.projection:query`) with no duplicates; role definitions are
-validated against it with `validateRoleOperations`, which refuses an unknown
-verb at definition time as `E_OPERATION_UNKNOWN`. `validateResourceAttributes`
-checks a record against its type schema, refusing an unknown type as
-`E_RESOURCE_TYPE_UNKNOWN`, an unknown attribute as `E_ATTRIBUTE_UNKNOWN` and an
-out-of-domain enum as `E_ATTRIBUTE_ENUM`; `ROLE_ATTRIBUTES` declares the role
-attribute domains (`clearance`, `region`, `duty`).
+`defineTenancyVocabulary` freezes the vocabulary and each row; every row's
+`operations` and `attributes` are frozen too. Every row shares `SHARED_ATTRIBUTES`
+(`classification` and `region`). The vocabulary's `operations` list is derived from
+the type table as namespaced operation ids (`acme.ledger.entry:read`) with no
+duplicates; role definitions are validated against it with
+`validateRoleOperationsWith`, which refuses an unknown verb at definition time as
+`E_OPERATION_UNKNOWN`. `validateResourceAttributesWith` checks a record against its
+type schema, refusing an unknown type as `E_RESOURCE_TYPE_UNKNOWN`, an unknown
+attribute as `E_ATTRIBUTE_UNKNOWN` and an out-of-domain enum as
+`E_ATTRIBUTE_ENUM`; `ROLE_ATTRIBUTES` declares the role attribute domains
+(`clearance`, `region`, `duty`).
 
 Selectors and binding masks use the same closed condition language:
 `CONDITION_OPERATORS` lists the thirteen operators (`eq`, `ne`, `in`, `nin`,
 `exists`, `prefix`, `lt`, `lte`, `gt`, `gte`, `all`, `any`, `not`), references
 must be namespaced `role.*`, `resource.*` or `context.*`, and a condition is
-bounded to 64 nodes and nesting depth 8. `validateCondition` refuses an unknown
+bounded to 64 nodes and nesting depth 8. `validateConditionWith` refuses an unknown
 operator, shape or reference as `E_CONDITION_INVALID` and an unknown resource or
 role attribute as `E_ATTRIBUTE_UNKNOWN`; `evaluateCondition` is closed and total
 — a missing attribute or wrong operand type evaluates false. All refusals are
 `TenancyVocabularyError` instances carrying `code` and `detail`.
 
 A binding is `{selector, effect}` with an optional `mask: [{property, unless}]`.
-`validateBinding` validates the selector type and all conditions at definition
-time. `checkTenancyAccess` reads tenant state at check time (a suspended tenant
+`validateBindingWith` validates the selector type and all conditions at definition
+time. `checkTenancyAccessWith` reads tenant state at check time (a suspended tenant
 is `E_TENANT_SUSPENDED`), lets a matching deny win over an allow
 (`E_EXPLICIT_DENY`), names an unmet selector condition as `E_CONDITION_UNMET`,
 and reports masked properties under `checks.masked` — evaluated with the same
@@ -387,60 +359,82 @@ import {
   CONDITION_OPERATORS,
   ROLE_ATTRIBUTES,
   SHARED_ATTRIBUTES,
-  STANDARD_OPERATIONS,
-  STANDARD_RESOURCE_TYPES,
   TenancyVocabularyError,
-  checkTenancyAccess,
+  checkTenancyAccessWith,
+  defineTenancyVocabulary,
   evaluateCondition,
-  validateBinding,
-  validateCondition,
-  validateResourceAttributes,
-  validateRoleOperations,
+  validateBindingWith,
+  validateConditionWith,
+  validateResourceAttributesWith,
+  validateRoleOperationsWith,
   type TenancyBinding,
 } from '@agentix-e/db-node/auth';
 
-STANDARD_RESOURCE_TYPES['novadb.ontology.projection'].attributes;
+const acme = defineTenancyVocabulary({
+  resourceTypes: {
+    'acme.ledger.entry': {
+      operations: ['read', 'post'],
+      attributes: { account: 'string', currency: ['USD', 'EUR'], sealed: 'boolean' },
+    },
+  },
+});
+
 SHARED_ATTRIBUTES.classification;
 ROLE_ATTRIBUTES.duty;
-STANDARD_OPERATIONS.includes('novadb.ontology.projection:query'); // true
+acme.operations.includes('acme.ledger.entry:read'); // true
 CONDITION_OPERATORS.includes('eq'); // true
 
-validateResourceAttributes('novadb.ontology.document', { classification: 'internal', domain: 'retail' });
-validateRoleOperations(['novadb.ontology.document:read']);
-validateRoleOperations(['novadb.virtualization.catalog:query', 'novadb.virtualization.connector:invoke']);
-validateResourceAttributes('novadb.virtualization.catalog', {
-  catalog: 'sales',
-  kind: 'federated',
-  workspace: 'analytics',
+validateResourceAttributesWith(acme, 'acme.ledger.entry', {
+  account: 'a-1',
+  currency: 'USD',
   classification: 'internal',
   region: 'cn',
 });
-validateCondition({ eq: ['context.purpose', 'audit'] }, 'novadb.ontology.document');
+validateRoleOperationsWith(acme, ['acme.ledger.entry:read']);
+validateConditionWith(acme, { eq: ['context.purpose', 'audit'] }, 'acme.ledger.entry');
 evaluateCondition({ eq: ['context.purpose', 'audit'] }, { context: { purpose: 'audit' } }); // true
 
 const binding: TenancyBinding = {
   selector: {
-    type: 'novadb.ontology.document',
+    type: 'acme.ledger.entry',
     resource: { in: ['resource.classification', ['public', 'internal']] },
   },
   effect: 'allow',
-  mask: [{ property: 'urn:novadb:onto:retail#customerSsn', unless: { eq: ['context.purpose', 'audit'] } }],
+  mask: [{ property: 'accountNumber', unless: { eq: ['context.purpose', 'audit'] } }],
 };
-validateBinding(binding);
+validateBindingWith(acme, binding);
 
-const result = checkTenancyAccess({
+const result = checkTenancyAccessWith(acme, {
   tenant: { status: 'active' },
-  operation: 'novadb.ontology.document:read',
-  role: { operations: ['novadb.ontology.document:read'], attributes: { duty: 'analyst' } },
-  resource: { type: 'novadb.ontology.document', id: 'doc-1', attributes: { classification: 'internal' } },
+  operation: 'acme.ledger.entry:read',
+  role: { operations: ['acme.ledger.entry:read'], attributes: { duty: 'analyst' } },
+  resource: {
+    type: 'acme.ledger.entry',
+    id: 'e-1',
+    attributes: { classification: 'internal', account: 'a-1', currency: 'USD' },
+  },
   bindings: [binding],
   context: { purpose: 'analytics' },
 });
-result.checks.masked; // ['urn:novadb:onto:retail#customerSsn'] — redacted: true host side
+result.checks.masked; // ['accountNumber']
 
 try {
-  validateRoleOperations(['novadb.ontology.projection:explode']);
+  validateRoleOperationsWith(acme, ['acme.ledger.entry:explode']);
 } catch (error) {
   if (error instanceof TenancyVocabularyError) error.code; // 'E_OPERATION_UNKNOWN'
 }
 ```
+
+Expected rejection codes for a host vocabulary are `E_VOCABULARY_INVALID` at
+definition time, `E_RESOURCE_TYPE_UNKNOWN`, `E_OPERATION_UNKNOWN`,
+`E_ATTRIBUTE_UNKNOWN` and `E_ATTRIBUTE_ENUM` for vocabulary rows, attributes and
+operations, `E_CONDITION_INVALID` for malformed conditions, and
+`E_TENANT_SUSPENDED`, `E_NOT_GRANTED`, `E_CONDITION_UNMET` and `E_EXPLICIT_DENY`
+from access checks.
+
+The repository enforces this boundary structurally with
+`scripts/check-host-coupling.mjs` (rules R1–R7: host-free primitive sources, no
+default vocabulary parameter on exported validators, neutral-only imports,
+unreachable removed compatibility modules, manifest and neutrality closure, plus
+script wiring in `pnpm verify`, `preflight` and CI). The gate fails on any
+injected host literal and runs in the pre-push gate.

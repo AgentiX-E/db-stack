@@ -135,22 +135,16 @@ export const TARGETS = {
       // message changed.
       "packages/node/src/extension/reach-guard.ts",
       "packages/node/src/health/copy-evidence.ts",
-      // IT-323: the standard resource-type table and its check primitive. Every
-      // comparison here is a decision an operator relies on — an enum domain that
-      // widens, a deny that stops winning over a matching allow, a mask that comes
-      // off when its reference is missing, an operation table that accepts an
-      // unknown verb at role-definition time. Coverage executes the branches; the
-      // mutants are what turns them into judged answers.
-      "packages/node/src/auth/identity/StandardTenancy.ts",
-      // IT-354..IT-357: the audit projection vocabulary port, the shared condition
-      // language, the host-supplied tenancy vocabulary primitive and the storage
-      // backend conformance suite. A mutant here is a projection digest that ignores
-      // a vocabulary change, a condition comparator that flips a missing attribute to
-      // true, a host vocabulary that accepts a malformed row, or a conformance check
-      // that passes a backend which drops a prefix or fails to replace bytes.
+      // IT-354..IT-357 / IT-372: the audit projection vocabulary port, the shared
+      // condition language, the host-supplied tenancy vocabulary primitive and the
+      // storage backend conformance suite. A mutant here is a projection digest that
+      // ignores a vocabulary change, a condition comparator that flips a missing
+      // attribute to true, a vocabulary that accepts a malformed row, or a
+      // conformance check that passes a backend which drops a prefix or fails to
+      // replace bytes. The host compatibility modules are removed by issue #24, so
+      // the primitive is the only tenancy target left.
       "packages/node/src/auth/identity/ConditionLanguage.ts",
       "packages/node/src/auth/identity/TenancyVocabulary.ts",
-      "packages/node/src/auth/identity/LegacyHostVocabulary.ts",
       "packages/node/src/auth/identity/DecisionEngine.ts",
       "packages/node/src/backup/conformance/StorageBackendConformance.ts",
       // IT-328: the tenant observability projections the control plane answers

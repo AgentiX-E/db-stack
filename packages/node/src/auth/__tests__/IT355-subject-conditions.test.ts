@@ -20,7 +20,7 @@ import {
   type PolicyRule,
   type PolicySet,
 } from '../identity/DecisionEngine.js';
-import type { Condition } from '../identity/StandardTenancy.js';
+import type { Condition } from '../identity/TenancyVocabulary.js';
 import { evaluateConditionTree } from '../identity/ConditionLanguage.js';
 
 function subject(

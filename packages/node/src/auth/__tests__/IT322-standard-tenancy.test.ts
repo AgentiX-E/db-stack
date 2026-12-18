@@ -1,35 +1,34 @@
 /**
- * IT-322 — the standard resource-type table, the closed condition language and
- * binding masks (issue #17).
+ * IT-322 — a host-supplied tenancy vocabulary, the closed condition language and
+ * binding masks (issue #17; explicit-vocabulary migration in IT-372 / issue #24).
  *
- * NovaDB's third projection (ontology) and unified AI extension add five rows
- * to the standard resource-type table and one optional `mask[]` field to a
- * binding. The table lives here as the one definition every tenant shares; the
- * rows carry verbs, the namespaced operation table is derived from them, a role
- * definition is validated against that derived table, and a binding's `mask`
- * is evaluated at check time with the same closed, total, bounded condition
- * language as its selector. Masked properties are reported under
- * `checks.masked`, never silently dropped.
+ * The fixture vocabulary below stands for host data and is passed explicitly to
+ * every validator. The primitive owns the language: rows carry verbs, the
+ * namespaced operation table is derived from them, role definitions are checked
+ * against that derived table, and a binding's `mask` is evaluated at check time
+ * with the same closed, total, bounded condition language as its selector.
+ * Masked properties are reported under `checks.masked`, never silently dropped.
  */
 import { describe, it, expect } from 'vitest';
 import {
   CONDITION_OPERATORS,
   ROLE_ATTRIBUTES,
   SHARED_ATTRIBUTES,
-  STANDARD_OPERATIONS,
-  STANDARD_RESOURCE_TYPES,
   TenancyVocabularyError,
-  checkTenancyAccess,
+  checkTenancyAccessWith,
+  defineTenancyVocabulary,
   evaluateCondition,
-  validateBinding,
-  validateCondition,
-  validateResourceAttributes,
-  validateRoleOperations,
+  validateBindingWith,
+  validateConditionWith,
+  validateResourceAttributesWith,
+  validateRoleOperationsWith,
   type Condition,
   type ConditionEnvironment,
-  type StandardResourceType,
+  type AttributeDomain,
+  type ResourceTypeSchema,
+  type TenancyVocabulary,
   type TenancyBinding,
-} from '../identity/StandardTenancy.js';
+} from '../identity/TenancyVocabulary.js';
 
 /** Run a refusal and return its named code, asserting it is the vocabulary error. */
 function refusalCode(fn: () => void): string {
@@ -55,46 +54,86 @@ function refusalOf(fn: () => void): TenancyVocabularyError {
   return caught as TenancyVocabularyError;
 }
 
+function schema(verbs: readonly string[], attributes: Readonly<Record<string, AttributeDomain>>): ResourceTypeSchema {
+  return Object.freeze({
+    operations: Object.freeze([...verbs]),
+    attributes: Object.freeze({ ...attributes }),
+  });
+}
+
+/**
+ * The fixture vocabulary. It is host data supplied to the primitive, not a
+ * product table: production code ships no resource rows and requires this
+ * argument explicitly at every call.
+ */
+const RESOURCE_TYPES = Object.freeze({
+  'fixture.table': schema(['read', 'write', 'aggregate', 'export'], { pii: 'boolean' }),
+  'fixture.extension.ontology': schema(['read', 'invoke'], { domain: 'string' }),
+  'fixture.extension.llm': schema(['invoke'], { provider: 'string' }),
+  'fixture.extension.embedding': schema(['invoke'], { modality: ['text', 'image'] }),
+  'fixture.ontology.document': schema(['read', 'propose', 'approve', 'publish'], { domain: 'string' }),
+  'fixture.ontology.projection': schema(['read', 'query', 'entail', 'validate'], {
+    face: ['query', 'grounding', 'reasoning'],
+  }),
+  'fixture.ontology.grounding': schema(['read', 'ground', 'resolve'], { vocabulary: 'string' }),
+  'fixture.ontology.binding': schema(['read', 'propose', 'approve', 'publish'], { table: 'string' }),
+  'fixture.ai.provider': schema(['invoke', 'read'], { capability: ['llm', 'embedding'] }),
+  'fixture.virtualization.catalog': schema(['read', 'query'], {
+    catalog: 'string',
+    kind: 'string',
+    workspace: 'string',
+  }),
+  'fixture.virtualization.connector': schema(['read', 'configure', 'invoke'], {
+    catalog: 'string',
+    kind: 'string',
+  }),
+});
+
+type ResourceName = keyof typeof RESOURCE_TYPES;
+
+const VOCABULARY: TenancyVocabulary = defineTenancyVocabulary({ resourceTypes: RESOURCE_TYPES });
+const OPERATIONS: readonly string[] = VOCABULARY.operations;
+
 const NEW_ROWS: ReadonlyArray<
-  [StandardResourceType, readonly string[], Readonly<Record<string, 'string' | readonly string[]>>]
+  [ResourceName, readonly string[], Readonly<Record<string, 'string' | readonly string[]>>]
 > = [
-  ['novadb.ontology.document', ['read', 'propose', 'approve', 'publish'], { domain: 'string' }],
+  ['fixture.ontology.document', ['read', 'propose', 'approve', 'publish'], { domain: 'string' }],
   [
-    'novadb.ontology.projection',
+    'fixture.ontology.projection',
     ['read', 'query', 'entail', 'validate'],
     { face: ['query', 'grounding', 'reasoning'] },
   ],
-  ['novadb.ontology.grounding', ['read', 'ground', 'resolve'], { vocabulary: 'string' }],
-  ['novadb.ontology.binding', ['read', 'propose', 'approve', 'publish'], { table: 'string' }],
-  ['novadb.ai.provider', ['invoke', 'read'], { capability: ['llm', 'embedding'] }],
+  ['fixture.ontology.grounding', ['read', 'ground', 'resolve'], { vocabulary: 'string' }],
+  ['fixture.ontology.binding', ['read', 'propose', 'approve', 'publish'], { table: 'string' }],
+  ['fixture.ai.provider', ['invoke', 'read'], { capability: ['llm', 'embedding'] }],
 ];
 
 describe('IT-322.1 — the standard resource-type table', () => {
   it('carries the five third-projection and AI rows with their verbs and attribute domains', () => {
     for (const [type, operations, attributes] of NEW_ROWS) {
-      expect(STANDARD_RESOURCE_TYPES[type].operations).toEqual(operations);
-      expect(STANDARD_RESOURCE_TYPES[type].attributes).toEqual(attributes);
+      expect(RESOURCE_TYPES[type].operations).toEqual(operations);
+      expect(RESOURCE_TYPES[type].attributes).toEqual(attributes);
     }
   });
 
   it('keeps the existing rows and the shared classification and region attributes untouched', () => {
-    expect(STANDARD_RESOURCE_TYPES['novadb.table']).toEqual({
+    expect(RESOURCE_TYPES['fixture.table']).toEqual({
       operations: ['read', 'write', 'aggregate', 'export'],
       attributes: { pii: 'boolean' },
     });
-    expect(STANDARD_RESOURCE_TYPES['novadb.extension.ontology']).toEqual({
+    expect(RESOURCE_TYPES['fixture.extension.ontology']).toEqual({
       operations: ['read', 'invoke'],
       attributes: { domain: 'string' },
     });
-    expect(STANDARD_RESOURCE_TYPES['novadb.extension.llm']).toEqual({
+    expect(RESOURCE_TYPES['fixture.extension.llm']).toEqual({
       operations: ['invoke'],
       attributes: { provider: 'string' },
     });
-    expect(STANDARD_RESOURCE_TYPES['novadb.extension.embedding']).toEqual({
+    expect(RESOURCE_TYPES['fixture.extension.embedding']).toEqual({
       operations: ['invoke'],
       attributes: { modality: ['text', 'image'] },
     });
-    expect(Object.keys(STANDARD_RESOURCE_TYPES)).toHaveLength(11);
+    expect(Object.keys(RESOURCE_TYPES)).toHaveLength(11);
     expect(SHARED_ATTRIBUTES).toEqual({
       classification: ['public', 'internal', 'confidential', 'restricted'],
       region: ['cn', 'eu', 'us'],
@@ -107,20 +146,20 @@ describe('IT-322.1 — the standard resource-type table', () => {
   });
 
   it('derives namespaced operations from the table with no duplicates', () => {
-    const expected = Object.entries(STANDARD_RESOURCE_TYPES).flatMap(([type, schema]) =>
+    const expected = Object.entries(RESOURCE_TYPES).flatMap(([type, schema]) =>
       schema.operations.map((verb) => `${type}:${verb}`),
     );
-    expect(STANDARD_OPERATIONS).toEqual(expected);
-    expect(new Set(STANDARD_OPERATIONS).size).toBe(STANDARD_OPERATIONS.length);
-    expect(STANDARD_OPERATIONS).toContain('novadb.ontology.projection:query');
-    expect(STANDARD_OPERATIONS).toContain('novadb.ai.provider:invoke');
-    for (const operation of STANDARD_OPERATIONS) {
-      expect(operation).toMatch(/^novadb\.[a-z.]+:[a-z]+$/);
+    expect(OPERATIONS).toEqual(expected);
+    expect(new Set(OPERATIONS).size).toBe(OPERATIONS.length);
+    expect(OPERATIONS).toContain('fixture.ontology.projection:query');
+    expect(OPERATIONS).toContain('fixture.ai.provider:invoke');
+    for (const operation of OPERATIONS) {
+      expect(operation).toMatch(/^fixture\.[a-z.]+:[a-z]+$/);
     }
-    expect(Object.isFrozen(STANDARD_RESOURCE_TYPES)).toBe(true);
-    expect(Object.isFrozen(STANDARD_RESOURCE_TYPES['novadb.ontology.projection'].operations)).toBe(true);
-    expect(Object.isFrozen(STANDARD_RESOURCE_TYPES['novadb.ontology.projection'].attributes)).toBe(true);
-    expect(Object.isFrozen(STANDARD_OPERATIONS)).toBe(true);
+    expect(Object.isFrozen(RESOURCE_TYPES)).toBe(true);
+    expect(Object.isFrozen(RESOURCE_TYPES['fixture.ontology.projection'].operations)).toBe(true);
+    expect(Object.isFrozen(RESOURCE_TYPES['fixture.ontology.projection'].attributes)).toBe(true);
+    expect(Object.isFrozen(OPERATIONS)).toBe(true);
   });
 });
 
@@ -132,81 +171,84 @@ describe('IT-322.2 — the five rows validate their own attributes', () => {
   };
 
   it('accepts every type attribute and both shared attributes on every row', () => {
-    for (const [type, schema] of Object.entries(STANDARD_RESOURCE_TYPES)) {
+    for (const [type, schema] of Object.entries(RESOURCE_TYPES)) {
       const attributes: Record<string, unknown> = { classification: 'internal', region: 'eu' };
       for (const [attr, domain] of Object.entries(schema.attributes)) {
         attributes[attr] = sampleOf(domain);
       }
-      expect(() => validateResourceAttributes(type, attributes)).not.toThrow();
-      expect(() => validateResourceAttributes(type)).not.toThrow();
+      expect(() => validateResourceAttributesWith(VOCABULARY, type, attributes)).not.toThrow();
+      expect(() => validateResourceAttributesWith(VOCABULARY, type)).not.toThrow();
     }
   });
 
   it('refuses an unknown type as E_RESOURCE_TYPE_UNKNOWN', () => {
-    expect(refusalCode(() => validateResourceAttributes('novadb.mystery', {}))).toBe('E_RESOURCE_TYPE_UNKNOWN');
+    expect(refusalCode(() => validateResourceAttributesWith(VOCABULARY, 'fixture.mystery', {}))).toBe(
+      'E_RESOURCE_TYPE_UNKNOWN',
+    );
   });
 
   it('refuses an unknown attribute as E_ATTRIBUTE_UNKNOWN', () => {
-    expect(refusalCode(() => validateResourceAttributes('novadb.ontology.document', { mystery: 'x' }))).toBe(
-      'E_ATTRIBUTE_UNKNOWN',
-    );
+    expect(
+      refusalCode(() => validateResourceAttributesWith(VOCABULARY, 'fixture.ontology.document', { mystery: 'x' })),
+    ).toBe('E_ATTRIBUTE_UNKNOWN');
   });
 
   it('names the offending type, attribute or value in its refusal detail', () => {
-    expect(refusalOf(() => validateResourceAttributes('novadb.mystery', {})).detail).toBe(
-      'resource type novadb.mystery is not in the standard table',
+    expect(refusalOf(() => validateResourceAttributesWith(VOCABULARY, 'fixture.mystery', {})).detail).toBe(
+      'resource type fixture.mystery is not in the vocabulary',
     );
-    expect(refusalOf(() => validateResourceAttributes('novadb.ontology.document', { mystery: 'x' })).detail).toBe(
-      'resource attribute mystery',
-    );
-    expect(refusalOf(() => validateResourceAttributes('novadb.ontology.projection', { face: 'sql' })).detail).toBe(
-      'face=sql is outside its domain',
-    );
+    expect(
+      refusalOf(() => validateResourceAttributesWith(VOCABULARY, 'fixture.ontology.document', { mystery: 'x' })).detail,
+    ).toBe('resource attribute mystery');
+    expect(
+      refusalOf(() => validateResourceAttributesWith(VOCABULARY, 'fixture.ontology.projection', { face: 'sql' }))
+        .detail,
+    ).toBe('face=sql is outside its domain');
   });
 
   it('refuses an out-of-domain enum as E_ATTRIBUTE_ENUM', () => {
-    expect(refusalCode(() => validateResourceAttributes('novadb.ontology.projection', { face: 'sql' }))).toBe(
-      'E_ATTRIBUTE_ENUM',
-    );
-    expect(refusalCode(() => validateResourceAttributes('novadb.ai.provider', { capability: 'rerank' }))).toBe(
-      'E_ATTRIBUTE_ENUM',
-    );
-    expect(refusalCode(() => validateResourceAttributes('novadb.table', { classification: 'secret' }))).toBe(
-      'E_ATTRIBUTE_ENUM',
-    );
+    expect(
+      refusalCode(() => validateResourceAttributesWith(VOCABULARY, 'fixture.ontology.projection', { face: 'sql' })),
+    ).toBe('E_ATTRIBUTE_ENUM');
+    expect(
+      refusalCode(() => validateResourceAttributesWith(VOCABULARY, 'fixture.ai.provider', { capability: 'rerank' })),
+    ).toBe('E_ATTRIBUTE_ENUM');
+    expect(
+      refusalCode(() => validateResourceAttributesWith(VOCABULARY, 'fixture.table', { classification: 'secret' })),
+    ).toBe('E_ATTRIBUTE_ENUM');
   });
 });
 
 describe('IT-322.3 — role definitions validate against the derived operation table', () => {
   it('accepts the full derived table and an empty selection', () => {
-    expect(() => validateRoleOperations(STANDARD_OPERATIONS)).not.toThrow();
-    expect(() => validateRoleOperations([])).not.toThrow();
+    expect(() => validateRoleOperationsWith(VOCABULARY, OPERATIONS)).not.toThrow();
+    expect(() => validateRoleOperationsWith(VOCABULARY, [])).not.toThrow();
   });
 
   it('refuses an unknown verb at role-definition time as E_OPERATION_UNKNOWN', () => {
-    expect(refusalCode(() => validateRoleOperations(['novadb.ontology.projection:explode']))).toBe(
+    expect(refusalCode(() => validateRoleOperationsWith(VOCABULARY, ['fixture.ontology.projection:explode']))).toBe(
       'E_OPERATION_UNKNOWN',
     );
-    expect(refusalCode(() => validateRoleOperations(['read']))).toBe('E_OPERATION_UNKNOWN');
+    expect(refusalCode(() => validateRoleOperationsWith(VOCABULARY, ['read']))).toBe('E_OPERATION_UNKNOWN');
   });
 
   it('names the code and detail on the refusal', () => {
     try {
-      validateRoleOperations(['novadb.ontology.projection:explode']);
+      validateRoleOperationsWith(VOCABULARY, ['fixture.ontology.projection:explode']);
       expect.unreachable();
     } catch (error) {
       expect(error).toBeInstanceOf(TenancyVocabularyError);
       const refusal = error as TenancyVocabularyError;
       expect(refusal.name).toBe('TenancyVocabularyError');
       expect(refusal.code).toBe('E_OPERATION_UNKNOWN');
-      expect(refusal.detail).toContain('novadb.ontology.projection:explode');
+      expect(refusal.detail).toContain('fixture.ontology.projection:explode');
       expect(refusal.message).toBe(`E_OPERATION_UNKNOWN: ${refusal.detail}`);
     }
   });
 });
 
 describe('IT-322.4 — the closed condition language validates refs, shapes and budgets', () => {
-  const DOCUMENT: StandardResourceType = 'novadb.ontology.document';
+  const DOCUMENT: ResourceName = 'fixture.ontology.document';
 
   it('accepts every operator over role, resource and context references', () => {
     const condition: Condition = {
@@ -227,105 +269,116 @@ describe('IT-322.4 — the closed condition language validates refs, shapes and 
       ],
     };
     expect(CONDITION_OPERATORS).toHaveLength(13);
-    expect(() => validateCondition(condition, DOCUMENT)).not.toThrow();
-    expect(() => validateCondition(null, DOCUMENT)).not.toThrow();
-    expect(() => validateCondition(undefined, DOCUMENT)).not.toThrow();
-    for (const type of Object.keys(STANDARD_RESOURCE_TYPES)) {
-      expect(() => validateCondition({ eq: ['resource.region', 'eu'] }, type)).not.toThrow();
+    expect(() => validateConditionWith(VOCABULARY, condition, DOCUMENT)).not.toThrow();
+    expect(() => validateConditionWith(VOCABULARY, null, DOCUMENT)).not.toThrow();
+    expect(() => validateConditionWith(VOCABULARY, undefined, DOCUMENT)).not.toThrow();
+    for (const type of Object.keys(RESOURCE_TYPES)) {
+      expect(() => validateConditionWith(VOCABULARY, { eq: ['resource.region', 'eu'] }, type)).not.toThrow();
     }
   });
 
   it('refuses an unknown resource type as E_RESOURCE_TYPE_UNKNOWN', () => {
-    expect(refusalCode(() => validateCondition({ eq: ['resource.region', 'eu'] }, 'novadb.mystery'))).toBe(
-      'E_RESOURCE_TYPE_UNKNOWN',
-    );
+    expect(
+      refusalCode(() => validateConditionWith(VOCABULARY, { eq: ['resource.region', 'eu'] }, 'fixture.mystery')),
+    ).toBe('E_RESOURCE_TYPE_UNKNOWN');
   });
 
   it('refuses an unknown resource or role attribute as E_ATTRIBUTE_UNKNOWN', () => {
-    expect(refusalCode(() => validateCondition({ exists: 'resource.mystery' }, DOCUMENT))).toBe('E_ATTRIBUTE_UNKNOWN');
-    expect(refusalCode(() => validateCondition({ exists: 'role.mystery' }, DOCUMENT))).toBe('E_ATTRIBUTE_UNKNOWN');
+    expect(refusalCode(() => validateConditionWith(VOCABULARY, { exists: 'resource.mystery' }, DOCUMENT))).toBe(
+      'E_ATTRIBUTE_UNKNOWN',
+    );
+    expect(refusalCode(() => validateConditionWith(VOCABULARY, { exists: 'role.mystery' }, DOCUMENT))).toBe(
+      'E_ATTRIBUTE_UNKNOWN',
+    );
   });
 
   it('refuses an unknown operator as E_CONDITION_INVALID', () => {
-    expect(refusalCode(() => validateCondition({ contains: ['context.purpose', 'audit'] }, DOCUMENT))).toBe(
-      'E_CONDITION_INVALID',
-    );
+    expect(
+      refusalCode(() => validateConditionWith(VOCABULARY, { contains: ['context.purpose', 'audit'] }, DOCUMENT)),
+    ).toBe('E_CONDITION_INVALID');
   });
 
   it('names the malformed shape, reference, attr or bound in its refusal detail', () => {
-    expect(refusalOf(() => validateCondition({ eq: ['resource.region', 'eu'] }, 'novadb.mystery')).detail).toBe(
-      'resource type novadb.mystery is not in the standard table',
-    );
-    expect(refusalOf(() => validateCondition({ exists: 'resource.mystery' }, DOCUMENT)).detail).toBe(
+    expect(
+      refusalOf(() => validateConditionWith(VOCABULARY, { eq: ['resource.region', 'eu'] }, 'fixture.mystery')).detail,
+    ).toBe('resource type fixture.mystery is not in the vocabulary');
+    expect(refusalOf(() => validateConditionWith(VOCABULARY, { exists: 'resource.mystery' }, DOCUMENT)).detail).toBe(
       'resource attribute mystery',
     );
-    expect(refusalOf(() => validateCondition({ exists: 'role.mystery' }, DOCUMENT)).detail).toBe(
+    expect(refusalOf(() => validateConditionWith(VOCABULARY, { exists: 'role.mystery' }, DOCUMENT)).detail).toBe(
       'role attribute mystery',
     );
-    expect(refusalOf(() => validateCondition('x' as unknown as Condition, DOCUMENT)).detail).toBe(
+    expect(refusalOf(() => validateConditionWith(VOCABULARY, 'x' as unknown as Condition, DOCUMENT)).detail).toBe(
       'condition must be an object',
     );
-    expect(refusalOf(() => validateCondition([] as unknown as Condition, DOCUMENT)).detail).toBe(
+    expect(refusalOf(() => validateConditionWith(VOCABULARY, [] as unknown as Condition, DOCUMENT)).detail).toBe(
       'condition must be an object',
     );
-    expect(refusalOf(() => validateCondition({} as Condition, DOCUMENT)).detail).toBe(
+    expect(refusalOf(() => validateConditionWith(VOCABULARY, {} as Condition, DOCUMENT)).detail).toBe(
       'condition carries exactly one operator',
     );
     expect(
-      refusalOf(() => validateCondition({ contains: ['context.purpose', 'audit'] } as Condition, DOCUMENT)).detail,
+      refusalOf(() =>
+        validateConditionWith(VOCABULARY, { contains: ['context.purpose', 'audit'] } as Condition, DOCUMENT),
+      ).detail,
     ).toBe('operator contains');
-    expect(refusalOf(() => validateCondition({ all: [] } as Condition, DOCUMENT)).detail).toBe(
+    expect(refusalOf(() => validateConditionWith(VOCABULARY, { all: [] } as Condition, DOCUMENT)).detail).toBe(
       'all takes one to sixteen conditions',
     );
-    expect(refusalOf(() => validateCondition({ any: 'x' } as Condition, DOCUMENT)).detail).toBe(
+    expect(refusalOf(() => validateConditionWith(VOCABULARY, { any: 'x' } as Condition, DOCUMENT)).detail).toBe(
       'any takes one to sixteen conditions',
     );
-    expect(refusalOf(() => validateCondition({ eq: ['context.purpose'] } as Condition, DOCUMENT)).detail).toBe(
-      'eq takes [reference, value]',
-    );
-    expect(refusalOf(() => validateCondition({ in: ['context.purpose', 'audit'] } as Condition, DOCUMENT)).detail).toBe(
-      'in takes a list of one to sixty-four scalars',
-    );
-    expect(refusalOf(() => validateCondition({ lt: ['context.score', 'ten'] } as Condition, DOCUMENT)).detail).toBe(
-      'lt takes a number',
-    );
-    expect(refusalOf(() => validateCondition({ prefix: ['resource.domain', 1] } as Condition, DOCUMENT)).detail).toBe(
-      'prefix takes a string',
-    );
-    expect(refusalOf(() => validateCondition({ exists: 42 } as Condition, DOCUMENT)).detail).toBe(
+    expect(
+      refusalOf(() => validateConditionWith(VOCABULARY, { eq: ['context.purpose'] } as Condition, DOCUMENT)).detail,
+    ).toBe('eq takes [reference, value]');
+    expect(
+      refusalOf(() => validateConditionWith(VOCABULARY, { in: ['context.purpose', 'audit'] } as Condition, DOCUMENT))
+        .detail,
+    ).toBe('in takes a list of one to sixty-four scalars');
+    expect(
+      refusalOf(() => validateConditionWith(VOCABULARY, { lt: ['context.score', 'ten'] } as Condition, DOCUMENT))
+        .detail,
+    ).toBe('lt takes a number');
+    expect(
+      refusalOf(() => validateConditionWith(VOCABULARY, { prefix: ['resource.domain', 1] } as Condition, DOCUMENT))
+        .detail,
+    ).toBe('prefix takes a string');
+    expect(refusalOf(() => validateConditionWith(VOCABULARY, { exists: 42 } as Condition, DOCUMENT)).detail).toBe(
       'reference 42 must be namespaced',
     );
-    expect(refusalOf(() => validateCondition({ exists: 'subject.id' } as Condition, DOCUMENT)).detail).toBe(
-      'reference subject.id must be namespaced',
-    );
+    expect(
+      refusalOf(() => validateConditionWith(VOCABULARY, { exists: 'subject.id' } as Condition, DOCUMENT)).detail,
+    ).toBe('reference subject.id must be namespaced');
     const coercibleRef = { toString: () => 'context.x' };
-    expect(refusalCode(() => validateCondition({ eq: [coercibleRef, 'x'] } as unknown as Condition, DOCUMENT))).toBe(
-      'E_CONDITION_INVALID',
-    );
-    expect(refusalCode(() => validateCondition({ eq: ['resource.mystery', 'x'] } as Condition, DOCUMENT))).toBe(
-      'E_ATTRIBUTE_UNKNOWN',
-    );
+    expect(
+      refusalCode(() =>
+        validateConditionWith(VOCABULARY, { eq: [coercibleRef, 'x'] } as unknown as Condition, DOCUMENT),
+      ),
+    ).toBe('E_CONDITION_INVALID');
+    expect(
+      refusalCode(() => validateConditionWith(VOCABULARY, { eq: ['resource.mystery', 'x'] } as Condition, DOCUMENT)),
+    ).toBe('E_ATTRIBUTE_UNKNOWN');
     const budget = refusalOf(() => {
       const leaves = (count: number): Condition => ({
         all: Array.from({ length: count }, () => ({ exists: 'context.x' })),
       });
-      validateCondition({ all: [leaves(16), leaves(16), leaves(16), leaves(12)] }, DOCUMENT);
+      validateConditionWith(VOCABULARY, { all: [leaves(16), leaves(16), leaves(16), leaves(12)] }, DOCUMENT);
     });
     expect(budget.detail).toBe('condition exceeds the node budget');
     const depthBudget = refusalOf(() => {
       let nested: Condition = { exists: 'context.x' };
       for (let i = 0; i < 9; i++) nested = { all: [nested] };
-      validateCondition(nested, DOCUMENT);
+      validateConditionWith(VOCABULARY, nested, DOCUMENT);
     });
     expect(depthBudget.detail).toBe('condition exceeds the nesting budget');
   });
 
   it('accepts a single child under all and any and a full list of sixty-four', () => {
-    expect(() => validateCondition({ all: [{ exists: 'context.x' }] }, DOCUMENT)).not.toThrow();
-    expect(() => validateCondition({ any: [{ exists: 'context.x' }] }, DOCUMENT)).not.toThrow();
+    expect(() => validateConditionWith(VOCABULARY, { all: [{ exists: 'context.x' }] }, DOCUMENT)).not.toThrow();
+    expect(() => validateConditionWith(VOCABULARY, { any: [{ exists: 'context.x' }] }, DOCUMENT)).not.toThrow();
     const sixtyFour = Array.from({ length: 64 }, () => 'audit');
-    expect(() => validateCondition({ in: ['context.purpose', sixtyFour] }, DOCUMENT)).not.toThrow();
-    expect(() => validateCondition({ nin: ['context.purpose', sixtyFour] }, DOCUMENT)).not.toThrow();
+    expect(() => validateConditionWith(VOCABULARY, { in: ['context.purpose', sixtyFour] }, DOCUMENT)).not.toThrow();
+    expect(() => validateConditionWith(VOCABULARY, { nin: ['context.purpose', sixtyFour] }, DOCUMENT)).not.toThrow();
   });
 
   it('refuses malformed shapes and bad references as E_CONDITION_INVALID', () => {
@@ -358,7 +411,9 @@ describe('IT-322.4 — the closed condition language validates refs, shapes and 
       { prefix: ['resource.domain', 1] },
     ];
     for (const condition of bad) {
-      expect(refusalCode(() => validateCondition(condition as Condition, DOCUMENT))).toBe('E_CONDITION_INVALID');
+      expect(refusalCode(() => validateConditionWith(VOCABULARY, condition as Condition, DOCUMENT))).toBe(
+        'E_CONDITION_INVALID',
+      );
     }
   });
 
@@ -368,8 +423,8 @@ describe('IT-322.4 — the closed condition language validates refs, shapes and 
     });
     const atLimit: Condition = { all: [leaves(16), leaves(16), leaves(16), leaves(11)] };
     const overLimit: Condition = { all: [leaves(16), leaves(16), leaves(16), leaves(12)] };
-    expect(() => validateCondition(atLimit, DOCUMENT)).not.toThrow();
-    expect(refusalCode(() => validateCondition(overLimit, DOCUMENT))).toBe('E_CONDITION_INVALID');
+    expect(() => validateConditionWith(VOCABULARY, atLimit, DOCUMENT)).not.toThrow();
+    expect(refusalCode(() => validateConditionWith(VOCABULARY, overLimit, DOCUMENT))).toBe('E_CONDITION_INVALID');
   });
 
   it('accepts nesting of depth 8 and refuses depth 9', () => {
@@ -378,15 +433,15 @@ describe('IT-322.4 — the closed condition language validates refs, shapes and 
       for (let i = 0; i < depth; i++) condition = { not: condition };
       return condition;
     };
-    expect(() => validateCondition(nestedNot(8), DOCUMENT)).not.toThrow();
-    expect(refusalCode(() => validateCondition(nestedNot(9), DOCUMENT))).toBe('E_CONDITION_INVALID');
+    expect(() => validateConditionWith(VOCABULARY, nestedNot(8), DOCUMENT)).not.toThrow();
+    expect(refusalCode(() => validateConditionWith(VOCABULARY, nestedNot(9), DOCUMENT))).toBe('E_CONDITION_INVALID');
     const nestedAll = (depth: number): Condition => {
       let condition: Condition = { exists: 'context.x' };
       for (let i = 0; i < depth; i++) condition = { all: [condition] };
       return condition;
     };
-    expect(() => validateCondition(nestedAll(8), DOCUMENT)).not.toThrow();
-    expect(refusalCode(() => validateCondition(nestedAll(9), DOCUMENT))).toBe('E_CONDITION_INVALID');
+    expect(() => validateConditionWith(VOCABULARY, nestedAll(8), DOCUMENT)).not.toThrow();
+    expect(refusalCode(() => validateConditionWith(VOCABULARY, nestedAll(9), DOCUMENT))).toBe('E_CONDITION_INVALID');
   });
 });
 
@@ -464,35 +519,35 @@ describe('IT-322.5 — the condition evaluator is closed and total', () => {
 describe('IT-322.6 — bindings carry an optional mask evaluated at check time', () => {
   const documentBinding = (overrides: Partial<TenancyBinding> = {}): TenancyBinding => ({
     selector: {
-      type: 'novadb.ontology.document',
+      type: 'fixture.ontology.document',
       resource: { in: ['resource.classification', ['public', 'internal']] },
     },
     effect: 'allow',
-    mask: [{ property: 'urn:novadb:onto:retail#customerSsn', unless: { eq: ['context.purpose', 'audit'] } }],
+    mask: [{ property: 'urn:fixture:onto:retail#customerSsn', unless: { eq: ['context.purpose', 'audit'] } }],
     ...overrides,
   });
 
   const role = {
-    operations: ['novadb.ontology.document:read'],
+    operations: ['fixture.ontology.document:read'],
     attributes: { clearance: 'internal', duty: 'analyst' },
   };
   const resource = {
-    type: 'novadb.ontology.document',
+    type: 'fixture.ontology.document',
     id: 'doc-1',
     attributes: { classification: 'internal', domain: 'retail' },
   };
 
   it('validates the five rows and the mask shape at binding definition', () => {
-    expect(() => validateBinding(documentBinding())).not.toThrow();
+    expect(() => validateBindingWith(VOCABULARY, documentBinding())).not.toThrow();
     expect(() =>
-      validateBinding({
-        selector: { type: 'novadb.ontology.document', role: { eq: ['role.duty', 'auditor'] } },
+      validateBindingWith(VOCABULARY, {
+        selector: { type: 'fixture.ontology.document', role: { eq: ['role.duty', 'auditor'] } },
         effect: 'deny',
       }),
     ).not.toThrow();
     expect(() =>
-      validateBinding({
-        selector: { type: 'novadb.ai.provider' },
+      validateBindingWith(VOCABULARY, {
+        selector: { type: 'fixture.ai.provider' },
         effect: 'allow',
         mask: [{ property: 'secret' }],
       }),
@@ -500,37 +555,37 @@ describe('IT-322.6 — bindings carry an optional mask evaluated at check time',
   });
 
   it('refuses an unknown type, operator, attribute and a nameless mask property', () => {
-    expect(refusalCode(() => validateBinding({ selector: { type: 'novadb.mystery' }, effect: 'allow' }))).toBe(
-      'E_RESOURCE_TYPE_UNKNOWN',
-    );
+    expect(
+      refusalCode(() => validateBindingWith(VOCABULARY, { selector: { type: 'fixture.mystery' }, effect: 'allow' })),
+    ).toBe('E_RESOURCE_TYPE_UNKNOWN');
     expect(
       refusalCode(() =>
-        validateBinding({
-          selector: { type: 'novadb.ontology.document', resource: { contains: ['resource.domain', 'x'] } },
+        validateBindingWith(VOCABULARY, {
+          selector: { type: 'fixture.ontology.document', resource: { contains: ['resource.domain', 'x'] } },
           effect: 'allow',
         }),
       ),
     ).toBe('E_CONDITION_INVALID');
     expect(
       refusalCode(() =>
-        validateBinding({
-          selector: { type: 'novadb.ontology.document', resource: { exists: 'resource.mystery' } },
+        validateBindingWith(VOCABULARY, {
+          selector: { type: 'fixture.ontology.document', resource: { exists: 'resource.mystery' } },
           effect: 'allow',
         }),
       ),
     ).toBe('E_ATTRIBUTE_UNKNOWN');
     expect(
       refusalCode(() =>
-        validateBinding({
-          selector: { type: 'novadb.ontology.document', role: { exists: 'role.mystery' } },
+        validateBindingWith(VOCABULARY, {
+          selector: { type: 'fixture.ontology.document', role: { exists: 'role.mystery' } },
           effect: 'allow',
         }),
       ),
     ).toBe('E_ATTRIBUTE_UNKNOWN');
     expect(
       refusalCode(() =>
-        validateBinding({
-          selector: { type: 'novadb.ontology.document' },
+        validateBindingWith(VOCABULARY, {
+          selector: { type: 'fixture.ontology.document' },
           effect: 'allow',
           mask: [{ property: 'x', unless: { contains: ['context.purpose', 'audit'] } }],
         }),
@@ -538,8 +593,8 @@ describe('IT-322.6 — bindings carry an optional mask evaluated at check time',
     ).toBe('E_CONDITION_INVALID');
     expect(
       refusalCode(() =>
-        validateBinding({
-          selector: { type: 'novadb.ontology.document' },
+        validateBindingWith(VOCABULARY, {
+          selector: { type: 'fixture.ontology.document' },
           effect: 'allow',
           mask: [{ property: '' }],
         }),
@@ -547,20 +602,21 @@ describe('IT-322.6 — bindings carry an optional mask evaluated at check time',
     ).toBe('E_CONDITION_INVALID');
     expect(
       refusalOf(() =>
-        validateBinding({
-          selector: { type: 'novadb.ontology.document' },
+        validateBindingWith(VOCABULARY, {
+          selector: { type: 'fixture.ontology.document' },
           effect: 'allow',
           mask: [{ property: '' }],
         }),
       ).detail,
     ).toBe('mask property must be a non-empty string');
-    expect(refusalOf(() => validateBinding({ selector: { type: 'novadb.mystery' }, effect: 'allow' })).detail).toBe(
-      'resource type novadb.mystery is not in the standard table',
-    );
+    expect(
+      refusalOf(() => validateBindingWith(VOCABULARY, { selector: { type: 'fixture.mystery' }, effect: 'allow' }))
+        .detail,
+    ).toBe('resource type fixture.mystery is not in the vocabulary');
     expect(
       refusalCode(() =>
-        validateBinding({
-          selector: { type: 'novadb.ontology.document' },
+        validateBindingWith(VOCABULARY, {
+          selector: { type: 'fixture.ontology.document' },
           effect: 'allow',
           mask: [{ property: 42 as unknown as string }],
         }),
@@ -569,9 +625,9 @@ describe('IT-322.6 — bindings carry an optional mask evaluated at check time',
   });
 
   it('reports masked properties under checks.masked on both sides of the condition (H7)', () => {
-    const analytics = checkTenancyAccess({
+    const analytics = checkTenancyAccessWith(VOCABULARY, {
       tenant: { status: 'active' },
-      operation: 'novadb.ontology.document:read',
+      operation: 'fixture.ontology.document:read',
       role,
       resource,
       bindings: [documentBinding()],
@@ -579,11 +635,11 @@ describe('IT-322.6 — bindings carry an optional mask evaluated at check time',
     });
     expect(analytics).toStrictEqual({
       allowed: true,
-      checks: { masked: ['urn:novadb:onto:retail#customerSsn'] },
+      checks: { masked: ['urn:fixture:onto:retail#customerSsn'] },
     });
-    const audit = checkTenancyAccess({
+    const audit = checkTenancyAccessWith(VOCABULARY, {
       tenant: { status: 'active' },
-      operation: 'novadb.ontology.document:read',
+      operation: 'fixture.ontology.document:read',
       role,
       resource,
       bindings: [documentBinding()],
@@ -593,9 +649,9 @@ describe('IT-322.6 — bindings carry an optional mask evaluated at check time',
   });
 
   it('fails closed when the unless reference is missing, and evaluates each mask in order', () => {
-    const masked = checkTenancyAccess({
+    const masked = checkTenancyAccessWith(VOCABULARY, {
       tenant: { status: 'active' },
-      operation: 'novadb.ontology.document:read',
+      operation: 'fixture.ontology.document:read',
       role,
       resource,
       bindings: [
@@ -610,9 +666,9 @@ describe('IT-322.6 — bindings carry an optional mask evaluated at check time',
       context: {},
     });
     expect(masked).toStrictEqual({ allowed: true, checks: { masked: ['a', 'b'] } });
-    const audit = checkTenancyAccess({
+    const audit = checkTenancyAccessWith(VOCABULARY, {
       tenant: { status: 'active' },
-      operation: 'novadb.ontology.document:read',
+      operation: 'fixture.ontology.document:read',
       role,
       resource,
       bindings: [
@@ -627,20 +683,20 @@ describe('IT-322.6 — bindings carry an optional mask evaluated at check time',
       context: { purpose: 'audit' },
     });
     expect(audit).toStrictEqual({ allowed: true, checks: { masked: ['b'] } });
-    const unmasked = checkTenancyAccess({
+    const unmasked = checkTenancyAccessWith(VOCABULARY, {
       tenant: { status: 'active' },
-      operation: 'novadb.ontology.document:read',
+      operation: 'fixture.ontology.document:read',
       role,
       resource,
       bindings: [documentBinding({ mask: [] })],
     });
     expect(unmasked).toStrictEqual({ allowed: true, checks: { masked: [] } });
-    const noMask = checkTenancyAccess({
+    const noMask = checkTenancyAccessWith(VOCABULARY, {
       tenant: { status: 'active' },
-      operation: 'novadb.ontology.document:read',
+      operation: 'fixture.ontology.document:read',
       role,
       resource,
-      bindings: [{ selector: { type: 'novadb.ontology.document' }, effect: 'allow' }],
+      bindings: [{ selector: { type: 'fixture.ontology.document' }, effect: 'allow' }],
     });
     expect(noMask).toStrictEqual({ allowed: true, checks: { masked: [] } });
   });
@@ -649,14 +705,14 @@ describe('IT-322.6 — bindings carry an optional mask evaluated at check time',
     const allow = documentBinding();
     const deny: TenancyBinding = {
       selector: {
-        type: 'novadb.ontology.document',
+        type: 'fixture.ontology.document',
         resource: { in: ['resource.classification', ['public', 'internal']] },
       },
       effect: 'deny',
     };
-    const denied = checkTenancyAccess({
+    const denied = checkTenancyAccessWith(VOCABULARY, {
       tenant: { status: 'active' },
-      operation: 'novadb.ontology.document:read',
+      operation: 'fixture.ontology.document:read',
       role,
       resource,
       bindings: [allow, deny],
@@ -664,12 +720,12 @@ describe('IT-322.6 — bindings carry an optional mask evaluated at check time',
     });
     expect(denied).toStrictEqual({ allowed: false, code: 'E_EXPLICIT_DENY', checks: { masked: [] } });
     const conditionalDeny: TenancyBinding = {
-      selector: { type: 'novadb.ontology.document', resource: { eq: ['resource.classification', 'confidential'] } },
+      selector: { type: 'fixture.ontology.document', resource: { eq: ['resource.classification', 'confidential'] } },
       effect: 'deny',
     };
-    const allowed = checkTenancyAccess({
+    const allowed = checkTenancyAccessWith(VOCABULARY, {
       tenant: { status: 'active' },
-      operation: 'novadb.ontology.document:read',
+      operation: 'fixture.ontology.document:read',
       role,
       resource,
       bindings: [allow, conditionalDeny],
@@ -681,35 +737,35 @@ describe('IT-322.6 — bindings carry an optional mask evaluated at check time',
   it('keeps the first matching allow and names an unmet condition', () => {
     const first = documentBinding({ mask: [{ property: 'first', unless: { eq: ['context.purpose', 'audit'] } }] });
     const second = documentBinding({ mask: [{ property: 'second', unless: { eq: ['context.purpose', 'audit'] } }] });
-    const allowed = checkTenancyAccess({
+    const allowed = checkTenancyAccessWith(VOCABULARY, {
       tenant: { status: 'active' },
-      operation: 'novadb.ontology.document:read',
+      operation: 'fixture.ontology.document:read',
       role,
       resource,
       bindings: [first, second],
     });
     expect(allowed).toStrictEqual({ allowed: true, checks: { masked: ['first'] } });
-    const unmet = checkTenancyAccess({
+    const unmet = checkTenancyAccessWith(VOCABULARY, {
       tenant: { status: 'active' },
-      operation: 'novadb.ontology.document:read',
+      operation: 'fixture.ontology.document:read',
       role,
       resource,
       bindings: [
         {
-          selector: { type: 'novadb.ontology.document', resource: { eq: ['resource.domain', 'health'] } },
+          selector: { type: 'fixture.ontology.document', resource: { eq: ['resource.domain', 'health'] } },
           effect: 'allow',
         },
       ],
     });
     expect(unmet).toStrictEqual({ allowed: false, code: 'E_CONDITION_UNMET', checks: { masked: [] } });
-    const roleUnmet = checkTenancyAccess({
+    const roleUnmet = checkTenancyAccessWith(VOCABULARY, {
       tenant: { status: 'active' },
-      operation: 'novadb.ontology.document:read',
+      operation: 'fixture.ontology.document:read',
       role,
       resource,
       bindings: [
         {
-          selector: { type: 'novadb.ontology.document', role: { eq: ['role.duty', 'auditor'] } },
+          selector: { type: 'fixture.ontology.document', role: { eq: ['role.duty', 'auditor'] } },
           effect: 'allow',
         },
       ],
@@ -720,35 +776,37 @@ describe('IT-322.6 — bindings carry an optional mask evaluated at check time',
   it('refuses with E_NOT_GRANTED when there is no role, resource, operation or binding', () => {
     const base = {
       tenant: { status: 'active' as const },
-      operation: 'novadb.ontology.document:read',
+      operation: 'fixture.ontology.document:read',
       role,
       resource,
       bindings: [documentBinding()],
     };
-    expect(checkTenancyAccess({ ...base, role: null })).toStrictEqual({
+    expect(checkTenancyAccessWith(VOCABULARY, { ...base, role: null })).toStrictEqual({
       allowed: false,
       code: 'E_NOT_GRANTED',
       checks: { masked: [] },
     });
-    expect(checkTenancyAccess({ ...base, resource: null })).toStrictEqual({
-      allowed: false,
-      code: 'E_NOT_GRANTED',
-      checks: { masked: [] },
-    });
-    expect(checkTenancyAccess({ ...base, operation: 'novadb.ontology.document:publish' })).toStrictEqual({
-      allowed: false,
-      code: 'E_NOT_GRANTED',
-      checks: { masked: [] },
-    });
-    expect(checkTenancyAccess({ ...base, bindings: [] })).toStrictEqual({
+    expect(checkTenancyAccessWith(VOCABULARY, { ...base, resource: null })).toStrictEqual({
       allowed: false,
       code: 'E_NOT_GRANTED',
       checks: { masked: [] },
     });
     expect(
-      checkTenancyAccess({
+      checkTenancyAccessWith(VOCABULARY, { ...base, operation: 'fixture.ontology.document:publish' }),
+    ).toStrictEqual({
+      allowed: false,
+      code: 'E_NOT_GRANTED',
+      checks: { masked: [] },
+    });
+    expect(checkTenancyAccessWith(VOCABULARY, { ...base, bindings: [] })).toStrictEqual({
+      allowed: false,
+      code: 'E_NOT_GRANTED',
+      checks: { masked: [] },
+    });
+    expect(
+      checkTenancyAccessWith(VOCABULARY, {
         ...base,
-        bindings: [{ selector: { type: 'novadb.table' }, effect: 'allow' }],
+        bindings: [{ selector: { type: 'fixture.table' }, effect: 'allow' }],
       }),
     ).toStrictEqual({ allowed: false, code: 'E_NOT_GRANTED', checks: { masked: [] } });
   });
@@ -757,30 +815,30 @@ describe('IT-322.6 — bindings carry an optional mask evaluated at check time',
     const tenant = { status: 'active' as 'active' | 'suspended' };
     const bindings: TenancyBinding[] = [
       {
-        selector: { type: 'novadb.ontology.document', resource: { eq: ['resource.domain', 'health'] } },
+        selector: { type: 'fixture.ontology.document', resource: { eq: ['resource.domain', 'health'] } },
         effect: 'allow',
       },
     ];
     const input = {
       tenant,
-      operation: 'novadb.ontology.document:read',
+      operation: 'fixture.ontology.document:read',
       role,
       resource,
       bindings,
     };
-    expect(checkTenancyAccess(input)).toStrictEqual({
+    expect(checkTenancyAccessWith(VOCABULARY, input)).toStrictEqual({
       allowed: false,
       code: 'E_CONDITION_UNMET',
       checks: { masked: [] },
     });
     tenant.status = 'suspended';
-    expect(checkTenancyAccess(input)).toStrictEqual({
+    expect(checkTenancyAccessWith(VOCABULARY, input)).toStrictEqual({
       allowed: false,
       code: 'E_TENANT_SUSPENDED',
       checks: { masked: [] },
     });
     tenant.status = 'active';
-    expect(checkTenancyAccess(input)).toStrictEqual({
+    expect(checkTenancyAccessWith(VOCABULARY, input)).toStrictEqual({
       allowed: false,
       code: 'E_CONDITION_UNMET',
       checks: { masked: [] },

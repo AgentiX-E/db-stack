@@ -9,9 +9,6 @@
  * check, derived operation naming and every error code are owned here and are the
  * same for every host.
  *
- * The standard table exported by `StandardTenancy.ts` is a compatibility view of
- * one host's vocabulary; it is data, not part of this module.
- *
  * Opt-in primitive: pure data and functions, no I/O, no runtime dependency.
  */
 
@@ -230,7 +227,7 @@ export function validateResourceAttributesWith(
 ): void {
   const row = schemaOf(vocabulary, type);
   if (row === undefined) {
-    refuse('E_RESOURCE_TYPE_UNKNOWN', `resource type ${type} is not in the standard table`);
+    refuse('E_RESOURCE_TYPE_UNKNOWN', `resource type ${type} is not in the vocabulary`);
   }
   for (const [attr, value] of Object.entries(attributes)) {
     const domain = domainOf(row, attr);
@@ -251,7 +248,7 @@ export function validateResourceAttributesWith(
 export function validateRoleOperationsWith(vocabulary: TenancyVocabulary, operations: readonly string[]): void {
   for (const operation of operations) {
     if (!vocabulary.operations.includes(operation)) {
-      refuse('E_OPERATION_UNKNOWN', `operation ${operation} is not in the standard operation table`);
+      refuse('E_OPERATION_UNKNOWN', `operation ${operation} is not in the vocabulary`);
     }
   }
 }
@@ -348,7 +345,7 @@ export function validateConditionWith(
 ): void {
   const row = schemaOf(vocabulary, resourceType);
   if (row === undefined) {
-    refuse('E_RESOURCE_TYPE_UNKNOWN', `resource type ${resourceType} is not in the standard table`);
+    refuse('E_RESOURCE_TYPE_UNKNOWN', `resource type ${resourceType} is not in the vocabulary`);
   }
   validateNode(condition, row, 0, { nodes: 0 });
 }

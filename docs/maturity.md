@@ -158,29 +158,29 @@ the nine edges between former packages that disappeared took their version const
 `node` publishes 755 exports across its twenty-seven entry points, and every one is named somewhere
 under `packages/node/docs/`.
 
-| Module           | Capability                                                                                                    | Verification  |
-| ---------------- | ------------------------------------------------------------------------------------------------------------- | ------------- |
-| `core`           | Base types, provider registry, error hierarchy                                                                | U · I         |
-| `health`         | Awaited liveness/readiness/startup probes, dependency graph                                                   | U · I         |
-| `logger`         | Structured logging, levels, child loggers, backends                                                           | U · I         |
-| `metrics`        | Counters, gauges, histograms, sink fan-out                                                                    | U · I         |
-| `monitor`        | Alert rules, thresholds, de-duplication                                                                       | U · I         |
-| `backup`         | Capture, digests, bucket confirmation, durable inventory, PITR                                                | U · I · M · P |
-| `maintenance`    | Maintenance windows, occurrence projection                                                                    | U · I · M     |
-| `auth`           | Authentication interfaces and opt-in identity decision primitives, including the standard resource-type table | U · I · M     |
-| `security`       | Key rotation, envelope encryption, tamper-evident audit chain                                                 | U · I · M     |
-| `audit`          | Append-only storage, per-writer hash chain, verify, read/write ports                                          | U · I · M · P |
-| `observability`  | W3C trace context, OpenTelemetry export                                                                       | U · I         |
-| `otel`           | OpenTelemetry bridge for metrics and traces                                                                   | U · I         |
-| `autotuner`      | Parameter tuning from workload analysis                                                                       | U · I         |
-| `autoscaler`     | Scaling recommendations from multi-dimensional metrics                                                        | U · I         |
-| `chaosengine`    | Fault definitions and the experiment runner                                                                   | U · I         |
-| `circuitbreaker` | Per-dependency breakers                                                                                       | U · I · B     |
-| `configwatcher`  | Config watching, hot reload, validation                                                                       | U · I         |
-| `contract`       | One owner for implementation choice: ordered keys, refused ties, a replayable id                              | U · I · E · M |
-| `memoryguard`    | Heap pressure, eviction, OOM avoidance                                                                        | U · I         |
-| `rollingupgrade` | Upgrade plans, batching and health gating                                                                     | U · I         |
-| `slacollector`   | SLA recording, compliance, violation log, uptime                                                              | U · I         |
+| Module           | Capability                                                                                                                 | Verification  |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| `core`           | Base types, provider registry, error hierarchy                                                                             | U · I         |
+| `health`         | Awaited liveness/readiness/startup probes, dependency graph                                                                | U · I         |
+| `logger`         | Structured logging, levels, child loggers, backends                                                                        | U · I         |
+| `metrics`        | Counters, gauges, histograms, sink fan-out                                                                                 | U · I         |
+| `monitor`        | Alert rules, thresholds, de-duplication                                                                                    | U · I         |
+| `backup`         | Capture, digests, bucket confirmation, durable inventory, PITR                                                             | U · I · M · P |
+| `maintenance`    | Maintenance windows, occurrence projection                                                                                 | U · I · M     |
+| `auth`           | Authentication interfaces and opt-in identity decision primitives, including the explicit host-supplied tenancy vocabulary | U · I · M     |
+| `security`       | Key rotation, envelope encryption, tamper-evident audit chain                                                              | U · I · M     |
+| `audit`          | Append-only storage, per-writer hash chain, verify, read/write ports                                                       | U · I · M · P |
+| `observability`  | W3C trace context, OpenTelemetry export                                                                                    | U · I         |
+| `otel`           | OpenTelemetry bridge for metrics and traces                                                                                | U · I         |
+| `autotuner`      | Parameter tuning from workload analysis                                                                                    | U · I         |
+| `autoscaler`     | Scaling recommendations from multi-dimensional metrics                                                                     | U · I         |
+| `chaosengine`    | Fault definitions and the experiment runner                                                                                | U · I         |
+| `circuitbreaker` | Per-dependency breakers                                                                                                    | U · I · B     |
+| `configwatcher`  | Config watching, hot reload, validation                                                                                    | U · I         |
+| `contract`       | One owner for implementation choice: ordered keys, refused ties, a replayable id                                           | U · I · E · M |
+| `memoryguard`    | Heap pressure, eviction, OOM avoidance                                                                                     | U · I         |
+| `rollingupgrade` | Upgrade plans, batching and health gating                                                                                  | U · I         |
+| `slacollector`   | SLA recording, compliance, violation log, uptime                                                                           | U · I         |
 
 `autoscaler` and `rollingupgrade` are the cases that show where the line was drawn: both returned
 a `string[]` of node ids and did no IO at all, so both stayed in `node`. Turning
@@ -9869,3 +9869,42 @@ local preflight 21 / 21 at `1e601f2` (wire `bc57616`); CI run
 The Helm operator controller remains out of scope by requirement (no Docker or Helm support).
 The P3 backlog (`pauseAt` / `resumeAt` decision, F-07 orchestration half, P2-4 harness child
 instrumentation) remains open.
+
+## IT-372 — Remove the host tenancy compatibility surface and gate host coupling
+
+Issue #24 measured two remaining host-shaped tenancy entry points after IT-357: `StandardTenancy.ts`
+exported default-vocabulary validation and access wrappers over a built-in table, and
+`LegacyHostVocabulary.ts` carried an eleven-row host vocabulary, so every validation function in
+the primitive still defaulted to that host table. IT-372 deletes both compatibility modules, makes
+every `*With` call name its vocabulary explicitly, rewrites the auth suites onto fixture tables,
+adds a structural host-coupling gate (R1–R7) to `verify`, preflight and CI, and closes the
+`TenancyVocabulary.ts` mutation survivors at 100.00 %.
+
+### Changes
+
+| Area                  | Change                                                                                                                                                                                                                                                                                                                                                        | Files                                                                                                                                                                                     |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Compatibility removal | deleted `LegacyHostVocabulary.ts` (eleven host resource rows) and `StandardTenancy.ts` (default-vocabulary wrappers and re-exports); `auth/index.ts` now exports `./identity/TenancyVocabulary.js`                                                                                                                                                            | `packages/node/src/auth/identity/LegacyHostVocabulary.ts` (removed), `StandardTenancy.ts` (removed), `packages/node/src/auth/index.ts`                                                    |
+| Explicit vocabulary   | `defineTenancyVocabulary`, the five `*With` functions and `TenancyVocabularyError` stay the only tenancy entry points; refusal details now say "is not in the vocabulary" instead of naming a standard table; primitive sources carry no host literal or host table marker                                                                                    | `packages/node/src/auth/identity/TenancyVocabulary.ts`                                                                                                                                    |
+| Tests                 | IT322 (33 cases), IT351 (10), IT355 (19) and IT357 (12) migrated to fixture vocabularies; IT357 pins 25 malformed inputs with their exact detail, frozen attribute rows, an unknown-type deny with a permissive matching binding, the explicit-vocabulary export set and the absent compatibility modules                                                     | `packages/node/src/auth/__tests__/IT322-standard-tenancy.test.ts`, `IT351-virtualization-vocabulary.test.ts`, `IT355-subject-conditions.test.ts`, `IT357-host-tenancy-vocabulary.test.ts` |
+| Host-coupling gate    | new `scripts/check-host-coupling.mjs` with R1–R7 (host-free primitive sources, explicit `*With` signatures, neutral imports, unreachable compatibility modules, manifest/neutrality closure, root script registration, verify/preflight/CI wiring), `--root` / `--verbose` CLI and importable `checkTree`; 13 self-tests cover every rule plus CLI exit codes | `scripts/check-host-coupling.mjs`, `scripts/check-host-coupling.test.mjs`                                                                                                                 |
+| Gate wiring           | `check:host-coupling` registered in root `package.json`, added to `verify` after `check:neutrality`, added as a `preflight` step (22 steps) and run by the CI quality job                                                                                                                                                                                     | `package.json`, `scripts/preflight.mjs`, `.github/workflows/ci.yml`                                                                                                                       |
+| Mutation closure      | `TenancyVocabulary.ts` targeted mutation reaches 100.00 % — 511 killed, 0 survived, 0 timeout, 25 static mutants ignored; removed the two compatibility files from the node mutation target and refreshed the suite comments                                                                                                                                  | `reports/mutation/node.json`, `mutation/targets.mjs`, `packages/node/vitest.mutation.config.ts`, `packages/node/src/auth/identity/TenancyVocabulary.ts`                                   |
+| Docs                  | identity API page rewritten around `defineTenancyVocabulary` and the five `*With` calls; node README test counts refreshed to 4 876; CHANGELOG and internal tenancy design updated for the explicit-vocabulary seam                                                                                                                                           | `packages/node/docs/auth/api/identity.md`, `packages/node/docs/auth/README.md`, `packages/node/README.md`, `packages/node/CHANGELOG.md`, `design/TENANCY-SEAM-DESIGN.md`                  |
+
+### Acceptance
+
+| Criterion         | Result                                                                                                                                                                                             |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| node suite        | 4 876 cases in 292 files, coverage exit 0; totals 99.81 / 99.30 / 100 / 99.81                                                                                                                      |
+| tenancy primitive | `TenancyVocabulary.ts` coverage 100 / 100 / 100 / 100; targeted mutation **100.00 %** — 511 killed, 0 survived, 0 timeout, 25 static mutants ignored                                               |
+| affected suites   | IT322 33, IT351 10, IT355 19, IT357 12 — 74 cases green                                                                                                                                            |
+| structural gate   | `check:host-coupling` R1–R7 green on the tree, non-zero on an injected host literal; 13 / 13 self-tests green                                                                                      |
+| static gates      | `check:gates`, `check:english`, `check:docs-api`, `check:doc-examples` (83 pages), `check:script-coverage`, `check:test-counts`, `lint:root`, `format:check`, `typecheck`, `typecheck:tests` green |
+
+### Residue
+
+The host compatibility removal is complete with zero mutation survivors on the primitive. The
+P3 backlog (the `pauseAt` / `resumeAt` decision, F-07 orchestration half, P2-4 harness child
+instrumentation, P2-14's remaining mutation modules and P3-80c control-plane survivors) remains
+open; the Helm operator controller stays out of scope by requirement (no Docker or Helm support).

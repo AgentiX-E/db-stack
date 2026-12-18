@@ -248,12 +248,10 @@ export default defineConfig({
       'src/security/__tests__/IT152-constructor-work-factor.test.ts',
       'src/security/__tests__/IT157-salt-at-construction.test.ts',
       'src/security/impl/KeyRotationManager.monotonic.test.ts',
-      // IT-323: the standard resource-type table and its condition/mask evaluator
-      // joined the node target. This is the one unit-level suite that imports the
-      // mutated module, so `check:gates`' import derivation names it here.
+      // IT-322 / IT-351 / IT-372: the fixture-vocabulary validation, mask and
+      // condition cases import the mutated TenancyVocabulary primitive, so the
+      // import derivation names both suites here.
       'src/auth/__tests__/IT322-standard-tenancy.test.ts',
-      // IT-351: the two additive virtualization rows keep the same closed table and
-      // condition language as the mutated StandardTenancy module.
       'src/auth/__tests__/IT351-virtualization-vocabulary.test.ts',
       // IT-352: SSO verifier, JWKS lifecycle, claim projection and audited identity blocks.
       'src/auth/__tests__/IT352-sso-verifier.test.ts',
@@ -269,7 +267,7 @@ export default defineConfig({
       'src/auth/__tests__/IT355-subject-conditions.test.ts',
       // IT-356: the IStorageBackend conformance suite and cloud-vendor-free manifest.
       'src/backup/__tests__/IT356-storage-backend-conformance.test.ts',
-      // IT-357: host-supplied tenancy vocabulary, legacy compatibility and neutral manifest block.
+      // IT-357: host-supplied explicit tenancy vocabulary and neutral manifest block.
       'src/auth/__tests__/IT357-host-tenancy-vocabulary.test.ts',
       // IT-324: the rehearsal order, the horizon's inclusive boundary and the decimal
       // branch of `compareLsn`. The suite imports `BackupManager` directly and spawns

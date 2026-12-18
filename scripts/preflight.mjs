@@ -98,6 +98,10 @@ export const STEPS = [
     why: "no consumer lexicon in product sources, tests or docs",
   },
   {
+    script: "check:host-coupling",
+    why: "the tenancy primitive stays host-free and explicit",
+  },
+  {
     script: "check:dependency-closure",
     why: "no cloud-vendor SDK in base manifests or product sources",
   },

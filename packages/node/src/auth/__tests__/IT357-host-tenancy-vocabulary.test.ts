@@ -1,38 +1,35 @@
 /**
  * IT-357 — the host-supplied tenancy vocabulary and the neutral manifest block
- * (issue #23).
+ * (issue #23; explicit-vocabulary migration in IT-372 / issue #24).
  *
  * The primitive contains no host-named resource literal: a host defines its table
- * with `defineTenancyVocabulary`, passes it to the same validation and access
- * functions, and gets the same condition language, binding masks, refusals and
- * check results. The legacy standard table remains a compatibility view of one
- * host's rows and stays byte-identical for existing callers. Package manifests
- * carry the neutral `stack` block with `novadb` accepted as an alias.
+ * with `defineTenancyVocabulary`, passes it explicitly to every validation and
+ * access function, and gets the same condition language, binding masks, refusals
+ * and check results. There is no default vocabulary and no host compatibility
+ * module. Package manifests carry the neutral `stack` block with `novadb`
+ * accepted as an alias.
  */
 
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import * as tenancy from '../identity/TenancyVocabulary.js';
 import {
   CONDITION_OPERATORS,
   SHARED_ATTRIBUTES,
-  STANDARD_OPERATIONS,
-  STANDARD_RESOURCE_TYPES,
-  STANDARD_VOCABULARY,
   TenancyVocabularyError,
-  checkTenancyAccess,
+  checkTenancyAccessWith,
   defineTenancyVocabulary,
   evaluateCondition,
-  validateBinding,
-  validateCondition,
-  validateResourceAttributes,
-  validateRoleOperations,
-  type ResourceTypeSchema,
+  validateBindingWith,
+  validateConditionWith,
+  validateResourceAttributesWith,
+  validateRoleOperationsWith,
   type TenancyBinding,
   type TenancyVocabulary,
   type TenancyVocabularyErrorCode,
-} from '../identity/StandardTenancy.js';
+} from '../identity/TenancyVocabulary.js';
 
 const ACME_INPUT = {
   resourceTypes: {
@@ -71,54 +68,166 @@ describe('IT-357.1 — defineTenancyVocabulary builds and freezes a host table',
     expect(Object.isFrozen(ACME.resourceTypes)).toBe(true);
     expect(Object.isFrozen(ACME.resourceTypes['acme.ledger.entry'])).toBe(true);
     expect(Object.isFrozen(ACME.resourceTypes['acme.ledger.entry']!.operations)).toBe(true);
+    expect(Object.isFrozen(ACME.resourceTypes['acme.ledger.entry']!.attributes)).toBe(true);
+    expect(ACME.resourceTypes['acme.ledger.entry']!.attributes).toEqual({
+      account: 'string',
+      currency: ['USD', 'EUR'],
+      sealed: 'boolean',
+    });
+  });
+
+  it('keeps the declared attribute rows and their domains on a table built inside the test', () => {
+    const table = defineTenancyVocabulary({
+      resourceTypes: {
+        'x.y': {
+          operations: ['read'],
+          attributes: { title: 'string', sealed: 'boolean', state: ['draft', 'issued'] },
+        },
+      },
+    });
+    expect(table.resourceTypes['x.y']!.attributes).toEqual({
+      title: 'string',
+      sealed: 'boolean',
+      state: ['draft', 'issued'],
+    });
+    expect(Object.isFrozen(table.resourceTypes['x.y']!.attributes)).toBe(true);
+    expect(table.operations).toEqual(['x.y:read']);
   });
 
   it('accepts an empty table as a closed vocabulary with no operations', () => {
     const empty = defineTenancyVocabulary({ resourceTypes: {} });
     expect(empty.operations).toEqual([]);
-    expect(code(() => validateRoleOperations(['anything:read'], empty))).toBe('E_OPERATION_UNKNOWN');
+    expect(code(() => validateRoleOperationsWith(empty, ['anything:read']))).toBe('E_OPERATION_UNKNOWN');
   });
 
-  it('refuses every malformed vocabulary shape with E_VOCABULARY_INVALID', () => {
-    const badInputs: unknown[] = [
-      null,
-      [],
-      'table',
-      { resourceTypes: null },
-      { resourceTypes: [] },
-      { resourceTypes: { '': { operations: ['read'], attributes: {} } } },
-      { resourceTypes: { 'bad:name': { operations: ['read'], attributes: {} } } },
-      { resourceTypes: { 'x.y': null } },
-      { resourceTypes: { 'x.y': { operations: [], attributes: {} } } },
-      { resourceTypes: { 'x.y': { operations: ['a', 'a'], attributes: {} } } },
-      { resourceTypes: { 'x.y': { operations: [''], attributes: {} } } },
-      { resourceTypes: { 'x.y': { operations: ['bad:verb'], attributes: {} } } },
-      { resourceTypes: { 'x.y': { operations: ['read'], attributes: null } } },
-      { resourceTypes: { 'x.y': { operations: ['read'], attributes: { '': 'string' } } } },
-      { resourceTypes: { 'x.y': { operations: ['read'], attributes: { a: 'number' } } } },
-      { resourceTypes: { 'x.y': { operations: ['read'], attributes: { a: [] } } } },
-      { resourceTypes: { 'x.y': { operations: ['read'], attributes: { a: [1] } } } },
-      { resourceTypes: { 'x.y': { operations: ['read'], attributes: { a: ['one', 'one'] } } } },
+  it('refuses every malformed vocabulary shape with a precise E_VOCABULARY_INVALID detail', () => {
+    const invalidInput = 'tenancy vocabulary input must be an object';
+    const invalidResourceTypes = 'tenancy vocabulary resourceTypes must be an object';
+    const badInputs: Array<{ input: unknown; detail: string }> = [
+      { input: null, detail: invalidInput },
+      { input: undefined, detail: invalidInput },
+      { input: [], detail: invalidInput },
+      { input: 'table', detail: invalidInput },
+      { input: { resourceTypes: null }, detail: invalidResourceTypes },
+      { input: { resourceTypes: undefined }, detail: invalidResourceTypes },
+      { input: { resourceTypes: [] }, detail: invalidResourceTypes },
+      { input: { resourceTypes: 'rows' }, detail: invalidResourceTypes },
+      {
+        input: { resourceTypes: { '': { operations: ['read'], attributes: {} } } },
+        detail: 'resource type name  must be non-empty and carry no colon',
+      },
+      {
+        input: { resourceTypes: { 'bad:name': { operations: ['read'], attributes: {} } } },
+        detail: 'resource type name bad:name must be non-empty and carry no colon',
+      },
+      {
+        input: { resourceTypes: { 'x.y': null } },
+        detail: 'resource type x.y must be an object',
+      },
+      {
+        input: { resourceTypes: { 'x.y': 'row' } },
+        detail: 'resource type x.y must be an object',
+      },
+      {
+        input: { resourceTypes: { 'x.y': [] } },
+        detail: 'resource type x.y must be an object',
+      },
+      {
+        input: { resourceTypes: { 'x.y': { operations: [], attributes: {} } } },
+        detail: 'resource type x.y must declare at least one operation',
+      },
+      {
+        input: { resourceTypes: { 'x.y': { attributes: {} } } },
+        detail: 'resource type x.y must declare at least one operation',
+      },
+      {
+        input: { resourceTypes: { 'x.y': { operations: [42], attributes: {} } } },
+        detail: 'resource type x.y has an invalid operation name',
+      },
+      {
+        input: { resourceTypes: { 'x.y': { operations: [''], attributes: {} } } },
+        detail: 'resource type x.y has an invalid operation name',
+      },
+      {
+        input: { resourceTypes: { 'x.y': { operations: ['bad:verb'], attributes: {} } } },
+        detail: 'resource type x.y has an invalid operation name',
+      },
+      {
+        input: { resourceTypes: { 'x.y': { operations: ['a', 'a'], attributes: {} } } },
+        detail: 'resource type x.y repeats operation a',
+      },
+      {
+        input: { resourceTypes: { 'x.y': { operations: ['read'], attributes: null } } },
+        detail: 'resource type x.y attributes must be an object',
+      },
+      {
+        input: { resourceTypes: { 'x.y': { operations: ['read'], attributes: [] } } },
+        detail: 'resource type x.y attributes must be an object',
+      },
+      {
+        input: { resourceTypes: { 'x.y': { operations: ['read'], attributes: 'none' } } },
+        detail: 'resource type x.y attributes must be an object',
+      },
+      {
+        input: { resourceTypes: { 'x.y': { operations: ['read'], attributes: { '': 'string' } } } },
+        detail: 'resource type x.y has an empty attribute name',
+      },
+      {
+        input: { resourceTypes: { 'x.y': { operations: ['read'], attributes: { a: 'number' } } } },
+        detail: 'resource attribute x.y.a must be string, boolean or a non-empty enum',
+      },
+      {
+        input: { resourceTypes: { 'x.y': { operations: ['read'], attributes: { a: [] } } } },
+        detail: 'resource attribute x.y.a must be string, boolean or a non-empty enum',
+      },
+      {
+        input: { resourceTypes: { 'x.y': { operations: ['read'], attributes: { a: [1] } } } },
+        detail: 'resource attribute x.y.a must be string, boolean or a non-empty enum',
+      },
+      {
+        input: { resourceTypes: { 'x.y': { operations: ['read'], attributes: { a: ['one', 1] } } } },
+        detail: 'resource attribute x.y.a must be string, boolean or a non-empty enum',
+      },
+      {
+        input: { resourceTypes: { 'x.y': { operations: ['read'], attributes: { a: [[1]] } } } },
+        detail: 'resource attribute x.y.a must be string, boolean or a non-empty enum',
+      },
+      {
+        input: { resourceTypes: { 'x.y': { operations: ['read'], attributes: { a: [''] } } } },
+        detail: 'resource attribute x.y.a must be string, boolean or a non-empty enum',
+      },
+      {
+        input: { resourceTypes: { 'x.y': { operations: ['read'], attributes: { a: ['one', 'one'] } } } },
+        detail: 'resource attribute x.y.a repeats an enum value',
+      },
     ];
-    for (const input of badInputs) {
-      expect(code(() => defineTenancyVocabulary(input as never))).toBe('E_VOCABULARY_INVALID');
+    for (const { input, detail } of badInputs) {
+      const error = refusal(() => defineTenancyVocabulary(input as never));
+      expect(error.code).toBe('E_VOCABULARY_INVALID');
+      expect(error.detail).toBe(detail);
+      expect(error.message).toBe(`E_VOCABULARY_INVALID: ${detail}`);
     }
   });
 });
 
 describe('IT-357.2 — the same primitive validates and evaluates a synthetic host vocabulary', () => {
   it('validates operations, attributes and conditions against the host table', () => {
-    expect(() => validateRoleOperations(['acme.ledger.entry:read', 'acme.ledger.entry:post'], ACME)).not.toThrow();
-    expect(code(() => validateRoleOperations(['acme.ledger.entry:delete'], ACME))).toBe('E_OPERATION_UNKNOWN');
-    expect(code(() => validateRoleOperations(['acme.ledger.entry:read']))).toBe('E_OPERATION_UNKNOWN');
+    expect(() => validateRoleOperationsWith(ACME, ['acme.ledger.entry:read', 'acme.ledger.entry:post'])).not.toThrow();
+    expect(code(() => validateRoleOperationsWith(ACME, ['acme.ledger.entry:delete']))).toBe('E_OPERATION_UNKNOWN');
+    const empty = defineTenancyVocabulary({ resourceTypes: {} });
+    expect(code(() => validateRoleOperationsWith(empty, ['acme.ledger.entry:read']))).toBe('E_OPERATION_UNKNOWN');
     expect(() =>
-      validateResourceAttributes('acme.ledger.entry', { account: 'a-1', currency: 'USD', region: 'eu' }, ACME),
+      validateResourceAttributesWith(ACME, 'acme.ledger.entry', {
+        account: 'a-1',
+        currency: 'USD',
+        region: 'eu',
+      }),
     ).not.toThrow();
-    expect(code(() => validateResourceAttributes('acme.missing', {}, ACME))).toBe('E_RESOURCE_TYPE_UNKNOWN');
-    expect(code(() => validateResourceAttributes('acme.ledger.entry', { mystery: 1 }, ACME))).toBe(
+    expect(code(() => validateResourceAttributesWith(ACME, 'acme.missing', {}))).toBe('E_RESOURCE_TYPE_UNKNOWN');
+    expect(code(() => validateResourceAttributesWith(ACME, 'acme.ledger.entry', { mystery: 1 }))).toBe(
       'E_ATTRIBUTE_UNKNOWN',
     );
-    expect(code(() => validateResourceAttributes('acme.ledger.entry', { currency: 'GBP' }, ACME))).toBe(
+    expect(code(() => validateResourceAttributesWith(ACME, 'acme.ledger.entry', { currency: 'GBP' }))).toBe(
       'E_ATTRIBUTE_ENUM',
     );
     const condition = {
@@ -129,12 +238,12 @@ describe('IT-357.2 — the same primitive validates and evaluates a synthetic ho
         { gte: ['context.amount', 10] },
       ],
     } as const;
-    expect(() => validateCondition(condition, 'acme.ledger.entry', ACME)).not.toThrow();
-    expect(code(() => validateCondition({ eq: ['resource.mystery', 'x'] }, 'acme.ledger.entry', ACME))).toBe(
+    expect(() => validateConditionWith(ACME, condition, 'acme.ledger.entry')).not.toThrow();
+    expect(code(() => validateConditionWith(ACME, { eq: ['resource.mystery', 'x'] }, 'acme.ledger.entry'))).toBe(
       'E_ATTRIBUTE_UNKNOWN',
     );
-    expect(() => validateCondition({ eq: ['resource.account', 'a-1'] }, 'acme.ledger.entry')).toThrow(
-      TenancyVocabularyError,
+    expect(code(() => validateConditionWith(empty, { eq: ['resource.account', 'a-1'] }, 'acme.ledger.entry'))).toBe(
+      'E_RESOURCE_TYPE_UNKNOWN',
     );
   });
 
@@ -158,51 +267,60 @@ describe('IT-357.2 — the same primitive validates and evaluates a synthetic ho
       resource: { type: 'acme.ledger.entry', id: 'e-1', attributes: { currency: 'USD' } },
       bindings: allowOnly,
     };
-    expect(checkTenancyAccess(input, ACME)).toEqual({
+    expect(checkTenancyAccessWith(ACME, input)).toEqual({
       allowed: true,
       checks: { masked: ['account'] },
     });
-    expect(checkTenancyAccess({ ...input, role: { ...input.role, attributes: { duty: 'auditor' } } }, ACME)).toEqual({
+    expect(
+      checkTenancyAccessWith(ACME, { ...input, role: { ...input.role, attributes: { duty: 'auditor' } } }),
+    ).toEqual({
       allowed: true,
       checks: { masked: [] },
     });
-    expect(checkTenancyAccess({ ...input, bindings }, ACME)).toEqual({
+    expect(checkTenancyAccessWith(ACME, { ...input, bindings })).toEqual({
       allowed: false,
       code: 'E_EXPLICIT_DENY',
       checks: { masked: [] },
     });
     expect(
-      checkTenancyAccess({ ...input, resource: { ...input.resource, attributes: { currency: 'EUR' } } }, ACME),
+      checkTenancyAccessWith(ACME, {
+        ...input,
+        resource: { ...input.resource, attributes: { currency: 'EUR' } },
+      }),
     ).toEqual({ allowed: false, code: 'E_CONDITION_UNMET', checks: { masked: [] } });
     expect(
-      checkTenancyAccess(
-        { ...input, resource: { type: 'acme.ledger.book', id: 'b-1', attributes: { owner: 'o' } } },
-        ACME,
-      ),
+      checkTenancyAccessWith(ACME, {
+        ...input,
+        resource: { type: 'acme.ledger.book', id: 'b-1', attributes: { owner: 'o' } },
+      }),
     ).toEqual({ allowed: false, code: 'E_NOT_GRANTED', checks: { masked: [] } });
     expect(
-      checkTenancyAccess(
-        {
-          ...input,
-          operation: 'acme.ledger.entry:read',
-          role: { operations: ['acme.ledger.entry:read'], attributes: {} },
-          resource: { type: 'acme.missing', id: 'm-1', attributes: {} },
-          bindings: [],
-        },
-        ACME,
-      ),
+      checkTenancyAccessWith(ACME, {
+        ...input,
+        resource: { type: 'acme.missing', id: 'm-1', attributes: {} },
+        bindings: [{ selector: { type: 'acme.missing' }, effect: 'allow' }],
+      }),
     ).toEqual({ allowed: false, code: 'E_NOT_GRANTED', checks: { masked: [] } });
-    expect(checkTenancyAccess({ ...input, tenant: { status: 'suspended' } }, ACME)).toEqual({
+    expect(
+      checkTenancyAccessWith(ACME, {
+        ...input,
+        operation: 'acme.ledger.entry:read',
+        role: { operations: ['acme.ledger.entry:read'], attributes: {} },
+        resource: { type: 'acme.missing', id: 'm-1', attributes: {} },
+        bindings: [],
+      }),
+    ).toEqual({ allowed: false, code: 'E_NOT_GRANTED', checks: { masked: [] } });
+    expect(checkTenancyAccessWith(ACME, { ...input, tenant: { status: 'suspended' } })).toEqual({
       allowed: false,
       code: 'E_TENANT_SUSPENDED',
       checks: { masked: [] },
     });
-    expect(checkTenancyAccess({ ...input, role: null }, ACME)).toEqual({
+    expect(checkTenancyAccessWith(ACME, { ...input, role: null })).toEqual({
       allowed: false,
       code: 'E_NOT_GRANTED',
       checks: { masked: [] },
     });
-    expect(checkTenancyAccess({ ...input, resource: null }, ACME)).toEqual({
+    expect(checkTenancyAccessWith(ACME, { ...input, resource: null })).toEqual({
       allowed: false,
       code: 'E_NOT_GRANTED',
       checks: { masked: [] },
@@ -211,50 +329,62 @@ describe('IT-357.2 — the same primitive validates and evaluates a synthetic ho
 
   it('validates bindings against the host vocabulary', () => {
     expect(() =>
-      validateBinding(
-        {
-          selector: { type: 'acme.ledger.entry', role: { eq: ['role.duty', 'clerk'] } },
-          effect: 'allow',
-          mask: [{ property: 'account', unless: { eq: ['resource.currency', 'EUR'] } }],
-        },
-        ACME,
-      ),
+      validateBindingWith(ACME, {
+        selector: { type: 'acme.ledger.entry', role: { eq: ['role.duty', 'clerk'] } },
+        effect: 'allow',
+        mask: [{ property: 'account', unless: { eq: ['resource.currency', 'EUR'] } }],
+      }),
     ).not.toThrow();
-    expect(code(() => validateBinding({ selector: { type: 'acme.missing' }, effect: 'allow' }, ACME))).toBe(
+    expect(code(() => validateBindingWith(ACME, { selector: { type: 'acme.missing' }, effect: 'allow' }))).toBe(
       'E_RESOURCE_TYPE_UNKNOWN',
     );
     expect(
       code(() =>
-        validateBinding({ selector: { type: 'acme.ledger.entry' }, effect: 'allow', mask: [{ property: '' }] }, ACME),
+        validateBindingWith(ACME, {
+          selector: { type: 'acme.ledger.entry' },
+          effect: 'allow',
+          mask: [{ property: '' }],
+        }),
       ),
     ).toBe('E_CONDITION_INVALID');
   });
 });
 
-describe('IT-357.3 — the legacy host table stays byte-identical for existing callers', () => {
-  it('derives the same thirty operations from the same eleven rows', () => {
-    expect(Object.keys(STANDARD_RESOURCE_TYPES)).toHaveLength(11);
-    expect(STANDARD_OPERATIONS).toHaveLength(30);
-    const rebuilt = defineTenancyVocabulary({
-      resourceTypes: STANDARD_RESOURCE_TYPES as Record<string, ResourceTypeSchema>,
-    });
-    expect(rebuilt.operations).toEqual(STANDARD_OPERATIONS);
-    expect(STANDARD_VOCABULARY.operations).toEqual(STANDARD_OPERATIONS);
-    for (const row of Object.values(STANDARD_RESOURCE_TYPES)) expect(Object.isFrozen(row)).toBe(true);
+describe('IT-357.3 — an explicit vocabulary is the only tenancy entry point', () => {
+  it('exports no legacy host table or default-vocabulary wrapper', () => {
+    const retired = [
+      'STANDARD_RESOURCE_TYPES',
+      'STANDARD_OPERATIONS',
+      'STANDARD_VOCABULARY',
+      'validateResourceAttributes',
+      'validateRoleOperations',
+      'validateCondition',
+      'validateBinding',
+      'checkTenancyAccess',
+    ];
+    for (const name of retired) {
+      expect(Object.hasOwn(tenancy, name)).toBe(false);
+    }
+    for (const name of [
+      'validateResourceAttributesWith',
+      'validateRoleOperationsWith',
+      'validateConditionWith',
+      'validateBindingWith',
+      'checkTenancyAccessWith',
+      'defineTenancyVocabulary',
+    ]) {
+      expect(Object.hasOwn(tenancy, name)).toBe(true);
+    }
   });
 
-  it('produces the same validation and access outcomes with the explicit default vocabulary', () => {
-    expect(() => validateRoleOperations([...STANDARD_OPERATIONS], STANDARD_VOCABULARY)).not.toThrow();
-    expect(() => validateResourceAttributes('novadb.table', { pii: true }, STANDARD_VOCABULARY)).not.toThrow();
-    expect(() => validateCondition({ eq: ['resource.pii', true] }, 'novadb.table', STANDARD_VOCABULARY)).not.toThrow();
-    const input = {
-      tenant: { status: 'active' as const },
-      operation: 'novadb.table:read',
-      role: { operations: ['novadb.table:read'], attributes: {} },
-      resource: { type: 'novadb.table', id: 't-1', attributes: { pii: false } },
-      bindings: [{ selector: { type: 'novadb.table' }, effect: 'allow' as const }],
-    };
-    expect(checkTenancyAccess(input, STANDARD_VOCABULARY)).toEqual(checkTenancyAccess(input));
+  it('keeps vocabularies independent and rejects a foreign operation or type', () => {
+    const other = defineTenancyVocabulary({
+      resourceTypes: { 'other.item': { operations: ['read'], attributes: { name: 'string' } } },
+    });
+    expect(() => validateRoleOperationsWith(other, ['other.item:read'])).not.toThrow();
+    expect(code(() => validateRoleOperationsWith(other, ['acme.ledger.entry:read']))).toBe('E_OPERATION_UNKNOWN');
+    expect(code(() => validateResourceAttributesWith(other, 'acme.ledger.entry', {}))).toBe('E_RESOURCE_TYPE_UNKNOWN');
+    expect(code(() => validateResourceAttributesWith(ACME, 'other.item', {}))).toBe('E_RESOURCE_TYPE_UNKNOWN');
   });
 
   it('keeps the shared language constants and evaluates conditions without a vocabulary', () => {
@@ -268,14 +398,15 @@ describe('IT-357.3 — the legacy host table stays byte-identical for existing c
 });
 
 describe('IT-357.4 — the primitive source names no host, and manifests carry the neutral block', () => {
-  it('contains no host-named resource literal outside the legacy compatibility module', () => {
+  it('removes the host compatibility modules and keeps host literals out of the primitives', () => {
     const identityDir = new URL('../identity/', import.meta.url);
-    for (const file of ['StandardTenancy.ts', 'TenancyVocabulary.ts', 'ConditionLanguage.ts']) {
+    for (const file of ['StandardTenancy.ts', 'LegacyHostVocabulary.ts']) {
+      expect(existsSync(new URL(file, identityDir))).toBe(false);
+    }
+    for (const file of ['TenancyVocabulary.ts', 'ConditionLanguage.ts', 'Catalog.ts', 'AccessContext.ts']) {
       const text = readFileSync(new URL(file, identityDir), 'utf8');
       expect(text).not.toMatch(/novadb/i);
     }
-    const legacy = readFileSync(new URL('LegacyHostVocabulary.ts', identityDir), 'utf8');
-    expect(legacy).toContain('novadb.table');
   });
 
   it('carries an identical stack block beside the legacy novadb alias in every package manifest', () => {

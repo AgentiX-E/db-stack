@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The tenancy primitive requires an explicit host vocabulary and ships no host compatibility table.**
+  `StandardTenancy.ts` (the default wrapper over a built-in table) and `LegacyHostVocabulary.ts` (the
+  eleven-row host table) are removed, and `@agentix-e/db-node/auth` exports `TenancyVocabulary.ts`
+  directly. A host builds its table once with `defineTenancyVocabulary({ resourceTypes })` and passes
+  it to `validateResourceAttributesWith`, `validateRoleOperationsWith`, `validateConditionWith`,
+  `validateBindingWith` and `checkTenancyAccessWith`; refusal details say "is not in the vocabulary"
+  instead of naming a standard table. `scripts/check-host-coupling.mjs` gates the host-free seam
+  (R1–R7) in `verify`, preflight and CI.
+
 - **`EngineType` is an open host-defined string instead of a three-value vendor union.**
   The published type listed two engine brands and `custom`, so a host using any other
   engine had to cast. `EngineType` now accepts any string (`custom` remains the
