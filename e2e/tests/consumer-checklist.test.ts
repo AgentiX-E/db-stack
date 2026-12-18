@@ -173,7 +173,7 @@ describe('external consumer checklist', () => {
     ]) {
       expect(text).toContain(heading);
     }
-    expect(text).toContain('UPG.1..UPG.3');
+    expect(text).toContain('UPG.1..UPG.6');
     expect(text).toContain('No published export names a database engine');
     expect(text).toMatch(/\|\s*Item\s*\|\s*Evidence\s*\|\s*Owner\s*\|\s*Date\s*\|/);
   });

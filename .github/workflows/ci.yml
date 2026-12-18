@@ -679,10 +679,11 @@ jobs:
       # while writes continue over real mTLS.
       - name: Compressed soak and chaos (SOAK.1..SOAK.5)
         run: pnpm --filter @agentix-e/db-e2e run test:cluster-soak
-      # UPG.1..UPG.3: a real three-process mTLS cluster frozen at the N-1 on-disk
-      # shape (four-column raft_log and unframed DBSE snapshots) upgraded one node
-      # at a time while the remaining majority keeps committing writes.
-      - name: Rolling upgrade from N-1 on-disk shape (UPG.1..UPG.3)
+      # UPG.1..UPG.6: a real three-process mTLS cluster frozen at the N-1 and N-2
+      # on-disk shapes (four- and three-column raft_log, unframed DBSE snapshots)
+      # upgraded one node at a time while the majority keeps committing writes,
+      # plus the documented rollback copy drill.
+      - name: Rolling upgrade from N-1 and N-2 on-disk shapes (UPG.1..UPG.6)
         run: pnpm --filter @agentix-e/db-e2e run test:cluster-upgrade
       # C-06 … C-10 driven over a real HTTP socket by a real client, against a face
       # the control plane ends and replaces. A face running inside the control
