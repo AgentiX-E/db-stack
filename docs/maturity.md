@@ -9940,16 +9940,16 @@ assertion escape from federation production code.
 
 ### Acceptance
 
-| Criterion           | Result                                                                                                                                                                                                            |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| node suite          | 4 893 cases in 293 files, coverage exit 0; totals statements 99.81 / branches 99.30 / functions 100 / lines 99.81                                                                                                 |
-| scheduler primitive | `MaintenanceWindowScheduler.ts` coverage 100 / 100 / 100 / 100; targeted mutation **99.42 %** — 680 killed, 3 timeout, 4 survivors (monthly projection arithmetic, same equivalent class as documented survivors) |
-| federation typing   | `CarriedRecord.ts` and `TcpSecureTransport.ts` 100 / 100 / 100 / 100; `OutboxStore.ts` 99.50 statements / 95.49 branches / 100 functions / 99.50 lines (remaining uncovered line is the invalid-key guard)        |
-| cluster transport   | cluster unit 166 files / 2 572 cases green after rebuilding the cluster package with the generic transport; affected federation suites 191 + 85 cases green                                                       |
-| federation suite   | full run executed 2 323 cases in 176 files (report written; `check:test-counts` green); 174 files green, four wall-clock assertions (serial add budget, P.1, L.1, I11.3 300 s timeout) failed on the sandbox overlay fsync at ~14 ms/commit — the 500-entry serial-add test reproduces 13.7 ms/entry solo, independent of this change; GitHub Runner runs the authoritative suite |
-| static gates        | `check:gates`, `check:english`, `check:docs-api`, `check:doc-examples` (83 pages), `check:test-counts`, `lint:root`, `format:check`, `typecheck`, `typecheck:tests` green                                         |
-| local preflight     | 22 / 22 steps on clean commit `PENDING` (wire `PENDING`)                                                                                                                                                          |
-| CI run              | CI run `PENDING`; CodeQL `PENDING`                                                                                                                                                                                |
+| Criterion           | Result                                                                                                                                                                                                                                                                                                                                                                            |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| node suite          | 4 893 cases in 293 files, coverage exit 0; totals statements 99.81 / branches 99.30 / functions 100 / lines 99.81                                                                                                                                                                                                                                                                 |
+| scheduler primitive | `MaintenanceWindowScheduler.ts` coverage 100 / 100 / 100 / 100; targeted mutation **99.42 %** — 680 killed, 3 timeout, 4 survivors (monthly projection arithmetic, same equivalent class as documented survivors)                                                                                                                                                                 |
+| federation typing   | `CarriedRecord.ts` and `TcpSecureTransport.ts` 100 / 100 / 100 / 100; `OutboxStore.ts` 99.50 statements / 95.49 branches / 100 functions / 99.50 lines (remaining uncovered line is the invalid-key guard)                                                                                                                                                                        |
+| cluster transport   | cluster unit 166 files / 2 572 cases green after rebuilding the cluster package with the generic transport; affected federation suites 191 + 85 cases green                                                                                                                                                                                                                       |
+| federation suite    | full run executed 2 323 cases in 176 files (report written; `check:test-counts` green); 174 files green, four wall-clock assertions (serial add budget, P.1, L.1, I11.3 300 s timeout) failed on the sandbox overlay fsync at ~14 ms/commit — the 500-entry serial-add test reproduces 13.7 ms/entry solo, independent of this change; GitHub Runner runs the authoritative suite |
+| static gates        | `check:gates`, `check:english`, `check:docs-api`, `check:doc-examples` (83 pages), `check:test-counts`, `lint:root`, `format:check`, `typecheck`, `typecheck:tests` green                                                                                                                                                                                                         |
+| local preflight     | 22 / 22 steps on clean commit `PENDING` (wire `PENDING`)                                                                                                                                                                                                                                                                                                                          |
+| CI run              | CI run `PENDING`; CodeQL `PENDING`                                                                                                                                                                                                                                                                                                                                                |
 
 ### Residue
 
@@ -9959,3 +9959,42 @@ monthly-projection arithmetic equivalents already documented for the scheduling 
 remaining P3 backlog (`F-07` orchestration half, P2-4 harness child instrumentation, P2-14
 remaining mutation modules, P3-80c control-plane survivors) stays open. The Helm operator
 controller remains out of scope by requirement (no Docker or Helm support).
+
+## IT-374 — Read the neutral `stack` manifest block first and keep `novadb` as a legacy fallback
+
+Issues [#25](https://github.com/AgentiX-E/db-stack/issues/25) and
+[#10](https://github.com/AgentiX-E/db-stack-docs/issues/10) found that the manifests declared the
+host-neutral `stack` block as canonical while both runtime readers still read only `novadb`. A
+manifest declaring only `stack.contract` was refused as undeclared, and the documented removal of
+the legacy alias would have broken extension loading and the copy-evidence probe. IT-374 puts both
+readers on `stack ?? novadb`, makes refusal wording name the neutral field, renames the copy probe
+temp file, and pins the three manifest cases with 14 new tests.
+
+### Changes
+
+| Area              | Change                                                                                                                                                                                                                                                                                                                                            | Files                                                                                                                                                                                                              |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Contract reader   | `declaredContract()` reads `manifest.stack ?? manifest.novadb`; malformed and missing refusal details name `stack.contract`, with the missing sentence mentioning the legacy `novadb` alias once                                                                                                                                                  | `packages/node/src/extension/ExtensionContext.ts`                                                                                                                                                                  |
+| Copy declarations | `readCopyDeclarations()` reads `manifest?.stack ?? manifest?.novadb`; manifest type gains `stack`; probe temp file renamed to `__stack_copy_probe__.cjs`; docs and comments describe the neutral block and fallback                                                                                                                               | `packages/node/src/health/copy-evidence.ts`                                                                                                                                                                        |
+| Refusal wording   | `compatibilityOf(offer, null).detail` says `declares no stack.contract (legacy novadb alias also absent)` and keeps the offered contract description                                                                                                                                                                                              | `packages/node/src/contract/adjudicator.ts`                                                                                                                                                                        |
+| Tests             | new IT-374 (14 cases) pins stack-only load, identical stack+novadb, stack-precedence over a differing alias, legacy novadb-only load, `stack: null` fallback, neutral refusal and malformed-field wording, and the same matrix through `readCopyDeclarations`; IT250/IT257/IT259 expectations migrated; removing either `stack` read fails IT-374 | `packages/node/src/extension/__tests__/IT374-stack-manifest-reader.test.ts`, `IT250-*`, `IT257-*`, `IT259-*`, `packages/node/vitest.mutation.config.ts`                                                            |
+| Docs              | extension guide, shared-dependencies guide, contract guide and CHANGELOG state the `stack`-first reader order, neutral refusal text and deprecation/removal window; internal tenancy and contract-adjudication designs add the reader order, three manifest examples and removal criteria                                                         | `packages/node/docs/extension/README.md`, `docs/health/shared-dependencies.md`, `docs/contract/README.md`, `packages/node/CHANGELOG.md`, `design/TENANCY-SEAM-DESIGN.md`, `design/CONTRACT-ADJUDICATION-DESIGN.md` |
+
+### Acceptance
+
+| Criterion        | Result                                                                                                                                                                                           |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| node suite       | 4 907 cases in 294 files green; totals statements 99.81 / branches 99.30 / functions 100 / lines 99.81                                                                                           |
+| changed files    | `ExtensionContext.ts` and `copy-evidence.ts` 100 / 100 / 100 / 100 on targeted coverage; `adjudicator.ts` covered across the contract suite                                                      |
+| reader mutations | replacing `stack ?? novadb` with `novadb` only in either reader makes IT-374 fail                                                                                                                |
+| static gates     | `check:gates`, `check:host-coupling`, `check:english`, `check:docs-api`, `check:doc-examples` (83 pages), `check:test-counts`, `lint:root`, `format:check`, `typecheck`, `typecheck:tests` green |
+| local preflight  | 22 / 22 steps on clean commit `PENDING` (wire `PENDING`)                                                                                                                                         |
+| CI run           | CI run `PENDING`; CodeQL `PENDING`                                                                                                                                                               |
+
+### Residue
+
+The legacy `novadb` alias stays readable during the deprecation window; its removal criteria are
+documented in the extension guide and the two internal design pages. The remaining P3 backlog
+(F-07 orchestration half, P2-4 harness child instrumentation, P2-14 remaining mutation modules,
+P3-80c control-plane survivors) stays open. The Helm operator controller remains out of scope by
+requirement (no Docker or Helm support).

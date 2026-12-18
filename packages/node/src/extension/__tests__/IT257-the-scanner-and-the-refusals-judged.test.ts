@@ -226,7 +226,7 @@ describe('a refusal from the load path names what is wrong with the manifest', (
     });
 
     await expect(loadExtension(entry, contextWith(), io)).rejects.toThrow(
-      '/app/ext/a/package.json declares a novadb.contract that is not an object',
+      '/app/ext/a/package.json declares a stack.contract that is not an object',
     );
   });
 
@@ -241,7 +241,7 @@ describe('a refusal from the load path names what is wrong with the manifest', (
     });
 
     await expect(loadExtension(entry, contextWith(), io)).rejects.toThrow(
-      'declares a novadb.contract whose compatibilityLevel is not one of exact, backward, forward, none',
+      'declares a stack.contract whose compatibilityLevel is not one of exact, backward, forward, none',
     );
   });
 

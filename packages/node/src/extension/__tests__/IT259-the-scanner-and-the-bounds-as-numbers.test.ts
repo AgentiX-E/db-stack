@@ -287,14 +287,14 @@ describe('a manifest that declares nothing is not a manifest that declares somet
   it('treats `novadb: null` as no declaration rather than as an object to read', async () => {
     const io = ioFor({ ...files, '/app/ext/c/package.json': '{"novadb": null}' });
 
-    await expect(loadExtension(entry, contextWith(), io)).rejects.toThrow('declares no novadb.contract');
+    await expect(loadExtension(entry, contextWith(), io)).rejects.toThrow('declares no stack.contract');
   });
 
   it('treats a null contract as a value the host cannot parse, not as an absent one', async () => {
     const io = ioFor({ ...files, '/app/ext/c/package.json': '{"novadb": {"contract": null}}' });
 
     await expect(loadExtension(entry, contextWith(), io)).rejects.toThrow(
-      'declares a novadb.contract that is not an object',
+      'declares a stack.contract that is not an object',
     );
   });
 });

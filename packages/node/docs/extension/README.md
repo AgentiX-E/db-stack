@@ -99,14 +99,14 @@ else — a renamed `require`, an aliased binding, `createRequire`, `require.reso
 parts — is refused **at the moment the module is resolved**, which is the only point where the question has an
 answer:
 
-| The extension does                                                          | How it is refused                                                         |
-| --------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `import core from '@agentix-e/db-node/core'`                                | `findCoreImport`, `via: 'specifier'`, before evaluation                   |
-| `const core = load('@agentix-e/db-node/core')`                              | `guardReach`, `via: 'reach'`, when `load` resolves                        |
-| `load(['@agentix-e', 'db-node'].join('/') + '/core')`                       | `guardReach`, `via: 'reach'` — no literal to scan                         |
-| `load('../../@agentix-e/db-node/dist/core/index.js')`                       | `guardReach`, `via: 'reach'` — decided on the file, not on the request    |
-| `return { reach: () => load('@agentix-e/db-node/core') }`, called after boot | `guardReach` — the guard is installed for the process, not for the load   |
-| `() => ({ peer: '@agentix-e/db-node' })` (a value)                          | admitted — a string that is never resolved is not a reach                 |
+| The extension does                                                           | How it is refused                                                       |
+| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `import core from '@agentix-e/db-node/core'`                                 | `findCoreImport`, `via: 'specifier'`, before evaluation                 |
+| `const core = load('@agentix-e/db-node/core')`                               | `guardReach`, `via: 'reach'`, when `load` resolves                      |
+| `load(['@agentix-e', 'db-node'].join('/') + '/core')`                        | `guardReach`, `via: 'reach'` — no literal to scan                       |
+| `load('../../@agentix-e/db-node/dist/core/index.js')`                        | `guardReach`, `via: 'reach'` — decided on the file, not on the request  |
+| `return { reach: () => load('@agentix-e/db-node/core') }`, called after boot | `guardReach` — the guard is installed for the process, not for the load |
+| `() => ({ peer: '@agentix-e/db-node' })` (a value)                           | admitted — a string that is never resolved is not a reach               |
 
 The last row is the direction issue #4 measured: the name-only rule refused a compatibility report, a version
 string and an error message along with the reach, which is a grep with a better message. The third row is the
@@ -118,14 +118,14 @@ had finished looking.
 Two mechanisms because the reach has two halves. `findCoreImport` reads the graph — an extension whose entry
 requires `./bridge.js`, where the bridge imports the core package, is refused and the message names the
 bridge. `guardReach` patches Node's `Module._resolveFilename` and **leaves it installed**, because the
-contract is about what an extension *can* do and a closure it returned outlives the call that returned it.
+contract is about what an extension _can_ do and a closure it returned outlives the call that returned it.
 Three questions decide each resolution, in this order:
 
 1. **who is asking** — a module inside the package admits itself, so the host's own imports never pay for the
    guard; a module inside an extension's root is an extension, which is the only caller this refuses;
 2. **what was resolved** — the file, not the request, so `'../../@agentix-e/db-node/dist/core/index.js'` is the
    reach that naming the package could not see;
-3. **which package that file belongs to** — the nearest manifest's `name`, so a *second installation* of the
+3. **which package that file belongs to** — the nearest manifest's `name`, so a _second installation_ of the
    package (`app/node_modules/@agentix-e/db-node`, next to the host's own copy) is a reach too.
 
 The root a caller is attributed to is the extension's own package — the nearest ancestor with a manifest, or
@@ -137,10 +137,10 @@ name assembled from parts, a path, a second installation — and, on Node **22.1
 specifier is computed at run time, because `module.registerHooks()` installs a synchronous, in-thread `resolve`
 hook that fires for both `import()` and `require`.
 
-| Node           | `require`, any spelling | computed `import()` |
-| -------------- | ----------------------- | ------------------- |
+| Node           | `require`, any spelling | computed `import()`                           |
+| -------------- | ----------------------- | --------------------------------------------- |
 | 20.x           | refused                 | **admitted** — `registerHooks` does not exist |
-| 22.15+ / 23.5+ | refused                 | refused             |
+| 22.15+ / 23.5+ | refused                 | refused                                       |
 
 `esmGuardInstalled()` answers which row a running process is in; the hook is feature-detected rather than
 assumed, so Node 20 keeps the CommonJS half and the ESM half stays a documented gap there. The registration is
@@ -168,16 +168,16 @@ admitted. That is the same case as a bundled extension — no predicate can tell
 extension wrote itself, because the module that reaches is not the extension.
 
 What covers it is the layout diagnosis, and since issue #7 that control is a refusal rather than a report.
-`@agentix-e/db-node` now publishes what it holds — `novadb.singleton` — so a split installation of the package
+`@agentix-e/db-node` now publishes what it holds — `stack.singleton` — so a split installation of the package
 the guard protects is refused at boot, which is the one layout that makes the hoisted reach produce a second
 registry. Three things had to be true for that sentence to be worth writing, and each was measured as false
 before:
 
-| Requirement                                               | Before                                                                    | Now                                                                        |
-| --------------------------------------------------------- | ------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| the package declares what it holds                         | `novadb.contract` only — `riskOf(undefined)` returned `[]`                 | `novadb.singleton`, so a split copy is `at risk: process-unique identity`   |
-| the host's own copy is a subject                           | `process.cwd()` **was** the install root                                  | the host's own package root is a subject, and `cwd` is a second one         |
-| the diagnosis can see copies after one extension has loaded | the probe asked from inside the extension, was refused, and said "absent" | the probe asks as nobody's module and passes the subject as `paths`         |
+| Requirement                                                 | Before                                                                    | Now                                                                      |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| the package declares what it holds                          | contract only — `riskOf(undefined)` returned `[]`                         | `stack.singleton`, so a split copy is `at risk: process-unique identity` |
+| the host's own copy is a subject                            | `process.cwd()` **was** the install root                                  | the host's own package root is a subject, and `cwd` is a second one      |
+| the diagnosis can see copies after one extension has loaded | the probe asked from inside the extension, was refused, and said "absent" | the probe asks as nobody's module and passes the subject as `paths`      |
 
 The diagnosis also runs **by default**: `startExtensionHost` resolves `@agentix-e/db-node` unless
 `sharedPackages` says otherwise, because a host that loads extensions can hold two copies of it and
@@ -242,7 +242,7 @@ An extension says what it implements, in its own manifest:
 {
   "name": "@acme/billing",
   "version": "1.4.0",
-  "novadb": {
+  "stack": {
     "contract": {
       "contractId": "db-node.host",
       "contractVersion": "2.0.0",
@@ -254,7 +254,16 @@ An extension says what it implements, in its own manifest:
 }
 ```
 
-`loadExtension` reads that file, compares it with the offer using
+`loadExtension` reads `stack` first and falls back to the legacy `novadb` alias
+(`manifest.stack ?? manifest.novadb`) during the deprecation window; when both are present `stack`
+is the one consulted and `scripts/check-gates.mjs` refuses any manifest where the two disagree.
+The alias is removed in three steps: every published manifest declares `stack`, the gate rejects
+any manifest that still carries `novadb`, and one minor release ships with the `stack`-only reader.
+Refusal messages name the neutral field — a manifest with neither block is refused with
+`declares no stack.contract (legacy novadb alias also absent)`, and a malformed block is reported
+as `declares a stack.contract ...`.
+
+It compares the declaration with the offer using
 [`compatibilityOf`](../contract/README.md#compatibilityofoffered-declared), and refuses a mismatch with
 `E_EXTENSION_CONTRACT_MISMATCH` **before** `importModule` — so a mismatched extension never registers a
 provider, and there is nothing to un-register. Three things the check is deliberate about:
@@ -607,10 +616,10 @@ nested for it, and the split is the difference. Pass `subjects` to resolve somew
 `failOnAnySplit` to treat a split of a package that declares nothing as fatal too.
 
 Declarations are read from the **installed copies**, not supplied by the caller: `readCopyDeclarations`
-merges each package's `novadb` block across its copies, because the risk of a split is the union of what its
-copies declare. `declarations` therefore **overrides** rather than replaces — an entry for one package
+reads each package's `stack` block first (falling back to the legacy `novadb` alias across its copies),
+because the risk of a split is the union of what its copies declare. `declarations` therefore **overrides** rather than replaces — an entry for one package
 leaves every other package's reading intact, and it is how a host states something the manifest cannot (a
-tarball whose `novadb` block was stripped). A copy whose manifest cannot be read is refused rather than
+tarball whose declaration block was stripped). A copy whose manifest cannot be read is refused rather than
 counted as declaring nothing: unknown is not a reassurance. That copy is now **evidence in its own right**
 rather than an absence: the probe separates "no package here" from "a package here that will not answer for
 its manifest", so a truncated `package.json` left by an interrupted install refuses the boot with

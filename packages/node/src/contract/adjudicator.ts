@@ -130,8 +130,8 @@ export interface CompatibilityVerdict {
  * Whether an extension's declaration is one the host has agreed to serve.
  *
  * `declared === null` is the case the whole function exists for: an extension with no
- * `novadb.contract` is not an extension that is compatible with everything, it is one
- * whose contract nobody can read. `FAIL_CLOSED.onMissingManifest` says `REJECTED`, and
+ * `stack.contract` (and no legacy `novadb` alias) is not an extension that is compatible
+ * with everything, it is one whose contract nobody can read. `FAIL_CLOSED.onMissingManifest` says `REJECTED`, and
  * this is where that policy is applied — the host that wants to load one anyway says
  * so in its own offer (`allowUndeclared`), which is a sentence an operator can grep for.
  *
@@ -149,8 +149,8 @@ export function compatibilityOf(offered: ContractOffer, declared: ContractOffer 
       compatible: false,
       reason: 'E_CONTRACT_UNDECLARED',
       detail:
-        `declares no novadb.contract, and the host offers ${describeOffer(offered)} — ` +
-        'an extension whose contract cannot be read is not one the host has agreed to serve',
+        `declares no stack.contract (legacy novadb alias also absent), and the host offers ` +
+        `${describeOffer(offered)} — an extension whose contract cannot be read is not one the host has agreed to serve`,
     };
   }
 

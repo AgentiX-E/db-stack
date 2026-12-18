@@ -223,7 +223,7 @@ describe('IT-250 — an extension whose contract the host does not serve is refu
       const refused = await failure(loadExtension(`${EXT}/index.js`, context(offer()), io));
 
       expect(refused.code).toBe('E_EXTENSION_CONTRACT_MISMATCH');
-      expect(refused.message).toContain('declares no novadb.contract');
+      expect(refused.message).toContain('declares no stack.contract');
       expect(refused.message).toContain(`${HOST_CONTRACT}@2.0.0 (exact)`);
       expect(evaluated).toEqual([]);
     });
@@ -234,7 +234,7 @@ describe('IT-250 — an extension whose contract the host does not serve is refu
       const refused = await failure(loadExtension(`${EXT}/index.js`, context(offer()), io));
 
       expect(refused.code).toBe('E_EXTENSION_CONTRACT_MISMATCH');
-      expect(refused.message).toContain('declares no novadb.contract');
+      expect(refused.message).toContain('declares no stack.contract');
       expect(evaluated).toEqual([]);
     });
 
@@ -710,7 +710,7 @@ describe('IT-250 — the ordering a declaration is judged by', () => {
       compatible: false,
       reason: 'E_CONTRACT_UNDECLARED',
       detail:
-        'declares no novadb.contract, and the host offers db-node.host@2.0.0 (exact) — an extension whose ' +
+        'declares no stack.contract (legacy novadb alias also absent), and the host offers db-node.host@2.0.0 (exact) — an extension whose ' +
         'contract cannot be read is not one the host has agreed to serve',
     });
   });

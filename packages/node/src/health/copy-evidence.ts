@@ -106,6 +106,7 @@ const MAX_MANIFEST_DEPTH = 32;
 interface Manifest {
   readonly name?: unknown;
   readonly version?: unknown;
+  readonly stack?: unknown;
   readonly novadb?: unknown;
   readonly dependencies?: Record<string, unknown>;
   readonly peerDependencies?: Record<string, unknown>;
@@ -139,7 +140,7 @@ async function readManifest(path: string): Promise<Manifest | null> {
  * back in charge of *where* the answer comes from, which is the only thing the diagnosis
  * wanted in the first place.
  */
-const probeRequire = createRequire(join(tmpdir(), '__novadb_copy_probe__.cjs'));
+const probeRequire = createRequire(join(tmpdir(), '__stack_copy_probe__.cjs'));
 
 /**
  * The nearest `package.json` at or above `dir`, choosing by name when given.
@@ -352,8 +353,11 @@ export interface CopyDeclarations {
 }
 
 /**
- * Read every copy's `novadb` block, merged per package.
+ * Read every copy's `stack` block, falling back to the legacy `novadb` alias, merged per
+ * package.
  *
+ * The neutral `stack` block is read first and `novadb` only when `stack` is absent
+ * (`stack ?? novadb`), matching the extension contract reader and the manifest gate.
  * Merging across copies rather than per copy is deliberate: a split install is exactly
  * the layout where two copies may declare different things, and the risk is the union —
  * if one copy says `singleton`, the package needs one copy.
@@ -376,7 +380,8 @@ export async function readCopyDeclarations(evidence: readonly CopyEvidence[]): P
     if (!read.has(copy.path)) {
       const manifest = await readManifest(join(copy.path, 'package.json'));
       if (manifest === null) unknown.add(copy.packageName);
-      read.set(copy.path, isDeclaration(manifest?.novadb) ? manifest.novadb : null);
+      const declaration = manifest?.stack ?? manifest?.novadb;
+      read.set(copy.path, isDeclaration(declaration) ? declaration : null);
     }
     const declared = read.get(copy.path) ?? null;
     if (declared === null) continue;
@@ -407,7 +412,7 @@ export interface InstalledCopiesOptions extends CollectCopyEvidenceOptions, Diag
    * Declarations that override what the manifests say, keyed by package name.
    *
    * Override rather than replace: a host may know something the manifest does not — a
-   * package installed from a tarball whose `novadb` block was stripped, say — and an
+   * package installed from a tarball whose manifest block was stripped, say — and an
    * entry for a package the manifests describe replaces that package's entry, leaving
    * every other package's reading intact.
    */

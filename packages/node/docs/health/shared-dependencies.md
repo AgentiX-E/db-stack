@@ -18,14 +18,14 @@ visible, at the moment the process starts, with the paths and the ranges in the 
 | `CopyEvidence`                | type     | One declaration→resolved-copy row, as the host observed it              |
 | `InstalledCopy`               | type     | One copy, with every dependency that resolved to it                     |
 | `DuplicatePackage`            | type     | A package installed more than once, with the risk its declaration names |
-| `CopyDiagnosis`               | type     | `ok`, the code, the message, the duplicates and the unknown              |
-| `SharedDeclaration`           | type     | The `novadb` block a package publishes in its manifest                  |
+| `CopyDiagnosis`               | type     | `ok`, the code, the message, the duplicates and the unknown             |
+| `SharedDeclaration`           | type     | The `stack` block a package publishes (legacy `novadb` alias fallback)  |
 | `DiagnoseCopiesOptions`       | type     | `failOnAnySplit` and whatever the next caller needs                     |
 | `diagnoseCopies`              | function | Report, never perform                                                   |
 | `assertSingleCopies`          | function | The same check, failing the boot                                        |
 | `SharedDependencyCopiesError` | class    | Carries `code` and the whole `diagnosis`                                |
 | `MULTIPLE_COPIES`             | constant | `E_SHARED_DEP_MULTIPLE_COPIES`, for alert rules                         |
-| `UnknownCopy`                 | type     | A package whose copy would not answer for its manifest                   |
+| `UnknownCopy`                 | type     | A package whose copy would not answer for its manifest                  |
 | `ICopyProbe`                  | type     | The two questions a diagnosis needs answered, as ports                  |
 | `CopySubject`                 | type     | Who is depending, and from which directory                              |
 | `ResolvedCopy`                | type     | One copy as Node resolves it: path and version                          |
@@ -93,7 +93,7 @@ A probe answers three things, not two. `null` means the package is not installed
 is; and `UnreadableCopy` means **it is installed and its `package.json` cannot be read** — the state an
 interrupted `npm`/`pnpm`, a full disk, or a killed container leaves behind.
 
-The distinction is not cosmetic. Node reads a package's manifest to interpret *any* request for it, so a
+The distinction is not cosmetic. Node reads a package's manifest to interpret _any_ request for it, so a
 truncated manifest makes `@acme/kit/package.json` and `@acme/kit` fail alike. Reported as absence, that copy
 disappears from the evidence, and a layout with two copies on disk is pronounced clean:
 
@@ -177,12 +177,16 @@ A package says what it holds in module scope, in its own manifest:
 ```json
 {
   "name": "@agentix-e/db-cluster",
-  "novadb": {
+  "stack": {
     "moduleScopeState": ["LoggingAdapter", "createLogger", "traceContext"],
     "singleton": true
   }
 }
 ```
+
+`readCopyDeclarations` reads `stack` first and falls back to the legacy `novadb` alias
+(`manifest.stack ?? manifest.novadb`) for manifests published before the rename; when both
+blocks are present `stack` is the one read and the manifest gate refuses a disagreement.
 
 `moduleScopeState` names exports whose behaviour depends on state in the module's own scope.
 `singleton` is the stronger claim: exactly one of this object must exist in the process. The repository

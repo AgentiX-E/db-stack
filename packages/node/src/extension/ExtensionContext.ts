@@ -538,8 +538,10 @@ const COMPATIBILITY_LEVELS: readonly string[] = ['exact', 'backward', 'forward',
 const isNonEmptyString = (value: unknown): value is string => typeof value === 'string' && value !== '';
 
 /**
- * Read `novadb.contract` out of an extension's manifest.
+ * Read `stack.contract` out of an extension's manifest.
  *
+ * The neutral `stack` block is the contract of record; `novadb` is its legacy alias and
+ * is read only as a fallback while the deprecation window is open (`stack ?? novadb`).
  * Three answers, and the difference between the last two is the point: `null` is a
  * manifest that declares nothing, and `{ invalid }` is one that declares something the
  * host cannot parse. Both end in a refusal by default, but they are different sentences
@@ -548,12 +550,13 @@ const isNonEmptyString = (value: unknown): value is string => typeof value === '
  */
 function declaredContract(manifest: unknown): DeclaredContract | null {
   if (typeof manifest !== 'object' || manifest === null) return { invalid: 'is not a JSON object' };
-  const novadb = (manifest as { novadb?: unknown }).novadb;
-  if (typeof novadb !== 'object' || novadb === null) return null;
-  const contract = (novadb as { contract?: unknown }).contract;
+  const declarations = manifest as { stack?: unknown; novadb?: unknown };
+  const block = declarations.stack ?? declarations.novadb;
+  if (typeof block !== 'object' || block === null) return null;
+  const contract = (block as { contract?: unknown }).contract;
   if (contract === undefined) return null;
   if (typeof contract !== 'object' || contract === null) {
-    return { invalid: 'declares a novadb.contract that is not an object' };
+    return { invalid: 'declares a stack.contract that is not an object' };
   }
 
   const fields = contract as Record<string, unknown>;
@@ -561,14 +564,14 @@ function declaredContract(manifest: unknown): DeclaredContract | null {
   const version = fields['contractVersion'];
   const level = fields['compatibilityLevel'];
   if (!isNonEmptyString(contractId)) {
-    return { invalid: 'declares a novadb.contract whose contractId is not a non-empty string' };
+    return { invalid: 'declares a stack.contract whose contractId is not a non-empty string' };
   }
   if (!isNonEmptyString(version)) {
-    return { invalid: `declares a novadb.contract whose contractVersion is not a non-empty string` };
+    return { invalid: `declares a stack.contract whose contractVersion is not a non-empty string` };
   }
   if (!isNonEmptyString(level) || !COMPATIBILITY_LEVELS.includes(level)) {
     return {
-      invalid: `declares a novadb.contract whose compatibilityLevel is not one of ${COMPATIBILITY_LEVELS.join(', ')}`,
+      invalid: `declares a stack.contract whose compatibilityLevel is not one of ${COMPATIBILITY_LEVELS.join(', ')}`,
     };
   }
 

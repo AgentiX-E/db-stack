@@ -170,7 +170,8 @@ which is exactly the moment somebody would want to relax it.
 comparison in any other file. The reason is not stylistic: a second comparison is a
 second tie-break, and the failure mode is two engines that resolve the same ambiguity
 differently and both report success. Rule 12 is the other half — a package that ships
-code declares the contract it implements in its manifest, with a semver version, a
+code declares the contract it implements in its manifest under the neutral `stack` block
+(reading `stack.contract` first and the legacy `novadb` alias only as a fallback), with a semver version, a
 closed compatibility level, an owner that must be the declaring package, a scope
 (`process` or `shared`), and an id that is a **name**: an id carrying `@version` is a
 second copy of `contractVersion`, and every `backward`/`forward` pair would then read

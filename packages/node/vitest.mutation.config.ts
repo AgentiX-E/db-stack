@@ -158,6 +158,8 @@ export default defineConfig({
       // the mutants of that function as NoCoverage — "no test was asked" — rather than
       // as survivors, which is a worse number in the one place numbers are the point.
       'src/extension/__tests__/IT250-the-load-path-reads-the-contract.test.ts',
+      // IT-374: the stack-first manifest readers and the legacy alias fallback.
+      'src/extension/__tests__/IT374-stack-manifest-reader.test.ts',
       // IT-2026-12-10c: the suites behind the six files that joined the target with the
       // registry and the boot path. `check:gates` derived this list rather than a person
       // choosing it: every one of them imports a mutated module and none of them boots a

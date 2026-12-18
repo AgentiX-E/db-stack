@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Manifest readers read the neutral `stack` block first and fall back to the legacy `novadb`
+  alias.** `ExtensionContext.declaredContract()` and `readCopyDeclarations()` use
+  `stack ?? novadb`, so a manifest declaring only `stack.contract` or `stack.singleton` loads or
+  is diagnosed, while `novadb`-only manifests keep working during the deprecation window.
+  Refusal details now name `stack.contract` (the missing-contract sentence mentions the legacy
+  alias once), and the copy-probe temp file is renamed to `__stack_copy_probe__.cjs`.
 - **The maintenance scheduler owns the pause/resume interval.** `PauseRequest.pauseAt`,
   `resumeAt` and `ResumeRequest.resumeAt` are enforced instead of declared: `requestPause`
   validates the boundaries, waits until `pauseAt`, refuses a second active interval for the
