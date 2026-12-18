@@ -9840,13 +9840,13 @@ and publishes the proposal concurrency ceiling the benchmark has measured since 
 
 ### Acceptance
 
-| Criterion        | Result                                                                                                                                                                     |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| router mutation  | `EngineWriteRouter.ts` 100.00 % — 50 / 50 mutants killed                                                                                                                   |
-| storage mutation | `SqliteStorage.ts` 100.00 % — 511 killed, 2 timeout, 0 survived, 8 ignored (equivalents reasoned in source); transport `TcpSecureTransport.ts` 100.00 % — 252 / 252 killed |
-| static gates     | `check:gates`, cluster and federation lint, Prettier green                                                                                                                 |
-| local preflight  | pending — backfilled by the acceptance commit                                                                                                                              |
-| CI run           | pending — backfilled by the acceptance commit                                                                                                                              |
+| Criterion        | Result                                                                                                                                                                                                                                       |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| router mutation  | `EngineWriteRouter.ts` 100.00 % — 50 / 50 mutants killed                                                                                                                                                                                     |
+| storage mutation | `SqliteStorage.ts` 100.00 % — 511 killed, 2 timeout, 0 survived, 8 ignored (equivalents reasoned in source); transport `TcpSecureTransport.ts` 100.00 % — 252 / 252 killed                                                                   |
+| static gates     | `check:gates`, cluster and federation lint, Prettier green                                                                                                                                                                                   |
+| local preflight  | 21 / 21 steps on clean commit `1f7a4bf` (wire `5959f62`)                                                                                                                                                                                     |
+| CI run           | 58 / 58 jobs green — run [50289809671](https://github.com/AgentiX-E/db-stack/actions/runs/50289809671) on `5959f62`; storage conformance 4 files / 87 cases; coverage gate green; node mutation 96.94 %, cluster 97.93 %, federation 96.49 % |
 
 ### Residue
 
