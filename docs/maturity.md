@@ -9765,8 +9765,8 @@ Raft log store.
 | dependencies      | `db-cluster` dependencies hold only `better-sqlite3` from the driver list; `optionalDependencies` has no database driver; `pnpm install --frozen-lockfile --offline --lockfile-only` succeeds |
 | real TLS clusters | `EngineNeutralCluster` AC-E1..E3 (3 mTLS nodes, opaque engine bytes, no data-port map) and `ControlPortCluster` AC-N1..N2 green |
 | static gates      | `check:neutrality` and its 7 self-tests green; consumer checklist 5 / 5; cluster lint and format green |
-| local preflight   | to be filled on the clean commit |
-| CI run            | to be filled after the push |
+| local preflight   | 21 / 21 steps on clean commit `57adb76` (wire `dcdc38d`) |
+| CI run            | 58 / 58 jobs green — run [50246351904](https://github.com/AgentiX-E/db-stack/actions/runs/50246351904) on `dcdc38d`; storage conformance 4 files / 87 cases; coverage gate green; node mutation 96.94 %, cluster 97.79 %, federation 96.48 % |
 
 ### Residue
 
