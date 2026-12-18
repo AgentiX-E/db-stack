@@ -27,6 +27,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Follower write routing lives in an engine-neutral `EngineWriteRouter`.** The rules
+  that decide whether a write is proposed locally or handed to `EngineIOHooks.forward`
+  — including the named refusals for a missing group, an unknown leader and a missing
+  forward hook, and the untouched passthrough of opaque entries and batches — moved out
+  of `RaftGroupManager` into `packages/cluster/src/engines/EngineWriteRouter.ts`. The
+  public API is unchanged; the seam is under mutation test at 100.00 % (50/50 mutants),
+  and the surviving `SqliteStorage` conditional mutants are documented in source as
+  equivalent under the target-less compaction rule.
+- **The proposal concurrency ceiling is documented rather than implied.** The cluster
+  guide and API reference now state the measured saturation of the single commit
+  pipeline (≈100–115 ops/s from two in flight onward, p50 8.5 ms → 31.5 ms across the
+  window) and point batchable work at `proposeBatch()`.
+
 - **Breaking: `SqlVecError` and `SqlVecErrorCode` are now `ClusterError` and
   `ClusterErrorCode`.** The error type carried the name of one historical host engine
   across a package that is engine-agnostic; the `code` values and the `name` field are

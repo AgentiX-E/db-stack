@@ -373,7 +373,7 @@ export class ConflictResolver {
       mergedSets[mapKey] = {
         elements: mergedElements,
         tombstones: mergedTombstones,
-      } as any;
+      };
     }
 
     const resolvedValue = JSON.stringify({

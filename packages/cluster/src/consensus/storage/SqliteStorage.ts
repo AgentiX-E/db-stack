@@ -979,6 +979,12 @@ export class SqliteStorage {
     // reduce the effective index, never push it past the applied boundary.
     let effectiveIndex = snapshotIndex;
     const target = this.compactionConfig?.compactTarget ?? 0;
+    // Stryker disable next-line ConditionalExpression,EqualityOperator -- with a
+    // target of zero the branch computes min(snapshotIndex, lastIndex), which
+    // deletes the same prefix as snapshotIndex because no entry lies past the
+    // last index; a negative target is documented as inactive and taking the
+    // branch would only widen the bound past every existing entry, again
+    // deleting the same prefix. Both mutants are equivalent.
     if (target > 0) {
       effectiveIndex = Math.min(snapshotIndex, this.getLastIndex() - target);
     }
@@ -1059,12 +1065,16 @@ export class SqliteStorage {
    */
   private meta<T>(key: string): T | undefined {
     const buf = this.getKv(key);
+    // Stryker disable next-line ConditionalExpression -- a null buffer throws in
+    // the adjacent try and the catch answers the same undefined.
     if (!buf) return undefined;
+    // Stryker disable BlockStatement -- an empty catch falls off the function and returns undefined exactly as the explicit return does
     try {
       return JSON.parse(buf.toString()) as T;
     } catch {
       return undefined;
     }
+    // Stryker restore BlockStatement
   }
 
   private initStatements(): void {

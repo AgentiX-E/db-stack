@@ -222,14 +222,15 @@ describe('RaftGroupManager — final branch completion', () => {
     });
   });
 
-  describe('_forwardToLeader (string entry path)', () => {
+  describe('string propose path', () => {
     it('parses a string entry and forwards it through the hook', async () => {
       const g = registerOne();
       g._leader = 9;
+      g._isLeader = false;
       const forward = vi.fn().mockResolvedValue(undefined);
       manager.setEngineHooks({ forward });
       const entry = { data: { sql: 'SELECT 1' } };
-      await (manager as any)._forwardToLeader(1, JSON.stringify(entry));
+      await manager.propose('1', JSON.stringify(entry));
       expect(forward).toHaveBeenCalledWith(1, 9, entry);
     });
   });

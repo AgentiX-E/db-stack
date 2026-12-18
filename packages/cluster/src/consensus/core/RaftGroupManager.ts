@@ -21,6 +21,7 @@ import { IShardReplica, ApplyEntry } from '../../interfaces/IShardReplica';
 import { ReadPathUnavailableError } from './ReadPath';
 import type { StalenessWitness } from './ClosedTimestamp';
 import type { EngineIOHooks } from '../../interfaces/EngineIO';
+import { EngineWriteRouter } from '../../engines/EngineWriteRouter';
 import { IOutboxWriter } from '../../interfaces/IOutboxWriter';
 import {
   MembershipChange,
@@ -208,6 +209,12 @@ export class RaftGroupManager implements IConsensusLayer {
   private localDataPort: number = 0;
   /** Engine-supplied I/O seams; reads and write forwarding go through these callbacks. */
   private _engineHooks: EngineIOHooks = {};
+  /** Routes follower writes through the installed hooks without assuming a transport. */
+  private readonly _writeRouter = new EngineWriteRouter({
+    hooks: () => this._engineHooks,
+    group: (shardId) => this.groups.get(shardId),
+    localRaftId: (shardId) => this.groupConfigs.get(shardId)?.id,
+  });
 
   // ── Batch propose buffer (Option B) ───────────────────────
   /** Per-shard buffer of batchable entries awaiting batch propose. */
@@ -342,16 +349,6 @@ export class RaftGroupManager implements IConsensusLayer {
     if (hooks.read) {
       for (const group of this.groups.values()) group.setReadHandler(hooks.read);
     }
-  }
-
-  /**
-   * Whether `leaderId` denotes this node for `shardId`: the engine's resolver
-   * when one is installed, otherwise the group's own local raft id.
-   */
-  private _isLocalLeader(shardId: number, leaderId: number): boolean {
-    const resolver = this._engineHooks.isLocalLeader;
-    if (resolver) return resolver(leaderId);
-    return this.groupConfigs.get(shardId)?.id === leaderId;
   }
 
   /**
@@ -859,6 +856,12 @@ export class RaftGroupManager implements IConsensusLayer {
    * Propose a string value for a named shard. Returns the raft index this entry
    * committed at — not the group's commit index read afterwards, which under a
    * concurrent writer is somebody else's position.
+   *
+   * Commit is one serialized pipeline per group, so in-flight proposals trade
+   * latency rather than adding throughput: measured on a real three-node mTLS
+   * cluster throughput saturates near 100–115 ops/s from two in flight onward
+   * (`bench/proposal-concurrency-curve.ts`). Batch related entries through
+   * `proposeBatch` when they can share one log entry.
    */
   async propose(shardId: string, value: string): Promise<number>;
 
@@ -888,10 +891,7 @@ export class RaftGroupManager implements IConsensusLayer {
       }
       const isLeader = await group.isLeader();
       if (!isLeader) {
-        if (!this._engineHooks.forward) {
-          throw new Error(`This node is not the Raft leader for shard ${shardId}`);
-        }
-        await this._forwardToLeader(gid, valueOrEntry);
+        await this._writeRouter.forwardString(gid, valueOrEntry);
         return;
       }
       // `proposeAt()` answers the position Raft assigned to *this* entry. Re-reading
@@ -918,7 +918,7 @@ export class RaftGroupManager implements IConsensusLayer {
       // Only retry if getLeader() returns null (election still in progress).
       const selfLeaderId = await group.getLeader();
       if (selfLeaderId !== null && selfLeaderId !== undefined) {
-        const isUs = this._isLocalLeader(shardId, selfLeaderId);
+        const isUs = this._writeRouter.isLocalLeader(shardId, selfLeaderId);
         if (isUs) {
           // We ARE the leader — propose directly
           await group.propose(valueOrEntry);
@@ -932,7 +932,7 @@ export class RaftGroupManager implements IConsensusLayer {
           await new Promise((r) => setTimeout(r, 10));
           const retryLeaderId = await group.getLeader();
           if (retryLeaderId !== null && retryLeaderId !== undefined) {
-            const isUs = this._isLocalLeader(shardId, retryLeaderId);
+            const isUs = this._writeRouter.isLocalLeader(shardId, retryLeaderId);
             if (isUs) {
               await group.propose(valueOrEntry);
               return;
@@ -941,11 +941,7 @@ export class RaftGroupManager implements IConsensusLayer {
           }
         }
       }
-      if (this._engineHooks.forward) {
-        await this._execOnLeader(shardId, valueOrEntry);
-      } else {
-        throw new Error(`This node is not the Raft leader for shard ${shardId}`);
-      }
+      await this._writeRouter.forwardEntry(shardId, valueOrEntry);
       return;
     }
     const tP3 = performance.now();
@@ -990,15 +986,15 @@ export class RaftGroupManager implements IConsensusLayer {
       // the Raft state machine has elected us but the isLeader() flag
       // is stale. Propose directly.
       const selfLeaderIdPw = await group.getLeader();
-      if (selfLeaderIdPw !== null && selfLeaderIdPw !== undefined && this._isLocalLeader(shardId, selfLeaderIdPw)) {
+      if (
+        selfLeaderIdPw !== null &&
+        selfLeaderIdPw !== undefined &&
+        this._writeRouter.isLocalLeader(shardId, selfLeaderIdPw)
+      ) {
         await group.proposeAndWait(entry);
         return;
       }
-      if (this._engineHooks.forward) {
-        await this._execOnLeader(shardId, entry);
-      } else {
-        throw new Error(`This node is not the Raft leader for shard ${shardId}`);
-      }
+      await this._writeRouter.forwardEntry(shardId, entry);
       return;
     }
     await group.proposeAndWait(entry);
@@ -1111,60 +1107,12 @@ export class RaftGroupManager implements IConsensusLayer {
       throw new Error(`RaftGroup for shard ${shardId} not found on this node`);
     }
     if (!(await group.isLeader())) {
-      const forward = this._engineHooks.forward;
-      if (!forward) {
-        throw new Error(`This node is not the Raft leader for shard ${shardId}`);
-      }
       // The batch is opaque to the middleware: every entry is handed over
       // untouched, with no SQL extraction and no silent drop.
-      const leaderId = await group.getLeader();
-      if (!leaderId) {
-        throw new Error(`This node is not the Raft leader for shard ${shardId} (no leader known)`);
-      }
-      if (this._isLocalLeader(shardId, leaderId)) {
-        await group.proposeBatch(entries);
-        return;
-      }
-      for (const entry of entries) {
-        await forward(shardId, leaderId, entry as ApplyEntry);
-      }
+      await this._writeRouter.forwardBatch(shardId, entries);
       return;
     }
     await group.proposeBatch(entries);
-  }
-
-  /**
-   * Forward a string-encoded entry through the engine's `forward` hook.
-   */
-  private async _forwardToLeader(shardId: number, entryStr: string): Promise<void> {
-    const entry = JSON.parse(entryStr);
-    await this._execOnLeader(shardId, entry);
-  }
-
-  /**
-   * Hand a non-leader write to the engine's forward callback, or propose it
-   * locally when the engine's locality resolver says this node holds the
-   * shard's leadership. No SQL is parsed and no transport is assumed: the
-   * whole entry crosses the callback unchanged.
-   */
-  private async _execOnLeader(shardId: number, entry: any): Promise<void> {
-    const group = this.groups.get(shardId);
-    if (!group) {
-      throw new Error(`RaftGroup for shard ${shardId} not found on this node`);
-    }
-    const leaderId = await group.getLeader();
-    if (!leaderId) {
-      throw new Error(`This node is not the Raft leader for shard ${shardId} (no leader known)`);
-    }
-    if (this._isLocalLeader(shardId, leaderId)) {
-      await group.propose(entry);
-      return;
-    }
-    const forward = this._engineHooks.forward;
-    if (!forward) {
-      throw new Error(`This node is not the Raft leader for shard ${shardId} (no forward hook installed)`);
-    }
-    await forward(shardId, leaderId, entry as ApplyEntry);
   }
 
   /**

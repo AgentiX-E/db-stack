@@ -240,54 +240,57 @@ describe('RaftGroupManager — reconnect / retry / forwarding / cleanup', () => 
     });
   });
 
-  // ── engine-neutral forwarding (via _execOnLeader) ───────────
+  // ── engine-neutral write routing through public propose ─────
   describe('engine-neutral forwarding', () => {
-    it('_execOnLeader throws when group missing', async () => {
-      await expect((manager as any)._execOnLeader(999, { data: { sql: 'x' } })).rejects.toThrow('not found');
+    it('propose throws when the group is missing', async () => {
+      await expect(manager.propose(999, { data: { sql: 'x' } })).rejects.toThrow('not found');
     });
 
-    it('_execOnLeader throws when no leader known', async () => {
+    it('propose reports no leader known after the retry window', async () => {
       registerOne();
       manager.setEngineHooks({ forward: vi.fn() });
-      await expect((manager as any)._execOnLeader(1, { data: { sql: 'x' } })).rejects.toThrow('no leader known');
+      vi.useFakeTimers();
+      const p = manager.propose(1, { data: { sql: 'x' } });
+      const assertion = expect(p).rejects.toThrow('no leader known');
+      await vi.advanceTimersByTimeAsync(80);
+      await assertion;
+      vi.useRealTimers();
     });
 
-    it('_execOnLeader proposes directly when the leader is this node', async () => {
+    it('propose proposes directly when the leader is this node', async () => {
       const g = registerOne();
       g._leader = 1;
       const forward = vi.fn().mockResolvedValue(undefined);
       manager.setEngineHooks({ forward });
       const entry = { data: { sql: 'x' } };
-      await (manager as any)._execOnLeader(1, entry);
+      await manager.propose(1, entry);
       expect(g._proposeCalls).toEqual([entry]);
       expect(forward).not.toHaveBeenCalled();
     });
 
-    it('_execOnLeader refuses a remote leader when no forward hook is installed', async () => {
+    it('propose refuses a remote leader when no forward hook is installed', async () => {
       const g = registerOne();
       g._leader = 9;
-      await expect((manager as any)._execOnLeader(1, { data: { sql: 'x' } })).rejects.toThrow(
-        /not the Raft leader .*forward hook/,
-      );
+      await expect(manager.propose(1, { data: { sql: 'x' } })).rejects.toThrow(/not the Raft leader .*forward hook/);
     });
 
-    it('_execOnLeader hands the whole entry to the forward hook', async () => {
+    it('propose hands the whole entry to the forward hook', async () => {
       const g = registerOne();
       g._leader = 9;
       const forward = vi.fn().mockResolvedValue(undefined);
       manager.setEngineHooks({ forward });
       const entry = { data: Buffer.from('opaque'), msgId: 'm-1' };
-      await (manager as any)._execOnLeader(1, entry);
+      await manager.propose(1, entry);
       expect(forward).toHaveBeenCalledWith(1, 9, entry);
       expect(g._proposeCalls).toHaveLength(0);
     });
 
-    it('_execOnLeader propagates a forward hook failure', async () => {
+    it('propose propagates a forward hook failure', async () => {
       const g = registerOne();
       g._leader = 9;
       const forward = vi.fn().mockRejectedValue(new Error('transport down'));
       manager.setEngineHooks({ forward });
-      await expect((manager as any)._execOnLeader(1, { data: {} })).rejects.toThrow('transport down');
+      await expect(manager.propose(1, { data: {} })).rejects.toThrow('transport down');
     });
   });
 

@@ -3,8 +3,8 @@
  *
  * The cluster middleware must be usable by a storage engine that has never
  * heard of SQL or PostgreSQL. These cases drive the two seams with opaque
- * bytes and an opaque entry, and assert that the legacy PG path is not
- * consulted once an engine installs its callbacks.
+ * bytes and an opaque entry, and assert that a follower write is governed by the installed
+ * callbacks, never by a transport the middleware guessed.
  *
  * RED first: every expectation here fails against the pre-SPI code.
  */
@@ -113,7 +113,7 @@ describe('RaftGroupManager engine-neutral forwarding', () => {
     manager.setEngineHooks({ forward });
 
     const entry = { type: 'opaque', data: Buffer.from([1, 2, 3]), msgId: 'm-1' } as unknown as ApplyEntry;
-    await manager._execOnLeader(1, entry);
+    await manager.propose(1, entry);
 
     expect(forward).toHaveBeenCalledWith(1, 9, entry);
     expect(mockGroups.get(1)._proposeCalls).toHaveLength(0);
@@ -126,7 +126,7 @@ describe('RaftGroupManager engine-neutral forwarding', () => {
     manager.setEngineHooks({ forward, isLocalLeader });
 
     const entry = { data: { sql: 'SELECT 1' } };
-    await manager._execOnLeader(1, entry);
+    await manager.propose(1, entry);
 
     expect(forward).toHaveBeenCalledWith(1, 42, entry);
   });
@@ -138,7 +138,7 @@ describe('RaftGroupManager engine-neutral forwarding', () => {
     manager.setEngineHooks({ forward, isLocalLeader });
 
     const entry = { data: Buffer.from('opaque') };
-    await manager._execOnLeader(1, entry);
+    await manager.propose(1, entry);
 
     expect(isLocalLeader).toHaveBeenCalledWith(77);
     expect(group._proposeCalls).toEqual([entry]);
@@ -150,14 +150,14 @@ describe('RaftGroupManager engine-neutral forwarding', () => {
     const forward: EntryForwardHandler = vi.fn().mockRejectedValue(new Error('transport down'));
     manager.setEngineHooks({ forward });
 
-    await expect(manager._execOnLeader(1, { data: Buffer.from('opaque') })).rejects.toThrow('transport down');
+    await expect(manager.propose(1, { data: Buffer.from('opaque') })).rejects.toThrow('transport down');
   });
 
   it('proposes locally when the leader is this node even without a forward hook', async () => {
     const group = registerLeader(1, 9, 9);
     const entry = { data: Buffer.from('opaque') };
 
-    await manager._execOnLeader(1, entry);
+    await manager.propose(1, entry);
 
     expect(group._proposeCalls).toEqual([entry]);
   });
@@ -165,7 +165,7 @@ describe('RaftGroupManager engine-neutral forwarding', () => {
   it('refuses to forward when no forward hook is installed', async () => {
     registerLeader(1, 9);
 
-    await expect(manager._execOnLeader(1, { data: Buffer.from('opaque') })).rejects.toThrow(
+    await expect(manager.propose(1, { data: Buffer.from('opaque') })).rejects.toThrow(
       /not the Raft leader .*forward hook/,
     );
   });

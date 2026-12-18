@@ -190,6 +190,8 @@ export default defineConfig({
       'src/__tests__/engines/EngineBackedReplica.divergence.test.ts',
       'src/__tests__/engines/engine-conformance.test.ts',
       'src/__tests__/unit/IT370-engine-neutral-adapter-mutation.test.ts',
+      // IT-371: the write-routing seam extracted from RaftGroupManager.
+      'src/__tests__/unit/EngineWriteRouter.test.ts',
       'src/__tests__/unit/IT175-batch-apply.test.ts',
       'src/__tests__/unit/IT181-batch-applied-watermark.test.ts',
       'src/__tests__/unit/SnapshotDrill.test.ts',

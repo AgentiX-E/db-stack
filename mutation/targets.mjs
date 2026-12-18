@@ -283,6 +283,10 @@ export const TARGETS = {
       // boundary index is dropped, or a failed restore that lets applies continue over a
       // hole — each of which is silent corruption rather than a wrong number.
       "packages/cluster/src/engines/EngineBackedReplica.ts",
+      // IT-371: the routing decision for a follower write. A mutant here proposes
+      // on the wrong node, drops the entry instead of refusing, or invokes the
+      // engine's forward callback twice — each is a lost or doubled write.
+      "packages/cluster/src/engines/EngineWriteRouter.ts",
     ],
     testConfig: "packages/cluster/vitest.mutation.config.ts",
     // Raised with the assemblers rather than lowered around them. Every file in

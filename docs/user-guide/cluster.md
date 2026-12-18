@@ -212,6 +212,19 @@ await Promise.all(entries.map((e) => adapter.proposeAndWait(JSON.stringify(e))))
 The adapter enforces an in-flight semaphore (`RaftAdapter.semaphore`) so a burst cannot
 exhaust memory — the queue is bounded, not the heap.
 
+**Concurrency ceiling.** Commit is one mutually-exclusive pipeline per group: proposals in
+flight wait their turn rather than committing in parallel. Measured on a real three-node
+mTLS cluster with `pnpm --filter @agentix-e/db-cluster run bench:concurrency`
+(`packages/cluster/bench/proposal-concurrency-curve.ts`), throughput saturates at roughly
+100–115 proposals per second from two in flight onward (1 in flight ≈ 61 ops/s; 2 ≈ 114;
+4 ≈ 109; 8 ≈ 102; 16 ≈ 100; 32 ≈ 107; 50 ≈ 105), while wave latency rises with the window
+(p50 8.5 ms at one in flight to 31.5 ms at fifty). A burst buys queueing latency, not
+throughput. Reach for `proposeBatch()` to put several entries into one Raft log entry when
+the work can be expressed as a batch, and use concurrency only to overlap client round
+trips up to the window the latency budget allows. This is a documented ceiling, not a
+promise of linear scaling; `AC 29.9` asserts the throughput floor and reports the ratio
+against sequential instead of asserting a ratio the middleware does not have.
+
 ---
 
 ## 2. Log compaction and snapshots

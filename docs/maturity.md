@@ -9813,3 +9813,43 @@ P3 backlog (`pauseAt` / `resumeAt`, F-07 orchestration half, P2-4, P2-8) remains
 remaining `EngineBackedReplica` survivors are equivalent mutants: a boundary equality comparison
 whose assignment writes the same value, and a `typeof` guard whose rejection repeats the
 following downstream check.
+
+## IT-371 — Extract the engine-neutral write router and close the mutation survivor lanes
+
+Two gaps remained after IT-370. Raft group write routing — whether a follower write is
+proposed locally, forwarded through `EngineIOHooks.forward`, or refused with which named
+error — lived as private methods on the 2 000-line `RaftGroupManager`, so the seam every
+engine depends on was reached by tests but was not a mutation target. Separately, P2-10
+listed 186 mutation survivors on `SqliteStorage.ts` (130) and `TcpSecureTransport.ts` (56)
+from an earlier measurement; the storage file was the only one left with survivors, and
+its own suite is the authority on whether they are missing assertions or equivalent
+branches. IT-371 extracts the routing decision into a standalone module with its own
+survivor-killing suite, closes P2-10 with measured 100 % scores and documented equivalents,
+and publishes the proposal concurrency ceiling the benchmark has measured since P1-5.
+
+### Changes
+
+| Area                | Change                                                                                                                                                                                                                                                                                                                                                                       | Files                                                                                                                                                                                                  |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Engine write router | new `EngineWriteRouter` owns `hasForward`, `isLocalLeader`, `forwardEntry`, `forwardString` and `forwardBatch`: group lookup, unknown-leader and missing-hook named refusals, local-leader propose, whole-entry and per-entry ordered forwarding; `RaftGroupManager` delegates every propose path and loses its three private routing methods                                | `packages/cluster/src/engines/EngineWriteRouter.ts`, `packages/cluster/src/consensus/core/RaftGroupManager.ts`                                                                                         |
+| Router suite        | 22 cases over recording groups and hooks: resolver precedence and default raft-id locality, unknown shard, null/undefined leader, local-leader propose without forward, opaque entry identity through `forward`, missing-hook refusal, failure propagation, JSON decode rejection, empty batch, sequential awaited batch forwarding, stopping at the first rejected callback | `packages/cluster/src/__tests__/unit/EngineWriteRouter.test.ts`                                                                                                                                        |
+| Manager tests       | forwarding cases now drive the public `propose` / string `propose` path instead of private methods, so the manager integration and the router unit are tested at their own boundaries                                                                                                                                                                                        | `packages/cluster/src/__tests__/unit/EngineNeutralIO.test.ts`, `packages/cluster/src/__tests__/unit/RaftGroupManager.ha.test.ts`, `packages/cluster/src/__tests__/unit/RaftGroupManager.final.test.ts` |
+| Mutation targets    | `EngineWriteRouter.ts` added to the cluster mutation target with its suite registered; `SqliteStorage` compaction-target conditional and metadata-guard branches documented as equivalent with reason-carrying Stryker disable directives; P2-10 measured and closed                                                                                                         | `mutation/targets.mjs`, `packages/cluster/vitest.mutation.config.ts`, `packages/cluster/src/consensus/storage/SqliteStorage.ts`                                                                        |
+| Concurrency ceiling | cluster guide, API reference and `RaftGroupManager.propose` JSDoc now state the measured single-pipeline ceiling (≈100–115 ops/s from two in flight; p50 8.5 ms → 31.5 ms) and direct batchable work to `proposeBatch()`; P1-5 closed as a documented ceiling                                                                                                                | `docs/user-guide/cluster.md`, `packages/cluster/docs/api-reference.md`, `packages/cluster/src/consensus/core/RaftGroupManager.ts`, `packages/cluster/CHANGELOG.md`                                     |
+| Federation typing   | removed the redundant `as any` on the CRDT map merge assignment; the literal already satisfies `CRDTSetState`                                                                                                                                                                                                                                                                | `packages/federation/src/replication/ConflictResolver.ts`                                                                                                                                              |
+
+### Acceptance
+
+| Criterion        | Result                                                                                                                                                                     |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| router mutation  | `EngineWriteRouter.ts` 100.00 % — 50 / 50 mutants killed                                                                                                                   |
+| storage mutation | `SqliteStorage.ts` 100.00 % — 511 killed, 2 timeout, 0 survived, 8 ignored (equivalents reasoned in source); transport `TcpSecureTransport.ts` 100.00 % — 252 / 252 killed |
+| static gates     | `check:gates`, cluster and federation lint, Prettier green                                                                                                                 |
+| local preflight  | pending — backfilled by the acceptance commit                                                                                                                              |
+| CI run           | pending — backfilled by the acceptance commit                                                                                                                              |
+
+### Residue
+
+The Helm operator controller remains out of scope by requirement (no Docker or Helm support).
+The P3 backlog (`pauseAt` / `resumeAt` decision, F-07 orchestration half, P2-4 harness child
+instrumentation) remains open.

@@ -420,6 +420,18 @@ the control plane's `leaderPort` hint (see `ClusterControlPort`); the cluster
 never dials those ports and makes no assumption about their protocol.
 `setDataPorts` replaces the map on every call.
 
+### Write concurrency ceiling
+
+A group commits through one serialized pipeline. A burst of `propose` calls lowers
+queueing latency only up to that pipeline: measured on a real three-node mTLS cluster
+(`bench/proposal-concurrency-curve.ts`, `pnpm --filter @agentix-e/db-cluster run
+bench:concurrency`), throughput saturates near 100–115 ops/s from two in flight onward
+(1 ≈ 61 ops/s, 2 ≈ 114, 8 ≈ 102, 50 ≈ 105) while wave p50 grows from 8.5 ms to 31.5 ms.
+Claiming a throughput gain from higher in-flight counts is unsupported by that curve.
+Use `proposeBatch` to commit many entries in one log entry, and cap in-flight proposals
+at the window the latency budget is willing to spend. `AC 29.9` asserts the floor and
+reports the concurrent/sequential ratio rather than pretending it scales.
+
 ### The read path: engine bytes, SQL rows, or nothing
 
 A shard answers reads in exactly one of three ways, and `RaftGroup.readPath()`
@@ -2470,7 +2482,7 @@ The three Raft roles: `ConsensusRole.Follower`, `ConsensusRole.Candidate`,
 | `ReadPath` / `ReadPathAbsence` / `SqlReadPort`                                           | Which of the three read arrangements a shard has — engine bytes, a SQL port, or neither — and why                                                                                                         |
 | `CommittedEntry`                                                                         | `{ index, term, data }` — a log position and its payload                                                                                                                                                  |
 | `ApplyEntry`                                                                             | The entry shape a replica applies, including the idempotency `msgId`                                                                                                                                      |
-| `EngineIOHooks` / `EngineReadHandler` / `EntryForwardHandler` / `LeaderLocalityResolver` | Engine-supplied read, forward and locality callbacks that carry opaque bytes without SQL or protocol assumptions                                                                                            |
+| `EngineIOHooks` / `EngineReadHandler` / `EntryForwardHandler` / `LeaderLocalityResolver` | Engine-supplied read, forward and locality callbacks that carry opaque bytes without SQL or protocol assumptions                                                                                          |
 | `RaftHealthStatus`                                                                       | Per-shard leader, term, commit index, applied index, last log index and `applyLag`                                                                                                                        |
 | `RaftPeerStatus`                                                                         | Per-shard peer list, connected count and learner count                                                                                                                                                    |
 | `RaftGroupQuorumResult`                                                                  | `{ quorumMet, required, actual, total, type }`                                                                                                                                                            |
