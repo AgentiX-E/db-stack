@@ -9,8 +9,8 @@
  * @module mongodb
  */
 
-import { KeyValueStorageEngine, validateIdentifier } from "./base";
-import { loadDriver } from "./driver";
+import { KeyValueStorageEngine, validateIdentifier } from './base';
+import { loadDriver } from './driver';
 
 interface MongoDocument {
   _id: string;
@@ -73,13 +73,10 @@ export class MongoStorageEngine extends KeyValueStorageEngine {
   private clientPromise: Promise<MongoClient> | undefined;
 
   constructor(options: MongoStorageEngineOptions) {
-    super(options.name ?? "mongodb");
+    super(options.name ?? 'mongodb');
     this.url = options.url;
     this.database = options.database;
-    this.collectionName = validateIdentifier(
-      "collection",
-      options.collection ?? "dbstack_kv",
-    );
+    this.collectionName = validateIdentifier('collection', options.collection ?? 'dbstack_kv');
   }
 
   private async client(): Promise<MongoClient> {
@@ -88,7 +85,7 @@ export class MongoStorageEngine extends KeyValueStorageEngine {
   }
 
   private async openClient(): Promise<MongoClient> {
-    const { MongoClient } = loadDriver<MongoModule>("mongodb");
+    const { MongoClient } = loadDriver<MongoModule>('mongodb');
     const client = new MongoClient(this.url);
     await client.connect();
     return client;
@@ -101,11 +98,7 @@ export class MongoStorageEngine extends KeyValueStorageEngine {
 
   protected async writeEntry(key: string, value: string): Promise<void> {
     const collection = await this.collection();
-    await collection.updateOne(
-      { _id: key },
-      { $set: { v: value } },
-      { upsert: true },
-    );
+    await collection.updateOne({ _id: key }, { $set: { v: value } }, { upsert: true });
   }
 
   protected async removeEntry(key: string): Promise<void> {
@@ -132,11 +125,11 @@ export class MongoStorageEngine extends KeyValueStorageEngine {
         {
           $project: {
             bytes: {
-              $add: [{ $strLenBytes: "$_id" }, { $strLenBytes: "$v" }],
+              $add: [{ $strLenBytes: '$_id' }, { $strLenBytes: '$v' }],
             },
           },
         },
-        { $group: { _id: null, size: { $sum: "$bytes" } } },
+        { $group: { _id: null, size: { $sum: '$bytes' } } },
       ])
       .toArray();
     return row === undefined ? 0 : Number(row.size);
@@ -152,9 +145,7 @@ export class MongoStorageEngine extends KeyValueStorageEngine {
     const collection = await this.collection();
     await collection.deleteMany({});
     if (entries.length === 0) return;
-    await collection.insertMany(
-      entries.map(([key, value]) => ({ _id: key, v: value })),
-    );
+    await collection.insertMany(entries.map(([key, value]) => ({ _id: key, v: value })));
   }
 
   protected async dispose(): Promise<void> {

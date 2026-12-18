@@ -61,7 +61,7 @@
     "test:contract-federation": "vitest run tests/contract-federation.test.ts",
     "test:consumer-checklist": "vitest run tests/consumer-checklist.test.ts",
     "lint": "eslint .",
-    "format:check": "prettier --check \"harness/**/*.{ts,mjs}\" \"tests/**/*.ts\" \"bench/**/*.ts\" \"*.ts\"",
+    "format:check": "prettier --check \"harness/**/*.{ts,mjs}\" \"tests/**/*.ts\" \"bench/**/*.ts\" \"adapters/**/*.ts\" \"*.ts\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "typecheck:tests": "tsc -p tsconfig.json --noEmit",
     "test:recovery": "vitest run tests/federation-recovery.test.ts",
@@ -85,15 +85,16 @@
     "test:audit-carrier": "vitest run tests/audit-carrier.test.ts",
     "test:benchmark-corpus": "vitest run tests/benchmark-corpus.test.ts",
     "test:sso-identity": "vitest run tests/sso-identity-carriers.test.ts",
-    "test:federation-carriage": "vitest run tests/federation-carriage.test.ts"
+    "test:federation-carriage": "vitest run tests/federation-carriage.test.ts",
+    "conformance:adapters": "vitest run --config vitest.adapters.config.ts",
+    "coverage:adapters": "vitest run --config vitest.adapters.config.ts --coverage"
   },
   "dependencies": {
     "@agentix-e/db-cluster": "workspace:*",
     "@agentix-e/db-federation": "workspace:*",
     "@agentix-e/db-node": "workspace:*",
     "better-sqlite3": "^12.11.1",
-    "@agentix-e/db-extension": "workspace:*",
-    "@agentix-e/db-adapters": "workspace:*"
+    "@agentix-e/db-extension": "workspace:*"
   },
   "devDependencies": {
     "@agentix-e/db-specs": "workspace:*",
@@ -107,6 +108,8 @@
     "pg": "^8.23.0",
     "tsx": "^4.23.0",
     "typescript": "^5.7.3",
-    "vitest": "3.2.6"
+    "vitest": "3.2.6",
+    "mongodb": "^7.8.0",
+    "mysql2": "^3.27.0"
   }
 }

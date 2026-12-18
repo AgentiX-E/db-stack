@@ -327,46 +327,34 @@ adapter, checked by its own crash and log-capture tests and by the operations su
 
 ---
 
-## 7. Reference adapters
+## 7. Conformance fixture (private, not published)
 
-Three reference `IStorageEngine` implementations are published in
-`@agentix-e/db-adapters`, one per supported database family:
+No vendor-specific adapter package ships with the stack. PostgreSQL, MySQL and
+MongoDB do not appear in any published package's exports, runtime dependencies or
+optional dependencies; the product surface stays engine-agnostic.
 
-| Entry point                       | Class                   | Driver           | Storage shape                                                           |
-| --------------------------------- | ----------------------- | ---------------- | ----------------------------------------------------------------------- |
-| `@agentix-e/db-adapters/postgres` | `PostgresStorageEngine` | `pg`             | table `key VARCHAR(512) PRIMARY KEY, value TEXT`, transactional restore |
-| `@agentix-e/db-adapters/mysql`    | `MysqlStorageEngine`    | `mysql2/promise` | table with binary UTF-8 keys, transactional restore                     |
-| `@agentix-e/db-adapters/mongodb`  | `MongoStorageEngine`    | `mongodb`        | collection with `_id` as key and `v` as value                           |
+To keep the `IStorageEngine` contract executable against real databases, the
+repository carries a private conformance fixture in `e2e/adapters/` (owned by the
+private `@agentix-e/db-e2e` workspace package, never published):
 
-The drivers are optional dependencies, loaded through `createRequire` only when an
-engine first touches its database. The root entry point exports the shared
-`keyValueCodec`, the deterministic snapshot helpers and the `KeyValueStorageEngine`
-base class without loading a driver:
+| Fixture engine          | Driver           | Storage shape                                                           |
+| ----------------------- | ---------------- | ----------------------------------------------------------------------- |
+| `PostgresStorageEngine` | `pg`             | table `key VARCHAR(512) PRIMARY KEY, value TEXT`, transactional restore |
+| `MysqlStorageEngine`    | `mysql2/promise` | table with binary UTF-8 keys, transactional restore                     |
+| `MongoStorageEngine`    | `mongodb`        | collection with `_id` as key and `v` as value                           |
 
-```ts
-import { PostgresStorageEngine } from "@agentix-e/db-adapters/postgres";
-import { keyValueCodec } from "@agentix-e/db-adapters";
-import { runEngineConformance } from "@agentix-e/db-cluster/testing";
-import { describe, it } from "vitest";
+Each fixture engine implements the same five operations every `IStorageEngine`
+must provide — `apply`, `query`, `snapshot`, `restore`, and `sizeInBytes` — plus
+`close`, and all three pass the full 24-check `runEngineConformance` suite from
+`@agentix-e/db-cluster/testing` against real database services in CI. The drivers
+are development dependencies of the private e2e package, loaded lazily when a
+fixture test opens a connection.
 
-const engine = new PostgresStorageEngine({
-  connectionString: "postgres://user:pass@localhost:5432/app",
-  table: "dbstack_kv",
-});
-
-runEngineConformance({
-  label: "postgres",
-  framework: { describe, it },
-  create: () =>
-    new PostgresStorageEngine({
-      connectionString: "postgres://user:pass@localhost:5432/app",
-    }),
-  codec: keyValueCodec,
-});
-```
-
-All three adapters pass the full 24-check `runEngineConformance` suite against real
-database services in CI. The SQL adapters cap keys at 512 characters, and a restore
-that fails mid-insert rolls back to the previous state. On MongoDB, restore replaces
-the collection contents after validating the snapshot; wrap deployments that need
-cross-document atomicity in a replica-set transaction at the host layer.
+Bring your own engine by implementing `IStorageEngine` from
+`@agentix-e/db-cluster` and running the published conformance suite from your own
+test framework. Use the same rules the fixture exercises: validate before
+mutating on `restore`, make `snapshot` deterministic for unchanged state, and
+scope errors to the operation that failed. The fixture's SQL engines cap keys at
+512 characters and roll back a failed restore; its MongoDB engine validates the
+snapshot before replacing the collection, so hosts that need cross-document
+atomicity supply that at their own layer.

@@ -33,13 +33,16 @@ export const PACKAGES = [
   { name: "@agentix-e/db-cluster", dir: "packages/cluster" },
   { name: "@agentix-e/db-federation", dir: "packages/federation" },
   { name: "@agentix-e/db-node", dir: "packages/node" },
-  { name: "@agentix-e/db-adapters", dir: "packages/adapters" },
   // The end-to-end harness is production code by any useful definition: it
   // starts real processes, mints certificates and drives the TLS handshakes the
   // acceptance results depend on. Leaving it out of the gate meant its coverage
   // could rot silently; it is measured over `harness/**` only, because the
   // suites themselves are the instrument, not the subject.
   { name: "@agentix-e/db-e2e (harness/**/*.ts)", dir: "e2e" },
+  // The real-database conformance fixture is private test infrastructure, and it
+  // still meets the same per-file floor as product code: its coverage is written
+  // under `e2e/adapters/coverage` by `coverage:adapters`.
+  { name: "@agentix-e/db-e2e (adapters/**/*.ts)", dir: "e2e/adapters" },
 ];
 
 const DEFAULT_ROOT = resolve(import.meta.dirname, "..");

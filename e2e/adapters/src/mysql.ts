@@ -9,14 +9,11 @@
  * @module mysql
  */
 
-import { KeyValueStorageEngine, validateIdentifier } from "./base";
-import { loadDriver } from "./driver";
+import { KeyValueStorageEngine, validateIdentifier } from './base';
+import { loadDriver } from './driver';
 
 interface MysqlConnection {
-  query<T = unknown>(
-    sql: string,
-    values?: readonly unknown[],
-  ): Promise<[T, unknown]>;
+  query<T = unknown>(sql: string, values?: readonly unknown[]): Promise<[T, unknown]>;
   beginTransaction(): Promise<void>;
   commit(): Promise<void>;
   rollback(): Promise<void>;
@@ -24,10 +21,7 @@ interface MysqlConnection {
 }
 
 interface MysqlPool {
-  query<T = unknown>(
-    sql: string,
-    values?: readonly unknown[],
-  ): Promise<[T, unknown]>;
+  query<T = unknown>(sql: string, values?: readonly unknown[]): Promise<[T, unknown]>;
   getConnection(): Promise<MysqlConnection>;
   end(): Promise<void>;
 }
@@ -53,9 +47,9 @@ export class MysqlStorageEngine extends KeyValueStorageEngine {
   private poolPromise: Promise<MysqlPool> | undefined;
 
   constructor(options: MysqlStorageEngineOptions) {
-    super(options.name ?? "mysql");
+    super(options.name ?? 'mysql');
     this.connectionString = options.connectionString;
-    this.table = validateIdentifier("table", options.table ?? "dbstack_kv");
+    this.table = validateIdentifier('table', options.table ?? 'dbstack_kv');
   }
 
   private pool(): Promise<MysqlPool> {
@@ -64,7 +58,7 @@ export class MysqlStorageEngine extends KeyValueStorageEngine {
   }
 
   private async openPool(): Promise<MysqlPool> {
-    const { createPool } = loadDriver<MysqlModule>("mysql2/promise");
+    const { createPool } = loadDriver<MysqlModule>('mysql2/promise');
     const pool = createPool(this.connectionString);
     await pool.query(
       `CREATE TABLE IF NOT EXISTS \`${this.table}\` (k VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin PRIMARY KEY, v LONGTEXT NOT NULL)`,
@@ -72,19 +66,16 @@ export class MysqlStorageEngine extends KeyValueStorageEngine {
     return pool;
   }
 
-  private async rows<T>(
-    sql: string,
-    values?: readonly unknown[],
-  ): Promise<T[]> {
+  private async rows<T>(sql: string, values?: readonly unknown[]): Promise<T[]> {
     const [rows] = await (await this.pool()).query<T[]>(sql, values);
     return rows;
   }
 
   protected async writeEntry(key: string, value: string): Promise<void> {
-    await this.rows(
-      `INSERT INTO \`${this.table}\` (k, v) VALUES (?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v)`,
-      [key, value],
-    );
+    await this.rows(`INSERT INTO \`${this.table}\` (k, v) VALUES (?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v)`, [
+      key,
+      value,
+    ]);
   }
 
   protected async removeEntry(key: string): Promise<void> {
@@ -92,17 +83,12 @@ export class MysqlStorageEngine extends KeyValueStorageEngine {
   }
 
   protected async readEntry(key: string): Promise<string | null> {
-    const [row] = await this.rows<{ v: string }>(
-      `SELECT v FROM \`${this.table}\` WHERE k = ?`,
-      [key],
-    );
+    const [row] = await this.rows<{ v: string }>(`SELECT v FROM \`${this.table}\` WHERE k = ?`, [key]);
     return row === undefined ? null : row.v;
   }
 
   protected async listKeys(): Promise<string[]> {
-    const rows = await this.rows<{ k: string }>(
-      `SELECT k FROM \`${this.table}\` ORDER BY k ASC`,
-    );
+    const rows = await this.rows<{ k: string }>(`SELECT k FROM \`${this.table}\` ORDER BY k ASC`);
     return rows.map((row) => row.k);
   }
 
@@ -114,9 +100,7 @@ export class MysqlStorageEngine extends KeyValueStorageEngine {
   }
 
   protected async listEntries(): Promise<Array<[string, string]>> {
-    const rows = await this.rows<{ k: string; v: string }>(
-      `SELECT k, v FROM \`${this.table}\` ORDER BY k ASC`,
-    );
+    const rows = await this.rows<{ k: string; v: string }>(`SELECT k, v FROM \`${this.table}\` ORDER BY k ASC`);
     return rows.map((row) => [row.k, row.v]);
   }
 
@@ -126,10 +110,7 @@ export class MysqlStorageEngine extends KeyValueStorageEngine {
       await connection.beginTransaction();
       await connection.query(`DELETE FROM \`${this.table}\``);
       for (const [key, value] of entries) {
-        await connection.query(
-          `INSERT INTO \`${this.table}\` (k, v) VALUES (?, ?)`,
-          [key, value],
-        );
+        await connection.query(`INSERT INTO \`${this.table}\` (k, v) VALUES (?, ?)`, [key, value]);
       }
       await connection.commit();
     } catch (error: unknown) {

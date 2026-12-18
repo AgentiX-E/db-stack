@@ -8,9 +8,8 @@
  *         so adding an export without documenting it fails this suite
  *   CC-3  published packages keep the dependency direction one-way and stay free of
  *         required database drivers outside the documented SQLite log store
- *   CC-4  every published package declares ESM, a Node floor (>=20.11, or >=20.19
- *         for the reference adapters whose MongoDB driver requires it), MIT and ships its
- *         README, CHANGELOG and docs tree in its files list
+ *   CC-4  every published package declares ESM, a Node floor (>=20.11), MIT and
+ *         ships its README, CHANGELOG and docs tree in its files list
  *   CC-5  the checklist keeps the upgrade, tenancy and sign-off sections a consumer
  *         is expected to sign
  *
@@ -135,20 +134,16 @@ describe('external consumer checklist', () => {
     expect(clusterDrivers).toEqual(['better-sqlite3']);
     expect(Object.keys(cluster.optionalDependencies ?? {})).toContain('pg');
     expect(cluster.optionalDependencies?.['pg']).toBeDefined();
-    const adapters = byDir.get('adapters')!;
     expect(
-      Object.keys(adapters.dependencies ?? {}).filter((name) => drivers.includes(name)),
-      'reference adapters must keep every database driver optional',
-    ).toEqual([]);
-    expect(Object.keys(adapters.optionalDependencies ?? {}).sort()).toEqual(['mongodb', 'mysql2', 'pg']);
+      published.map(({ dir }) => dir),
+      'published packages are the three engine-agnostic layers plus the type-only extension; vendor adapters stay in the private e2e fixture',
+    ).toEqual(['cluster', 'extension', 'federation', 'node']);
   });
 
   it('CC-4: published packages declare ESM, Node floor, MIT and ship docs in the files list', () => {
     for (const { dir, manifest } of published) {
       expect(manifest.type, `${manifest.name} must be ESM`).toBe('module');
-      expect(manifest.engines?.node, `${manifest.name} must pin the supported Node floor`).toBe(
-        manifest.name === '@agentix-e/db-adapters' ? '>=20.19' : '>=20.11',
-      );
+      expect(manifest.engines?.node, `${manifest.name} must pin the supported Node floor`).toBe('>=20.11');
       expect(manifest.license, `${manifest.name} must declare its licence`).toBe('MIT');
       expect(manifest.files, `${manifest.name} must list its shipped files`).toEqual(
         expect.arrayContaining(['dist', 'README.md', 'CHANGELOG.md', 'docs']),

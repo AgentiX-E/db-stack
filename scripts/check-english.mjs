@@ -43,7 +43,7 @@ const TREES = [
   "packages/federation/src",
   "packages/specs/src",
   "packages/extension/src",
-  "packages/adapters/src",
+  "e2e/adapters/src",
   "e2e/src",
   ".github/workflows",
   "docs",
@@ -57,7 +57,7 @@ const LOOSE_DOCUMENTS = [
   "packages/node/README.md",
   "packages/specs/README.md",
   "packages/extension/README.md",
-  "packages/adapters/README.md",
+  "e2e/adapters/README.md",
   "e2e/README.md",
 ];
 

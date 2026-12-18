@@ -3,16 +3,9 @@
   "extends": "../tsconfig.base.json",
   "compilerOptions": {
     "noEmit": true,
-    "types": [
-      "node"
-    ],
+    "types": ["node"],
     "module": "ESNext",
     "moduleResolution": "Bundler"
   },
-  "include": [
-    "harness/**/*.ts",
-    "tests/**/*.ts",
-    "bench/**/*.ts",
-    "*.ts"
-  ]
+  "include": ["harness/**/*.ts", "tests/**/*.ts", "bench/**/*.ts", "adapters/**/*.ts", "*.ts"]
 }

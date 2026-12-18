@@ -10,8 +10,8 @@
  * @module postgres
  */
 
-import { KeyValueStorageEngine, validateIdentifier } from "./base";
-import { loadDriver } from "./driver";
+import { KeyValueStorageEngine, validateIdentifier } from './base';
+import { loadDriver } from './driver';
 
 interface PgResult<T> {
   rows: T[];
@@ -49,9 +49,9 @@ export class PostgresStorageEngine extends KeyValueStorageEngine {
   private poolPromise: Promise<PgPool> | undefined;
 
   constructor(options: PostgresStorageEngineOptions) {
-    super(options.name ?? "postgres");
+    super(options.name ?? 'postgres');
     this.connectionString = options.connectionString;
-    this.table = validateIdentifier("table", options.table ?? "dbstack_kv");
+    this.table = validateIdentifier('table', options.table ?? 'dbstack_kv');
   }
 
   private pool(): Promise<PgPool> {
@@ -60,18 +60,13 @@ export class PostgresStorageEngine extends KeyValueStorageEngine {
   }
 
   private async openPool(): Promise<PgPool> {
-    const { Pool } = loadDriver<PgModule>("pg");
+    const { Pool } = loadDriver<PgModule>('pg');
     const pool = new Pool({ connectionString: this.connectionString });
-    await pool.query(
-      `CREATE TABLE IF NOT EXISTS "${this.table}" (key VARCHAR(512) PRIMARY KEY, value TEXT NOT NULL)`,
-    );
+    await pool.query(`CREATE TABLE IF NOT EXISTS "${this.table}" (key VARCHAR(512) PRIMARY KEY, value TEXT NOT NULL)`);
     return pool;
   }
 
-  private async rows<T>(
-    sql: string,
-    values?: readonly unknown[],
-  ): Promise<T[]> {
+  private async rows<T>(sql: string, values?: readonly unknown[]): Promise<T[]> {
     const result = await (await this.pool()).query<T>(sql, values);
     return result.rows;
   }
@@ -88,17 +83,12 @@ export class PostgresStorageEngine extends KeyValueStorageEngine {
   }
 
   protected async readEntry(key: string): Promise<string | null> {
-    const [row] = await this.rows<{ value: string }>(
-      `SELECT value FROM "${this.table}" WHERE key = $1`,
-      [key],
-    );
+    const [row] = await this.rows<{ value: string }>(`SELECT value FROM "${this.table}" WHERE key = $1`, [key]);
     return row === undefined ? null : row.value;
   }
 
   protected async listKeys(): Promise<string[]> {
-    const rows = await this.rows<{ key: string }>(
-      `SELECT key FROM "${this.table}" ORDER BY key ASC`,
-    );
+    const rows = await this.rows<{ key: string }>(`SELECT key FROM "${this.table}" ORDER BY key ASC`);
     return rows.map((row) => row.key);
   }
 
@@ -119,17 +109,14 @@ export class PostgresStorageEngine extends KeyValueStorageEngine {
   protected async replaceAll(entries: Array<[string, string]>): Promise<void> {
     const client = await (await this.pool()).connect();
     try {
-      await client.query("BEGIN");
+      await client.query('BEGIN');
       await client.query(`DELETE FROM "${this.table}"`);
       for (const [key, value] of entries) {
-        await client.query(
-          `INSERT INTO "${this.table}" (key, value) VALUES ($1, $2)`,
-          [key, value],
-        );
+        await client.query(`INSERT INTO "${this.table}" (key, value) VALUES ($1, $2)`, [key, value]);
       }
-      await client.query("COMMIT");
+      await client.query('COMMIT');
     } catch (error: unknown) {
-      await client.query("ROLLBACK");
+      await client.query('ROLLBACK');
       throw error;
     } finally {
       client.release();

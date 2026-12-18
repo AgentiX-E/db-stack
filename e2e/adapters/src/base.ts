@@ -10,7 +10,7 @@
  * @module base
  */
 
-import type { EngineApplyContext, IStorageEngine } from "@agentix-e/db-cluster";
+import type { EngineApplyContext, IStorageEngine } from '@agentix-e/db-cluster';
 import {
   decodeKeyValueRequest,
   decodeSnapshot,
@@ -18,7 +18,7 @@ import {
   encodeSizeResponse,
   encodeSnapshot,
   encodeValueResponse,
-} from "./codec";
+} from './codec';
 
 /** Storage primitives a concrete adapter implements against one database. */
 export abstract class KeyValueStorageEngine implements IStorageEngine {
@@ -35,13 +35,13 @@ export abstract class KeyValueStorageEngine implements IStorageEngine {
     this.assertOpen();
     const request = decodeKeyValueRequest(payload);
     switch (request.op) {
-      case "put":
+      case 'put':
         await this.writeEntry(request.key, request.value);
         return;
-      case "del":
+      case 'del':
         await this.removeEntry(request.key);
         return;
-      case "nop":
+      case 'nop':
         return;
       default:
         throw new Error(`${this.name}: "${request.op}" is not a command`);
@@ -53,11 +53,11 @@ export abstract class KeyValueStorageEngine implements IStorageEngine {
     this.assertOpen();
     const decoded = decodeKeyValueRequest(request);
     switch (decoded.op) {
-      case "get":
+      case 'get':
         return encodeValueResponse(await this.readEntry(decoded.key));
-      case "keys":
+      case 'keys':
         return encodeKeysResponse(await this.listKeys());
-      case "size":
+      case 'size':
         return encodeSizeResponse(await this.totalBytes());
       default:
         throw new Error(`${this.name}: "${decoded.op}" is not a query`);
@@ -102,16 +102,14 @@ export abstract class KeyValueStorageEngine implements IStorageEngine {
   protected abstract listKeys(): Promise<string[]>;
   protected abstract totalBytes(): Promise<number>;
   protected abstract listEntries(): Promise<Array<[string, string]>>;
-  protected abstract replaceAll(
-    entries: Array<[string, string]>,
-  ): Promise<void>;
+  protected abstract replaceAll(entries: Array<[string, string]>): Promise<void>;
   protected abstract dispose(): Promise<void>;
 }
 
 /** Reject identifiers that would turn into SQL text instead of a known table. */
 export function validateIdentifier(kind: string, value: string): string {
   if (!/^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(value)) {
-    throw new Error(`@agentix-e/db-adapters: invalid ${kind} name "${value}"`);
+    throw new Error(`storage-engine conformance fixture: invalid ${kind} name "${value}"`);
   }
   return value;
 }

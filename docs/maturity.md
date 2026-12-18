@@ -9619,6 +9619,12 @@ image build in this repository.
 
 ## IT-366 — Reference storage adapters for PostgreSQL, MySQL and MongoDB
 
+> Superseded by IT-367: the standalone `@agentix-e/db-adapters` package was
+> removed from the product surface before any npm release and moved under the
+> private `e2e/adapters/` conformance fixture. The conformance results below
+> remain valid evidence that the published contract is implementable; the product
+> now ships no vendor-specific adapter package.
+
 Phase 5 asked for published reference adapters that each pass the engine
 conformance kit in CI. The stack had the `IStorageEngine` contract and the
 24-check `runEngineConformance` suite, but no real database implementation a
@@ -9652,7 +9658,44 @@ services.
 
 ### Residue
 
-`@agentix-e/db-adapters` is not yet in a mutation target; adding it to the
-mutation instrument is the next quality step. The SQL adapters limit keys to 512
-characters, and MongoDB restore replaces documents without a replica-set
-transaction, which hosts needing all-or-nothing replacement must provide.
+The adapter package described above was superseded by IT-367 and moved to the
+private `e2e/adapters/` conformance fixture; it is outside the mutation
+instruments, which stay on the four published packages. The fixture still limits
+SQL keys to 512 characters and replaces MongoDB documents without a replica-set
+transaction.
+
+## IT-367 — Restore the engine-agnostic product surface
+
+The IT-366 adapter package put PostgreSQL, MySQL and MongoDB into the published
+product surface: four public entry points, optional vendor drivers in the
+release manifest, a MongoDB-driven Node floor of 20.19 and an implied support
+commitment for three database families. That contradicts the stack's contract:
+node, cluster and federation are engine-agnostic middleware, and database
+vendor code belongs in tests that prove the contract rather than in product
+packages. IT-367 removes that package before any release and keeps the real
+database proof as a private conformance fixture.
+
+### Changes
+
+| Area            | Change                                                                                                                                                                                                                                        | Files                                                                                                                                           |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Product surface | deleted `packages/adapters` (manifest, exports, docs, changelog, licence) so the workspace publishes four packages again: node, cluster, federation and extension; adapters never entered an npm release                                      | `packages/adapters/` (removed), `README.md`, `docs/README.md`                                                                                   |
+| Private fixture | moved source and tests to `e2e/adapters/` under the private `@agentix-e/db-e2e` package; drivers `pg`, `mysql2` and `mongodb` are only development dependencies of the e2e package, loaded lazily by `src/driver.ts`                          | `e2e/adapters/`, `e2e/package.json`, `e2e/tsconfig.json`, `e2e/vitest.adapters.config.ts`                                                       |
+| CI & gates      | `adapters` job runs `coverage:adapters` against PostgreSQL 16, MySQL 8.4 and MongoDB 7, enforces ≥95 % per dimension, uploads `coverage-e2e__adapters`; the coverage gate checks the fixture per file; typecheck matrix drops the package row | `.github/workflows/ci.yml`, `scripts/coverage-gate.mjs`, `scripts/check-package.mjs`, `package.json`                                            |
+| Guards & docs   | consumer checklist asserts the published set is the four engine-agnostic packages and removes the adapter entry points; engine-adapters guide documents the private fixture and no published vendor dependency                                | `e2e/tests/consumer-checklist.test.ts`, `docs/user-guide/consumer-checklist.md`, `docs/user-guide/engine-adapters.md`, `e2e/adapters/README.md` |
+
+### Acceptance
+
+| Criterion           | Result                                                                                                                  |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| published packages  | `packages/` holds four non-private product packages; `check:artifact-types` and consumer checklist assert the exact set |
+| fixture conformance | codec 4 / 4, PostgreSQL 28 / 28, MySQL 28 / 28, MongoDB 27 / 27 locally against real services                           |
+| static gates        | typecheck, lint, format, docs, English, ESM, neutrality, dependency closure and script gates green                      |
+| local preflight     | to be filled on the clean commit                                                                                        |
+| CI run              | to be filled after the push                                                                                             |
+
+### Residue
+
+The fixture is not a mutation target; mutation testing stays on the four
+published packages. The fixture still limits SQL keys to 512 characters and
+MongoDB restore replaces the collection without a replica-set transaction.

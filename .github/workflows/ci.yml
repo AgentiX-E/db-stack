@@ -49,12 +49,12 @@ jobs:
           - package: packages/node
           - package: packages/cluster # needs the node build: the assemblers import its autoscaler types
           - package: packages/federation # needs both builds
-          - package: packages/adapters # reference storage adapters; needs the cluster build
           # The e2e harness is 22 TypeScript files importing every package's
-          # public surface. Until it joined this matrix its type errors were
-          # invisible to CI: the e2e jobs transpile on demand and a broken
-          # import only surfaced at runtime on the Runner. Same two steps as
-          # the others; its tsconfig already covers tests/harness/bench.
+          # public surface, plus the private real-database conformance fixture.
+          # Until it joined this matrix type errors were invisible to CI: the e2e
+          # jobs transpile on demand and a broken import only surfaced at runtime
+          # on the Runner. Same two steps as the others; its tsconfig covers
+          # tests/harness/bench/adapters.
           - package: e2e # needs all three builds; stays at the root; both steps share one tsconfig
     steps:
       - uses: actions/checkout@v4
@@ -169,13 +169,15 @@ jobs:
       - name: Helm chart contract (CH-1..CH-5)
         run: node scripts/check-helm.mjs
 
-  # ── Reference storage adapters (real PostgreSQL, MySQL and MongoDB) ──
+  # ── Storage-engine conformance fixture (real PostgreSQL, MySQL and MongoDB) ──
   #
-  # Each adapter is an `IStorageEngine` for one real database. The published
-  # 24-check conformance suite runs against three real services here, and the
-  # coverage gate enforces ≥95% for every dimension of the package.
+  # The private e2e fixture implements `IStorageEngine` for three real databases
+  # to prove the published 24-check conformance suite is satisfiable without
+  # shipping vendor adapters in the product surface. Each adapter is exercised
+  # against its real service here; the coverage gate enforces ≥95% per file and
+  # dimension for the fixture as it does for product code.
   adapters:
-    name: Reference adapters (PostgreSQL, MySQL, MongoDB)
+    name: Storage conformance (real PostgreSQL, MySQL, MongoDB)
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -228,11 +230,11 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Conformance and coverage against real databases
-        run: pnpm --filter @agentix-e/db-adapters run coverage
+        run: pnpm --filter @agentix-e/db-e2e run coverage:adapters
       - name: Enforce per-dimension threshold (95%)
         run: |
           node -e "
-            const summary = require('./packages/adapters/coverage/coverage-summary.json');
+            const summary = require('./e2e/adapters/coverage/coverage-summary.json');
             const dims = ['lines','statements','functions','branches'];
             const bad = dims.filter(d => summary.total[d].pct < 95);
             for (const d of dims) console.log('TOTAL'.padEnd(11), d.padEnd(11), summary.total[d].pct + '%');
@@ -240,8 +242,8 @@ jobs:
           "
       - uses: actions/upload-artifact@v4
         with:
-          name: coverage-packages__adapters
-          path: packages/adapters/coverage/
+          name: coverage-e2e__adapters
+          path: e2e/adapters/coverage/
           retention-days: 14
 
   # ── Unit tests (fast, isolated) ────────────────────────────────────
@@ -448,7 +450,7 @@ jobs:
 
   coverage-gate:
     name: Coverage gate (all packages)
-    needs: [coverage, coverage-e2e]
+    needs: [coverage, coverage-e2e, adapters]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
