@@ -9797,14 +9797,14 @@ the mutation targets with survivor-killing cases.
 
 ### Acceptance
 
-| Criterion         | Result                                                                                                                                                                                |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| storage migration | AC 38.14 (three-column N-2 table) and AC 38.7 (N-1 table) green; all SqliteStorage suites green                                                                                       |
-| upgrade E2E       | UPG.1..UPG.6 6 / 6 green locally over three real mTLS processes                                                                                                                       |
-| mutation targets  | `CallbackFederationConsumer.ts` 100.00 % (4 / 4 killed); `EngineBackedReplica.ts` 98.61 % (213 / 216 killed, 3 equivalent boundary/type-guard survivors); target thresholds unchanged |
-| static gates      | `check:gates`, cluster and e2e lint, Prettier and the static preflight gates green                                                                                                    |
-| local preflight   | pending — backfilled by the acceptance commit                                                                                                                                         |
-| CI run            | pending — backfilled by the acceptance commit                                                                                                                                         |
+| Criterion         | Result                                                                                                                                                                                                                                       |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| storage migration | AC 38.14 (three-column N-2 table) and AC 38.7 (N-1 table) green; all SqliteStorage suites green                                                                                                                                              |
+| upgrade E2E       | UPG.1..UPG.6 6 / 6 green locally over three real mTLS processes                                                                                                                                                                              |
+| mutation targets  | `CallbackFederationConsumer.ts` 100.00 % (4 / 4 killed); `EngineBackedReplica.ts` 98.61 % (213 / 216 killed, 3 equivalent boundary/type-guard survivors); target thresholds unchanged                                                        |
+| static gates      | `check:gates`, cluster and e2e lint, Prettier and the static preflight gates green                                                                                                                                                           |
+| local preflight   | 21 / 21 steps on clean commit `6fd06d8` (wire `ece08fe`)                                                                                                                                                                                     |
+| CI run            | 58 / 58 jobs green — run [50271242474](https://github.com/AgentiX-E/db-stack/actions/runs/50271242474) on `ece08fe`; storage conformance 4 files / 87 cases; coverage gate green; node mutation 96.94 %, cluster 97.83 %, federation 96.49 % |
 
 ### Residue
 
