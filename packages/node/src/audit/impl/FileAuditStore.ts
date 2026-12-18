@@ -89,6 +89,14 @@ export interface FileAuditStoreConfig {
    */
   segmentReader?: (path: string, compressed: boolean) => string | null;
   /**
+   * How a rotated segment is compressed. Defaults to `gzipFile`.
+   *
+   * A port like `segmentReader`: a deployment may compress on another host or
+   * medium, and a test can hold the compressor at a known point instead of racing
+   * its asynchronous `open` against a directory removal.
+   */
+  compress?: CompressFile;
+  /**
    * Write port: the three steps that make a line survive, plus the one question
    * the recovery path asks.
    *
@@ -839,6 +847,9 @@ export class FileAuditStore implements IAuditStore {
   /** Where segment text comes from. See `FileAuditStoreConfig.segmentReader`. */
   private readonly segmentReader: (path: string, compressed: boolean) => string | null;
 
+  /** How a rotated segment is compressed. See `FileAuditStoreConfig.compress`. */
+  private readonly compress: CompressFile;
+
   /** Where written lines go, and what "durable" means there. */
   private readonly fileSystem: DurableFileSystem;
 
@@ -960,6 +971,7 @@ export class FileAuditStore implements IAuditStore {
     this.filePrefix = config.filePrefix ?? DEFAULT_FILE_PREFIX;
     this.maxScanLines = config.maxScanLines ?? DEFAULT_MAX_SCAN_LINES;
     this.segmentReader = config.segmentReader ?? readSegmentFromDisk;
+    this.compress = config.compress ?? gzipFile;
     this.fileSystem = config.fileSystem ?? nodeDurableFileSystem;
     this.claim = config.claim ?? ((path: string) => closeSync(openSync(path, 'wx')));
     this.writerId = config.writerId ?? randomUUID();
@@ -1143,7 +1155,7 @@ export class FileAuditStore implements IAuditStore {
         // not happen is a rejection with no handler — the job's promise is resolved
         // by `finally`, so a throw here would surface as an unhandled rejection in
         // a process that is otherwise fine.
-        archiveSegment(oldPath, oldPath + '.gz')
+        archiveSegment(oldPath, oldPath + '.gz', this.compress)
           .catch(() => {})
           .finally(() => {
             // After the archive is in place, so the sweep sees the segment under

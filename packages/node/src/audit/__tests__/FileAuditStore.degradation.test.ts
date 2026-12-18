@@ -20,7 +20,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { gzipSync } from 'zlib';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { FileAuditStore, type FileAuditStoreConfig } from '../impl/FileAuditStore.js';
+import { FileAuditStore, gzipFile, type FileAuditStoreConfig } from '../impl/FileAuditStore.js';
 
 // Per-process: a fixed path lets a second run on the same machine delete this
 // run's segments mid-test.
@@ -156,17 +156,37 @@ describe('FileAuditStore — degraded directory', () => {
     // nothing to remove. Neither may escape as a rejection: the job's promise is
     // resolved by `finally`, so an unhandled rejection here would fail a process
     // whose writes all succeeded.
-    store = new FileAuditStore(makeConfig({ maxAgeMs: 0 }));
+    // The compressor's asynchronous `open(…, 'wx')` can land between a removal's
+    // `unlink` and its `rmdir`, which is how this case failed on a loaded CI runner
+    // with ENOTEMPTY — an error about the *removal* standing in for the case about
+    // the compressor. The `compress` port holds the compressor at a known point:
+    // it has started, but has not opened anything, so the removal is deterministic
+    // and the assertion stays about a directory that is gone when compression runs.
+    let entered!: () => void;
+    const compressorStarted = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    store = new FileAuditStore(
+      makeConfig({
+        maxAgeMs: 0,
+        compress: async (source, destination) => {
+          entered();
+          await gate;
+          await gzipFile(source, destination);
+        },
+      }),
+    );
     await store.write(ENTRY);
     await store.write(ENTRY); // rotates 0001 and schedules its compressor
+    await compressorStarted;
 
-    // The removal races the compressor's own `open(…, 'wx')`, which runs on a libuv
-    // thread and can recreate the directory between this call's `unlink` and its
-    // `rmdir` — which is how this case failed on a loaded CI runner with ENOTEMPTY,
-    // an error about the *removal* standing in for the case about the compressor.
-    // `maxRetries` is the kernel-race retry `fs.rmSync` exists for; the assertion
-    // below is unchanged, and it is still about a directory that is gone.
-    rmSync(TEST_DIR, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 });
+    rmSync(TEST_DIR, { recursive: true, force: true });
+    release();
 
     await expect(store.close()).resolves.toBeUndefined();
     store = undefined;

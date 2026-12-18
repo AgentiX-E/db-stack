@@ -49,8 +49,15 @@ describe('AC 91 — a different file of the same size is not the file that was m
     // `actual.ino !== expected.ino` with `false`, which leaves only the size
     // comparison — and a size is not an identity. This is the whole reason the
     // helper exists: delete only the file you measured.
+    //
+    // The replacement is created next to the original before the swap so the two
+    // files coexist and must have different inodes; deleting first and creating
+    // again lets some filesystems hand back the same inode, which would make this
+    // case report "unchanged" for a file that is not the one measured.
+    const replacement = path.join(path.dirname(file), 'replacement.ndjson');
+    fs.writeFileSync(replacement, 'BBBBB');
     fs.rmSync(file);
-    fs.writeFileSync(file, 'BBBBB');
+    fs.renameSync(replacement, file);
 
     expect(unlinkIfUnchanged(file, measured)).toBe(false);
     expect(fs.readFileSync(file, 'utf-8')).toBe('BBBBB');

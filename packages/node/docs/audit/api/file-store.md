@@ -12,22 +12,22 @@ page you keep open while wiring it.
 ## `FileAuditStore`
 
 ```ts
-import { FileAuditStore } from "@agentix-e/db-node/audit";
+import { FileAuditStore } from '@agentix-e/db-node/audit';
 
-const store = new FileAuditStore({ dataDir: "/var/lib/db/audit" });
-await store.write({ operation: "DROP TABLE", actor: "alice", resource: "orders", result: "success" });
+const store = new FileAuditStore({ dataDir: '/var/lib/db/audit' });
+await store.write({ operation: 'DROP TABLE', actor: 'alice', resource: 'orders', result: 'success' });
 await store.close();
 ```
 
-| Member | Return | Contract |
-|---|---|---|
-| `constructor(config)` | — | Creates `dataDir` if absent, reaps half-written archives, repairs segments whose archive and plain file disagree, and adopts the newest open segment instead of naming a new one |
-| `write(options)` | `Promise<string>` | Returns the entry id. Resolves when the line is durable, not when it is appended |
-| `query(filter)` | `Promise<AuditEntry[]>` | Newest-first within the scan budget; `limit` defaults to `100`, `offset` defaults to `0`. A query is a page |
-| `get(id)` | `Promise<AuditEntry \| null>` | Scans the whole trail. Unbounded on purpose: a lookup has one answer, and "not found because it is past a budget" is a lie |
-| `count(filter?)` | `Promise<number>` | Every match, whatever the page size. `offset` and `limit` are paging, not selection |
-| `pruneOlderThan(timestamp)` | `Promise<number>` | Deletes closed segments last written before `timestamp`; returns how many went. Never deletes the live segment |
-| `close()` | `Promise<void>` | Waits for pending compressions and the in-flight flush, then stops |
+| Member                      | Return                        | Contract                                                                                                                                                                         |
+| --------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `constructor(config)`       | —                             | Creates `dataDir` if absent, reaps half-written archives, repairs segments whose archive and plain file disagree, and adopts the newest open segment instead of naming a new one |
+| `write(options)`            | `Promise<string>`             | Returns the entry id. Resolves when the line is durable, not when it is appended                                                                                                 |
+| `query(filter)`             | `Promise<AuditEntry[]>`       | Newest-first within the scan budget; `limit` defaults to `100`, `offset` defaults to `0`. A query is a page                                                                      |
+| `get(id)`                   | `Promise<AuditEntry \| null>` | Scans the whole trail. Unbounded on purpose: a lookup has one answer, and "not found because it is past a budget" is a lie                                                       |
+| `count(filter?)`            | `Promise<number>`             | Every match, whatever the page size. `offset` and `limit` are paging, not selection                                                                                              |
+| `pruneOlderThan(timestamp)` | `Promise<number>`             | Deletes closed segments last written before `timestamp`; returns how many went. Never deletes the live segment                                                                   |
+| `close()`                   | `Promise<void>`               | Waits for pending compressions and the in-flight flush, then stops                                                                                                               |
 
 Three of those rows are the same rule from three directions: **the budget bounds
 what a read returns, not what it looks up.** An audit store that cannot find an
@@ -38,7 +38,7 @@ recoverable.
 ### Acknowledged means durable
 
 `write()` appends immediately and hands its acknowledgement to a group commit.
-One file sync covers everything appended to that file *before* the call, so one
+One file sync covers everything appended to that file _before_ the call, so one
 sync acknowledges every line written in the same turn — that is what
 `DurableFileSystem.syncFile` promises, and it is the only reason batching is
 sound.
@@ -55,20 +55,20 @@ Two consequences a caller should know:
 
 Only `dataDir` is required. The rest are ports and limits.
 
-| Field | Type | Default | Meaning |
-|---|---|---|---|
-| `dataDir` | `string` | — | Where segments live |
-| `maxFileSize` | `number` | 50 MB | Rotate when the active segment reaches this |
-| `maxAgeMs` | `number` | 24 h | Rotate when the active segment is this old |
-| `retentionDays` | `number` | 90 | Delete rotated segments older than this, swept on rotation |
-| `filePrefix` | `string` | `"audit"` | Base name. Quoted before it is used as a pattern, so `billing.v2` does not also match `billingXv2` |
-| `maxScanLines` | `number` | 10000 | Lines a `query()` scan reads. Does not bound `get()` or `count()` |
-| `segmentReader` | `(path, compressed) => string \| null` | reads and gunzips the local file | Where segment text comes from |
-| `fileSystem` | `DurableFileSystem` | `nodeDurableFileSystem` | Where lines go, and what "durable" means there |
-| `claim` | `(path) => void` | `O_CREAT \| O_EXCL` | How a segment name is taken exclusively |
+| Field           | Type                                     | Default                          | Meaning                                                                                            |
+| --------------- | ---------------------------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `dataDir`       | `string`                                 | —                                | Where segments live                                                                                |
+| `maxFileSize`   | `number`                                 | 50 MB                            | Rotate when the active segment reaches this                                                        |
+| `maxAgeMs`      | `number`                                 | 24 h                             | Rotate when the active segment is this old                                                         |
+| `retentionDays` | `number`                                 | 90                               | Delete rotated segments older than this, swept on rotation                                         |
+| `filePrefix`    | `string`                                 | `"audit"`                        | Base name. Quoted before it is used as a pattern, so `billing.v2` does not also match `billingXv2` |
+| `maxScanLines`  | `number`                                 | 10000                            | Lines a `query()` scan reads. Does not bound `get()` or `count()`                                  |
+| `segmentReader` | `(path, compressed) => string \| null`   | reads and gunzips the local file | Where segment text comes from                                                                      |
+| `compress`      | `(source, destination) => Promise<void>` | `gzipFile`                       | How a rotated segment is compressed                                                                |
+| `fileSystem`    | `DurableFileSystem`                      | `nodeDurableFileSystem`          | Where lines go, and what "durable" means there                                                     |
+| `claim`         | `(path) => void`                         | `O_CREAT \| O_EXCL`              | How a segment name is taken exclusively                                                            |
 
-The two ports exist for one reason each, and both are about being answerable
-rather than convenient:
+The ports exist for being answerable rather than convenient:
 
 - `segmentReader` lets a deployment keep segments on another medium (an object
   store, a cold tier) without giving up queries, and lets a caller account for the
@@ -79,6 +79,9 @@ rather than convenient:
   either on demand. A store that reports a taken name as a failed disk stops
   rotating under load; a store that reports a failed disk as a taken name spins
   eight times and then accuses its peers.
+- `compress` lets a deployment compress a rotated segment off-host or onto another
+  medium, and lets a test hold the compressor at a known point instead of racing
+  its asynchronous file creation against a directory removal.
 
 ## `DurableFileSystem`
 
@@ -97,12 +100,12 @@ interface DurableFileSystem {
 }
 ```
 
-| Method | Contract |
-|---|---|
-| `append` | Places all of `data` at the end of `path`, creating it if absent, or throws. Need not be durable when it returns |
-| `syncFile` | Returns only once `path`'s data is on the medium, or throws. The data is **everything appended before the call**, not one line — an implementation that synced only the most recent append would make every batch except the last a false claim |
-| `syncDirectory` | Returns only once the entries naming files in `path` are on the medium, or throws. Called once per segment, after its first line |
-| `needsSeparator` | Whether an append must begin with a newline because the file ends mid-line. One byte read, asked once per segment |
+| Method           | Contract                                                                                                                                                                                                                                        |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `append`         | Places all of `data` at the end of `path`, creating it if absent, or throws. Need not be durable when it returns                                                                                                                                |
+| `syncFile`       | Returns only once `path`'s data is on the medium, or throws. The data is **everything appended before the call**, not one line — an implementation that synced only the most recent append would make every batch except the last a false claim |
+| `syncDirectory`  | Returns only once the entries naming files in `path` are on the medium, or throws. Called once per segment, after its first line                                                                                                                |
+| `needsSeparator` | Whether an append must begin with a newline because the file ends mid-line. One byte read, asked once per segment                                                                                                                               |
 
 An implementation that returns without doing the work has moved the durability
 claim into its own documentation, which is the whole reason this is an interface:
@@ -110,13 +113,13 @@ the claim is worth what the caller can assert.
 
 ### The default implementation
 
-| Export | Kind | Purpose |
-|---|---|---|
-| `nodeDurableFileSystem` | `DurableFileSystem` | `createNodeDurableFileSystem()` over the real syscalls. What a deployment uses |
-| `createNodeDurableFileSystem(calls?)` | `(NodeFileCalls?) => DurableFileSystem` | The same recipe over a supplied set of syscalls |
-| `nodeFileCalls` | `NodeFileCalls` | The six syscalls, named one by one rather than typed as `typeof fs` |
-| `NodeFileCalls` | interface | `appendFileSync`, `openSync`, `fsyncSync`, `closeSync`, `fstatSync`, `readSync` |
-| `isDirectorySyncUnsupported(error)` | `boolean` | Whether an errno means "this platform cannot sync a directory" (`EISDIR`, `EPERM`, `EINVAL`, `ENOTSUP`) rather than "the sync failed" |
+| Export                                | Kind                                    | Purpose                                                                                                                               |
+| ------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `nodeDurableFileSystem`               | `DurableFileSystem`                     | `createNodeDurableFileSystem()` over the real syscalls. What a deployment uses                                                        |
+| `createNodeDurableFileSystem(calls?)` | `(NodeFileCalls?) => DurableFileSystem` | The same recipe over a supplied set of syscalls                                                                                       |
+| `nodeFileCalls`                       | `NodeFileCalls`                         | The six syscalls, named one by one rather than typed as `typeof fs`                                                                   |
+| `NodeFileCalls`                       | interface                               | `appendFileSync`, `openSync`, `fsyncSync`, `closeSync`, `fstatSync`, `readSync`                                                       |
+| `isDirectorySyncUnsupported(error)`   | `boolean`                               | Whether an errno means "this platform cannot sync a directory" (`EISDIR`, `EPERM`, `EINVAL`, `ENOTSUP`) rather than "the sync failed" |
 
 The syscalls are a parameter, and not for the deployment's benefit: the branches
 that decide whether a platform limitation is tolerated live in code no Linux
@@ -141,18 +144,24 @@ it is assertable by supplying a recording port:
 ```ts
 const steps: string[] = [];
 const recording: DurableFileSystem = {
-  append: (path, data) => { steps.push(`append:${data.length}`); },
-  syncFile: (path) => { steps.push("syncFile"); },
-  syncDirectory: (path) => { steps.push("syncDirectory"); },
+  append: (path, data) => {
+    steps.push(`append:${data.length}`);
+  },
+  syncFile: (path) => {
+    steps.push('syncFile');
+  },
+  syncDirectory: (path) => {
+    steps.push('syncDirectory');
+  },
   needsSeparator: () => false,
 };
 
 const store = new FileAuditStore({ dataDir, fileSystem: recording });
-await store.write({ operation: "A", actor: "alice", resource: "t", result: "success" });
+await store.write({ operation: 'A', actor: 'alice', resource: 't', result: 'success' });
 
 // The data reaches the file before the file reaches the medium, and the name
 // reaches the medium only once per segment.
-expect(steps).toEqual(["append:151", "syncFile", "syncDirectory"]);
+expect(steps).toEqual(['append:151', 'syncFile', 'syncDirectory']);
 ```
 
 A port that recorded the calls but was never asked to fail would prove the order
