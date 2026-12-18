@@ -9647,8 +9647,8 @@ services.
 | MongoDB adapter    | 27 / 27 cases green locally against MongoDB 7 (24 conformance + 3 lifecycle); `mongodb.ts`, `base.ts`, `codec.ts` 100 / 100 / 100 / 100                                                                                                                                          |
 | consumer checklist | `test:consumer-checklist` 5 / 5 and `test:artefact` 15 / 15 green after building the package                                                                                                                                                                                     |
 | static gates       | `check:gates` 7 packages / 10 turbo tasks; `check:docs-api`, `check:doc-examples`, `check:public-types`, `check:script-bins`, `check:english`, `check:esm-require`, `check:neutrality`, `check:dependency-closure`, `lint`, `format:check`, `typecheck`, `typecheck:tests` green |
-| local preflight    | 21 / 21 steps on the clean commit (to be confirmed)                                                                                                                                                                                                                              |
-| CI run             | 58 jobs green — to be backfilled after the push                                                                                                                                                                                                                                  |
+| local preflight    | 21 / 21 steps on the clean commit `471e6c7` (wire `39ffd8c`)                                                                                                                                                                                                                     |
+| CI run             | 59 / 59 jobs green — run [50190553786](https://github.com/AgentiX-E/db-stack/actions/runs/50190553786) on `39ffd8c`; adapters job 87 / 87 cases and 100 / 100 / 100 / 100 coverage; node mutation 96.94 %, cluster 97.79 %, federation 96.48 %                                   |
 
 ### Residue
 
