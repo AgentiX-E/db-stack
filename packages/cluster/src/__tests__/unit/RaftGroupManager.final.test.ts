@@ -9,36 +9,6 @@ import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vites
 
 const mockGroups = new Map<number, any>();
 
-// The optional `pg` dependency is faked at the seam the production code loads it
-// through (`consensus/core/pgClient`), so nothing under node_modules is
-// rewritten. Per-test behaviour arrives through globalThis.__pgActions, which
-// the fake reads on every call instead of capturing at construction time.
-vi.mock('../../consensus/core/pgClient', () => ({
-  loadPgClientConstructor: () =>
-    class FakePgClient {
-      private readonly cfg: any;
-      constructor(cfg: any) {
-        this.cfg = cfg;
-        (globalThis as any).__pgActions?.onCreate?.(cfg);
-      }
-      on(event: string, fn: (...args: any[]) => void) {
-        (globalThis as any).__pgActions?.onEvent?.(event, fn);
-      }
-      connect() {
-        const actions = (globalThis as any).__pgActions;
-        return actions?.onConnect ? actions.onConnect(this.cfg) : Promise.resolve();
-      }
-      query(sql: string) {
-        const actions = (globalThis as any).__pgActions;
-        return actions?.onQuery ? actions.onQuery(sql, this.cfg) : Promise.resolve({ rows: [] });
-      }
-      end() {
-        const actions = (globalThis as any).__pgActions;
-        return actions?.onEnd ? actions.onEnd(this.cfg) : Promise.resolve();
-      }
-    },
-}));
-
 vi.mock('../../consensus/core/RaftGroup', () => ({
   RaftGroup: class MockRaftGroup {
     public shardId: number;
@@ -161,7 +131,6 @@ describe('RaftGroupManager — final branch completion', () => {
   });
 
   afterEach(async () => {
-    delete (globalThis as any).__pgActions;
     vi.useRealTimers();
     await manager?.stop?.().catch(() => {});
   });
@@ -254,100 +223,48 @@ describe('RaftGroupManager — final branch completion', () => {
   });
 
   describe('_forwardToLeader (string entry path)', () => {
-    it('parses string entry and forwards to leader', async () => {
+    it('parses a string entry and forwards it through the hook', async () => {
       const g = registerOne();
       g._leader = 9;
-      manager.localPgPort = 5432;
-      manager.setPgPorts(5432, { 9: 6000 });
-      (globalThis as any).__pgActions = {};
-      await (manager as any)._forwardToLeader(1, JSON.stringify({ data: { sql: 'SELECT 1' } }));
-      expect((globalThis as any).__pgActions).toBeTruthy();
-      delete (globalThis as any).__pgActions;
-    });
-  });
-
-  describe('PG stale-connection + retry failure', () => {
-    it('cleans stale pooled connection before reconnecting', async () => {
-      const g = registerOne();
-      g._leader = 9;
-      manager.localPgPort = 5432;
-      manager.setPgPorts(5432, { 9: 6000 });
-      // Pre-populate a stale pool entry (missing from pgPoolConnected).
-      manager.pgClientPool.set(6000, { client: { end: vi.fn().mockResolvedValue(undefined) }, lastUsed: Date.now() });
-      await (manager as any)._execOnLeader(1, { data: { sql: 'SELECT 1' } });
-      // stale entry was replaced with a fresh connected one
-      expect(manager.pgPoolConnected.has(6000)).toBe(true);
-    });
-
-    it('retries once on query failure and throws on second failure', async () => {
-      const g = registerOne();
-      g._leader = 9;
-      manager.localPgPort = 5432;
-      manager.setPgPorts(5432, { 9: 6000 });
-      // Make every query reject → retry path also fails → throw
-      (globalThis as any).__pgActions = {
-        onQuery: () => Promise.reject(new Error('query boom')),
-        onEnd: () => Promise.resolve(),
-        onConnect: () => Promise.resolve(),
-      };
-      await expect((manager as any)._execOnLeader(1, { data: { sql: 'SELECT 1' } })).rejects.toThrow('forward failed');
-      delete (globalThis as any).__pgActions;
-    });
-
-    it('retries successfully when first query fails but retry succeeds', async () => {
-      const g = registerOne();
-      g._leader = 9;
-      manager.localPgPort = 5432;
-      manager.setPgPorts(5432, { 9: 6000 });
-      let call = 0;
-      (globalThis as any).__pgActions = {
-        onQuery: () => {
-          call++;
-          return call <= 1 ? Promise.reject(new Error('stale')) : Promise.resolve({ rows: [] });
-        },
-        onEnd: () => Promise.resolve(),
-        onConnect: () => Promise.resolve(),
-      };
-      await expect((manager as any)._execOnLeader(1, { data: { sql: 'SELECT 1' } })).resolves.toBeUndefined();
-      delete (globalThis as any).__pgActions;
+      const forward = vi.fn().mockResolvedValue(undefined);
+      manager.setEngineHooks({ forward });
+      const entry = { data: { sql: 'SELECT 1' } };
+      await (manager as any)._forwardToLeader(1, JSON.stringify(entry));
+      expect(forward).toHaveBeenCalledWith(1, 9, entry);
     });
   });
 
   describe('interface string-propose forward + batch forward + self-leader proposes', () => {
-    it('propose(string) forwards to leader when not leader and auto-forward on', async () => {
+    it('propose(string) forwards through the forward hook when not leader', async () => {
       const g = registerOne();
       g._leader = 9;
       g._isLeader = false;
-      manager.autoForwardEnabled = true;
-      manager.localPgPort = 5432;
-      manager.setPgPorts(5432, { 9: 6000 });
-      (globalThis as any).__pgActions = {};
-      await manager.propose('1', JSON.stringify({ data: { sql: 'SELECT 1' } }));
-      // forwarded via _forwardToLeader → _execOnLeader → remote PG client
-      expect(true).toBe(true);
-      delete (globalThis as any).__pgActions;
+      const forward = vi.fn().mockResolvedValue(undefined);
+      manager.setEngineHooks({ forward });
+      const entry = { data: { sql: 'SELECT 1' } };
+      await manager.propose('1', JSON.stringify(entry));
+      expect(forward).toHaveBeenCalledWith(1, 9, entry);
     });
 
-    it('propose(number) proposes directly when getLeader maps to self', async () => {
+    it('propose(number) proposes directly when getLeader names this node', async () => {
       const g = registerOne(); // config.id=1
       g._isLeader = false;
-      g._leader = 1; // getLeader returns self (non-null)
-      manager.localPgPort = 5432;
-      manager.setPgPorts(5432, { 1: 5432 }); // self PG port matches local
+      g._leader = 1;
       await manager.propose(1, { data: { sql: 'x' } });
       expect(g._proposeCalls.length).toBe(1);
     });
 
-    it('proposeBatch forwards when not leader', async () => {
+    it('proposeBatch forwards opaque entries through the forward hook when not leader', async () => {
       const g = registerOne();
       g._isLeader = false;
       g._leader = 9;
-      manager.autoForwardEnabled = true;
-      manager.localPgPort = 5432;
-      manager.setPgPorts(5432, { 9: 6000 });
-      (globalThis as any).__pgActions = {};
-      await manager.proposeBatch(1, [{ data: { sql: 'a' }, _batchable: false }]);
-      delete (globalThis as any).__pgActions;
+      const forward = vi.fn().mockResolvedValue(undefined);
+      manager.setEngineHooks({ forward });
+      const entries = [{ data: { sql: 'a' }, _batchable: false }, { data: Buffer.from('b') }];
+      await manager.proposeBatch(1, entries);
+      expect(forward).toHaveBeenCalledTimes(2);
+      expect(forward).toHaveBeenNthCalledWith(1, 1, 9, entries[0]);
+      expect(forward).toHaveBeenNthCalledWith(2, 1, 9, entries[1]);
     });
   });
 
@@ -418,12 +335,10 @@ describe('RaftGroupManager — final branch completion', () => {
       await expect((manager as any).flushAllBatches()).resolves.toBeUndefined();
     });
 
-    it('proposeBatch non-leader with no sql entries returns silently', async () => {
+    it('proposeBatch non-leader without a forward hook rejects', async () => {
       const g = registerOne();
       g._isLeader = false;
-      manager.autoForwardEnabled = true;
-      manager.localPgPort = 5432;
-      await expect(manager.proposeBatch(1, [{ data: {} }, { data: {} }])).resolves.toBeUndefined();
+      await expect(manager.proposeBatch(1, [{ data: {} }, { data: {} }])).rejects.toThrow('not the Raft leader');
     });
 
     it('getHealthStatus handles missing commit/applied with nullish defaults', async () => {

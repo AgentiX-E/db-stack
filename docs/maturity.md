@@ -53,7 +53,7 @@ number and the instrument that produced it are stated together.
 | Point-in-time recovery                        | U · I                 | Records are positioned by Raft index                                                                                                                                                                                                                         |
 | Session and watch APIs                        | U · I · E             | Reads-your-writes, change notification                                                                                                                                                                                                                       |
 | Event bus                                     | U · I · B             | Ordered delivery, backpressure                                                                                                                                                                                                                               |
-| Write forwarding to the shard leader          | U · A                 | `pg` is optional; a missing driver is a named error, not a module-resolution trace (`AC 55.1`–`AC 55.7`)                                                                                                                                                     |
+| Write forwarding to the shard leader          | U · A                 | Engine callback only: the whole entry crosses `EngineIOHooks.forward`; no database driver or SQL parsing is shipped (`IT-369`)                                                                                                                              |
 | Trace correlation across async boundaries     | U · A                 | `traceContext.runWith` survives `await` and timers (`OBS4.1`–`OBS4.5`); the id is verified in the **built** package                                                                                                                                          |
 | Merkle anti-entropy digest                    | U · A                 | Root asserted against an independent SHA-256 of the ordered leaves (`AC 54.1`–`AC 54.8`)                                                                                                                                                                     |
 | Apply lag in health status                    | U                     | `applyLag` replaces `pipelineDepth`, which read `0` on every shard at every moment because nothing wrote the buffer it counted                                                                                                                               |
@@ -9735,3 +9735,41 @@ the neutrality gate reject the old names.
 `db-cluster` still carries the legacy PostgreSQL write-forwarding fallback (`setPgPorts`
 and the optional `pg` driver) beside its engine-neutral `forward` hook; removing that
 fallback is the next engine-neutrality step. Mutation targets are unchanged.
+
+## IT-369 — Remove the legacy PostgreSQL write-forwarding fallback
+
+`@agentix-e/db-cluster` still carried a parallel write-forwarding path that spoke the
+PostgreSQL wire protocol beside its engine-neutral `forward` callback: SQL extraction,
+an optional `pg` (node-postgres) driver loaded on demand, a per-port connection pool
+keyed by PG ports, and a `-- @raft_forward` marker. An engine-agnostic middleware that
+ships a database driver and parses SQL is coupled to one host even when the callback
+seam exists. IT-369 deletes that path so forwarding exists only through
+`EngineIOHooks`, and the cluster package ships no database driver other than its own
+Raft log store.
+
+### Changes
+
+| Area               | Change                                                                                                                                                                                                                                                                                                       | Files                                                                                                                                                                                 |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Manager forwarding | removed `setPgPorts`, `autoForwardEnabled`, `peerPgPorts`, `localPgPort`, `pgClientPool`, `pgPoolConnected`, `_cleanPgClientPool`, `_forwardWriteToLeader` and the PG branch of `_execOnLeader`; follower paths forward only through `EngineIOHooks.forward`, with a named `not the Raft leader` error when no callback is installed; default locality uses the group's local raft id when `isLocalLeader` is absent | `packages/cluster/src/consensus/core/RaftGroupManager.ts`                                                                                                                              |
+| Driver removal     | deleted `pgClient.ts` (on-demand `pg` loader), its 7-case test and the PG-pool monotonic-clock test; removed the optional `pg` dependency and `@types/pg` dev dependency and updated the lockfile importer                                                                                                                                                                     | `packages/cluster/src/consensus/core/pgClient.ts` (removed), `packages/cluster/package.json`, `pnpm-lock.yaml`                                                                          |
+| Data-port hints    | replaced PG getters with neutral `setDataPorts(localPort, portsByRaftIndex)` / `getLocalDataPort()` / `getPeerDataPorts()` (raft index → port, map replaced on each call); `ClusterControlPort` reports `leaderPort` from them without assuming a protocol                                                                                                                          | `packages/cluster/src/consensus/core/RaftGroupManager.ts`, `packages/cluster/src/assemblers/control/ClusterControlPort.ts`                                                              |
+| Tests              | rewrote forwarding cases to the callback seam: opaque entry pass-through, local-leader propose without a callback, missing-callback error, batch pass-through, resolver locality, data-port map replacement; real mTLS integration suites still cover `EngineNeutralCluster` and `ControlPortCluster`                                                                           | `packages/cluster/src/__tests__/unit/`, `packages/cluster/src/__tests__/integration/`, `packages/cluster/src/assemblers/control/__tests__/`                                             |
+| Gates and docs     | neutrality gate rejects the retired PG forwarding API and seam; consumer checklist asserts `db-cluster` carries no driver in dependencies or optionalDependencies; user guide, API reference, changelog and capability matrix document callback-only forwarding; `vitest.setup.ts` no longer explains a driver seam | `scripts/check-neutrality.mjs`, `scripts/check-neutrality.test.mjs`, `e2e/tests/consumer-checklist.test.ts`, `docs/user-guide/cluster.md`, `docs/user-guide/consumer-checklist.md`, `packages/cluster/docs/api-reference.md` |
+
+### Acceptance
+
+| Criterion         | Result |
+| ----------------- | ------ |
+| legacy symbols    | `setPgPorts`, `getLocalPgPort`, `getPeerPgPorts`, `autoForwardEnabled`, `pgClientPool`, `loadPgClientConstructor` and `@raft_forward` appear in no product source or product docs except historical changelog entries; neutrality gate rejects them |
+| dependencies      | `db-cluster` dependencies hold only `better-sqlite3` from the driver list; `optionalDependencies` has no database driver; `pnpm install --frozen-lockfile --offline --lockfile-only` succeeds |
+| real TLS clusters | `EngineNeutralCluster` AC-E1..E3 (3 mTLS nodes, opaque engine bytes, no data-port map) and `ControlPortCluster` AC-N1..N2 green |
+| static gates      | `check:neutrality` and its 7 self-tests green; consumer checklist 5 / 5; cluster lint and format green |
+| local preflight   | to be filled on the clean commit |
+| CI run            | to be filled after the push |
+
+### Residue
+
+Two-minor (N-2) upgrade E2E, the Helm operator controller, mutation targets for the
+newest files (`CallbackFederationConsumer`, the engine-neutral wiring) and the P3
+backlog remain open.

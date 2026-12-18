@@ -105,11 +105,9 @@ function followerManager(options: {
   return {
     getLocalShardIds: () => [1],
     getGroup: (shardId: number) => (shardId === 1 ? group : undefined),
-    getLocalPgPort: () => 6_500,
-    getPeerPgPorts: () =>
-      options.peerPort === null
-        ? new Map<number, { host: string; port: number }>()
-        : new Map([[options.leader, { host: '127.0.0.1', port: options.peerPort }]]),
+    getLocalDataPort: () => 6_500,
+    getPeerDataPorts: () =>
+      options.peerPort === null ? new Map<number, number>() : new Map([[options.leader, options.peerPort]]),
   } as never;
 }
 
@@ -140,7 +138,7 @@ function tiedGroups(order: readonly number[], terms: Readonly<Record<number, num
   return {
     getLocalShardIds: () => order,
     getGroup: (shardId: number) => (order.includes(shardId) ? groupOf(shardId) : undefined),
-    getLocalPgPort: () => 6_500,
+    getLocalDataPort: () => 6_500,
   } as never;
 }
 
@@ -367,7 +365,7 @@ describe('the cluster control port over a live node', () => {
   it('AC-C4: the leader port is the host mapping, and the default 0 is reported as absent', async () => {
     const port = clusterControlPort({ manager });
 
-    // No port was configured on this manager: `getLocalPgPort()` is 0, which is
+    // No port was configured on this manager: `getLocalDataPort()` is 0, which is
     // not an address a client can dial.
     expect(await port.leader!('1')).toMatchObject({
       leaderId: 'node-1',
@@ -375,11 +373,11 @@ describe('the cluster control port over a live node', () => {
       partitioned: false,
     });
 
-    manager.setPgPorts(6_543, {}, '127.0.0.1', false);
+    manager.setDataPorts(6_543, {});
     try {
       expect(await port.leader!('1')).toMatchObject({ leaderPort: 6_543 });
     } finally {
-      manager.setPgPorts(0, {}, '127.0.0.1', false);
+      manager.setDataPorts(0, {});
     }
   });
 
@@ -468,7 +466,7 @@ describe('the cluster control port over a live node', () => {
   });
 
   it('AC-C8: the host callbacks are used where supplied, and nowhere else', async () => {
-    manager.setPgPorts(0, {}, '127.0.0.1', false);
+    manager.setDataPorts(0, {});
     const port = clusterControlPort({
       manager,
       members: (groupId, indices) => indices.map((index) => `${groupId}/replica-${index}`),
@@ -523,8 +521,8 @@ describe('the cluster control port over a live node', () => {
     expect(drilling.injectPartition).toBeUndefined();
   });
 
-  it('AC-C4b: a follower points at the leader through the host’s peer-port map', async () => {
-    // On the leader the port comes from `getLocalPgPort()`; on a follower it can
+  it('AC-C4b: a follower points at the leader through the host’s data-port map', async () => {
+    // On the leader the port comes from `getLocalDataPort()`; on a follower it can
     // only come from the peer map, and a port lookup that always answered with the
     // local one would send every follower's client to itself.
     const follower = followerManager({ leader: 2, self: 1, voters: [1, 2, 3], peerPort: 6_600 });
@@ -541,7 +539,7 @@ describe('the cluster control port over a live node', () => {
   });
 
   it('AC-C4d: a leader the host has no port for is reported without one, not as a crash', async () => {
-    // The peer-port map is the host's knowledge, and a host that has not been told
+    // The data-port map is the host's knowledge, and a host that has not been told
     // where the leader listens has no entry rather than an entry of zero. Reading
     // `.port` off the missing entry would throw inside the handler — a 500 for a
     // node that is merely unconfigured — so absence is the answer.

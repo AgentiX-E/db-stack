@@ -156,14 +156,14 @@ describe('the cluster control port across three nodes', () => {
       // A follower that knows where the leader's data port is must hand it to a
       // client; the mapping is the host's, and the port is the leader's.
       const follower = nodes.find((node) => node !== leader)!;
-      follower.manager.setPgPorts(0, { [leader.id]: 7_001 }, '127.0.0.1', false);
+      follower.manager.setDataPorts(0, { [leader.id]: 7_001 });
       try {
         expect(await follower.port.leader!(String(SHARD_ID))).toMatchObject({
           leaderId: `node-${leader.id}`,
           leaderPort: 7_001,
         });
       } finally {
-        follower.manager.setPgPorts(0, {}, '127.0.0.1', false);
+        follower.manager.setDataPorts(0, {});
       }
     },
     LEADER_TIMEOUT_MS,

@@ -9,7 +9,7 @@
  * interpreting them.
  *
  * Acceptance criteria:
- *   AC-E1  a cluster with NO PG-port mapping elects a leader purely through the
+ *   AC-E1  a cluster with NO data-port map elects a leader purely through the
  *          installed isLocalLeader resolver
  *   AC-E2  readBytes() evaluates an opaque request through the engine handler
  *          and returns the engine's real answer
@@ -160,9 +160,9 @@ describe('engine-neutral I/O on a real mTLS cluster', () => {
     async () => {
       const leader = await findLeader();
       expect(leader).toBeDefined();
-      // No PG port was configured on any manager — locality came from the hook.
+      // No data port was published on any manager — locality came from the hook.
       for (const node of nodes) {
-        expect(node.manager.getLocalPgPort()).toBe(0);
+        expect(node.manager.getLocalDataPort()).toBe(0);
       }
     },
     LEADER_TIMEOUT_MS + 5000,

@@ -318,16 +318,14 @@ describe('RaftGroupManager — interface/health/topology/learner/transfer/pipeli
       expect(g._proposeCalls.length).toBe(1);
     });
 
-    it('throws when not leader and auto-forward disabled (string)', async () => {
+    it('throws when not leader and no forward hook is installed (string)', async () => {
       registerOne();
-      manager.autoForwardEnabled = false;
       await expect(manager.propose('1', '{}')).rejects.toThrow('not the Raft leader');
     });
 
     it('proposes directly on leader via numeric path', async () => {
       const g = registerOne();
       g._leader = 1;
-      manager.localPgPort = 5432;
       await manager.propose(1, { sql: 'x' });
       expect(g._proposeCalls.length).toBe(1);
     });
@@ -343,10 +341,9 @@ describe('RaftGroupManager — interface/health/topology/learner/transfer/pipeli
       expect(g._proposeAndWaitCalls.length).toBe(1);
     });
 
-    it('proposeAndWait throws when not leader and forwarding disabled', async () => {
+    it('proposeAndWait throws when not leader and no forward hook is installed', async () => {
       const g = registerOne();
       g._leader = null;
-      manager.autoForwardEnabled = false;
       vi.useFakeTimers();
       // Attach the rejection assertion BEFORE advancing timers so the retry
       // loop's eventual throw is already observed (avoids an unhandled
@@ -372,10 +369,9 @@ describe('RaftGroupManager — interface/health/topology/learner/transfer/pipeli
       expect(g._proposeBatchCalls.length).toBe(1);
     });
 
-    it('throws when not leader and forwarding disabled', async () => {
+    it('throws when not leader and no forward hook is installed', async () => {
       const g = registerOne();
       g._leader = null;
-      manager.autoForwardEnabled = false;
       await expect(manager.proposeBatch(1, [{ data: { sql: 'a' } }])).rejects.toThrow('not the Raft leader');
     });
   });
@@ -399,7 +395,6 @@ describe('RaftGroupManager — interface/health/topology/learner/transfer/pipeli
     it('proposeRead leader path (linearizable)', async () => {
       const g = registerOne();
       g._leader = 1;
-      manager.localPgPort = 5432;
       const r = await manager.proposeRead(1, 'SELECT 1');
       expect(r.rows).toEqual([{ id: 1 }]);
       expect(r.quorumResult).toBeTruthy();
@@ -768,10 +763,8 @@ describe('RaftGroupManager — interface/health/topology/learner/transfer/pipeli
       await manager.start();
       expect(g._initArgs.length).toBe(1);
       expect(manager._reconnectMonitorTimer).toBeTruthy();
-      expect(manager._pgPoolCleanupTimer).toBeTruthy();
       await manager.stop();
       expect(manager._reconnectMonitorTimer).toBeNull();
-      expect(manager._pgPoolCleanupTimer).toBeNull();
     });
 
     it('start creates SqliteStorage when storagePath set without storage', async () => {
@@ -783,7 +776,7 @@ describe('RaftGroupManager — interface/health/topology/learner/transfer/pipeli
       await manager.stop();
     });
 
-    it('stop cleans pg pool and reconnect state', async () => {
+    it('stop cleans reconnect state', async () => {
       registerOne();
       manager.peerReconnectState.set('p', { peerId: 'p', attempt: 0, timer: setTimeout(() => {}, 1000) });
       await manager.stop();

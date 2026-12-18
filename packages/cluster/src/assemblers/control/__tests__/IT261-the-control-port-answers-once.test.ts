@@ -59,7 +59,7 @@ function staticManager(options: {
   return {
     getLocalShardIds: () => [...options.order],
     getGroup: (shardId: number) => (options.order.includes(shardId) ? groupOf(shardId) : undefined),
-    getLocalPgPort: () => 6_500,
+    getLocalDataPort: () => 6_500,
   } as never;
 }
 
@@ -93,8 +93,8 @@ function stuckManager() {
     manager: {
       getLocalShardIds: () => [1],
       getGroup: (shardId: number) => (shardId === 1 ? group : undefined),
-      getLocalPgPort: () => 6_500,
-      getPeerPgPorts: () => new Map(),
+      getLocalDataPort: () => 6_500,
+      getPeerDataPorts: () => new Map(),
     } as never,
     reads: () => reads,
   };
@@ -121,8 +121,8 @@ function leaderlessManager() {
   return {
     getLocalShardIds: () => [1],
     getGroup: (shardId: number) => (shardId === 1 ? group : undefined),
-    getLocalPgPort: () => 6_500,
-    getPeerPgPorts: () => new Map<number, { host: string; port: number }>(),
+    getLocalDataPort: () => 6_500,
+    getPeerDataPorts: () => new Map<number, number>(),
   } as never;
 }
 

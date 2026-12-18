@@ -325,20 +325,30 @@ both sides how many entries they hold, and a target that is short fails the migr
 with both numbers in the message; so does a source that never quiesced inside
 `finalSyncTimeoutMs`.
 
-### Write forwarding (optional `pg` dependency)
+### Write forwarding through engine callbacks
 
-`RaftGroupManager` can forward a write it receives on a follower to the shard leader over
-the PostgreSQL wire protocol instead of rejecting it. That path needs the optional
-`pg` (node-postgres) dependency; the rest of the package does not.
+`RaftGroupManager` does not speak any database protocol and ships no database driver.
+A write received on a follower can be handed to the shard leader through the `forward`
+callback you install with `setEngineHooks()`; the whole entry crosses the callback
+unchanged so an opaque engine payload is never parsed as SQL. Install `isLocalLeader`
+to tell the manager which Raft id is this node, so a local leader is proposed to
+directly instead of being forwarded to itself.
 
 ```ts
-const manager = new RaftGroupManager(config, replicaCount); // no pg required to construct
-manager.autoForwardEnabled = true;                          // forwarding is opt-in
+const manager = new RaftGroupManager(outbox, 100);
+
+manager.setEngineHooks({
+  forward: async (shardId, leaderId, entry) => {
+    // Deliver `entry` to the leader over your engine's own transport.
+    await yourTransport.sendToLeader(leaderId, shardId, entry);
+  },
+  isLocalLeader: (leaderId) => leaderId === thisNodeRaftIndex,
+});
 ```
 
-If `pg` is not installed, the first forwarded write fails with an error that names the
-dependency and the feature rather than a bare module-resolution message. Nothing else
-degrades: the forwarding path is the only consumer.
+With no `forward` callback installed, a proposal received on a follower is rejected with
+a named `not the Raft leader` error rather than guessing a transport. Without an
+`isLocalLeader` resolver the manager treats the group's local Raft id as this node.
 
 ---
 

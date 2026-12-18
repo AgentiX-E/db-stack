@@ -14,29 +14,6 @@ import type { ApplyEntry } from '../../interfaces/IShardReplica';
 import type { EntryForwardHandler, LeaderLocalityResolver } from '../../interfaces/EngineIO';
 
 const mockGroups = new Map<number, any>();
-const createClient = vi.fn();
-
-vi.mock('../../consensus/core/pgClient', () => ({
-  loadPgClientConstructor: () =>
-    class FakePgClient {
-      private readonly cfg: any;
-      constructor(cfg: any) {
-        this.cfg = cfg;
-        (globalThis as any).__engineIOActions?.onCreate?.(cfg);
-      }
-      on() {}
-      connect() {
-        return Promise.resolve();
-      }
-      query() {
-        return Promise.resolve({ rows: [] });
-      }
-      end() {
-        return Promise.resolve();
-      }
-    },
-}));
-
 vi.mock('../../consensus/core/RaftGroup', () => ({
   RaftGroup: class MockRaftGroup {
     public shardId: number;
@@ -109,20 +86,22 @@ describe('RaftGroupManager engine-neutral forwarding', () => {
 
   beforeEach(async () => {
     mockGroups.clear();
-    createClient.mockClear();
     vi.resetModules();
-    (globalThis as any).__engineIOActions = { onCreate: (cfg: any) => createClient(cfg) };
     ManagerCtor = (await import('../../consensus/core/RaftGroupManager')).RaftGroupManager;
     manager = new ManagerCtor({}, 100);
   });
 
   afterEach(async () => {
-    delete (globalThis as any).__engineIOActions;
     await manager?.stop?.().catch(() => {});
   });
 
-  function registerLeader(shardId = 1, raftIndex = 9): any {
-    manager.registerShardWithReplica(shardId, new MockReplica(), [{ nodeId: `n${raftIndex}`, raftIndex }], raftIndex);
+  function registerLeader(shardId = 1, raftIndex = 9, localRaftIndex = 1): any {
+    manager.registerShardWithReplica(
+      shardId,
+      new MockReplica(),
+      [{ nodeId: `n${raftIndex}`, raftIndex }],
+      localRaftIndex,
+    );
     const group = mockGroups.get(shardId);
     group._leader = raftIndex;
     return group;
@@ -137,7 +116,6 @@ describe('RaftGroupManager engine-neutral forwarding', () => {
     await manager._execOnLeader(1, entry);
 
     expect(forward).toHaveBeenCalledWith(1, 9, entry);
-    expect(createClient).not.toHaveBeenCalled();
     expect(mockGroups.get(1)._proposeCalls).toHaveLength(0);
   });
 
@@ -151,7 +129,6 @@ describe('RaftGroupManager engine-neutral forwarding', () => {
     await manager._execOnLeader(1, entry);
 
     expect(forward).toHaveBeenCalledWith(1, 42, entry);
-    expect(createClient).not.toHaveBeenCalled();
   });
 
   it('proposes locally when the installed resolver says the leader is this node', async () => {
@@ -176,10 +153,20 @@ describe('RaftGroupManager engine-neutral forwarding', () => {
     await expect(manager._execOnLeader(1, { data: Buffer.from('opaque') })).rejects.toThrow('transport down');
   });
 
-  it('keeps the legacy no-op for entries without SQL when no hooks are installed', async () => {
+  it('proposes locally when the leader is this node even without a forward hook', async () => {
+    const group = registerLeader(1, 9, 9);
+    const entry = { data: Buffer.from('opaque') };
+
+    await manager._execOnLeader(1, entry);
+
+    expect(group._proposeCalls).toEqual([entry]);
+  });
+
+  it('refuses to forward when no forward hook is installed', async () => {
     registerLeader(1, 9);
 
-    await expect(manager._execOnLeader(1, { data: {} })).resolves.toBeUndefined();
-    expect(createClient).not.toHaveBeenCalled();
+    await expect(manager._execOnLeader(1, { data: Buffer.from('opaque') })).rejects.toThrow(
+      /not the Raft leader .*forward hook/,
+    );
   });
 });

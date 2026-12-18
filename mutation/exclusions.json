@@ -20,7 +20,6 @@
       "src/core/__tests__/stress-concurrency.test.ts": "A stress suite whose cost is the measurement: it runs thousands of concurrent writes to observe no corruption. That cost cannot be paid per mutant, and the safety property it asserts is not one a mutant of BackupManager can break silently."
     },
     "cluster": {
-      "src/consensus/core/RaftGroupManager.monotonic.test.ts": "Judges RaftGroupManager's deadlines through the clamp, not the clamp. The clock is five mutants and MonotonicClock.test.ts kills all five; adding this suite was measured against the leg's wall time and moved no file's score.",
       "src/consensus/transport/BatchedRaftTransport.monotonic.test.ts": "Judges BatchedRaftTransport's retry deadline through the clamp. Measured with the six below: the leg went from 18 min 01 s to ~37 min and no score moved, because the clamp is five mutants and its own suite kills all five.",
       "src/consensus/transport/BatchedRaftTransport.failed-chunk.test.ts": "Judges a failed chunk's retry schedule through the clamp; the schedule is BatchedRaftTransport's subject, and the clamp's five mutants are killed by its own suite.",
       "src/consensus/transport/ConnectionPool.monotonic.test.ts": "Judges the pool's reconnect delay through the clamp. The pool is not mutated by this target, so the only mutants this suite could judge are the clock's five, which are already killed.",

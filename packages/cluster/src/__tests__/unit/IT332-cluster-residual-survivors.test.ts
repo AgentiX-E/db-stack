@@ -101,8 +101,8 @@ describe('IT-332 — control-plane names', () => {
     const manager = {
       getLocalShardIds: () => [],
       getGroup,
-      getPeerPgPorts: () => new Map(),
-      getLocalPgPort: () => 0,
+      getPeerDataPorts: () => new Map(),
+      getLocalDataPort: () => 0,
     };
     const port = clusterControlPort({ manager: manager as never });
 

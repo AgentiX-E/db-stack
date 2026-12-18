@@ -38,8 +38,8 @@ function managerDouble(groups: Record<number, ReturnType<typeof groupDouble>>) {
   return {
     getLocalShardIds: () => Object.keys(groups).map(Number),
     getGroup: (shardId: number) => groups[shardId],
-    getPeerPgPorts: () => ({}),
-    getLocalPgPort: () => 0,
+    getPeerDataPorts: () => new Map(),
+    getLocalDataPort: () => 0,
   } as never;
 }
 

@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- **Breaking: the legacy PostgreSQL write-forwarding fallback is gone.** The
+  middleware no longer parses SQL, opens a database protocol connection or carries
+  a database driver. Removed: `RaftGroupManager.setPgPorts()`, `getLocalPgPort()`,
+  `getPeerPgPorts()`, the `autoForwardEnabled` field, the optional `pg`
+  dependency (and its `@types/pg` dev dependency), and the on-demand driver
+  loader. Write forwarding now exists only through `EngineIOHooks.forward` and
+  `EngineIOHooks.isLocalLeader`, installed with `setEngineHooks()`; with no
+  `forward` callback a follower rejects a write with a named `not the Raft leader`
+  error instead of silently dropping entries that carried no SQL.
+- **Breaking: data-plane port hints moved to neutral getters.** Hosts that
+  published ports for the control plane's `leaderPort` hint now call
+  `setDataPorts(localPort, portsByRaftIndex)` and read `getLocalDataPort()` /
+  `getPeerDataPorts()` (raft index → port, without a host field). The cluster
+  never dials these ports; they are a hint for clients only, and each call
+  replaces the published map.
+
 ### Changed
 
 - **Breaking: `SqlVecError` and `SqlVecErrorCode` are now `ClusterError` and

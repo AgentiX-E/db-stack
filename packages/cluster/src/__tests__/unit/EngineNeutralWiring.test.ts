@@ -11,27 +11,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const mockGroups = new Map<number, any>();
-const createClient = vi.fn();
-
-vi.mock('../../consensus/core/pgClient', () => ({
-  loadPgClientConstructor: () =>
-    class FakePgClient {
-      constructor(cfg: any) {
-        (globalThis as any).__engineWiringActions?.onCreate?.(cfg);
-      }
-      on() {}
-      connect() {
-        return Promise.resolve();
-      }
-      query() {
-        return Promise.resolve({ rows: [] });
-      }
-      end() {
-        return Promise.resolve();
-      }
-    },
-}));
-
 vi.mock('../../consensus/core/RaftGroup', () => ({
   RaftGroup: class MockRaftGroup {
     public shardId: number;
@@ -142,20 +121,22 @@ describe('RaftGroupManager — engine hooks govern every path', () => {
 
   beforeEach(async () => {
     mockGroups.clear();
-    createClient.mockClear();
     vi.resetModules();
-    (globalThis as any).__engineWiringActions = { onCreate: (cfg: any) => createClient(cfg) };
     ManagerCtor = (await import('../../consensus/core/RaftGroupManager')).RaftGroupManager;
     manager = new ManagerCtor({}, 100);
   });
 
   afterEach(async () => {
-    delete (globalThis as any).__engineWiringActions;
     await manager?.stop?.().catch(() => {});
   });
 
-  function registerLeader(shardId = 1, raftIndex = 9, isLeader = false): any {
-    manager.registerShardWithReplica(shardId, new MockReplica(), [{ nodeId: `n${raftIndex}`, raftIndex }], raftIndex);
+  function registerLeader(shardId = 1, raftIndex = 9, isLeader = false, localRaftIndex = 1): any {
+    manager.registerShardWithReplica(
+      shardId,
+      new MockReplica(),
+      [{ nodeId: `n${raftIndex}`, raftIndex }],
+      localRaftIndex,
+    );
     const group = mockGroups.get(shardId);
     group._leader = raftIndex;
     group._isLeader = isLeader;
@@ -193,7 +174,6 @@ describe('RaftGroupManager — engine hooks govern every path', () => {
     expect(forward).toHaveBeenCalledTimes(2);
     expect(forward).toHaveBeenCalledWith(1, 9, entries[0]);
     expect(forward).toHaveBeenCalledWith(1, 9, entries[1]);
-    expect(createClient).not.toHaveBeenCalled();
   });
 
   it('uses the locality resolver in propose when no PG port is mapped', async () => {
@@ -205,7 +185,6 @@ describe('RaftGroupManager — engine hooks govern every path', () => {
 
     expect(isLocalLeader).toHaveBeenCalledWith(42);
     expect(group._proposeCalls).toHaveLength(1);
-    expect(createClient).not.toHaveBeenCalled();
   });
 
   it('uses the locality resolver in proposeAndWait when no PG port is mapped', async () => {
@@ -216,7 +195,6 @@ describe('RaftGroupManager — engine hooks govern every path', () => {
     await manager.proposeAndWait(1, { data: Buffer.from('opaque') });
 
     expect(group._proposeAndWaitCalls).toHaveLength(1);
-    expect(createClient).not.toHaveBeenCalled();
   });
 
   // IT-140: an installed engine read handler means SQL reads no longer have
@@ -231,7 +209,6 @@ describe('RaftGroupManager — engine hooks govern every path', () => {
 
     await expect(manager.read(1, 'SELECT 1')).rejects.toThrow(/readBytes|engine read/i);
     expect(read).not.toHaveBeenCalled();
-    expect(createClient).not.toHaveBeenCalled();
   });
 
   it('refuses legacy proposeRead() on the leader path once an engine read hook is installed', async () => {
@@ -252,12 +229,11 @@ describe('RaftGroupManager — engine hooks govern every path', () => {
     expect(read).not.toHaveBeenCalled();
   });
 
-  it('uses the shared locality decision when forwarding via the string-shard path', async () => {
+  it('proposes directly when the string-shard path resolves the leader to this node', async () => {
     // The string-shard propose path forwards directly through _execOnLeader,
-    // bypassing propose()'s own locality check. Map raft index 9 to this node:
-    // a local leader must be proposed to directly, never forwarded to self.
-    const group = registerLeader(1, 9, false);
-    manager.setPgPorts(5432, { 9: 5432 }, '127.0.0.1');
+    // bypassing propose()'s own locality check. This node is raft id 9: a local
+    // leader must be proposed to directly, never forwarded to itself.
+    const group = registerLeader(1, 9, false, 9);
     const forward = vi.fn().mockResolvedValue(undefined);
     manager.setEngineHooks({ forward });
 
@@ -265,6 +241,5 @@ describe('RaftGroupManager — engine hooks govern every path', () => {
 
     expect(group._proposeCalls).toHaveLength(1);
     expect(forward).not.toHaveBeenCalled();
-    expect(createClient).not.toHaveBeenCalled();
   });
 });

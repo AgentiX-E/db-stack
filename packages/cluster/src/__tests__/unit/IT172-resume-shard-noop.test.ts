@@ -15,20 +15,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const mockGroups = new Map<number, any>();
 
-vi.mock('../../consensus/core/pgClient', () => ({
-  loadPgClientConstructor: () =>
-    class FakePgClient {
-      on() {}
-      connect() {
-        return Promise.resolve();
-      }
-      query() {
-        return Promise.resolve({ rows: [] });
-      }
-      end() {}
-    },
-}));
-
 vi.mock('../../consensus/core/RaftGroup', () => ({
   RaftGroup: class MockRaftGroup {
     shardId: number;

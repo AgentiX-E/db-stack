@@ -57,7 +57,7 @@ import { runBurstDrill, runPersistenceDrill, type DrillWrite } from './WriteDril
 /** The slice of the manager this adapter reads. Structural, so a host can narrow it. */
 export type ClusterControlManager = Pick<
   RaftGroupManager,
-  'getLocalShardIds' | 'getGroup' | 'getPeerPgPorts' | 'getLocalPgPort'
+  'getLocalShardIds' | 'getGroup' | 'getPeerDataPorts' | 'getLocalDataPort'
 >;
 
 /** What a host may supply on top of the manager. */
@@ -291,11 +291,11 @@ export function clusterControlPort(options: ClusterControlOptions): ClusterPort 
       return { leaderId: null, leaderPort: null, term, partitioned };
     }
     const port =
-      leaderId === members.self ? manager.getLocalPgPort() : (manager.getPeerPgPorts().get(leaderId)?.port ?? 0);
+      leaderId === members.self ? manager.getLocalDataPort() : (manager.getPeerDataPorts().get(leaderId) ?? 0);
     return {
       leaderId: nameOf(groupId, leaderId, ids),
-      // Port 0 is what a manager reports when no data port was configured; a
-      // client cannot connect to it, so it is reported as absent.
+      // Port 0 is what a manager reports when the host published no data port;
+      // a client cannot connect to it, so it is reported as absent.
       leaderPort: port > 0 ? port : null,
       term,
       partitioned,

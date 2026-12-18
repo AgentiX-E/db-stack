@@ -115,7 +115,7 @@ describe('external consumer checklist', () => {
     expect(missing, `checklist is missing: ${missing.join(', ')}`).toEqual([]);
   });
 
-  it('CC-3: published packages keep dependency direction one-way and drivers out of node/federation', () => {
+  it('CC-3: published packages keep dependency direction one-way and carry no external database driver', () => {
     const byDir = new Map(published.map(({ dir, manifest }) => [dir, manifest]));
 
     expect(dependencyNames(byDir.get('node')!)).not.toContain('@agentix-e/db-cluster');
@@ -132,8 +132,13 @@ describe('external consumer checklist', () => {
     const cluster = byDir.get('cluster')!;
     const clusterDrivers = Object.keys(cluster.dependencies ?? {}).filter((name) => drivers.includes(name));
     expect(clusterDrivers).toEqual(['better-sqlite3']);
-    expect(Object.keys(cluster.optionalDependencies ?? {})).toContain('pg');
-    expect(cluster.optionalDependencies?.['pg']).toBeDefined();
+    const clusterOptionalDrivers = Object.keys(cluster.optionalDependencies ?? {}).filter((name) =>
+      drivers.includes(name),
+    );
+    expect(
+      clusterOptionalDrivers,
+      'db-cluster must not carry a database driver, optional or required; engine I/O runs through callbacks',
+    ).toEqual([]);
     expect(
       published.map(({ dir }) => dir),
       'published packages are the three engine-agnostic layers plus the type-only extension; vendor adapters stay in the private e2e fixture',

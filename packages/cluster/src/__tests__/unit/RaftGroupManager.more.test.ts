@@ -216,19 +216,22 @@ describe('RaftGroupManager — setters/getters/adaptive/topology', () => {
       expect(manager.reconnectConfig.maxMs).toBe(10_000); // default preserved
     });
 
-    it('setPgPorts builds peer port map with default host and enabled', () => {
-      manager.setPgPorts(5432, { 1: 5433, 2: 5434 });
-      expect(manager.localPgPort).toBe(5432);
-      expect(manager.autoForwardEnabled).toBe(true);
-      const ports = manager.getPeerPgPorts();
-      expect(ports.get(1)).toEqual({ host: '127.0.0.1', port: 5433 });
-      expect(ports.get(2)).toEqual({ host: '127.0.0.1', port: 5434 });
+    it('setDataPorts publishes peer ports keyed by raft index', () => {
+      manager.setDataPorts(5432, { 1: 5433, 2: 5434 });
+      expect(manager.getLocalDataPort()).toBe(5432);
+      expect(manager.getPeerDataPorts()).toEqual(
+        new Map([
+          [1, 5433],
+          [2, 5434],
+        ]),
+      );
     });
 
-    it('setPgPorts allows disabling auto-forward and custom host', () => {
-      manager.setPgPorts(5432, { 1: 6000 }, 'db.internal', false);
-      expect(manager.autoForwardEnabled).toBe(false);
-      expect(manager.getPeerPgPorts().get(1)).toEqual({ host: 'db.internal', port: 6000 });
+    it('setDataPorts replaces the peer map so an empty map clears it', () => {
+      manager.setDataPorts(5432, { 1: 6000 });
+      manager.setDataPorts(0, {});
+      expect(manager.getLocalDataPort()).toBe(0);
+      expect(manager.getPeerDataPorts().size).toBe(0);
     });
   });
 
@@ -282,9 +285,9 @@ describe('RaftGroupManager — setters/getters/adaptive/topology', () => {
       expect(manager.getLocalShardIds()).toEqual([1, 2]);
     });
 
-    it('getLocalPgPort reflects setPgPorts', () => {
-      manager.setPgPorts(5432, {});
-      expect(manager.getLocalPgPort()).toBe(5432);
+    it('getLocalDataPort reflects setDataPorts', () => {
+      manager.setDataPorts(5432, {});
+      expect(manager.getLocalDataPort()).toBe(5432);
     });
 
     it('getLeaderForShard returns leader or null', async () => {

@@ -320,7 +320,7 @@ cluster.
 ### `RaftGroupManager`
 
 The node-level owner: registers shards, routes proposals and reads to the right
-group, forwards writes to the leader when forwarding is enabled, batches
+group, forwards follower writes through the engine's `forward` callback, batches
 per-shard traffic, optionally shares one transport across all groups, and
 aggregates health.
 
@@ -351,6 +351,10 @@ class RaftGroupManager {
   read(shardId: number, sql: string, params?: any[]): Promise<any[]>;
   readBytes(shardId: number, request: EngineReadRequest): Promise<EngineReadResponse>;
   setEngineHooks(hooks: EngineIOHooks): void;
+  /** Publish host data-plane ports (raft index → port) for the control-plane leader hint. */
+  setDataPorts(localPort: number, dataPortsByRaftIndex: Record<number, number>): void;
+  getLocalDataPort(): number;
+  getPeerDataPorts(): Map<number, number>;
   proposeRead(
     shardId: number,
     sql: string,
@@ -377,8 +381,9 @@ apply backlog and a replication lag need different responses.
 ### `EngineIOHooks`
 
 The engine-neutral I/O seams. The cluster replicates and routes bytes; it never
-interprets them. An engine that does not speak SQL installs these callbacks and
-leaves the legacy `read(sql, params)` / PG-forward path unused.
+interprets them or assumes a database protocol. An engine that does not speak
+SQL installs these callbacks and leaves the legacy `read(sql, params)` path
+unused.
 
 ```typescript
 interface EngineIOHooks {
@@ -396,18 +401,24 @@ before and after the call; `RaftGroupManager.readBytes` routes an opaque request
 to a shard's handler. Once `read` is installed, the SQL read APIs
 (`RaftGroup.read`, `RaftGroupManager.read` and `proposeRead`, on both the leader
 and follower branches) fail loudly and point at `readBytes` — a SQL string is
-not a valid request for an opaque engine, and handing it to one used to bypass
-the installed handler. With no handler installed these SQL APIs answer through
-the replica's SQL port (below), and refuse by name when the replica has none.
-Once `forward` is installed, `_execOnLeader`, the
-follower branch of `proposeBatch` and the string-shard forwarding path hand the
-**whole entry** to the engine, so a non-SQL payload is no longer dropped.
-`isLocalLeader` defines locality on the `propose`, `proposeAndWait`,
-`proposeBatch`, `_execOnLeader` and forwarding paths instead of a PostgreSQL
-port; when only `forward` is installed without a resolver, locality falls back
-to the PG-port map as it does on `propose`, so a local leader is never forwarded
-to itself. Omitting a callback keeps the corresponding legacy behaviour. Call
-both setters before `start()`.
+not a valid request for an opaque engine, and handing it to one would bypass the
+installed handler. With no handler installed these SQL APIs answer through the
+replica's SQL port (below), and refuse by name when the replica has none.
+Installing `forward` enables write forwarding on the follower branches of
+`propose`, `proposeAndWait` and `proposeBatch`, and on the string-shard path:
+the **whole entry** crosses the callback untouched, with no SQL extraction and
+no silent drop. With no `forward` callback a follower rejects a write with a
+named `not the Raft leader` error instead of guessing a transport.
+`isLocalLeader` defines locality on those paths; without a resolver the manager
+treats the group's local Raft id as this node, so a local leader is proposed to
+directly and is never forwarded to itself. Omitting a callback keeps the
+default: SQL reads through the replica port and no write forwarding. Call
+`setEngineHooks()` before `start()`.
+
+`setDataPorts(localPort, portsByRaftIndex)` publishes host data-plane ports for
+the control plane's `leaderPort` hint (see `ClusterControlPort`); the cluster
+never dials those ports and makes no assumption about their protocol.
+`setDataPorts` replaces the map on every call.
 
 ### The read path: engine bytes, SQL rows, or nothing
 
@@ -2459,7 +2470,7 @@ The three Raft roles: `ConsensusRole.Follower`, `ConsensusRole.Candidate`,
 | `ReadPath` / `ReadPathAbsence` / `SqlReadPort`                                           | Which of the three read arrangements a shard has — engine bytes, a SQL port, or neither — and why                                                                                                         |
 | `CommittedEntry`                                                                         | `{ index, term, data }` — a log position and its payload                                                                                                                                                  |
 | `ApplyEntry`                                                                             | The entry shape a replica applies, including the idempotency `msgId`                                                                                                                                      |
-| `EngineIOHooks` / `EngineReadHandler` / `EntryForwardHandler` / `LeaderLocalityResolver` | Engine-supplied read, forward and locality callbacks that carry opaque bytes without SQL or PG-port assumptions                                                                                           |
+| `EngineIOHooks` / `EngineReadHandler` / `EntryForwardHandler` / `LeaderLocalityResolver` | Engine-supplied read, forward and locality callbacks that carry opaque bytes without SQL or protocol assumptions                                                                                            |
 | `RaftHealthStatus`                                                                       | Per-shard leader, term, commit index, applied index, last log index and `applyLag`                                                                                                                        |
 | `RaftPeerStatus`                                                                         | Per-shard peer list, connected count and learner count                                                                                                                                                    |
 | `RaftGroupQuorumResult`                                                                  | `{ quorumMet, required, actual, total, type }`                                                                                                                                                            |

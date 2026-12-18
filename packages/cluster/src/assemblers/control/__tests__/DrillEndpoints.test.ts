@@ -87,8 +87,8 @@ function managerOf(group: ReturnType<typeof snapshotGroup>) {
   return {
     getLocalShardIds: () => [1],
     getGroup: (shardId: number) => (shardId === 1 ? group : undefined),
-    getPeerPgPorts: () => ({}),
-    getLocalPgPort: () => 0,
+    getPeerDataPorts: () => new Map(),
+    getLocalDataPort: () => 0,
   } as never;
 }
 

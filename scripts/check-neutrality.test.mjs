@@ -46,6 +46,8 @@ test("every published lexeme is detected on its line", () => {
     "export class GraphVecFederationConsumer {}",
     "export class SqlVecError extends Error {}",
     "export type EngineType = 'sqlvec' | 'graphvec' | 'custom';",
+    "manager.setPgPorts(5432, { 9: 6000 });",
+    "const loader = loadPgClientConstructor();",
   ].join("\n");
   const findings = scanText(lines, "sample.ts");
   const found = new Set(findings.map((finding) => finding.lexeme));

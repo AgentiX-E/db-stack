@@ -1,21 +1,8 @@
 // Test bootstrap for @agentix-e/db-cluster.
 //
-// Nothing here may write outside the scratch directory. An earlier version
-// materialised a fake `pg` package at `node_modules/pg` so that a CommonJS
-// `require('pg')` inside the production source would resolve to a controllable
-// stub. Two things were wrong with that, and both were the harness apologising
-// for a product defect:
-//
-//   - The write raced. `setupFiles` runs once per worker thread, so up to four
-//     threads truncated and rewrote the same two files; a worker that required
-//     `pg` inside that window got an empty module and failed with
-//     "TypeError: Client is not a constructor" — a CI-only failure that pointed
-//     at the wrong file.
-//   - It wrote *through* a pnpm symlink, replacing the real `pg` in the shared
-//     content-addressed store for the whole workspace for the rest of the run.
-//
-// The seam now lives in the product (`consensus/core/pgClient`) and tests
-// substitute it through the module graph, so this file has nothing to fake.
+// Nothing here may write outside the scratch directory. The package loads no
+// external database driver: a follower hands writes to the engine's `forward`
+// callback (`setEngineHooks`), so there is no driver seam to fake here.
 
 import { beforeEach } from 'vitest';
 

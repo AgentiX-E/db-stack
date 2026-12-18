@@ -35,8 +35,6 @@ import { SqliteStorage } from '../storage/SqliteStorage';
 import { performance } from 'node:perf_hooks';
 
 import { getErrorMessage } from '../helpers/errorUtils';
-import { createMonotonicClock, type MonotonicClock, type MonotonicClockOptions } from '../helpers/MonotonicClock';
-import { loadPgClientConstructor } from './pgClient';
 
 import { IConsensusLayer, IClusterTopology, TopologyChange } from '../interfaces/interfaces';
 
@@ -205,11 +203,10 @@ export class RaftGroupManager implements IConsensusLayer {
   private shardReplicas: Map<number, IShardReplica> = new Map();
   private outboxManager: any;
   private tickMs: number;
-  /** raftIndex → PG (host, port) for follower→leader auto-forward */
-  private peerPgPorts: Map<number, { host: string; port: number }> = new Map();
-  private localPgPort: number = 0;
-  private autoForwardEnabled: boolean = true;
-  /** Engine-supplied I/O seams; empty keeps the legacy SQL/PG behaviour. */
+  /** raftIndex → host data-plane port, reported by the control plane as the leader hint. */
+  private peerDataPorts: Map<number, number> = new Map();
+  private localDataPort: number = 0;
+  /** Engine-supplied I/O seams; reads and write forwarding go through these callbacks. */
   private _engineHooks: EngineIOHooks = {};
 
   // ── Batch propose buffer (Option B) ───────────────────────
@@ -238,14 +235,6 @@ export class RaftGroupManager implements IConsensusLayer {
   /** Guards against overlapping _checkReconnections() invocations. */
   private _reconnectRunning = false;
 
-  /** PG connection pool for _execOnLeader (leaderPort → {client, lastUsed}) */
-  private pgClientPool: Map<number, { client: any; lastUsed: number }> = new Map();
-  /** Track which PG pool connections are known-good (port → connected) */
-  private pgPoolConnected: Set<number> = new Set();
-  private _pgPoolCleanupTimer: ReturnType<typeof setInterval> | null = null;
-  /** One clamped clock for the PG-pool idle stamps and the cleanup decision reading them. */
-  private readonly _clock: MonotonicClock;
-
   // ════════════════════════════════════════════════════════════
   //  G4: Adaptive Election Timeout
   // ════════════════════════════════════════════════════════════
@@ -272,15 +261,11 @@ export class RaftGroupManager implements IConsensusLayer {
     tickMs: number = 100,
     flexQuorumConfig?: Partial<FlexibleQuorumConfig>,
     clusterTopology?: IClusterTopology,
-    options: MonotonicClockOptions = {},
   ) {
     this.outboxManager = outboxManager;
     this.tickMs = tickMs;
     this.flexQuorumConfig = flexQuorumConfig;
     this.clusterTopology = clusterTopology;
-    // The stamps and the idle decision that reads them must share one clamped
-    // domain. Wrap even an injected source; the default stays the host clock.
-    this._clock = createMonotonicClock(() => (options.clock ?? { now: Date.now }).now());
   }
 
   /** Get the current tick interval (ms). */
@@ -328,25 +313,27 @@ export class RaftGroupManager implements IConsensusLayer {
   }
 
   /**
-   * Configure PG port mapping for follower→leader write auto-forward.
-   * @param localPort  This node's PG port.
-   * @param pgPortsByRaftIndex  Map of raftIndex (1-based) → PG port.
-   * @param pgHost  PG host to use for internode connections (default localhost).
+   * Publish the host data-plane port for this node and each peer, keyed by raft
+   * index. The cluster never dials these ports and makes no assumption about
+   * their protocol; the control port reports the leader's entry as the
+   * `leaderPort` hint a client can follow. Calling this replaces the map.
+   *
+   * @param localPort  This node's data-plane port (0 when none is published).
+   * @param dataPortsByRaftIndex  Map of raftIndex (1-based) → data-plane port.
    */
-  setPgPorts(localPort: number, pgPortsByRaftIndex: Record<number, number>, pgHost?: string, enabled?: boolean): void {
-    this.localPgPort = localPort;
-    this.autoForwardEnabled = enabled === undefined ? true : enabled !== false;
-    const host = pgHost || '127.0.0.1';
-    for (const [raftIndex, port] of Object.entries(pgPortsByRaftIndex)) {
-      this.peerPgPorts.set(Number(raftIndex), { host, port });
-    }
+  setDataPorts(localPort: number, dataPortsByRaftIndex: Record<number, number>): void {
+    this.localDataPort = localPort;
+    this.peerDataPorts = new Map(
+      Object.entries(dataPortsByRaftIndex).map(([raftIndex, port]) => [Number(raftIndex), port]),
+    );
   }
 
   /**
-   * Install the engine-neutral I/O seams. A callback replaces the corresponding
-   * legacy behaviour entirely: after `forward` is installed, the middleware no
-   * longer inspects SQL, looks up a PG port, or drops entries it cannot parse.
-   * Call before `start()`; omitted callbacks keep the legacy path.
+   * Install the engine-neutral I/O seams. Installing `forward` enables write
+   * forwarding on follower paths; `isLocalLeader` decides which Raft id denotes
+   * this node. Omitted callbacks keep the SQL read path and make a follower
+   * reject a forwarded proposal with a named error instead of guessing a
+   * transport.
    */
   setEngineHooks(hooks: EngineIOHooks): void {
     this._engineHooks = { ...hooks };
@@ -358,14 +345,13 @@ export class RaftGroupManager implements IConsensusLayer {
   }
 
   /**
-   * Leader locality for the current node, from the engine's resolver when one
-   * is installed and from the legacy PG-port map otherwise.
+   * Whether `leaderId` denotes this node for `shardId`: the engine's resolver
+   * when one is installed, otherwise the group's own local raft id.
    */
-  private _isLocalLeader(leaderId: number): boolean {
+  private _isLocalLeader(shardId: number, leaderId: number): boolean {
     const resolver = this._engineHooks.isLocalLeader;
     if (resolver) return resolver(leaderId);
-    const addr = this.peerPgPorts.get(leaderId);
-    return !!addr && addr.port === this.localPgPort;
+    return this.groupConfigs.get(shardId)?.id === leaderId;
   }
 
   /**
@@ -698,9 +684,6 @@ export class RaftGroupManager implements IConsensusLayer {
 
     // Phase 3c: Start reconnection monitor
     this._startReconnectMonitor();
-
-    // Start PG client pool cleanup (every 60s, close connections idle > 30s)
-    this._pgPoolCleanupTimer = setInterval(() => this._cleanPgClientPool(), 60_000);
   }
 
   /**
@@ -905,11 +888,10 @@ export class RaftGroupManager implements IConsensusLayer {
       }
       const isLeader = await group.isLeader();
       if (!isLeader) {
-        if (this.autoForwardEnabled) {
-          await this._forwardToLeader(gid, valueOrEntry);
-        } else {
+        if (!this._engineHooks.forward) {
           throw new Error(`This node is not the Raft leader for shard ${shardId}`);
         }
+        await this._forwardToLeader(gid, valueOrEntry);
         return;
       }
       // `proposeAt()` answers the position Raft assigned to *this* entry. Re-reading
@@ -936,7 +918,7 @@ export class RaftGroupManager implements IConsensusLayer {
       // Only retry if getLeader() returns null (election still in progress).
       const selfLeaderId = await group.getLeader();
       if (selfLeaderId !== null && selfLeaderId !== undefined) {
-        const isUs = this._isLocalLeader(selfLeaderId);
+        const isUs = this._isLocalLeader(shardId, selfLeaderId);
         if (isUs) {
           // We ARE the leader — propose directly
           await group.propose(valueOrEntry);
@@ -950,7 +932,7 @@ export class RaftGroupManager implements IConsensusLayer {
           await new Promise((r) => setTimeout(r, 10));
           const retryLeaderId = await group.getLeader();
           if (retryLeaderId !== null && retryLeaderId !== undefined) {
-            const isUs = this._isLocalLeader(retryLeaderId);
+            const isUs = this._isLocalLeader(shardId, retryLeaderId);
             if (isUs) {
               await group.propose(valueOrEntry);
               return;
@@ -959,8 +941,8 @@ export class RaftGroupManager implements IConsensusLayer {
           }
         }
       }
-      if (this.autoForwardEnabled) {
-        await this._forwardWriteToLeader(shardId, valueOrEntry);
+      if (this._engineHooks.forward) {
+        await this._execOnLeader(shardId, valueOrEntry);
       } else {
         throw new Error(`This node is not the Raft leader for shard ${shardId}`);
       }
@@ -1004,16 +986,16 @@ export class RaftGroupManager implements IConsensusLayer {
           return;
         }
       }
-      // If isLeader() still false but getLeader() maps to our PG port,
+      // If isLeader() still false but getLeader() names this node,
       // the Raft state machine has elected us but the isLeader() flag
       // is stale. Propose directly.
       const selfLeaderIdPw = await group.getLeader();
-      if (selfLeaderIdPw !== null && selfLeaderIdPw !== undefined && this._isLocalLeader(selfLeaderIdPw)) {
+      if (selfLeaderIdPw !== null && selfLeaderIdPw !== undefined && this._isLocalLeader(shardId, selfLeaderIdPw)) {
         await group.proposeAndWait(entry);
         return;
       }
-      if (this.autoForwardEnabled) {
-        await this._forwardWriteToLeader(shardId, entry);
+      if (this._engineHooks.forward) {
+        await this._execOnLeader(shardId, entry);
       } else {
         throw new Error(`This node is not the Raft leader for shard ${shardId}`);
       }
@@ -1129,36 +1111,22 @@ export class RaftGroupManager implements IConsensusLayer {
       throw new Error(`RaftGroup for shard ${shardId} not found on this node`);
     }
     if (!(await group.isLeader())) {
-      if (this.autoForwardEnabled) {
-        const forward = this._engineHooks.forward;
-        if (forward) {
-          // The batch is opaque to the middleware. Hand every entry over
-          // untouched: the legacy SQL extraction silently discarded any entry
-          // without `data.sql`, which lost non-SQL writes on a follower.
-          const leaderId = await group.getLeader();
-          if (!leaderId) {
-            throw new Error(`This node is not the Raft leader for shard ${shardId} (no leader known)`);
-          }
-          if (this._isLocalLeader(leaderId)) {
-            await group.proposeBatch(entries);
-            return;
-          }
-          for (const entry of entries) {
-            await forward(shardId, leaderId, entry as ApplyEntry);
-          }
-          return;
-        }
-        // Not the leader — extract SQL statements and forward as a multi-statement SQL entry.
-        // The leader will propose a single 'exec' entry; ShardReplica.apply() handles it.
-        const sqls = entries.map((e: any) => e?.data?.sql).filter(Boolean);
-        if (sqls.length === 0) return;
-        const batchSql = sqls.join(';\n');
-        const forwardEntry = {
-          data: { sql: batchSql },
-        };
-        await this._forwardWriteToLeader(shardId, forwardEntry);
-      } else {
+      const forward = this._engineHooks.forward;
+      if (!forward) {
         throw new Error(`This node is not the Raft leader for shard ${shardId}`);
+      }
+      // The batch is opaque to the middleware: every entry is handed over
+      // untouched, with no SQL extraction and no silent drop.
+      const leaderId = await group.getLeader();
+      if (!leaderId) {
+        throw new Error(`This node is not the Raft leader for shard ${shardId} (no leader known)`);
+      }
+      if (this._isLocalLeader(shardId, leaderId)) {
+        await group.proposeBatch(entries);
+        return;
+      }
+      for (const entry of entries) {
+        await forward(shardId, leaderId, entry as ApplyEntry);
       }
       return;
     }
@@ -1166,7 +1134,7 @@ export class RaftGroupManager implements IConsensusLayer {
   }
 
   /**
-   * Forward a SQL write (string-based entry) to the leader via PG proxy.
+   * Forward a string-encoded entry through the engine's `forward` hook.
    */
   private async _forwardToLeader(shardId: number, entryStr: string): Promise<void> {
     const entry = JSON.parse(entryStr);
@@ -1174,57 +1142,12 @@ export class RaftGroupManager implements IConsensusLayer {
   }
 
   /**
-   * Forward a SQL write (object entry) to the leader via PG proxy.
-   */
-  private async _forwardWriteToLeader(shardId: number, entry: any): Promise<void> {
-    await this._execOnLeader(shardId, entry);
-  }
-
-  /**
-   * Internal: execute a write on the Raft leader for a shard.
-   *
-   * Connects to the leader's PG port and sends the SQL + forwarding marker.
-   * The marker (`-- @raft_forward`) allows the receiving node's DDL handler
-   * to skip proposing to non-leader shards, eliminating the cascade:
-   *   N1→PG→N3→propose(shards)→_execOnLeader→PG→N1→propose(shards)→...
-   *
-   * Without the marker, each _execOnLeader call re-enters executeDDLParsed
-   * which proposes to ALL shards, causing infinite leader→PG→leader recursion.
+   * Hand a non-leader write to the engine's forward callback, or propose it
+   * locally when the engine's locality resolver says this node holds the
+   * shard's leadership. No SQL is parsed and no transport is assumed: the
+   * whole entry crosses the callback unchanged.
    */
   private async _execOnLeader(shardId: number, entry: any): Promise<void> {
-    const hooks = this._engineHooks;
-
-    // ── Engine-neutral path ──────────────────────────────────────────
-    // The whole entry is handed over untouched. No SQL extraction, no PG
-    // port lookup, and no silent drop for entries the middleware cannot parse.
-    if (hooks.forward) {
-      const group = this.groups.get(shardId);
-      if (!group) {
-        throw new Error(`RaftGroup for shard ${shardId} not found on this node`);
-      }
-      const leaderId = await group.getLeader();
-      if (!leaderId) {
-        throw new Error(`This node is not the Raft leader for shard ${shardId} (no leader known)`);
-      }
-      // Use the shared locality decision, identical to propose()/proposeAndWait()
-      // and proposeBatch(). When only `forward` is installed without a resolver,
-      // `_isLocalLeader` falls back to the PG-port map, so a local leader is
-      // proposed to directly instead of being forwarded to itself.
-      if (this._isLocalLeader(leaderId)) {
-        await group.propose(entry);
-        return;
-      }
-      await hooks.forward(shardId, leaderId, entry as ApplyEntry);
-      return;
-    }
-
-    // ── Legacy PG path ───────────────────────────────────────────────
-    // Kept byte-for-byte in behaviour: the no-SQL short circuit still comes
-    // before any group or leader lookup, so an opaque entry is a no-op for a
-    // caller that has not installed an engine hook.
-    const sql = entry?.data?.sql;
-    if (!sql) return;
-
     const group = this.groups.get(shardId);
     if (!group) {
       throw new Error(`RaftGroup for shard ${shardId} not found on this node`);
@@ -1233,113 +1156,15 @@ export class RaftGroupManager implements IConsensusLayer {
     if (!leaderId) {
       throw new Error(`This node is not the Raft leader for shard ${shardId} (no leader known)`);
     }
-    const pgAddr = this.peerPgPorts.get(leaderId);
-    if (!pgAddr) {
-      throw new Error(
-        `This node is not the Raft leader for shard ${shardId} (unknown PG address for raft index ${leaderId})`,
-      );
-    }
-
-    // ── Self-leader guard ────────────────────────────────────────────
-    // An installed resolver defines locality; otherwise the legacy PG port
-    // mapping is the only identity the middleware has.
-    const leaderIsLocal = hooks.isLocalLeader ? hooks.isLocalLeader(leaderId) : pgAddr.port === this.localPgPort;
-    if (leaderIsLocal) {
+    if (this._isLocalLeader(shardId, leaderId)) {
       await group.propose(entry);
       return;
     }
-
-    // Forward to leader's PG port with marker to prevent cascade.
-    // The constructor is resolved through the optional-dependency seam: `pg` is
-    // not installed everywhere, and this file is ESM, where a bare `require`
-    // throws for every consumer of the published artefact.
-    const Client = loadPgClientConstructor();
-
-    // Reuse pooled PG connection (avoids TCP handshake + PG auth per query)
-    let poolEntry = this.pgClientPool.get(pgAddr.port);
-    if (!poolEntry || !this.pgPoolConnected.has(pgAddr.port)) {
-      if (poolEntry) {
-        // Stale connection — clean up
-        poolEntry.client.end().catch((endErr: unknown) => {
-          console.warn('[RaftGroupManager] Stale PG client end failed:', endErr);
-        });
-        this.pgPoolConnected.delete(pgAddr.port);
-      }
-      const client = new Client({
-        host: pgAddr.host,
-        port: pgAddr.port,
-        user: 'postgres',
-        database: 'postgres',
-        connectionTimeoutMillis: 5000,
-      });
-
-      client.on('error', (err: Error) => {
-        logger.warn(
-          { err, host: pgAddr.host, port: pgAddr.port },
-          'Internal PG client connection error during auto-forward',
-        );
-        this.pgPoolConnected.delete(pgAddr.port);
-      });
-
-      await client.connect();
-      poolEntry = { client, lastUsed: this._clock.now() };
-      this.pgClientPool.set(pgAddr.port, poolEntry);
-      this.pgPoolConnected.add(pgAddr.port);
-    } else {
-      poolEntry.lastUsed = this._clock.now();
-      logger.debug({ port: pgAddr.port }, 'PG pool HIT (reusing connection)');
+    const forward = this._engineHooks.forward;
+    if (!forward) {
+      throw new Error(`This node is not the Raft leader for shard ${shardId} (no forward hook installed)`);
     }
-
-    try {
-      // Embed raft_forward marker IN the SQL so the receiving DDL
-      // handler sees it in stmt.originalSql and only proposes to
-      // local-leader shards (prevents cascade).
-      const markerSql = '-- @raft_forward\n' + sql;
-      await poolEntry.client.query(markerSql);
-    } catch (err: unknown) {
-      // Connection may be stale — retry once with fresh connection
-      try {
-        await poolEntry.client.end().catch((endErr: unknown) => {
-          console.warn('[RaftGroupManager] Stale PG client end failed (retry):', endErr);
-        });
-        const client = new Client({
-          host: pgAddr.host,
-          port: pgAddr.port,
-          user: 'postgres',
-          database: 'postgres',
-          connectionTimeoutMillis: 5000,
-        });
-        client.on('error', (e: Error) => {
-          logger.warn({ err: e, host: pgAddr.host, port: pgAddr.port }, 'Retry PG client error');
-        });
-        await client.connect();
-        poolEntry = { client, lastUsed: this._clock.now() };
-        this.pgClientPool.set(pgAddr.port, poolEntry);
-        await poolEntry.client.query('-- @raft_forward\n' + sql);
-      } catch (retryErr: unknown) {
-        logger.warn({ err: retryErr, sql: sql.substring(0, 100) }, 'Auto-forward write to leader failed');
-        throw new Error(
-          `This node is not the Raft leader for shard ${shardId} (forward failed: ${getErrorMessage(retryErr)})`,
-        );
-      }
-    }
-  }
-
-  /**
-   * Periodically close idle PG pool connections to prevent stale connections.
-   */
-  private _cleanPgClientPool(): void {
-    const now = this._clock.now();
-    for (const [port, entry] of this.pgClientPool) {
-      if (now - entry.lastUsed > 30_000) {
-        entry.client.end().catch((err: unknown) => {
-          console.warn('[RaftGroupManager] Idle PG client end failed:', err);
-        });
-        this.pgPoolConnected.delete(port);
-        this.pgClientPool.delete(port);
-        logger.debug({ port }, 'Closed idle PG pool connection');
-      }
-    }
+    await forward(shardId, leaderId, entry as ApplyEntry);
   }
 
   /**
@@ -1560,14 +1385,14 @@ export class RaftGroupManager implements IConsensusLayer {
     return Array.from(this.groups.keys());
   }
 
-  /** Get all peer PG ports (raftIndex → {host, port}). */
-  getPeerPgPorts(): Map<number, { host: string; port: number }> {
-    return new Map(this.peerPgPorts);
+  /** Get the host data-plane ports published for peers (raftIndex → port). */
+  getPeerDataPorts(): Map<number, number> {
+    return new Map(this.peerDataPorts);
   }
 
-  /** Get the local PG port (for self-connection detection). */
-  getLocalPgPort(): number {
-    return this.localPgPort;
+  /** Get this node's published data-plane port (0 when none was published). */
+  getLocalDataPort(): number {
+    return this.localDataPort;
   }
 
   async getLeaderForShard(shardId: number): Promise<number | null> {
@@ -1767,18 +1592,6 @@ export class RaftGroupManager implements IConsensusLayer {
     // Phase 3c: Stop reconnection monitor and clear pending reconnect timers
     this._stopReconnectMonitor();
 
-    // Close PG client pool
-    if (this._pgPoolCleanupTimer) {
-      clearInterval(this._pgPoolCleanupTimer);
-      this._pgPoolCleanupTimer = null;
-    }
-    for (const [, entry] of this.pgClientPool) {
-      entry.client.end().catch((err: unknown) => {
-        console.warn('[RaftGroupManager] PG client end on stop failed:', err);
-      });
-    }
-    this.pgClientPool.clear();
-    this.pgPoolConnected.clear();
     for (const [, state] of this.peerReconnectState) {
       if (state.timer) clearTimeout(state.timer);
     }

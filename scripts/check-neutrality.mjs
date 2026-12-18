@@ -65,6 +65,15 @@ export const LEXICON = [
     name: "closed engine-type union",
     pattern: /'sqlvec'\s*\|\s*'graphvec'/,
   },
+  {
+    name: "legacy PG forwarding API",
+    pattern:
+      /\b(?:setPgPorts|getLocalPgPort|getPeerPgPorts|pgClientPool|autoForwardEnabled)\b/,
+  },
+  {
+    name: "legacy PG forwarding seam",
+    pattern: /\b(?:loadPgClientConstructor|pgClient)\b|-- @raft_forward/,
+  },
 ];
 
 /** True when a path is inside one of the scanned product trees. */

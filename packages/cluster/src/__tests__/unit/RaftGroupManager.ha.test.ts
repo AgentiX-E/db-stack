@@ -1,49 +1,15 @@
 /**
- * RaftGroupManager — reconnect, leader-election retry, PG auto-forward, and
+ * RaftGroupManager — reconnect, leader-election retry, engine-neutral forwarding,
  * error/cleanup paths.
  *
  * These branches were uncovered because they require fake timers (exponential
- * backoff), a mocked `pg` client (auto-forward), or error injection (catch
- * blocks). Each is driven through the public API with a stubbed Client that
- * never opens a real TCP socket.
+ * backoff), an engine forward callback, or error injection (catch blocks).
+ * Each is driven through the public API without opening a real socket.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest';
 
 const mockGroups = new Map<number, any>();
-
-const createClient = vi.fn();
-
-// The optional `pg` dependency is faked at the seam the production code loads it
-// through (`consensus/core/pgClient`), so nothing under node_modules is
-// rewritten. Per-test behaviour arrives through globalThis.__pgActions, which
-// the fake reads on every call instead of capturing at construction time.
-// This file's globalThis is its own (one environment per test file).
-vi.mock('../../consensus/core/pgClient', () => ({
-  loadPgClientConstructor: () =>
-    class FakePgClient {
-      private readonly cfg: any;
-      constructor(cfg: any) {
-        this.cfg = cfg;
-        (globalThis as any).__pgActions?.onCreate?.(cfg);
-      }
-      on(event: string, fn: (...args: any[]) => void) {
-        (globalThis as any).__pgActions?.onEvent?.(event, fn);
-      }
-      connect() {
-        const actions = (globalThis as any).__pgActions;
-        return actions?.onConnect ? actions.onConnect(this.cfg) : Promise.resolve();
-      }
-      query(sql: string) {
-        const actions = (globalThis as any).__pgActions;
-        return actions?.onQuery ? actions.onQuery(sql, this.cfg) : Promise.resolve({ rows: [] });
-      }
-      end() {
-        const actions = (globalThis as any).__pgActions;
-        return actions?.onEnd ? actions.onEnd(this.cfg) : Promise.resolve();
-      }
-    },
-}));
 
 vi.mock('../../consensus/core/RaftGroup', () => ({
   RaftGroup: class MockRaftGroup {
@@ -121,24 +87,19 @@ vi.mock('../../consensus/storage/SqliteStorage', () => ({
 
 class MockReplica {}
 
-describe('RaftGroupManager — reconnect / retry / pg-forward / cleanup', () => {
+describe('RaftGroupManager — reconnect / retry / forwarding / cleanup', () => {
   let RaftGroupManager: any;
   let manager: any;
 
   beforeEach(async () => {
     mockGroups.clear();
-    createClient.mockClear();
     vi.resetModules();
-    // Wire the pg stub's onCreate to record client constructions via the
-    // global actions hook (read dynamically by the stub).
-    (globalThis as any).__pgActions = { onCreate: (cfg: any) => createClient(cfg) };
     const mod = await import('../../consensus/core/RaftGroupManager');
     RaftGroupManager = mod.RaftGroupManager;
     manager = new RaftGroupManager({}, 100);
   });
 
   afterEach(async () => {
-    delete (globalThis as any).__pgActions;
     vi.useRealTimers();
     await manager?.stop?.().catch(() => {});
   });
@@ -226,22 +187,29 @@ describe('RaftGroupManager — reconnect / retry / pg-forward / cleanup', () => 
 
   // ── propose leader-election retry ────────────────────────────
   describe('propose leader-election retry', () => {
-    it('retries 5 times then forwards when leader stays null and auto-forward on', async () => {
+    it('retries five times then reports no leader when a forward hook is installed', async () => {
       const g = registerOne(); // config.id=1
       g._isLeader = false;
       g._leader = null; // election in progress
-      manager.autoForwardEnabled = true;
-      manager.localPgPort = 5432;
-      // _forwardWriteToLeader → _execOnLeader → getLeader() still null → throws
-      await expect(manager.propose(1, { data: { sql: 'x' } })).rejects.toThrow('no leader known');
+      manager.setEngineHooks({ forward: vi.fn() });
+      vi.useFakeTimers();
+      const p = manager.propose(1, { data: { sql: 'x' } });
+      const assertion = expect(p).rejects.toThrow('no leader known');
+      await vi.advanceTimersByTimeAsync(80);
+      await assertion;
+      vi.useRealTimers();
     });
 
-    it('retries then throws when auto-forward disabled and leader null', async () => {
+    it('retries then throws when no forward hook is installed and the leader stays null', async () => {
       const g = registerOne();
       g._isLeader = false;
       g._leader = null;
-      manager.autoForwardEnabled = false;
-      await expect(manager.propose(1, { data: { sql: 'x' } })).rejects.toThrow('not the Raft leader');
+      vi.useFakeTimers();
+      const p = manager.propose(1, { data: { sql: 'x' } });
+      const assertion = expect(p).rejects.toThrow('not the Raft leader');
+      await vi.advanceTimersByTimeAsync(80);
+      await assertion;
+      vi.useRealTimers();
     });
 
     it('proposes directly when retry discovers self is leader', async () => {
@@ -252,8 +220,6 @@ describe('RaftGroupManager — reconnect / retry / pg-forward / cleanup', () => 
         call++;
         return call <= 1 ? null : 1; // first null, then self
       });
-      manager.localPgPort = 5432;
-      manager.setPgPorts(5432, { 1: 5432 });
       await manager.propose(1, { data: { sql: 'x' } });
       expect(g._proposeCalls.length).toBe(1);
     });
@@ -266,76 +232,62 @@ describe('RaftGroupManager — reconnect / retry / pg-forward / cleanup', () => 
         call++;
         return call <= 1 ? null : 9; // first null, then remote
       });
-      manager.autoForwardEnabled = true;
-      manager.localPgPort = 5432;
-      manager.setPgPorts(5432, { 9: 6000 });
-      await manager.propose(1, { data: { sql: 'forward me' } });
-      expect(createClient).toHaveBeenCalled();
+      const forward = vi.fn().mockResolvedValue(undefined);
+      manager.setEngineHooks({ forward });
+      const entry = { data: { sql: 'forward me' } };
+      await manager.propose(1, entry);
+      expect(forward).toHaveBeenCalledWith(1, 9, entry);
     });
   });
 
-  // ── PG auto-forward (via _execOnLeader) ─────────────────────
-  describe('PG auto-forward', () => {
-    it('_execOnLeader no-ops when entry has no sql', async () => {
-      const r = await (manager as any)._execOnLeader(1, { data: {} });
-      expect(r).toBeUndefined();
-    });
-
+  // ── engine-neutral forwarding (via _execOnLeader) ───────────
+  describe('engine-neutral forwarding', () => {
     it('_execOnLeader throws when group missing', async () => {
       await expect((manager as any)._execOnLeader(999, { data: { sql: 'x' } })).rejects.toThrow('not found');
     });
 
     it('_execOnLeader throws when no leader known', async () => {
       registerOne();
+      manager.setEngineHooks({ forward: vi.fn() });
       await expect((manager as any)._execOnLeader(1, { data: { sql: 'x' } })).rejects.toThrow('no leader known');
     });
 
-    it('_execOnLeader throws when leader PG address unknown', async () => {
-      registerOne();
-      mockGroups.get(1)._leader = 9;
-      manager.localPgPort = 5432;
-      manager.setPgPorts(5432, {}); // no peer 9 mapping
-      await expect((manager as any)._execOnLeader(1, { data: { sql: 'x' } })).rejects.toThrow('unknown PG address');
-    });
-
-    it('_execOnLeader proposes directly when leader is local', async () => {
+    it('_execOnLeader proposes directly when the leader is this node', async () => {
       const g = registerOne();
       g._leader = 1;
-      manager.localPgPort = 5432;
-      manager.setPgPorts(5432, { 1: 5432 });
-      await (manager as any)._execOnLeader(1, { data: { sql: 'x' } });
-      expect(g._proposeCalls.length).toBe(1);
-      expect(createClient).not.toHaveBeenCalled();
+      const forward = vi.fn().mockResolvedValue(undefined);
+      manager.setEngineHooks({ forward });
+      const entry = { data: { sql: 'x' } };
+      await (manager as any)._execOnLeader(1, entry);
+      expect(g._proposeCalls).toEqual([entry]);
+      expect(forward).not.toHaveBeenCalled();
     });
 
-    it('_execOnLeader connects and forwards to remote leader', async () => {
-      registerOne();
-      mockGroups.get(1)._leader = 9;
-      manager.localPgPort = 5432;
-      manager.setPgPorts(5432, { 9: 6000 });
-      await (manager as any)._execOnLeader(1, { data: { sql: 'SELECT 1' } });
-      expect(createClient).toHaveBeenCalledWith(expect.objectContaining({ port: 6000 }));
+    it('_execOnLeader refuses a remote leader when no forward hook is installed', async () => {
+      const g = registerOne();
+      g._leader = 9;
+      await expect((manager as any)._execOnLeader(1, { data: { sql: 'x' } })).rejects.toThrow(
+        /not the Raft leader .*forward hook/,
+      );
     });
 
-    it('_execOnLeader reuses pooled connection on second call', async () => {
-      registerOne();
-      mockGroups.get(1)._leader = 9;
-      manager.localPgPort = 5432;
-      manager.setPgPorts(5432, { 9: 6000 });
-      await (manager as any)._execOnLeader(1, { data: { sql: 'SELECT 1' } });
-      const firstCount = createClient.mock.calls.length;
-      await (manager as any)._execOnLeader(1, { data: { sql: 'SELECT 2' } });
-      expect(createClient.mock.calls.length).toBe(firstCount); // pool hit
+    it('_execOnLeader hands the whole entry to the forward hook', async () => {
+      const g = registerOne();
+      g._leader = 9;
+      const forward = vi.fn().mockResolvedValue(undefined);
+      manager.setEngineHooks({ forward });
+      const entry = { data: Buffer.from('opaque'), msgId: 'm-1' };
+      await (manager as any)._execOnLeader(1, entry);
+      expect(forward).toHaveBeenCalledWith(1, 9, entry);
+      expect(g._proposeCalls).toHaveLength(0);
     });
 
-    it('_cleanPgClientPool closes idle connections', () => {
-      manager.pgClientPool.set(6000, {
-        client: { end: vi.fn().mockResolvedValue(undefined) },
-        lastUsed: Date.now() - 60_000,
-      });
-      manager.pgPoolConnected.add(6000);
-      (manager as any)._cleanPgClientPool();
-      expect(manager.pgClientPool.size).toBe(0);
+    it('_execOnLeader propagates a forward hook failure', async () => {
+      const g = registerOne();
+      g._leader = 9;
+      const forward = vi.fn().mockRejectedValue(new Error('transport down'));
+      manager.setEngineHooks({ forward });
+      await expect((manager as any)._execOnLeader(1, { data: {} })).rejects.toThrow('transport down');
     });
   });
 

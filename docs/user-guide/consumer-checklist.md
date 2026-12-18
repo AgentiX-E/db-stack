@@ -150,7 +150,9 @@ Automated equivalents: the published-artefact probes for `node/core`, `node/heal
       `federation`; `extension` has no runtime dependency.
 - [ ] `@agentix-e/db-node` and `@agentix-e/db-federation` require no database driver;
       `@agentix-e/db-cluster` requires only `better-sqlite3` for the default Raft log store and
-      keeps `pg` optional, so your engine integration lives in your adapter (or an optional peer).
+      ships no database driver at all. Engine reads and write forwarding run through the
+      callbacks you install (`read`, `forward`, `isLocalLeader`), so your engine integration
+      lives in your adapter (or an optional peer).
 - [ ] No secret, API key or personal access token is committed to the repository; credentials
       arrive through environment variables or your secret manager.
 
