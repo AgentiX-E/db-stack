@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The maintenance scheduler owns the pause/resume interval.** `PauseRequest.pauseAt`,
+  `resumeAt` and `ResumeRequest.resumeAt` are enforced instead of declared: `requestPause`
+  validates the boundaries, waits until `pauseAt`, refuses a second active interval for the
+  same instance, and awaits `onPaused` per resource; `requestResume` waits until `resumeAt`
+  and awaits `onResume`. New `PauseInterval` / `PausePhase` types and
+  `getPauseInterval(instanceId)` / `getPauseIntervals()` expose the tracked phase
+  (`scheduled`, `paused`, `resumed`) and timestamps. A failed pause discards its interval; a
+  failed resume keeps the interval `paused`.
+- **`InMemoryAlertRuleManager` exposes only the published `IAlertRuleManager` surface.**
+  The test-only `addRule`, `removeRule`, `getRules`, `setRuleEnabled` and `clearRules`
+  methods are removed; callers use `createRule`, `updateRule`, `deleteRule`,
+  `silenceRule` and `evaluateSnapshot`.
+- **`CanaryConfig.autoPromote` is removed.** No production branch read it; the canary
+  phase already promotes on a passing health gate.
+- **`RaftTcpTransport.send` accepts any `{ to: string; msgType?: number }` frame and
+  `onMessage`/`offMessage` are handler-generic.** Federation envelopes travel through
+  the Raft transport without an assertion cast, and production federation sources carry
+  no `as any` / `as unknown as` escapes.
+
 - **The tenancy primitive requires an explicit host vocabulary and ships no host compatibility table.**
   `StandardTenancy.ts` (the default wrapper over a built-in table) and `LegacyHostVocabulary.ts` (the
   eleven-row host table) are removed, and `@agentix-e/db-node/auth` exports `TenancyVocabulary.ts`
@@ -26,6 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Pause interval observability.** `PauseInterval`, `PausePhase` and
+  `MaintenanceWindowScheduler.getPauseInterval` / `getPauseIntervals` track each pause
+  interval from `scheduled` through `paused` to `resumed` with `pausedAt` / `resumedAt`.
 - **The tenancy seam in the identity, quota and audit primitives.** Issue #15 measured that a tenant was
   not the unit these decisions were about, in four additive halves whose absence is today's behaviour:
   - `AccessContext` gains `epoch` / `currentEpoch` and `mintAccessContext`, which refuses a TTL above

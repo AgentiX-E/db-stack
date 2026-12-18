@@ -15,6 +15,8 @@ export type {
   WindowConflict,
   ConflictSide,
   MaintenanceSchedulerStats,
+  PausePhase,
+  PauseInterval,
   PauseRequest,
   ResumeRequest,
   RecurrenceMode,

@@ -24,6 +24,8 @@ import type {
   WindowOccurrence,
   WindowConflict,
   MaintenanceSchedulerStats,
+  PausePhase,
+  PauseInterval,
   PauseRequest,
   ResumeRequest,
   RecurrenceMode,
@@ -46,6 +48,26 @@ const DAY_INDEX: Record<DayOfWeek, number> = {
 const MINUTE_MS = 60_000;
 const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
+
+/**
+ * The largest delay Node's timers accept without overflowing to 1 ms.
+ *
+ * A pause or resume boundary months away is a normal maintenance schedule, not
+ * a typo, so `_waitUntil` arms at most this many milliseconds and re-arms until
+ * the boundary is reached.
+ */
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
+
+/** Internal mutable record behind the read-only `PauseInterval` view. */
+interface PauseRecord {
+  readonly instanceId: string;
+  readonly resources: string[];
+  readonly pauseAt: number;
+  readonly resumeAt: number;
+  state: PausePhase;
+  pausedAt?: number;
+  resumedAt?: number;
+}
 
 /**
  * The most instants one projection returns — the bound that used to be a loop
@@ -130,6 +152,7 @@ export class MaintenanceWindowScheduler implements IMaintenanceScheduler {
   private nextWindowIdCounter = 1;
   private conflictsDetected = 0;
   private conflictsResolved = 0;
+  private pauses = new Map<string, PauseRecord>();
 
   // ── Window Registration ─────────────────────────────────
 
@@ -409,9 +432,43 @@ export class MaintenanceWindowScheduler implements IMaintenanceScheduler {
   // ── Pause/Resume ─────────────────────────────────────────
 
   async requestPause(request: PauseRequest): Promise<void> {
-    for (const resource of request.resources) {
-      await request.onPaused(resource);
+    const { instanceId, resources, pauseAt, resumeAt, onPaused } = request;
+    this._validateEpochMs('pauseAt', pauseAt);
+    this._validateEpochMs('resumeAt', resumeAt);
+    const intervalInverted = resumeAt <= pauseAt;
+    if (intervalInverted) {
+      throw new Error('resumeAt must be after pauseAt');
     }
+    const existing = this.pauses.get(instanceId);
+    const existingIsActive = existing !== undefined && existing.state !== 'resumed';
+    if (existingIsActive) {
+      throw new Error(`A pause interval for instance "${instanceId}" is already active`);
+    }
+
+    // Capture the resource list now: the caller may mutate its array while the
+    // scheduler waits for a future `pauseAt`.
+    const record: PauseRecord = {
+      instanceId,
+      resources: [...resources],
+      pauseAt,
+      resumeAt,
+      state: 'scheduled',
+    };
+    this.pauses.set(instanceId, record);
+
+    await this._waitUntil(pauseAt);
+    try {
+      for (const resource of record.resources) {
+        await onPaused(resource);
+      }
+    } catch (err) {
+      // A pause that did not complete is not a pause: keeping the interval
+      // would block a retry and tell readers the resources stopped.
+      this.pauses.delete(instanceId);
+      throw err;
+    }
+    record.state = 'paused';
+    record.pausedAt = Date.now();
   }
 
   async requestResume(request: ResumeRequest): Promise<void> {
@@ -419,8 +476,52 @@ export class MaintenanceWindowScheduler implements IMaintenanceScheduler {
     // requestPause does for onPaused. The body used to be empty, so `await
     // requestResume(resources)` resolved with nothing resumed: the caller was
     // told the database was back in service while it stayed paused.
-    for (const resource of request.resources) {
-      await request.onResume(resource);
+    const { instanceId, resources, resumeAt, onResume } = request;
+    this._validateEpochMs('resumeAt', resumeAt);
+    await this._waitUntil(resumeAt);
+    for (const resource of resources) {
+      await onResume(resource);
+    }
+    const record = this.pauses.get(instanceId);
+    if (record !== undefined) {
+      record.state = 'resumed';
+      record.resumedAt = Date.now();
+    }
+  }
+
+  getPauseInterval(instanceId: string): PauseInterval | null {
+    const record = this.pauses.get(instanceId);
+    if (record === undefined) return null;
+    return { ...record, resources: [...record.resources] };
+  }
+
+  getPauseIntervals(): PauseInterval[] {
+    return Array.from(this.pauses.values(), (record) => ({ ...record, resources: [...record.resources] }));
+  }
+
+  /**
+   * Resolve once the clock has reached `atMs`, across timer-range boundaries.
+   *
+   * A delay of zero or less resolves without arming a timer, so a request whose
+   * boundary already passed (or is exactly now) acts on the next microtask.
+   * Timers are `unref`ed: waiting for a maintenance boundary months away must
+   * not keep a finished process alive.
+   */
+  private async _waitUntil(atMs: number): Promise<void> {
+    for (;;) {
+      const delay = atMs - Date.now();
+      if (delay <= 0) return;
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, Math.min(delay, MAX_TIMER_DELAY_MS));
+        timer.unref();
+      });
+    }
+  }
+
+  private _validateEpochMs(name: string, value: number): void {
+    const valid = Number.isSafeInteger(value) && value >= 0;
+    if (!valid) {
+      throw new Error(`${name} must be a non-negative safe integer`);
     }
   }
 

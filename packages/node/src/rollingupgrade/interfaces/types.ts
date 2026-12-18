@@ -49,8 +49,6 @@ export interface CanaryConfig {
   requiredChecks: string[];
   /** Maximum canary nodes (absolute cap). */
   maxCanaryNodes?: number;
-  /** If true, auto-promote canary on health pass. */
-  autoPromote: boolean;
 }
 
 /** Rollback trigger policy. */

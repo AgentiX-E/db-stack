@@ -76,7 +76,7 @@ function isNonNegativeInteger(value: unknown): value is number {
   return Number.isInteger(value) && (value as number) >= 0;
 }
 
-function readEnvelope(value: unknown): AuditEnvelope {
+function assertEnvelopeShape(value: unknown): asserts value is AuditEnvelope {
   if (!isRecord(value)) throw new CarriageWireError('shape', 'audit envelope is not an object');
   if (!isPositiveInteger(value.lsn)) throw new CarriageWireError('shape', 'audit envelope has no positive integer lsn');
   if (!isNonNegativeInteger(value.epoch)) {
@@ -91,7 +91,11 @@ function readEnvelope(value: unknown): AuditEnvelope {
   if (!isRecord(value.entry) || typeof value.entry.id !== 'string') {
     throw new CarriageWireError('shape', 'audit envelope entry has no id');
   }
-  return value as unknown as AuditEnvelope;
+}
+
+function readEnvelope(value: unknown): AuditEnvelope {
+  assertEnvelopeShape(value);
+  return value;
 }
 
 function readArtifact(value: unknown): CarriedArtifact {

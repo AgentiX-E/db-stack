@@ -540,9 +540,9 @@ describe('InMemoryConnectionMonitor', () => {
 // ── InMemoryAlertRuleManager ──
 
 describe('InMemoryAlertRuleManager', () => {
-  it('evaluateSnapshot triggers when value >= threshold (gt)', () => {
+  it('evaluateSnapshot triggers when value >= threshold (gt)', async () => {
     const manager = new InMemoryAlertRuleManager();
-    manager.addRule({
+    await manager.createRule({
       id: 'r1',
       name: 'High CPU',
       metric: 'cpu_usage',
@@ -557,9 +557,9 @@ describe('InMemoryAlertRuleManager', () => {
     expect(triggered[0]!.ruleId).toBe('r1');
   });
 
-  it('skips disabled rules', () => {
+  it('skips disabled rules', async () => {
     const manager = new InMemoryAlertRuleManager();
-    manager.addRule({
+    await manager.createRule({
       id: 'r1',
       name: 'High CPU',
       metric: 'cpu_usage',
@@ -569,7 +569,7 @@ describe('InMemoryAlertRuleManager', () => {
       severity: 'critical',
       enabled: false,
     });
-    manager.addRule({
+    await manager.createRule({
       id: 'r2',
       name: 'High Mem',
       metric: 'mem_usage',
@@ -587,9 +587,9 @@ describe('InMemoryAlertRuleManager', () => {
     expect(triggered[0]!.ruleId).toBe('r2');
   });
 
-  it('addRule + removeRule lifecycle', () => {
+  it('createRule + deleteRule lifecycle', async () => {
     const manager = new InMemoryAlertRuleManager();
-    manager.addRule({
+    const id = await manager.createRule({
       id: 'r1',
       name: 'Test',
       metric: 'test',
@@ -599,15 +599,32 @@ describe('InMemoryAlertRuleManager', () => {
       severity: 'info',
       enabled: true,
     });
-    expect(manager.getRules()).toHaveLength(1);
+    expect(id).toBe('r1');
+    expect(manager.evaluateSnapshot({ test: 20 })).toHaveLength(1);
 
-    manager.removeRule('r1');
-    expect(manager.getRules()).toHaveLength(0);
+    await manager.deleteRule('r1');
+    expect(manager.evaluateSnapshot({ test: 20 })).toHaveLength(0);
   });
 
-  it('setRuleEnabled toggles rule state', () => {
+  it('deleteRule on an unknown rule resolves and leaves other rules intact', async () => {
     const manager = new InMemoryAlertRuleManager();
-    manager.addRule({
+    await manager.createRule({
+      id: 'r1',
+      name: 'Test',
+      metric: 'test',
+      condition: 'gt',
+      threshold: 10,
+      durationMs: 1000,
+      severity: 'info',
+      enabled: true,
+    });
+    await expect(manager.deleteRule('does-not-exist')).resolves.toBeUndefined();
+    expect(manager.evaluateSnapshot({ test: 20 })).toHaveLength(1);
+  });
+
+  it('updateRule toggles rule state through the enabled patch', async () => {
+    const manager = new InMemoryAlertRuleManager();
+    await manager.createRule({
       id: 'r1',
       name: 'Test',
       metric: 'test',
@@ -618,13 +635,26 @@ describe('InMemoryAlertRuleManager', () => {
       enabled: true,
     });
 
-    manager.setRuleEnabled('r1', false);
-    const triggered = manager.evaluateSnapshot({ test: 20 });
-    expect(triggered).toHaveLength(0);
+    await manager.updateRule('r1', { enabled: false });
+    expect(manager.evaluateSnapshot({ test: 20 })).toHaveLength(0);
 
-    manager.setRuleEnabled('r1', true);
-    const triggered2 = manager.evaluateSnapshot({ test: 20 });
-    expect(triggered2).toHaveLength(1);
+    await manager.updateRule('r1', { enabled: true });
+    expect(manager.evaluateSnapshot({ test: 20 })).toHaveLength(1);
+  });
+
+  it('createRule generates an id when the rule carries none', async () => {
+    const manager = new InMemoryAlertRuleManager();
+    const id = await manager.createRule({
+      name: 'Generated',
+      metric: 'm',
+      condition: 'gt',
+      threshold: 1,
+      durationMs: 1000,
+      severity: 'info',
+      enabled: true,
+    });
+    expect(id).toMatch(/^rule-/);
+    expect(manager.evaluateSnapshot({ m: 2 })[0]!.ruleId).toBe(id);
   });
 
   it('evaluateSnapshot with empty rules returns empty', () => {
@@ -634,9 +664,9 @@ describe('InMemoryAlertRuleManager', () => {
     expect(manager.evaluateSnapshot({ cpu_usage: 99 })).toHaveLength(0);
   });
 
-  it('evaluate with no matching snapshot key', () => {
+  it('evaluate with no matching snapshot key', async () => {
     const manager = new InMemoryAlertRuleManager();
-    manager.addRule({
+    await manager.createRule({
       id: 'r1',
       name: 'Test',
       metric: 'nonexistent',
@@ -665,30 +695,10 @@ describe('InMemoryAlertRuleManager', () => {
     expect(id).toBe('r1');
 
     await manager.updateRule('r1', { threshold: 95 });
-    const rules = manager.getRules();
-    expect(rules[0]!.threshold).toBe(95);
-  });
-
-  it('updateRule can disable and re-enable a rule through the enabled patch', async () => {
-    const manager = new InMemoryAlertRuleManager();
-    const id = await manager.createRule({
-      id: 'r1',
-      name: 'CPU',
-      metric: 'cpu',
-      condition: 'gt',
-      threshold: 90,
-      durationMs: 60000,
-      severity: 'critical',
-      enabled: true,
-    });
-
-    expect(manager.evaluateSnapshot({ cpu: 95 })).toHaveLength(1);
-
-    await manager.updateRule(id, { enabled: false });
     expect(manager.evaluateSnapshot({ cpu: 95 })).toHaveLength(0);
-
-    await manager.updateRule(id, { enabled: true });
-    expect(manager.evaluateSnapshot({ cpu: 95 })).toHaveLength(1);
+    const triggered = manager.evaluateSnapshot({ cpu: 96 });
+    expect(triggered).toHaveLength(1);
+    expect(triggered[0]!.threshold).toBe(95);
   });
 
   it('updateRule rejects when rule does not exist', async () => {
@@ -696,9 +706,9 @@ describe('InMemoryAlertRuleManager', () => {
     await expect(manager.updateRule('missing', { threshold: 1 })).rejects.toThrow('Rule not found');
   });
 
-  it('deleteRule removes the rule and its silence', () => {
+  it('deleteRule removes the rule and its silence', async () => {
     const manager = new InMemoryAlertRuleManager();
-    manager.addRule({
+    await manager.createRule({
       id: 'r1',
       name: 'CPU',
       metric: 'cpu',
@@ -708,16 +718,15 @@ describe('InMemoryAlertRuleManager', () => {
       severity: 'critical',
       enabled: true,
     });
-    manager.silenceRule('r1', 10000);
-    manager.deleteRule('r1');
-    expect(manager.getRules()).toHaveLength(0);
+    await manager.silenceRule('r1', 10000);
+    await manager.deleteRule('r1');
     // After deletion, evaluating with a matching value must not trigger.
     expect(manager.evaluateSnapshot({ cpu: 95 })).toHaveLength(0);
   });
 
-  it('silenceRule prevents triggering', () => {
+  it('silenceRule prevents triggering', async () => {
     const manager = new InMemoryAlertRuleManager();
-    manager.addRule({
+    await manager.createRule({
       id: 'r1',
       name: 'CPU',
       metric: 'cpu',
@@ -727,53 +736,10 @@ describe('InMemoryAlertRuleManager', () => {
       severity: 'critical',
       enabled: true,
     });
-    manager.silenceRule('r1', 10000);
+    await manager.silenceRule('r1', 10000);
 
     const triggered = manager.evaluateSnapshot({ cpu: 95 });
     expect(triggered).toHaveLength(0);
-  });
-
-  it('clearRules removes all rules', () => {
-    const manager = new InMemoryAlertRuleManager();
-    manager.addRule({
-      id: 'r1',
-      name: 'A',
-      metric: 'a',
-      condition: 'gt',
-      threshold: 10,
-      durationMs: 1000,
-      severity: 'info',
-      enabled: true,
-    });
-    manager.addRule({
-      id: 'r2',
-      name: 'B',
-      metric: 'b',
-      condition: 'gt',
-      threshold: 10,
-      durationMs: 1000,
-      severity: 'info',
-      enabled: true,
-    });
-    expect(manager.getRules()).toHaveLength(2);
-
-    manager.clearRules();
-    expect(manager.getRules()).toHaveLength(0);
-  });
-
-  it('removeRule returns true', () => {
-    const manager = new InMemoryAlertRuleManager();
-    manager.addRule({
-      id: 'r1',
-      name: 'A',
-      metric: 'a',
-      condition: 'gt',
-      threshold: 10,
-      durationMs: 1000,
-      severity: 'info',
-      enabled: true,
-    });
-    expect(manager.removeRule('r1')).toBe(true);
   });
 
   it.each([
@@ -789,9 +755,9 @@ describe('InMemoryAlertRuleManager', () => {
     ['lte', { value: 11, threshold: 10 }, false],
   ] as [AlertRule['condition'], { value: number; threshold: number }, boolean][])(
     'evaluateSnapshot honors %s condition (%o)',
-    (condition, { value, threshold }, expected) => {
+    async (condition, { value, threshold }, expected) => {
       const manager = new InMemoryAlertRuleManager();
-      manager.addRule({
+      await manager.createRule({
         id: 'r1',
         name: 'Test',
         metric: 'm',
@@ -806,9 +772,9 @@ describe('InMemoryAlertRuleManager', () => {
     },
   );
 
-  it('evaluateSnapshot falls back to gte for unknown condition', () => {
+  it('evaluateSnapshot falls back to gte for unknown condition', async () => {
     const manager = new InMemoryAlertRuleManager();
-    manager.addRule({
+    await manager.createRule({
       id: 'r1',
       name: 'Test',
       metric: 'm',
@@ -823,9 +789,9 @@ describe('InMemoryAlertRuleManager', () => {
     expect(manager.evaluateSnapshot({ m: 5 }).length).toBe(0);
   });
 
-  it('evaluateSnapshot fires again after silence expires', () => {
+  it('evaluateSnapshot fires again after silence expires', async () => {
     const manager = new InMemoryAlertRuleManager();
-    manager.addRule({
+    await manager.createRule({
       id: 'r1',
       name: 'CPU',
       metric: 'cpu',
@@ -837,7 +803,7 @@ describe('InMemoryAlertRuleManager', () => {
     });
 
     // Negative duration makes silencedUntil already in the past → expired.
-    manager.silenceRule('r1', -1000);
+    await manager.silenceRule('r1', -1000);
     const triggered = manager.evaluateSnapshot({ cpu: 95 });
     // Expired silence must not suppress the alert.
     expect(triggered).toHaveLength(1);

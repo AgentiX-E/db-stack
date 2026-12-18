@@ -113,7 +113,6 @@ describe('ROL1: Plan validation', () => {
             fraction: 0,
             bakeTimeMs: 30_000,
             requiredChecks: [],
-            autoPromote: true,
           },
         }),
       ),
@@ -128,7 +127,6 @@ describe('ROL1: Plan validation', () => {
             fraction: 1.5,
             bakeTimeMs: 30_000,
             requiredChecks: [],
-            autoPromote: true,
           },
         }),
       ),
@@ -144,7 +142,6 @@ describe('ROL1: Plan validation', () => {
             fraction: 0.2,
             bakeTimeMs: 100,
             requiredChecks: [],
-            autoPromote: true,
           },
         }),
       ),
@@ -260,7 +257,6 @@ describe('ROL3: Canary deployment', () => {
           fraction: 0.2,
           bakeTimeMs: 100,
           requiredChecks: ['ok'],
-          autoPromote: true,
         },
         healthCheckNames: ['ok'],
         rollbackTrigger: 'on_canary_failure',
@@ -292,7 +288,6 @@ describe('ROL3: Canary deployment', () => {
           fraction: 0.2,
           bakeTimeMs: 100,
           requiredChecks: ['fail'],
-          autoPromote: false,
         },
         healthCheckNames: ['fail'],
         rollbackTrigger: 'on_canary_failure',
@@ -314,7 +309,6 @@ describe('ROL3: Canary deployment', () => {
           fraction: 0.5,
           bakeTimeMs: 100,
           requiredChecks: ['ok'],
-          autoPromote: true,
           maxCanaryNodes: 2,
         },
         healthCheckNames: ['ok'],
@@ -327,7 +321,7 @@ describe('ROL3: Canary deployment', () => {
     expect(canaryBatch!.nodes.length).toBeLessThanOrEqual(2);
   });
 
-  it('canary without autoPromote still promotes on health pass', async () => {
+  it('canary promotes on health pass', async () => {
     const engine = createEngine();
     engine.registerHealthCheck('ok', async () => healthyCheck());
 
@@ -338,7 +332,6 @@ describe('ROL3: Canary deployment', () => {
           fraction: 0.2,
           bakeTimeMs: 100,
           requiredChecks: ['ok'],
-          autoPromote: false,
         },
         healthCheckNames: ['ok'],
         rollbackTrigger: 'manual_only',
@@ -609,7 +602,6 @@ describe('ROL8: Event history', () => {
           fraction: 0.2,
           bakeTimeMs: 100,
           requiredChecks: ['ok'],
-          autoPromote: true,
         },
         healthCheckNames: ['ok'],
         rollbackTrigger: 'on_canary_failure',
@@ -650,7 +642,6 @@ describe('ROL8: Event history', () => {
           fraction: 0.3,
           bakeTimeMs: 100,
           requiredChecks: ['fail'],
-          autoPromote: false,
         },
         healthCheckNames: ['fail'],
         rollbackTrigger: 'on_canary_failure',
@@ -701,7 +692,6 @@ describe('ROL9: Edge cases', () => {
             fraction: -0.5,
             bakeTimeMs: 30_000,
             requiredChecks: [],
-            autoPromote: true,
           },
         }),
       ),
@@ -807,7 +797,6 @@ describe('ROL10: Node state transitions', () => {
           fraction: 0.2,
           bakeTimeMs: 100,
           requiredChecks: ['ok'],
-          autoPromote: true,
         },
         healthCheckNames: ['ok'],
         rollbackTrigger: 'on_canary_failure',

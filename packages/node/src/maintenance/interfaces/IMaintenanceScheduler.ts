@@ -179,15 +179,57 @@ export interface MaintenanceSchedulerStats {
 
 // ── Pause Request ───────────────────────────────────────────
 
-/** Request to pause dependent resources before a window. */
+/**
+ * Lifecycle phase of a pause interval owned by the scheduler.
+ *
+ * `scheduled` is recorded as soon as `requestPause` accepts the interval,
+ * `paused` once every resource confirmed `onPaused`, and `resumed` once
+ * `requestResume` has returned every resource to service.
+ */
+export type PausePhase = 'scheduled' | 'paused' | 'resumed';
+
+/**
+ * One pause interval tracked by the scheduler.
+ *
+ * A request names both boundaries up front (`pauseAt`, `resumeAt`); the
+ * scheduler records the interval, waits until `pauseAt` before invoking
+ * `onPaused`, and waits until `resumeAt` before invoking `onResume`. The read
+ * view is copied on the way out, so a caller cannot mutate the record the
+ * scheduler uses to enforce the interval.
+ */
+export interface PauseInterval {
+  /** Window instance that owns the interval. */
+  readonly instanceId: string;
+  /** Resources named when the interval was requested, in pause order. */
+  readonly resources: readonly string[];
+  /** Pause start time (ms since epoch). */
+  readonly pauseAt: number;
+  /** Expected resume time (ms since epoch); always after `pauseAt`. */
+  readonly resumeAt: number;
+  /** Current phase of the interval. */
+  readonly state: PausePhase;
+  /** When `onPaused` confirmed the last resource (set in `paused`/`resumed`). */
+  readonly pausedAt?: number;
+  /** When `onResume` confirmed the last resource (set in `resumed`). */
+  readonly resumedAt?: number;
+}
+
+/**
+ * Request to pause dependent resources before a window.
+ *
+ * The scheduler owns the interval: `pauseAt` and `resumeAt` are validated and
+ * enforced rather than declared and ignored. The two halves are explicit — a
+ * `PauseRequest` carries `onPaused` only, and `requestResume` carries
+ * `onResume` — so pausing can never silently resume.
+ */
 export interface PauseRequest {
   /** Window instance triggering the pause. */
   instanceId: string;
   /** Resources to pause. */
   resources: string[];
-  /** Pause start time (ms since epoch). */
+  /** Pause start time (ms since epoch). A past time applies on the next tick. */
   pauseAt: number;
-  /** Expected resume time (ms since epoch). */
+  /** Expected resume time (ms since epoch); must be strictly after `pauseAt`. */
   resumeAt: number;
   /** Callback invoked when pause is confirmed. */
   onPaused: (resource: string) => Promise<void>;
@@ -301,19 +343,37 @@ export interface IMaintenanceScheduler {
   /** Get all instances for a window. */
   getWindowInstances(windowId: string): WindowInstance[];
 
-  /** Schedule a pause of dependent resources. */
+  /**
+   * Record a pause interval and pause its resources at `pauseAt`.
+   *
+   * The interval is refused before any callback runs when `pauseAt` or
+   * `resumeAt` is not a non-negative safe integer, when `resumeAt` is not
+   * strictly after `pauseAt`, or when an active interval already exists for
+   * `instanceId`. Callbacks are awaited in resource order. A callback rejection
+   * discards the interval and propagates: a failed pause leaves no record that
+   * claims the resources stopped.
+   */
   requestPause(request: PauseRequest): Promise<void>;
 
   /**
-   * Resume resources paused by a window, awaiting `onResume` for each one.
+   * Resume resources paused by a window at `resumeAt`, awaiting `onResume` for each one.
    *
+   * The scheduler waits until `resumeAt` before touching a resource, so a
+   * caller that requests an early resume still honours the declared boundary.
    * The first rejection propagates and the remaining resources are not touched,
-   * so the caller learns which resource refused to come back.
+   * so the caller learns which resource refused to come back; the tracked
+   * interval keeps its `paused` phase in that case.
    *
-   * **Breaking:** this took a bare `resources: string[]` and had an empty body,
-   * so it reported success without resuming anything.
+   * **Breaking:** this used to take a bare `resources: string[]` and have an
+   * empty body, so it reported success without resuming anything.
    */
   requestResume(request: ResumeRequest): Promise<void>;
+
+  /** Read the latest tracked pause interval for an instance, or `null` when none exists. */
+  getPauseInterval(instanceId: string): PauseInterval | null;
+
+  /** Read every tracked pause interval, in the order they were first requested. */
+  getPauseIntervals(): PauseInterval[];
 
   /** Get scheduler statistics. */
   getStats(): MaintenanceSchedulerStats;

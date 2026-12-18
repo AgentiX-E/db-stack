@@ -243,12 +243,12 @@ describe('Section 4: Concurrent AlertRuleManager', () => {
     manager = new InMemoryAlertRuleManager();
   });
 
-  it('10 concurrent addRule() → getRules().length === 10', async () => {
+  it('10 concurrent createRule() calls all register a rule', async () => {
     const count = 10;
     const promises: Promise<string>[] = [];
     for (let i = 0; i < count; i++) {
       promises.push(
-        manager.addRule({
+        manager.createRule({
           name: `rule-${i}`,
           metric: `metric-${i}`,
           condition: 'gt',
@@ -261,13 +261,13 @@ describe('Section 4: Concurrent AlertRuleManager', () => {
     }
     const ids = await Promise.all(promises);
     expect(ids).toHaveLength(count);
-    const rules = manager.getRules();
-    expect(rules).toHaveLength(count);
+    const snapshot = Object.fromEntries(Array.from({ length: count }, (_, i) => [`metric-${i}`, 95]));
+    expect(manager.evaluateSnapshot(snapshot)).toHaveLength(count);
   });
 
-  it('Concurrent addRule + evaluate → evaluate sees consistent state', async () => {
+  it('Concurrent createRule + evaluate → evaluate sees consistent state', async () => {
     // Add a rule
-    const ruleId = await manager.addRule({
+    const ruleId = await manager.createRule({
       name: 'cpu-rule',
       metric: 'cpu_usage',
       condition: 'gt',
@@ -295,17 +295,12 @@ describe('Section 4: Concurrent AlertRuleManager', () => {
       enabled: true,
     };
 
-    // Use createRule which returns a Promise
-    manager.createRule(rule).then((id) => {
-      // Toggle enabled/disabled
-      manager.setRuleEnabled(id, false);
-      const resultDisabled = manager.evaluateSnapshot({ test_metric: 90 });
-      expect(resultDisabled).toHaveLength(0);
+    const id = await manager.createRule(rule);
+    await manager.updateRule(id, { enabled: false });
+    expect(manager.evaluateSnapshot({ test_metric: 90 })).toHaveLength(0);
 
-      manager.setRuleEnabled(id, true);
-      const resultEnabled = manager.evaluateSnapshot({ test_metric: 90 });
-      expect(resultEnabled).toHaveLength(1);
-    });
+    await manager.updateRule(id, { enabled: true });
+    expect(manager.evaluateSnapshot({ test_metric: 90 })).toHaveLength(1);
   });
 });
 

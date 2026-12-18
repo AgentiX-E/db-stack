@@ -1,6 +1,6 @@
 # @agentix-e/db-node
 
-**Everything a single database node needs — 25 modules, 4 876 test cases in 292 files, every
+**Everything a single database node needs — 25 modules, 4 893 test cases in 293 files, every
 coverage dimension at or above 95 %.**
 
 Twenty-five modules that operate on **one node**, in one package. A probe probes its own
@@ -40,18 +40,18 @@ node.health.HealthOrchestrator;
 | [`governance`](./src/governance/)         | Operator declarations: view policies and quota scopes, durable through one atomic file write.                                                                                                                                                                                                    | 102   |
 | [`health`](./src/health/)                 | Liveness, readiness and startup probes, awaited, with a bounded deadline.                                                                                                                                                                                                                        | 184   |
 | [`logger`](./src/logger/)                 | The `ILogger` port and an in-memory implementation.                                                                                                                                                                                                                                              | 59    |
-| [`maintenance`](./src/maintenance/)       | VACUUM / ANALYZE / REINDEX scheduling.                                                                                                                                                                                                                                                           | 407   |
+| [`maintenance`](./src/maintenance/)       | VACUUM / ANALYZE / REINDEX scheduling.                                                                                                                                                                                                                                                           | 425   |
 | [`memoryguard`](./src/memoryguard/)       | Heap-pressure guard.                                                                                                                                                                                                                                                                             | 13    |
 | [`metrics`](./src/metrics/)               | Counters, gauges and histograms.                                                                                                                                                                                                                                                                 | 52    |
-| [`monitor`](./src/monitor/)               | Slow-query, connection-pool and deadlock detection.                                                                                                                                                                                                                                              | 143   |
+| [`monitor`](./src/monitor/)               | Slow-query, connection-pool and deadlock detection.                                                                                                                                                                                                                                              | 142   |
 | [`observability`](./src/observability/)   | W3C trace context and spans.                                                                                                                                                                                                                                                                     | 52    |
 | [`otel`](./src/otel/)                     | The OpenTelemetry bridge.                                                                                                                                                                                                                                                                        | 18    |
 | [`rollingupgrade`](./src/rollingupgrade/) | Upgrade plans, batching, version verification and health gating.                                                                                                                                                                                                                                 | 158   |
 | [`security`](./src/security/)             | TLS, RBAC and encryption at rest — the implementation of `auth`.                                                                                                                                                                                                                                 | 703   |
 | [`slacollector`](./src/slacollector/)     | SLA event collection.                                                                                                                                                                                                                                                                            | 13    |
 
-**Total: `pnpm coverage` reports 292 files and 4 876 tests, 0 failures** (`test:unit`: 273 files /
-4 544; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
+**Total: `pnpm coverage` reports 293 files and 4 893 tests, 0 failures** (`test:unit`: 274 files /
+4 561; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
 column adds up to the total. `pnpm check:test-counts` reads the runner's JSON report and fails when
 any of these numbers disagrees with it — a number in prose has no compiler, so this gate is that
 compiler.
@@ -106,7 +106,7 @@ the one to read first: it states what the module decides and what it deliberatel
 does not.
 
 ```bash
-npm test              # 292 files, 4 876 tests
+npm test              # 293 files, 4 893 tests
 npm run coverage      # writes coverage/test-report.json, the file check:test-counts reads
 ```
 

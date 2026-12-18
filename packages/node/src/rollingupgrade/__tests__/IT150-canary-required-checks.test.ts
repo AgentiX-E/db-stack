@@ -63,7 +63,6 @@ describe('IT-150 — canary requiredChecks gate promotion', () => {
           fraction: 0.25,
           bakeTimeMs: 0,
           requiredChecks: ['fail'],
-          autoPromote: true,
         },
         healthCheckNames: [], // the defect: only batch checks used to be run
       }),
@@ -83,7 +82,7 @@ describe('IT-150 — canary requiredChecks gate promotion', () => {
 
     const result = await engine.execute(
       plan({
-        canary: { fraction: 0.25, bakeTimeMs: 0, requiredChecks: ['ok'], autoPromote: true },
+        canary: { fraction: 0.25, bakeTimeMs: 0, requiredChecks: ['ok'] },
         healthCheckNames: [],
       }),
     );
@@ -101,7 +100,6 @@ describe('IT-150 — canary requiredChecks gate promotion', () => {
             fraction: 0.25,
             bakeTimeMs: 0,
             requiredChecks: ['missing'],
-            autoPromote: true,
           },
           healthCheckNames: [],
         }),

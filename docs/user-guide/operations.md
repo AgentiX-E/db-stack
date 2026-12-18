@@ -62,7 +62,7 @@ Import the module, not the package root: `@agentix-e/db-node/audit`.
 | `circuitbreaker` | Failure isolation with half-open probing                                 | breaker factory, state listeners                                                                              |
 | `memoryguard`    | Heap pressure detection and shedding                                     | guard policies                                                                                                |
 | `chaosengine`    | Fault definitions for your own test suites                               | fault schedules                                                                                               |
-| `backup`         | Full/incremental backup abstractions, integrity verification             | `BackupManager`, `FileSystemStorageBackend`, `InMemoryStorageBackend`, `runStorageBackendConformance`          |
+| `backup`         | Full/incremental backup abstractions, integrity verification             | `BackupManager`, `FileSystemStorageBackend`, `InMemoryStorageBackend`, `runStorageBackendConformance`         |
 | `maintenance`    | VACUUM/ANALYZE/REINDEX windows and scheduling                            | `MaintenanceWindowScheduler`                                                                                  |
 | `security`       | TLS, key management, encryption at rest, RBAC, rate limiting, compliance | `KeyManager`, `KeyRotationManager`, `EnvelopeEncryptionProvider`, `AES256GCMEncryptionProvider`, `RBACEngine` |
 | `auth`           | Authentication interfaces — `security` implements them                   | provider interfaces, JWT/static providers                                                                     |
@@ -301,7 +301,13 @@ import type { IStorageBackend } from "@agentix-e/db-node/backup";
 
 declare const backend: IStorageBackend;
 const report = await runStorageBackendConformance(backend);
-if (!report.ok) throw new Error(report.checks.filter((c) => !c.ok).map((c) => `${c.name}: ${c.detail}`).join("\n"));
+if (!report.ok)
+  throw new Error(
+    report.checks
+      .filter((c) => !c.ok)
+      .map((c) => `${c.name}: ${c.detail}`)
+      .join("\n"),
+  );
 ```
 
 #### Retention: floors are floors
@@ -923,7 +929,11 @@ POST /control/cluster/partitions
 ```
 
 ```json
-{ "partitionId": "partition-1", "applied": true, "detail": "cut 2 link(s) on group 1" }
+{
+  "partitionId": "partition-1",
+  "applied": true,
+  "detail": "cut 2 link(s) on group 1"
+}
 ```
 
 The cut is symmetric for the links it names: the filter is consulted before a dial, before a
@@ -1072,29 +1082,35 @@ will not fire on the previous month's last day. Registering is permissive so a
 configuration can be edited into shape; ask `getUpcomingOccurrences()` to see what it
 actually schedules.
 
-Pausing and resuming dependent resources both confirm through a callback, and both await
-it:
+Pausing and resuming dependent resources confirm through callbacks, and the scheduler
+owns the interval both times — it waits for `pauseAt` before calling `onPaused` and for
+`resumeAt` before calling `onResume`:
 
 ```ts
+const hour = 3_600_000;
 await scheduler.requestPause({
   instanceId,
   resources: ["orders"],
   pauseAt: Date.now(),
-  resumeAt: Date.now() + 3_600_000,
+  resumeAt: Date.now() + hour,
   onPaused: (resource) => drain(resource),
-  onResume: (resource) => warm(resource),
 });
 
+// Later, at the resume boundary:
 await scheduler.requestResume({
   instanceId,
   resources: ["orders"],
-  resumeAt: Date.now(),
+  resumeAt: Date.now() + hour,
   onResume: (resource) => warm(resource),
 });
 ```
 
-The first rejecting callback aborts the rest and rejects the call, so a resource that
-refuses to come back is reported rather than skipped.
+`pauseAt` and `resumeAt` must be non-negative safe integers with `resumeAt > pauseAt`,
+and a second active interval for the same instance is refused. The first rejecting
+callback aborts the rest and rejects the call, so a resource that refuses to pause or
+come back is reported rather than skipped; a failed pause discards its interval, and a
+failed resume leaves the interval in `paused`. `getPauseInterval(instanceId)` returns
+the tracked phase and timestamps for dashboards and operators.
 
 ### 3.8 Multi-tenant observability on the control plane
 

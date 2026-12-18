@@ -542,7 +542,16 @@ export class RaftTcpTransport extends EventEmitter {
    * @param fromId - sender node ID
    * @param msgs - message list from @maboke123/raft-core step()
    */
-  async send(fromId: number, msgs: RaftMessage[]): Promise<void> {
+  /**
+   * Send wire frames addressed by their `to` field.
+   *
+   * The transport is a framing and delivery layer, so it accepts any object
+   * that can name its target and carry a `msgType` when it is a Raft control
+   * frame; federation envelopes travel through the same frames without a
+   * cast at the caller. The message is JSON-encoded verbatim by
+   * `MessageCodec.encode`.
+   */
+  async send<T extends { to: string; msgType?: number }>(fromId: number, msgs: readonly T[]): Promise<void> {
     if (this._stopped || !this.pool) return;
 
     const peerMap = this._getPeerMap();
@@ -550,7 +559,7 @@ export class RaftTcpTransport extends EventEmitter {
     // Group messages by target peer. The peer map excludes this node, so a
     // message addressed to `fromId` groups and is then skipped by the lookup
     // below: routing self needs no separate test.
-    const byPeer = new Map<number, RaftMessage[]>();
+    const byPeer = new Map<number, T[]>();
     for (const msg of msgs) {
       const targetId = parseInt(msg.to, 10);
 
@@ -604,12 +613,12 @@ export class RaftTcpTransport extends EventEmitter {
    * Register message handler. Called for every complete Raft message.
    * @deprecated Use events: 'message' event instead.
    */
-  onMessage(handler: MessageHandler): void {
+  onMessage<T = RaftMessage>(handler: (msg: T) => void): void {
     this.on('message', handler);
   }
 
   /** Remove a handler registered with `onMessage`. */
-  offMessage(handler: MessageHandler): void {
+  offMessage<T = RaftMessage>(handler: (msg: T) => void): void {
     this.off('message', handler);
   }
 

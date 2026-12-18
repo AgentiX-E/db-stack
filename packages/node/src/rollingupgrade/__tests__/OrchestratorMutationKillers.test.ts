@@ -186,7 +186,6 @@ describe('rollingupgrade batch index and canary flags', () => {
           fraction: 0.4,
           bakeTimeMs: 0,
           requiredChecks: [],
-          autoPromote: true,
         },
       }),
     );
@@ -266,7 +265,6 @@ describe('rollingupgrade validation & abort', () => {
             fraction: 1,
             bakeTimeMs: 9_999,
             requiredChecks: [],
-            autoPromote: true,
           },
         }),
       ),
@@ -288,7 +286,6 @@ describe('rollingupgrade validation & abort', () => {
           fraction: 1,
           bakeTimeMs: 10_000,
           requiredChecks: [],
-          autoPromote: true,
         },
       }),
     );
@@ -488,7 +485,6 @@ describe('rollingupgrade batch index per strategy', () => {
           fraction: 0.4,
           bakeTimeMs: 0,
           requiredChecks: [],
-          autoPromote: true,
         },
       }),
     );
@@ -605,7 +601,6 @@ describe('rollingupgrade canary bake sleep', () => {
           fraction: 1,
           bakeTimeMs: 0,
           requiredChecks: [],
-          autoPromote: true,
         },
         drain: { timeoutMs: 1, waitForInflight: false, connectionDrainMs: 1 },
       }),
@@ -639,7 +634,6 @@ describe('rollingupgrade canary bake sleep', () => {
           fraction: 1,
           bakeTimeMs: 123,
           requiredChecks: [],
-          autoPromote: true,
         },
         drain: { timeoutMs: 1, waitForInflight: false, connectionDrainMs: 1 },
       }),
@@ -684,7 +678,6 @@ describe('rollingupgrade rollback trigger precision', () => {
           fraction: 0.5,
           bakeTimeMs: 0,
           requiredChecks: [],
-          autoPromote: true,
         },
       }),
     );
@@ -720,7 +713,6 @@ describe('rollingupgrade rollback trigger observable rollback', () => {
           fraction: 0.5,
           bakeTimeMs: 0,
           requiredChecks: [],
-          autoPromote: true,
         },
       }),
     );
@@ -786,7 +778,6 @@ describe('rollingupgrade validation short-circuit', () => {
             fraction: 0,
             bakeTimeMs: 100,
             requiredChecks: [],
-            autoPromote: true,
           },
         }),
       ),
@@ -1291,7 +1282,7 @@ describe('rollingupgrade canary failure with on_batch_threshold policy', () => {
         healthCheckNames: ['bad'],
         rollbackTrigger: 'on_batch_threshold',
         batchFailureThreshold: 0.5,
-        canary: { fraction: 0.34, bakeTimeMs: 0, requiredChecks: ['bad'], autoPromote: false },
+        canary: { fraction: 0.34, bakeTimeMs: 0, requiredChecks: ['bad'] },
       }),
     );
     expect(s.phase).toBe('failed');

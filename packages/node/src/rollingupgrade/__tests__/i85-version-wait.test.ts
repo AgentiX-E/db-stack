@@ -314,7 +314,7 @@ describe('I85: verification across batches and the canary', () => {
       plan({
         nodes: ['n1', 'n2'],
         batchStrategy: 'one_by_one',
-        canary: { fraction: 0.5, bakeTimeMs: 0, requiredChecks: [], autoPromote: true },
+        canary: { fraction: 0.5, bakeTimeMs: 0, requiredChecks: [] },
         upgradeTimeoutMs: 10,
         upgradePollIntervalMs: 10,
       }),
@@ -425,7 +425,7 @@ describe('I85: verification across batches and the canary', () => {
       plan({
         nodes: ['n1', 'n2'],
         batchStrategy: 'one_by_one',
-        canary: { fraction: 0.5, bakeTimeMs: 0, requiredChecks: [], autoPromote: true },
+        canary: { fraction: 0.5, bakeTimeMs: 0, requiredChecks: [] },
       }),
     );
 
@@ -467,7 +467,7 @@ describe('I85: verification across batches and the canary', () => {
     const stats = await orchestrator.execute(
       plan({
         nodes: ['n1', 'n2'],
-        canary: { fraction: 0.5, bakeTimeMs: 5, requiredChecks: [], autoPromote: true },
+        canary: { fraction: 0.5, bakeTimeMs: 5, requiredChecks: [] },
       }),
     );
 

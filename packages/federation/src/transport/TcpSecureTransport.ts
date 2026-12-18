@@ -210,7 +210,7 @@ export class TcpSecureTransport implements ITransport {
         initialRetryMs: config.initialRetryMs ?? 100,
         maxRetryMs: config.maxRetryMs ?? 30000,
       };
-      this.transport = new RaftTcpTransport(raftConfig) as unknown as IRaftTransport;
+      this.transport = new RaftTcpTransport(raftConfig);
     }
 
     this.unsubFromRaft = this.setupMessageBridge();

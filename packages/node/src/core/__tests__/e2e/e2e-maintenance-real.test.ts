@@ -6,22 +6,7 @@
  */
 
 import { describe, it, expect, afterAll } from 'vitest';
-import { InMemoryAlertRuleManager } from '../../../monitor/index.js';
-import type { IAlertRuleManager } from '../../../monitor/index.js';
 import { IN_MEM_FACTORY, GRAPH_VEC_FACTORY, SQL_VEC_FACTORY, ENGINE_CASES } from './engineFactories.js';
-
-/**
- * `IAlertRuleManager` does not declare `addRule`/`evaluateSnapshot` although
- * every engine factory returns an `InMemoryAlertRuleManager` that exposes them.
- * Narrow through `instanceof` rather than a cast so a factory that starts
- * returning something else fails loudly here.
- */
-function asInMemoryAlertRuleManager(manager: IAlertRuleManager): InMemoryAlertRuleManager {
-  if (!(manager instanceof InMemoryAlertRuleManager)) {
-    throw new Error('expected the factory to return an InMemoryAlertRuleManager');
-  }
-  return manager;
-}
 
 const inMemFactory = IN_MEM_FACTORY;
 const graphVecFactory = GRAPH_VEC_FACTORY;
@@ -118,7 +103,9 @@ describe.each(ENGINE_CASES)('$name E2E: AlertRuleManager', ({ factory }) => {
   it('should create an alert rule manager', async () => {
     const mgr = await factory.createAlertRuleManager();
     expect(mgr).toBeDefined();
-    expect(typeof asInMemoryAlertRuleManager(mgr).addRule).toBe('function');
+    expect(typeof mgr.createRule).toBe('function');
+    expect(typeof mgr.deleteRule).toBe('function');
+    expect(typeof mgr.silenceRule).toBe('function');
   });
 
   it('should add and evaluate alert rules', async () => {

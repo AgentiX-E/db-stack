@@ -71,6 +71,18 @@ function seqOfEntryId(entryKey: string): number {
   return seq;
 }
 
+/**
+ * Read one numeric field from a runtime stats object.
+ *
+ * LMDB types `getStats()` as `{}` while returning page counters at runtime, so
+ * the field is read through reflection and narrowed instead of asserting a
+ * shape the dependency does not publish.
+ */
+function readStatNumber(stats: object, key: string): number | undefined {
+  const value: unknown = Reflect.get(stats, key);
+  return typeof value === 'number' ? value : undefined;
+}
+
 export interface OutboxStoreConfig {
   /** Path to the LMDB data directory */
   dataDir: string;
@@ -689,14 +701,11 @@ export class OutboxStore implements IOutboxStore {
    */
   isCapacityExceeded(): boolean {
     try {
-      const stats = this.root.getStats() as unknown as {
-        pageSize?: number;
-        lastPageNumber?: number;
-        mapSize?: number;
-      };
-      const pageSize = stats.pageSize || 4096;
-      const usedBytes = stats.lastPageNumber ? stats.lastPageNumber * pageSize : 0;
-      const mapSize = stats.mapSize || this.mapSize;
+      const stats: object = this.root.getStats();
+      const pageSize = readStatNumber(stats, 'pageSize') ?? 4096;
+      const lastPageNumber = readStatNumber(stats, 'lastPageNumber');
+      const usedBytes = lastPageNumber ? lastPageNumber * pageSize : 0;
+      const mapSize = readStatNumber(stats, 'mapSize') ?? this.mapSize;
       return usedBytes / mapSize > 0.8;
     } catch {
       return false;
@@ -788,12 +797,12 @@ export class OutboxStore implements IOutboxStore {
    * Read a key without awaiting.
    *
    * `lmdb` exposes `getSync` at runtime but does not declare it on `Database`,
-   * so the call goes through a narrow structural type. The declared `get` is
-   * used as a fallback (it returns the value directly for non-async reads).
+   * so the call is read through reflection. The pinned 3.x driver always
+   * provides the method; a driver without it fails loudly here rather than
+   * silently falling back to an asynchronous read this path cannot await.
    */
   private _readSync<T>(db: Database<T, string>, key: string): T | undefined {
-    const sync = (db as unknown as { getSync?: (k: string) => T | undefined }).getSync;
-    if (typeof sync === 'function') return sync.call(db, key);
-    return db.get(key) as T | undefined;
+    const sync = Reflect.get(db, 'getSync');
+    return Reflect.apply(sync, db, [key]) as T | undefined;
   }
 }

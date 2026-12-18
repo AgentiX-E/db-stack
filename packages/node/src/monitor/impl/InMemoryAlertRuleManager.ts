@@ -1,7 +1,8 @@
 /**
  * InMemoryAlertRuleManager — IAlertRuleManager implementation.
  *
- * Manages alert rules in memory. Supports add/remove/toggle/enable.
+ * Manages alert rules in memory. The surface is exactly the published
+ * `IAlertRuleManager` contract: create, update, delete, silence and evaluate.
  * {@link evaluateSnapshot} checks enabled rules against a provided snapshot;
  * the interface now says so, and the class declares that it implements it, so
  * the compiler checks the claim instead of trusting the comment.
@@ -73,41 +74,6 @@ export class InMemoryAlertRuleManager implements IAlertRuleManager {
     return Promise.resolve();
   }
 
-  // ── Additional methods used by tests ──
-
-  /**
-   * Add a rule directly.
-   */
-  addRule(rule: AlertRule): Promise<string> {
-    return this.createRule(rule);
-  }
-
-  /**
-   * Remove a rule by ID.
-   */
-  removeRule(ruleId: string): boolean {
-    this._rules.delete(ruleId);
-    this._silencedUntil.delete(ruleId);
-    return true;
-  }
-
-  /**
-   * Get all rules.
-   */
-  getRules(): AlertRule[] {
-    return Array.from(this._rules.values()).map((e) => ({ ...e.rule }));
-  }
-
-  /**
-   * Set a rule's enabled state.
-   */
-  setRuleEnabled(ruleId: string, enabled: boolean): void {
-    const entry = this._rules.get(ruleId);
-    if (entry) {
-      entry.enabled = enabled;
-    }
-  }
-
   /**
    * Evaluate rules against a snapshot of values.
    * @param snapshot — Record of metric name → current value
@@ -163,13 +129,5 @@ export class InMemoryAlertRuleManager implements IAlertRuleManager {
     }
 
     return triggered;
-  }
-
-  /**
-   * Clear all rules.
-   */
-  clearRules(): void {
-    this._rules.clear();
-    this._silencedUntil.clear();
   }
 }

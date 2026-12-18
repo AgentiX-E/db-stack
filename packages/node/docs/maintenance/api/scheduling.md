@@ -5,18 +5,18 @@ who approved it, what it conflicts with, and what to do when two of them want th
 same minutes.
 
 ```ts
-import { MaintenanceWindowScheduler } from "@agentix-e/db-node/maintenance";
+import { MaintenanceWindowScheduler } from '@agentix-e/db-node/maintenance';
 
 const scheduler = new MaintenanceWindowScheduler();
 scheduler.registerWindow({
-  id: "vacuum-nightly",
-  name: "Nightly VACUUM",
-  operationType: "vacuum",
-  targets: ["orders", "order_items"],
-  recurrence: "cron",
-  cronExpression: "0 3 * * *",
+  id: 'vacuum-nightly',
+  name: 'Nightly VACUUM',
+  operationType: 'vacuum',
+  targets: ['orders', 'order_items'],
+  recurrence: 'cron',
+  cronExpression: '0 3 * * *',
   priority: 10,
-  owner: "platform",
+  owner: 'platform',
   maxDurationMin: 45,
   requiresApproval: true,
 });
@@ -37,29 +37,35 @@ pending ──approve──▶ approved ──(a window opens)──▶ schedule
    └──cancel──▶ cancelled
 ```
 
-| Member | Contract |
-|---|---|
-| `registerWindow(window)` | Adds a window. Ids are unique; a duplicate is refused rather than replacing the earlier definition |
-| `approveWindow(instanceId, approvedBy)` | Records who approved an occurrence. A window without approvals does not start |
-| `cancelWindow(instanceId, reason)` | Terminates an occurrence that has not started |
-| `startWindow(instanceId)` / `completeWindow(instanceId)` / `failWindow(instanceId, reason)` | The transitions a runner drives. An illegal transition throws rather than being recorded as success |
-| `forceStart(windowId)` | The emergency path: bypasses approval and scheduling, and is recorded as forced |
-| `getUpcomingOccurrences(fromMs, toMs)` | Projects occurrences in a range, in order |
-| `checkConflict(a, b)` / `detectConflicts(fromMs, toMs)` | Overlap detection over projected occurrences |
-| `resolveConflict(conflict, strategy)` | `'defer_lower'`, `'defer_newer'` or `'allow_both'`. Resolution is an explicit call, never an implicit policy |
-| `getInstanceState(instanceId)` / `getWindowInstances(windowId)` | Read views |
-| `requestPause(request)` / `requestResume(request)` | Ask the resources a window depends on to stop and start |
-| `getStats()` | Counts by state, and the conflicts that were resolved |
+| Member                                                                                      | Contract                                                                                                       |
+| ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `registerWindow(window)`                                                                    | Adds a window. Ids are unique; a duplicate is refused rather than replacing the earlier definition             |
+| `approveWindow(instanceId, approvedBy)`                                                     | Records who approved an occurrence. A window without approvals does not start                                  |
+| `cancelWindow(instanceId, reason)`                                                          | Terminates an occurrence that has not started                                                                  |
+| `startWindow(instanceId)` / `completeWindow(instanceId)` / `failWindow(instanceId, reason)` | The transitions a runner drives. An illegal transition throws rather than being recorded as success            |
+| `forceStart(windowId)`                                                                      | The emergency path: bypasses approval and scheduling, and is recorded as forced                                |
+| `getUpcomingOccurrences(fromMs, toMs)`                                                      | Projects occurrences in a range, in order                                                                      |
+| `checkConflict(a, b)` / `detectConflicts(fromMs, toMs)`                                     | Overlap detection over projected occurrences                                                                   |
+| `resolveConflict(conflict, strategy)`                                                       | `'defer_lower'`, `'defer_newer'` or `'allow_both'`. Resolution is an explicit call, never an implicit policy   |
+| `getInstanceState(instanceId)` / `getWindowInstances(windowId)`                             | Read views                                                                                                     |
+| `requestPause(request)` / `requestResume(request)`                                          | Record and enforce a pause interval: pause at `pauseAt`, resume at `resumeAt`, awaiting each callback in order |
+| `getPauseInterval(instanceId)` / `getPauseIntervals()`                                      | Read the tracked interval state (`scheduled`, `paused`, `resumed`) and timestamps                              |
+| `getStats()`                                                                                | Counts by state, and the conflicts that were resolved                                                          |
 
 The five recurrence modes are `once`, `daily`, `weekly`, `monthly` and `cron`.
-Overlap is decided on the *projected* interval, so a weekly window and a monthly
+Overlap is decided on the _projected_ interval, so a weekly window and a monthly
 one that share a date are a conflict in the week they share, not every week.
 
-> **`requestPause` is immediate.** `PauseRequest.pauseAt` and `ResumeRequest.resumeAt`
-> are declared and read by no branch: `requestPause` iterates the dependents and
-> awaits `onPaused` now. A caller that sets a future resume time has described an
-> intention nothing schedules. The interval is owned by the caller until the
-> scheduler takes it over (registered as P3-2).
+> **The scheduler owns the interval.** `requestPause` validates `pauseAt` and
+> `resumeAt` as non-negative safe integers with `resumeAt > pauseAt`, refuses a
+> second active interval for the same `instanceId`, records the interval and waits
+> until `pauseAt` before awaiting `onPaused` for each resource in order. A failing
+> `onPaused` discards the interval and propagates. `requestResume` waits until
+> `resumeAt` before awaiting `onResume`; a failing resume keeps the interval in
+> `paused`. Both halves are explicit — a `PauseRequest` carries no resume
+> callback. Read the tracked view with `getPauseInterval(instanceId)` or
+> `getPauseIntervals()`; the returned `PauseInterval` is a copy whose `resources`
+> array cannot mutate the scheduler's record.
 
 ## The cron grammar
 
@@ -67,11 +73,11 @@ one that share a date are a conflict in the week they share, not every week.
 day-of-week` — and returns the values each names:
 
 ```ts
-import { parseCron } from "@agentix-e/db-node/maintenance";
+import { parseCron } from '@agentix-e/db-node/maintenance';
 
-parseCron("0 3 * * *").hours;              // Set { 3 }
-parseCron("*/15 0-6 * * 1-5").minutes;     // Set { 0, 15, 30, 45 }
-parseCron("0 3 * *");                      // throws: expected 5 fields
+parseCron('0 3 * * *').hours; // Set { 3 }
+parseCron('*/15 0-6 * * 1-5').minutes; // Set { 0, 15, 30, 45 }
+parseCron('0 3 * *'); // throws: expected 5 fields
 ```
 
 `CronSchedule` carries `minutes`, `hours`, `daysOfMonth`, `months` and
@@ -85,11 +91,11 @@ with AND, the same rule occurrence projection uses. The default bound is four
 years, long enough to reach a leap day; pass `limitMs` to tighten or widen it.
 
 ```ts
-import { parseCron, nextCronOccurrence } from "@agentix-e/db-node/maintenance";
+import { parseCron, nextCronOccurrence } from '@agentix-e/db-node/maintenance';
 
-const monthly = parseCron("0 0 1 * *");
-nextCronOccurrence(monthly, Date.parse("2026-11-16T00:00:00Z")); // 2026-12-01T00:00:00Z
-nextCronOccurrence(parseCron("0 0 30 2 *"), Date.now());         // null: 30 Feb never matches
+const monthly = parseCron('0 0 1 * *');
+nextCronOccurrence(monthly, Date.parse('2026-11-16T00:00:00Z')); // 2026-12-01T00:00:00Z
+nextCronOccurrence(parseCron('0 0 30 2 *'), Date.now()); // null: 30 Feb never matches
 ```
 
 An instant that itself matches is skipped: asking from `01:00` for `0 * * * *`
@@ -102,16 +108,16 @@ over the days in the bound rather than one pass over every minute.
 
 One field, resolved against its own bounds. This is exported because a field is
 where an operator's typo lives, and the outcome of a typo is assertable here —
-*which minutes matched* — while the same typo observed through occurrence
+_which minutes matched_ — while the same typo observed through occurrence
 projection is indistinguishable from "this window never fires".
 
-| Form | Meaning |
-|---|---|
-| `*` | Every value in `min..max` |
-| `5` | That value |
-| `1-5` | Inclusive range, clamped to `min..max` at both ends |
-| `*/n`, `a/n`, `a-b/n` | A walked range, clamped per value |
-| `1,15,30` | Union of the parts above |
+| Form                  | Meaning                                             |
+| --------------------- | --------------------------------------------------- |
+| `*`                   | Every value in `min..max`                           |
+| `5`                   | That value                                          |
+| `1-5`                 | Inclusive range, clamped to `min..max` at both ends |
+| `*/n`, `a/n`, `a-b/n` | A walked range, clamped per value                   |
+| `1,15,30`             | Union of the parts above                            |
 
 Three behaviours are decisions rather than accidents:
 
