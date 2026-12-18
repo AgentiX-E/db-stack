@@ -9686,13 +9686,13 @@ database proof as a private conformance fixture.
 
 ### Acceptance
 
-| Criterion           | Result                                                                                                                  |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| published packages  | `packages/` holds four non-private product packages; `check:artifact-types` and consumer checklist assert the exact set |
-| fixture conformance | codec 4 / 4, PostgreSQL 28 / 28, MySQL 28 / 28, MongoDB 27 / 27 locally against real services                           |
-| static gates        | typecheck, lint, format, docs, English, ESM, neutrality, dependency closure and script gates green                      |
-| local preflight     | to be filled on the clean commit                                                                                        |
-| CI run              | to be filled after the push                                                                                             |
+| Criterion           | Result                                                                                                                                                                                                                                                                                                |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| published packages  | `packages/` holds four non-private product packages; `check:artifact-types` and consumer checklist assert the exact set                                                                                                                                                                               |
+| fixture conformance | codec 4 / 4, PostgreSQL 28 / 28, MySQL 28 / 28, MongoDB 27 / 27 locally against real services                                                                                                                                                                                                         |
+| static gates        | typecheck, lint, format, docs, English, ESM, neutrality, dependency closure and script gates green                                                                                                                                                                                                    |
+| local preflight     | 21 / 21 steps on clean commit `4320855` (wire `fe706f5`)                                                                                                                                                                                                                                              |
+| CI run              | 58 / 58 jobs green — run [50209464356](https://github.com/AgentiX-E/db-stack/actions/runs/50209464356) on `fe706f5`; storage conformance 4 files / 87 cases and 100 / 100 / 100 / 100 coverage; coverage gate green including the fixture; node mutation 96.94 %, cluster 97.79 %, federation 96.48 % |
 
 ### Residue
 
