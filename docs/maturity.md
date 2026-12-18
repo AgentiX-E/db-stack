@@ -9727,8 +9727,8 @@ the neutrality gate reject the old names.
 | new-file coverage | `CallbackFederationConsumer.ts` 100 / 100 / 100 / 100                                                |
 | new unit cases    | callback consumer 10 / 10; provider engine-type 2 cases (arbitrary host name, omitted default)       |
 | static gates      | `check:neutrality`, `check:docs-api`, `check:doc-examples`, `check:public-types`, English, ESM green |
-| local preflight   | to be filled on the clean commit                                                                     |
-| CI run            | to be filled after the push                                                                          |
+| local preflight   | 21 / 21 steps on clean commit `34404ef` (wire `40b4cad`)                                              |
+| CI run            | 58 / 58 jobs green — run [50232938327](https://github.com/AgentiX-E/db-stack/actions/runs/50232938327) on `40b4cad`; storage conformance 4 files / 87 cases; coverage gate green; node mutation 96.94 %, cluster 97.79 %, federation 96.48 % |
 
 ### Residue
 
