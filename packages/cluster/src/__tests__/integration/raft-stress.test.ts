@@ -22,7 +22,6 @@
 
 import { describe, it, expect, afterAll, beforeAll } from 'vitest';
 import { spawn, type ChildProcess } from 'node:child_process';
-import net from 'node:net';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -30,6 +29,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 import { generateClusterCerts, type CertBundle, type TestClusterCerts } from './test-certs';
 import { awaitAgreement, pollUntil } from '../../testing/convergence';
+import { getFreePort, getFreePorts } from '../../testing/test-utils.js';
 
 // ──────────────────────────────────────────
 //  Constants
@@ -90,22 +90,6 @@ interface PeerInfo {
 // ──────────────────────────────────────────
 //  Helpers
 // ──────────────────────────────────────────
-
-async function getFreePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.listen(0, '127.0.0.1', () => {
-      const addr = server.address();
-      if (addr && typeof addr === 'object') {
-        const port = addr.port;
-        server.close(() => resolve(port));
-      } else {
-        server.close(() => reject(new Error('Failed to get port')));
-      }
-    });
-    server.on('error', reject);
-  });
-}
 
 function createTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), `raft-stress-${prefix}-`));
@@ -574,7 +558,7 @@ describe('Raft Transport Stress & Resilience', () => {
     for (const n of nodes) cleanupTempDir(n.dataDir);
     nodes = [];
 
-    ports = await Promise.all(Array.from({ length: count }, () => getFreePort()));
+    ports = await getFreePorts(count);
 
     const allPeerList: PeerInfo[] = [];
     for (let i = 0; i < count; i++) {
