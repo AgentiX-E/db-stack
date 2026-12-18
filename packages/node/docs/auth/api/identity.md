@@ -437,4 +437,5 @@ The repository enforces this boundary structurally with
 default vocabulary parameter on exported validators, neutral-only imports,
 unreachable removed compatibility modules, manifest and neutrality closure, plus
 script wiring in `pnpm verify`, `preflight` and CI). The gate fails on any
-injected host literal and runs in the pre-push gate.
+injected host literal and runs in the pre-push gate. The boundary was introduced in IT-372
+([AgentiX-E/db-stack#24](https://github.com/AgentiX-E/db-stack/issues/24)).

@@ -9864,6 +9864,10 @@ local preflight 21 / 21 at `1e601f2` (wire `bc57616`); CI run
 [50304032743](https://github.com/AgentiX-E/db-stack/actions/runs/50304032743) 58 / 58 jobs green on
 `bc57616`, CodeQL [50304032981](https://github.com/AgentiX-E/db-stack/actions/runs/50304032981) green.
 
+The evidence commit `2095c5d` passed CI
+[50312643067](https://github.com/AgentiX-E/db-stack/actions/runs/50312643067) 58 / 58 jobs and CodeQL
+[50312642977](https://github.com/AgentiX-E/db-stack/actions/runs/50312642977) green.
+
 ### Residue
 
 The Helm operator controller remains out of scope by requirement (no Docker or Helm support).
@@ -9894,13 +9898,15 @@ adds a structural host-coupling gate (R1–R7) to `verify`, preflight and CI, an
 
 ### Acceptance
 
-| Criterion         | Result                                                                                                                                                                                             |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| node suite        | 4 876 cases in 292 files, coverage exit 0; totals 99.81 / 99.30 / 100 / 99.81                                                                                                                      |
-| tenancy primitive | `TenancyVocabulary.ts` coverage 100 / 100 / 100 / 100; targeted mutation **100.00 %** — 511 killed, 0 survived, 0 timeout, 25 static mutants ignored                                               |
-| affected suites   | IT322 33, IT351 10, IT355 19, IT357 12 — 74 cases green                                                                                                                                            |
-| structural gate   | `check:host-coupling` R1–R7 green on the tree, non-zero on an injected host literal; 13 / 13 self-tests green                                                                                      |
-| static gates      | `check:gates`, `check:english`, `check:docs-api`, `check:doc-examples` (83 pages), `check:script-coverage`, `check:test-counts`, `lint:root`, `format:check`, `typecheck`, `typecheck:tests` green |
+| Criterion         | Result                                                                                                                                                                                                          |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| node suite        | 4 876 cases in 292 files, coverage exit 0; totals 99.81 / 99.30 / 100 / 99.81                                                                                                                                   |
+| tenancy primitive | `TenancyVocabulary.ts` coverage 100 / 100 / 100 / 100; targeted mutation **100.00 %** — 511 killed, 0 survived, 0 timeout, 25 static mutants ignored                                                            |
+| affected suites   | IT322 33, IT351 10, IT355 19, IT357 12 — 74 cases green                                                                                                                                                         |
+| structural gate   | `check:host-coupling` R1–R7 green on the tree, non-zero on an injected host literal; 13 / 13 self-tests green                                                                                                   |
+| static gates      | `check:gates`, `check:english`, `check:docs-api`, `check:doc-examples` (83 pages), `check:script-coverage`, `check:test-counts`, `lint:root`, `format:check`, `typecheck`, `typecheck:tests` green              |
+| local preflight   | 22 / 22 steps on clean commit `b18f964` (wire `43dfa31`)                                                                                                                                                        |
+| CI run            | 58 / 58 jobs green — run [50319279314](https://github.com/AgentiX-E/db-stack/actions/runs/50319279314) on `43dfa31`; CodeQL [50319279154](https://github.com/AgentiX-E/db-stack/actions/runs/50319279154) green |
 
 ### Residue
 
