@@ -184,6 +184,17 @@ export default defineConfig({
       'src/assemblers/membership/__tests__/IT156-quorum-identity.test.ts',
       'src/assemblers/chaos/__tests__/IT161-unknown-partition-group-target.test.ts',
       'src/assemblers/control/__tests__/WriteDrillsLive.test.ts',
+      // IT-370: the engine-neutral adapter between an IStorageEngine and a replica.
+      // These suites drive the envelope, replay dedup, batch watermark and restore
+      // refusal paths that EngineBackedReplica's mutants decide.
+      'src/__tests__/engines/EngineBackedReplica.divergence.test.ts',
+      'src/__tests__/engines/engine-conformance.test.ts',
+      'src/__tests__/unit/IT370-engine-neutral-adapter-mutation.test.ts',
+      'src/__tests__/unit/IT175-batch-apply.test.ts',
+      'src/__tests__/unit/IT181-batch-applied-watermark.test.ts',
+      'src/__tests__/unit/SnapshotDrill.test.ts',
+      'src/edge/__tests__/raftGroupPort.test.ts',
+      'src/__tests__/stream/IT198-raft-log-wal-storage.test.ts',
       // The seven `*.monotonic` suites are not here. They import the clamp and judge
       // their own module through it; the clamp itself is five mutants and its own
       // suite kills all five. Measured: adding them took the leg from 18 min 01 s to

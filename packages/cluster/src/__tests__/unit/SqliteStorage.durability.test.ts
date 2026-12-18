@@ -26,6 +26,7 @@
  *   AC 38.11 stats on an empty log answers 0 rather than null
  *   AC 38.12 hard_state survives persistReady → initialState on its own
  *   AC 38.13 checksum 0 on non-empty data is compared, not waved through
+ *   AC 38.14 a database two generations old gains both raft_log columns on open
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -505,6 +506,38 @@ describe('SqliteStorage — a database written by an older build', () => {
 
     storage.appendLogEntry(2, 1, 0, Buffer.from('after-upgrade'));
     expect(storage.verifyLogChecksum(2)).toBe(true);
+
+    storage.close();
+  });
+
+  it('AC 38.14: open() migrates the two-generation-old log table without losing entries', () => {
+    // The N-2 shape: raft_log had neither `type` nor `checksum`. Every prepared
+    // statement selects both, so opening this file used to fail at prepare time
+    // unless each missing column is added.
+    const legacy = new Database(p);
+    legacy.exec(`
+      CREATE TABLE raft_log (
+        entry_index INTEGER PRIMARY KEY,
+        term INTEGER NOT NULL,
+        data BLOB
+      );
+      CREATE TABLE raft_kv (key TEXT PRIMARY KEY, value BLOB NOT NULL);
+      INSERT INTO raft_log (entry_index, term, data) VALUES (1, 1, X'74657874');
+    `);
+    legacy.close();
+
+    const storage = new SqliteStorage({ file: p });
+    storage.open();
+
+    const columns = (storage.pragma('table_info(raft_log)') as Array<{ name: string }>).map((c) => c.name);
+    expect(columns).toEqual(expect.arrayContaining(['entry_index', 'term', 'type', 'data', 'checksum']));
+    expect(storage.getLogEntry(1)).toMatchObject({ index: 1, term: 1, type: 0 });
+    expect(storage.getLogEntry(1)?.data?.toString()).toBe('text');
+    expect(storage.countLogs()).toBe(1);
+
+    storage.appendLogEntry(2, 2, 0, Buffer.from('after-two-versions'));
+    expect(storage.verifyLogChecksum(2)).toBe(true);
+    expect(storage.getLastIndex()).toBe(2);
 
     storage.close();
   });

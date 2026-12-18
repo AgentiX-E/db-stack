@@ -91,13 +91,16 @@ Checklist:
 - [ ] A write commits with the majority up and stops when quorum is lost.
 - [ ] A killed leader leaves a single surviving leader that continues serving writes.
 - [ ] A node restarts and catches up from a snapshot when its log is behind compaction.
-- [ ] **Cross-version upgrade:** start an N-1 database (four-column `raft_log`, unframed `DBSE`
-      snapshot), roll nodes one at a time while writes continue, and verify that every committed
-      key survives and the schema is migrated. This is covered end-to-end by UPG.1..UPG.3
-      (`test:cluster-upgrade`) and is the check that fails if a release changes the on-disk
-      framing without reading the old one.
-- [ ] Rollback plan: keep the previous release's binary and a pre-upgrade snapshot; never roll
-      two voters at once.
+- [ ] **Cross-version upgrade across two minor versions:** start an N-1 database (four-column
+      `raft_log`, unframed `DBSE` snapshot) and an N-2 database (three-column `raft_log` without
+      `type` or `checksum`), roll nodes one at a time while writes continue, and verify every
+      committed key survives and both missing columns are migrated. Covered end-to-end by
+      UPG.1..UPG.6 (`test:cluster-upgrade`); this fails if a release changes the on-disk framing
+      without reading the old one.
+- [ ] Rollback plan: keep the previous release's binary and a pre-upgrade copy of each node's
+      data directory; never roll two voters at once, and restore the copy rather than pointing an
+      older binary at a database whose snapshot uses the newer frame. UPG.6 restores an N-2 copy
+      under the current build and verifies it re-migrates and catches up.
 
 ---
 

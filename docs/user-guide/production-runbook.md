@@ -132,13 +132,21 @@ prefix, the leader streams a snapshot (`InstallSnapshotHandler`). No manual step
 3. After each node: readiness green, apply lag zero, term stable for 60 s.
 4. Upgrade learners before voters — they can be sacrificed.
 5. Federation: upgrade the receiving DC first, then the sending DC.
-6. Roll back by reverting the binary, not the data directory.
+6. Keep a copy of each node's data directory, taken while it is stopped immediately before
+   its upgrade. Rollback restores that copy together with the previous binary.
+7. Roll back one node at a time, never two voters simultaneously. Do not point an older
+   binary at a database whose snapshot has already been rewritten in the newer frame; restore
+   the pre-upgrade copy instead, then let the node replay and catch up from the leader.
 
 `RollingUpgradeOrchestrator` implements 2–3 with an abort on the first unhealthy node.
 
-**Cross-version upgrade.** UPG.1..UPG.3 exercise the N-1 on-disk shape over three real mTLS
-processes: the four-column `raft_log` is migrated on startup and an unframed `DBSE` snapshot is
-restored while the remaining majority keeps committing. For Kubernetes, the reference chart in
+**Cross-version upgrade.** UPG.1..UPG.6 exercise two on-disk generations over three real mTLS
+processes. The N-1 shape (four-column `raft_log`, unframed `DBSE` snapshot) and the N-2 shape
+(three-column `raft_log` without `type` or `checksum`, same unframed snapshot) are each migrated
+on first open — missing columns are added before any statement selects them — while the remaining
+majority keeps committing. UPG.6 also drives the rollback procedure above: restoring a node's
+pre-upgrade N-2 copy under the current build re-applies both migrations and catches up every key
+committed after the copy was taken. For Kubernetes, the reference chart in
 `deploy/helm/db-stack` renders a three-zone StatefulSet with anti-affinity, a `PodDisruptionBudget`
 that drains one voter at a time, and certificate rotation through `tls.generation` (same CA, new
 leaf certificates, ordered rolling restart). Run `node scripts/check-helm.mjs` after chart changes.

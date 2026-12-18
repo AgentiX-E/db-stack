@@ -278,6 +278,11 @@ export const TARGETS = {
       // able to configure a margin below one round trip. None of them changes a row;
       // all of them change whether the number in the witness is true.
       "packages/cluster/src/consensus/core/ClosedTimestamp.ts",
+      // IT-370: the engine-neutral adapter between an IStorageEngine and a Raft replica.
+      // A mutant here is a replayed entry that doubles a write, an envelope whose CRC or
+      // boundary index is dropped, or a failed restore that lets applies continue over a
+      // hole — each of which is silent corruption rather than a wrong number.
+      "packages/cluster/src/engines/EngineBackedReplica.ts",
     ],
     testConfig: "packages/cluster/vitest.mutation.config.ts",
     // Raised with the assemblers rather than lowered around them. Every file in
@@ -351,6 +356,10 @@ export const TARGETS = {
       "packages/federation/src/carriage/CarriageFence.ts",
       "packages/federation/src/carriage/CarriageInbox.ts",
       "packages/federation/src/carriage/CarriageRelay.ts",
+      // IT-370: the engine-neutral consumer seam. A mutant here is an entry rewritten
+      // instead of handed through unchanged, a remote timestamp observed after the
+      // callback instead of before it, or a rejected callback turned into a resolved write.
+      "packages/federation/src/integration/CallbackFederationConsumer.ts",
     ],
     testConfig: "packages/federation/vitest.mutation.config.ts",
     concurrency: 2,

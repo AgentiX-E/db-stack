@@ -197,6 +197,8 @@ export default defineConfig({
       // judge the new files' mutants — without them Stryker reports NoCoverage.
       'src/__tests__/unit/IT343-carriage-records.test.ts',
       'src/__tests__/unit/IT343-carriage-relay.test.ts',
+      // IT-370: the engine-neutral consumer seam and the only suite that judges it.
+      'src/integration/CallbackFederationConsumer.test.ts',
     ],
     exclude: [],
     // Derived from this suite's own measurement (2026-11-18): 90 cases in four

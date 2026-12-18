@@ -308,11 +308,20 @@ export class SqliteStorage {
         );
       `);
 
-      // Ensure checksum column exists on existing databases (safe no-op if already present)
-      try {
-        this.db.exec(`ALTER TABLE raft_log ADD COLUMN checksum INTEGER DEFAULT 0`);
-      } catch {
-        // Column already exists — safe to ignore
+      // Older builds created raft_log with fewer columns: the N-1 shape predates
+      // `checksum`, and the N-2 shape predates `type` as well. Every prepared
+      // statement below selects both, so each missing column is added before
+      // anything is prepared. Asking the table description covers every
+      // generation in one pass; swallowing the ALTER's error used to hide a
+      // schema that was two generations old.
+      const logColumns = new Set(
+        (this.db.pragma('table_info(raft_log)') as Array<{ name: string }>).map((column) => column.name),
+      );
+      if (!logColumns.has('type')) {
+        this.db.exec('ALTER TABLE raft_log ADD COLUMN type INTEGER NOT NULL DEFAULT 0');
+      }
+      if (!logColumns.has('checksum')) {
+        this.db.exec('ALTER TABLE raft_log ADD COLUMN checksum INTEGER DEFAULT 0');
       }
 
       // Initialize prepared statements

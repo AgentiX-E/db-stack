@@ -260,7 +260,7 @@ export class EngineBackedReplica implements IShardReplica {
     // correct — the skipped entries carry no application state — while *going
     // backwards* is the case that must be refused, and it is handled above.
     if (index > this._appliedIndex + 1) this._forwardJumps += 1;
-    const payload = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(entry.data, 'utf8');
+    const payload = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(entry.data);
     const context = {
       shardId: this._shardId,
       index,
@@ -287,11 +287,11 @@ export class EngineBackedReplica implements IShardReplica {
    */
   private decodeBatch(entry: ApplyEntry): DecodedBatchSub[] | null {
     if (Buffer.isBuffer(entry.data)) return null;
-    let parsed: unknown;
+    let parsed: unknown = null;
     try {
       parsed = JSON.parse(entry.data);
     } catch {
-      return null;
+      // An unparseable body is an ordinary opaque entry, not a malformed batch.
     }
     if (parsed === null || typeof parsed !== 'object') return null;
     const record = parsed as Record<string, unknown>;
@@ -335,8 +335,7 @@ export class EngineBackedReplica implements IShardReplica {
       this._skippedReplays += 1;
       // Still advance the watermark: the batch is a committed Raft entry even
       // when every logical sub-write was already seen.
-      if (entry.index > this._appliedIndex) this._appliedIndex = entry.index;
-      if (entry.term >= this._appliedTerm) this._appliedTerm = entry.term;
+      this.advanceWatermark(entry.index, entry.term);
       return;
     }
 
@@ -351,7 +350,7 @@ export class EngineBackedReplica implements IShardReplica {
           ...(sub.type === undefined ? {} : { operation: sub.type }),
           msgId: sub.msgId,
         };
-        await this.engine.apply(context, Buffer.from(sub.data, 'utf8'));
+        await this.engine.apply(context, Buffer.from(sub.data));
         // Record only after the engine accepted the write: a rejected apply must
         // be retried on the next delivery, not silently marked as done.
         this._appliedSubMsgIds.add(sub.msgId);
@@ -360,11 +359,16 @@ export class EngineBackedReplica implements IShardReplica {
       // path is reached with an index already below the watermark. Applying the
       // new sub-write is correct; moving the watermark backwards is not. Match
       // the fast path above and only ever advance the two positions.
-      if (entry.index > this._appliedIndex) this._appliedIndex = entry.index;
-      if (entry.term >= this._appliedTerm) this._appliedTerm = entry.term;
+      this.advanceWatermark(entry.index, entry.term);
     } finally {
       this._applyDepth -= 1;
     }
+  }
+
+  /** Move the applied watermark forward; an older batch replay never moves it back. */
+  private advanceWatermark(index: number, term: number): void {
+    this._appliedIndex = Math.max(this._appliedIndex, index);
+    this._appliedTerm = Math.max(this._appliedTerm, term);
   }
 
   /** Read through the engine. Not part of `IShardReplica`; used by shard-level readers. */

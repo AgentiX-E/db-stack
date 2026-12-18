@@ -35,6 +35,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A two-generation-old database migrates without failing on open.** `SqliteStorage.open()`
+  used to add only the `checksum` column; a database from the N-2 shape also lacked `type`, so
+  preparing the statements that select it failed with `table raft_log has no column named type`.
+  The open path now reads `PRAGMA table_info(raft_log)` and adds both `type` (default `0`) and
+  `checksum` (default `0`) before preparing statements. Rolling upgrades from N-2 are covered by
+  UPG.4..UPG.6 in `e2e/tests/cluster-upgrade.test.ts`.
+
 - **A peer that has not opened its listener yet is no longer a dead peer.** `PeerCircuitBreaker`
   was built with `volumeThreshold: 1`, which is not a sample-size floor: the first failure in a
   window is 100 % failures over a sample of one, so a single `ECONNREFUSED` — the answer a process
