@@ -85,7 +85,7 @@ without reinventing it.
 ```
 ┌───────────────────────────────────────────────────────────┐
 │                  Your Database Engine                      │
-│         (sqlvec-db / graphvec-db / custom)                │
+│         (your engine, through the callback ports)         │
 │                                                           │
 │  ┌─────────────────────────────────────────────────┐     │
 │  │              Storage Engine                      │     │

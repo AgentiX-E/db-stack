@@ -20,40 +20,54 @@ class PinoAdapter implements ILogger {
 
   trace(msg: string): void;
   trace(context: Record<string, unknown>, msg: string): void;
-  trace(c: unknown, m?: string): void { m ? this.logger.trace(c as any, m) : this.logger.trace(c); }
+  trace(c: unknown, m?: string): void {
+    m ? this.logger.trace(c as any, m) : this.logger.trace(c);
+  }
 
   debug(msg: string): void;
   debug(context: Record<string, unknown>, msg: string): void;
-  debug(c: unknown, m?: string): void { m ? this.logger.debug(c as any, m) : this.logger.debug(c); }
+  debug(c: unknown, m?: string): void {
+    m ? this.logger.debug(c as any, m) : this.logger.debug(c);
+  }
 
   info(msg: string): void;
   info(context: Record<string, unknown>, msg: string): void;
-  info(c: unknown, m?: string): void { m ? this.logger.info(c as any, m) : this.logger.info(c); }
+  info(c: unknown, m?: string): void {
+    m ? this.logger.info(c as any, m) : this.logger.info(c);
+  }
 
   warn(msg: string): void;
   warn(context: Record<string, unknown>, msg: string): void;
-  warn(c: unknown, m?: string): void { m ? this.logger.warn(c as any, m) : this.logger.warn(c); }
+  warn(c: unknown, m?: string): void {
+    m ? this.logger.warn(c as any, m) : this.logger.warn(c);
+  }
 
   error(msg: string): void;
   error(context: Record<string, unknown>, msg: string): void;
   error(err: Error, msg?: string): void;
   error(context: Record<string, unknown>, err: Error, msg?: string): void;
-  error(...args: unknown[]): void { this.logger.error(args as any); }
+  error(...args: unknown[]): void {
+    this.logger.error(args as any);
+  }
 
   fatal(msg: string): void;
   fatal(context: Record<string, unknown>, msg: string): void;
   fatal(err: Error, msg?: string): void;
   fatal(context: Record<string, unknown>, err: Error, msg?: string): void;
-  fatal(...args: unknown[]): void { this.logger.fatal(args as any); }
+  fatal(...args: unknown[]): void {
+    this.logger.fatal(args as any);
+  }
 }
 
 // Usage
-const prodLogger: ILogger = new PinoAdapter(pino({
-  level: process.env.LOG_LEVEL ?? 'info',
-  formatters: { level: (label) => ({ level: label }) },
-}));
+const prodLogger: ILogger = new PinoAdapter(
+  pino({
+    level: process.env.LOG_LEVEL ?? 'info',
+    formatters: { level: (label) => ({ level: label }) },
+  }),
+);
 
-prodLogger.info({ service: 'sqlvec-engine' }, 'Starting');
+prodLogger.info({ service: 'engine-a' }, 'Starting');
 ```
 
 ## Testing with InMemoryLogger
@@ -72,7 +86,7 @@ describe('MyService', () => {
 
   it('logs on successful operation', async () => {
     await service.doWork();
-    
+
     const entries = logger.getEntries();
     expect(entries).toHaveLength(2);
     expect(entries[0].message).toContain('Starting work');
@@ -85,7 +99,7 @@ describe('MyService', () => {
 
   it('logs error on failure', async () => {
     await expect(service.doWorkThrowing()).rejects.toThrow();
-    
+
     const errors = logger.getByLevel('error');
     expect(errors).toHaveLength(1);
     expect(errors[0].error?.message).toBe('Something went wrong');
@@ -106,12 +120,12 @@ const logger = new InMemoryLogger('service');
 
 await traceCtx.withTraceAsync('trace-abc-123', async () => {
   const childLogger = logger.child({ traceId: traceCtx.getTraceId() });
-  
+
   // All log entries from this block carry the trace ID
   childLogger.info('Operation started');
   childLogger.info('Operation completed');
 
-  logger.getEntries().forEach(e => {
+  logger.getEntries().forEach((e) => {
     console.log(`${e.traceId || e.context?.traceId}: ${e.message}`);
   });
   // → "trace-abc-123: Operation started"

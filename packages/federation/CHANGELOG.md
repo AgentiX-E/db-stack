@@ -7,10 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking: the engine-named consumer adapters are replaced by one callback-driven
+  consumer.** `SqlVecFederationConsumer` and `GraphVecFederationConsumer` serialised a
+  fixed `__federation` JSON envelope around each entry, which put one host's payload
+  shape into an engine-agnostic package. `CallbackFederationConsumer` takes
+  `onReplicated` and `onConflict` callbacks plus an optional `hlc`, hands over the
+  structured `ReplicatedEntry` / `ConflictEntry` objects unchanged, observes the remote
+  timestamp before `onReplicated` runs, and propagates callback rejections verbatim.
+  The `integration` entry exports only the neutral class and its config type.
+
 ### Fixed
 
 - **In-process jitter could still deliver a later frame first.** `_deliveryDelay` kept the
-  *wall-clock* delivery instants monotonic per recipient, but `setTimeout` resolves its delay
+  _wall-clock_ delivery instants monotonic per recipient, but `setTimeout` resolves its delay
   against the event loop's cached time. When the wall clock advanced by more than 1 ms between two
   sends inside one loop turn, the second frame's relative delay became smaller than the first's and
   both timers expired against the same cached time — so the second arrived first. Observed once on a

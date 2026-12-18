@@ -14,7 +14,7 @@ import { MemoryStorageEngine } from '../../engines/MemoryStorageEngine';
 import { SqliteKeyValueEngine, sqliteCodec } from '../fixtures/SqliteKeyValueEngine';
 import { EngineBackedReplica } from '../../engines/EngineBackedReplica';
 import { decodeSnapshotEnvelope, SNAPSHOT_ENVELOPE_VERSION } from '../../engines/EngineBackedReplica';
-import { SqlVecErrorCode } from '../../interfaces/types';
+import { ClusterErrorCode } from '../../interfaces/types';
 
 /** Codec for the reference engine's JSON wire format. */
 const memoryCodec = {
@@ -139,7 +139,7 @@ describe('engine SPI — adapter behaviour that is engine independent', () => {
     const bytes = Buffer.from(await replica.snapshot());
     bytes.writeUInt16BE(SNAPSHOT_ENVELOPE_VERSION + 1, 4);
 
-    await expect(replica.restore(bytes)).rejects.toMatchObject({ code: SqlVecErrorCode.FAILED_PRECONDITION });
+    await expect(replica.restore(bytes)).rejects.toMatchObject({ code: ClusterErrorCode.FAILED_PRECONDITION });
     await expect(replica.restore(bytes)).rejects.toThrow(
       `Unsupported snapshot envelope version ${SNAPSHOT_ENVELOPE_VERSION + 1}`,
     );
@@ -157,7 +157,7 @@ describe('engine SPI — adapter behaviour that is engine independent', () => {
     await replica.apply({ index: 3, term: 1, command: 'kv', data: memoryCodec.put('c', '3') });
 
     await expect(replica.restore(await engine.snapshot())).rejects.toMatchObject({
-      code: SqlVecErrorCode.INVALID_ARGUMENT,
+      code: ClusterErrorCode.INVALID_ARGUMENT,
     });
     await expect(replica.restore(await engine.snapshot())).rejects.toThrow(/bad magic/);
     expect(await replica.getAppliedIndex()).toBe(3);

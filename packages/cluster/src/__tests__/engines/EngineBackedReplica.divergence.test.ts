@@ -32,7 +32,7 @@
 import { describe, it, expect } from 'vitest';
 import { EngineBackedReplica, encodeSnapshotEnvelope } from '../../engines/EngineBackedReplica';
 import { MemoryStorageEngine } from '../../engines/MemoryStorageEngine';
-import { SqlVecErrorCode } from '../../interfaces/types';
+import { ClusterErrorCode } from '../../interfaces/types';
 import type { IStorageEngine } from '../../interfaces/IStorageEngine';
 
 const put = (key: string, value: string) => Buffer.from(JSON.stringify({ op: 'put', key, value }), 'utf8');
@@ -81,7 +81,7 @@ describe('EngineBackedReplica — a failed install is not a transient miss', () 
     expect(message).toContain('Refusing to apply index 9');
     expect(message).toMatch(/snapshot install failed/i);
     expect(message).toMatch(/truncated/i);
-    expect((error as { code?: string }).code).toBe(SqlVecErrorCode.INTERNAL_ERROR);
+    expect((error as { code?: string }).code).toBe(ClusterErrorCode.INTERNAL_ERROR);
     // And the original error is still reachable for a cause-chain reader.
     expect((error as { cause?: unknown }).cause).toBe(replica.restoreFailure);
     // The state was left alone: index 2 never reached the engine.

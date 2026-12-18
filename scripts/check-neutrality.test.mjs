@@ -42,6 +42,10 @@ test("every published lexeme is detected on its line", () => {
     "const operation = 'kernel.replan';",
     "const operation = 'kernel.approve';",
     "const payload = Buffer.from('frozen OaK bytes');",
+    "export class SqlVecFederationConsumer {}",
+    "export class GraphVecFederationConsumer {}",
+    "export class SqlVecError extends Error {}",
+    "export type EngineType = 'sqlvec' | 'graphvec' | 'custom';",
   ].join("\n");
   const findings = scanText(lines, "sample.ts");
   const found = new Set(findings.map((finding) => finding.lexeme));

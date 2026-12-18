@@ -6,7 +6,7 @@
  * Consumers look up providers by interface token, not by import.
  *
  * This enables:
- *   1. Runtime-switchable implementations (e.g., SqlVecHealth ↔ GraphVecHealth)
+ *   1. Runtime-switchable implementations (e.g., a health probe per engine)
  *   2. Test injection (Noop implementations registered in test setup)
  *   3. Lazy initialization (providers are created on first get())
  *   4. Lifecycle management (start/stop is orchestrated by the registry)
@@ -77,7 +77,7 @@ export const token = <T>(namespace: string): InterfaceToken<T> => new InterfaceT
  * to allow the registry to orchestrate start/stop across all providers.
  */
 export interface IProviderLifecycle {
-  /** Unique provider identifier (e.g., 'health.graphvec'). */
+  /** Unique provider identifier (e.g., 'health.engine-a'). */
   readonly providerId: string;
 
   /** Current lifecycle phase. */

@@ -56,6 +56,15 @@ export const LEXICON = [
     pattern: /kernel\.(?:freeze|thaw|execute|replan|approve)\b/,
   },
   { name: "frozen OaK bytes", pattern: /frozen OaK bytes/i },
+  {
+    name: "engine-branded federation consumer",
+    pattern: /SqlVecFederationConsumer|GraphVecFederationConsumer/,
+  },
+  { name: "engine-branded error name", pattern: /SqlVecError/ },
+  {
+    name: "closed engine-type union",
+    pattern: /'sqlvec'\s*\|\s*'graphvec'/,
+  },
 ];
 
 /** True when a path is inside one of the scanned product trees. */

@@ -59,7 +59,7 @@ export interface OperationResult<T = void> {
 }
 
 // ============================================================
-// Raft consensus types (extracted from sqlvec-db)
+// Raft consensus types
 // ============================================================
 
 export enum RaftConsensusPhase {
@@ -92,7 +92,7 @@ export interface SharedTransport {
   partitionSeam?(): PartitionSeam | null;
 }
 
-export class SqlVecError extends Error {
+export class ClusterError extends Error {
   /**
    * @param cause The error this one wraps. `code` on the original is the only
    *   reliable way to tell a recoverable failure (a port already in use, an
@@ -101,15 +101,15 @@ export class SqlVecError extends Error {
    */
   constructor(
     message: string,
-    public code: SqlVecErrorCode = SqlVecErrorCode.INTERNAL,
+    public code: ClusterErrorCode = ClusterErrorCode.INTERNAL,
     options?: { cause?: unknown },
   ) {
     super(message, options);
-    this.name = 'SqlVecError';
+    this.name = 'ClusterError';
   }
 }
 
-export enum SqlVecErrorCode {
+export enum ClusterErrorCode {
   OK = 0,
   INTERNAL = 1,
   NOT_FOUND = 2,

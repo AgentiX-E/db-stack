@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **`EngineType` is an open host-defined string instead of a three-value vendor union.**
+  The published type listed two engine brands and `custom`, so a host using any other
+  engine had to cast. `EngineType` now accepts any string (`custom` remains the
+  default when a registration omits `engineType`), and the provider examples and
+  documentation use neutral engine names.
+
 ### Added
 
 - **The tenancy seam in the identity, quota and audit primitives.** Issue #15 measured that a tenant was
@@ -34,19 +42,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A copy that is installed and will not answer for its manifest is no longer reported as absent.** Issue #8
   measured the one shape the split-install refusal did not reach: a `package.json` truncated by an interrupted
-  `npm`/`pnpm`, a full disk, or a killed container. Node reads that file to interpret *any* request for the
+  `npm`/`pnpm`, a full disk, or a killed container. Node reads that file to interpret _any_ request for the
   package, so `@acme/kit/package.json` and `@acme/kit` fail alike; the probe caught both failures and answered
   `null`, whose documented meaning is "not installed". The subject was then dropped from the evidence, and a
   layout with two copies on disk booted green — `no shared dependency is installed twice (1 package(s)
-  observed)` — while the extension that declared the second copy could not even load.
+observed)` — while the extension that declared the second copy could not even load.
 
   `ICopyProbe.resolve` now answers three ways, and `isUnreadableCopy` narrows the new one:
 
-  | Answer           | Meaning                                                              |
-  | ---------------- | -------------------------------------------------------------------- |
-  | `ResolvedCopy`   | a copy, with its path and version                                    |
+  | Answer           | Meaning                                                                 |
+  | ---------------- | ----------------------------------------------------------------------- |
+  | `ResolvedCopy`   | a copy, with its path and version                                       |
   | `null`           | no package here — `MODULE_NOT_FOUND` or `ERR_PACKAGE_PATH_NOT_EXPORTED` |
-  | `UnreadableCopy` | a package here that would not answer for its manifest                |
+  | `UnreadableCopy` | a package here that would not answer for its manifest                   |
 
   The refusal is classified from the resolver's own codes rather than from its message (the error's `path`
   property is empty on Node 22 and 24), and the copy's directory is found by walking `node_modules` upward from
@@ -80,10 +88,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   manifest's `name`). `releaseReachGuard()` turns the hook into a pass-through rather than pretending it was
   uninstalled, and `esmGuardInstalled()` answers whether **this** process has it.
 
-  | Node           | `require`, any spelling | computed `import()`                     |
-  | -------------- | ----------------------- | --------------------------------------- |
-  | 20.x           | refused                 | admitted — `registerHooks` is absent     |
-  | 22.15+ / 23.5+ | refused                 | refused                                  |
+  | Node           | `require`, any spelling | computed `import()`                  |
+  | -------------- | ----------------------- | ------------------------------------ |
+  | 20.x           | refused                 | admitted — `registerHooks` is absent |
+  | 22.15+ / 23.5+ | refused                 | refused                              |
 
   **A `.cjs` extension is covered too**, which the old wording ("the CJS half is enforced") implied and did not
   deliver: an ESM resolution never passes through `Module._resolveFilename`, so `await import(scope + '/core')`
@@ -97,17 +105,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The reach guard decides on the resolution, and on who is asking.** Issue #5 measured two ways past the
   guard IT-274 shipped, and both were inside the contract the docs stated: `load('../../@agentix-e/db-node/
-  dist/core/index.js')` named the package by a *path*, which a comparison against its *name* cannot see; and a
+dist/core/index.js')` named the package by a _path_, which a comparison against its _name_ cannot see; and a
   `require` from a closure `activate` returned ran after the resolver had been restored, because the guard was
   a window rather than a lifetime. The decision moved twice. `Module._resolveFilename` now returns first and
-  the guard asks about the *file* — the copy this package is, or any copy whose nearest manifest is named
+  the guard asks about the _file_ — the copy this package is, or any copy whose nearest manifest is named
   `@agentix-e/db-node`, because a second installation is a second registry with extra steps. And the patch is
-  installed for the process, refusing a resolution made from inside an *extension root*: the package admits
+  installed for the process, refusing a resolution made from inside an _extension root_: the package admits
   itself, the deployment's application is outside every extension root and is admitted, and an extension is
   refused whenever it resolves the package. That is the contract stated as what an extension **can** do, not
   as what it did during one call. `E_EXTENSION_IMPORTS_CORE` now reports the file it reached when the request
   was a name, and `CoreReachError` carries `code: 'E_EXTENSION_REACH'` for the case that arrives after the
-  load, when there is no loader left to translate it. What is *not* covered is now one sentence in the README:
+  load, when there is no loader left to translate it. What is _not_ covered is now one sentence in the README:
   the guard covers CommonJS resolutions at any spelling, and the ESM half — a computed `import()` — is out of
   scope, because `module.register` is process-wide and permanent.
 
@@ -125,11 +133,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   control — "the layout diagnosis runs by default" — reporting `ok: true` in all four deployments that produce
   the reach it compensates for. Three separate defects, each measured on a real install:
 
-  | Defect                                                                                           | Measurement                               | Repair                                                                 |
-  | ------------------------------------------------------------------------------------------------ | ----------------------------------------- | ---------------------------------------------------------------------- |
-  | the package declared a contract and no state, so `riskOf(undefined)` returned `[]`                 | `copiesSeen=2  ok=true`                   | `novadb.singleton` in this package's manifest                          |
-  | `process.cwd()` was the definition of the install root                                           | `cwd=…/fixtures  copiesSeen=0  ok=true`   | the host's own package root is a subject, and `cwd` a second one       |
-  | the probe asked from inside the extension, was refused by the reach guard, and reported "absent"   | `first boot seen=2`, `second boot seen=0` | the probe asks as nobody's module and passes the subject as `paths`   |
+  | Defect                                                                                           | Measurement                               | Repair                                                              |
+  | ------------------------------------------------------------------------------------------------ | ----------------------------------------- | ------------------------------------------------------------------- |
+  | the package declared a contract and no state, so `riskOf(undefined)` returned `[]`               | `copiesSeen=2  ok=true`                   | `novadb.singleton` in this package's manifest                       |
+  | `process.cwd()` was the definition of the install root                                           | `cwd=…/fixtures  copiesSeen=0  ok=true`   | the host's own package root is a subject, and `cwd` a second one    |
+  | the probe asked from inside the extension, was refused by the reach guard, and reported "absent" | `first boot seen=2`, `second boot seen=0` | the probe asks as nobody's module and passes the subject as `paths` |
 
   `subjectsOf` now names `ownPackageRoot()` — the fact `OWN_ROOT` in the reach guard already uses, exported once
   from `extension/own-root` — and asks `cwd` as well, deduplicated by directory so the common case is one

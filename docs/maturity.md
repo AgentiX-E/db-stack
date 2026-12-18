@@ -9699,3 +9699,39 @@ database proof as a private conformance fixture.
 The fixture is not a mutation target; mutation testing stays on the four
 published packages. The fixture still limits SQL keys to 512 characters and
 MongoDB restore replaces the collection without a replica-set transaction.
+
+## IT-368 — Engine-neutral product vocabulary and callback-only consumers
+
+The product surface still carried engine-branded names from the original host:
+`db-federation` exported two vendor-named consumer adapters that serialised a fixed
+`__federation` JSON envelope, `db-cluster` exported `SqlVecError` / `SqlVecErrorCode`,
+and `db-node` typed `EngineType` as a closed union of two engine brands and `custom`.
+Those are public API promises to one engine's vocabulary, not engine-agnostic
+middleware. IT-368 replaces each with a host-defined or callback-driven seam and makes
+the neutrality gate reject the old names.
+
+### Changes
+
+| Area             | Change                                                                                                                                                                                                                                                                                                                   | Files                                                                                                                                                                  |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Federation API   | deleted the two engine-named consumer adapters and their fixed JSON envelope; added `CallbackFederationConsumer` (`onReplicated`, `onConflict`, optional `hlc`) that passes `ReplicatedEntry` / `ConflictEntry` unchanged, observes the remote timestamp before the callback and propagates callback rejections verbatim | `packages/federation/src/integration/CallbackFederationConsumer.ts`, `packages/federation/src/index.ts`                                                                |
+| Cluster errors   | renamed `SqlVecError` → `ClusterError` and `SqlVecErrorCode` → `ClusterErrorCode` across throw sites, exports, tests and the API reference; codes and error semantics unchanged                                                                                                                                          | `packages/cluster/src/interfaces/types.ts`, `packages/cluster/src/index.ts`, `RaftAdapter.ts`, `EngineBackedReplica.ts`, `packages/cluster/docs/api-reference.md`      |
+| Node engine type | `EngineType` is now an open host-defined string (`custom` remains the default); provider docs and examples use neutral engine names                                                                                                                                                                                      | `packages/node/src/core/types.ts`, `packages/node/src/core/provider.ts`, `packages/node/docs/core/`                                                                    |
+| Neutrality gate  | `check-neutrality` rejects the two adapter names, `SqlVecError` and the closed `'sqlvec' \| 'graphvec'` union; self-test covers each lexeme                                                                                                                                                                              | `scripts/check-neutrality.mjs`, `scripts/check-neutrality.test.mjs`                                                                                                    |
+| Tests and docs   | 10 new cases at 100 % per dimension on the callback consumer; provider tests prove an arbitrary host engine name is preserved and the default is `custom`; consumer checklist records the no-vendor-export rule; three package changelogs carry the breaking entries                                                     | `packages/federation/src/integration/CallbackFederationConsumer.test.ts`, `packages/node/src/core/__tests__/provider.test.ts`, `docs/user-guide/consumer-checklist.md` |
+
+### Acceptance
+
+| Criterion         | Result                                                                                               |
+| ----------------- | ---------------------------------------------------------------------------------------------------- |
+| new-file coverage | `CallbackFederationConsumer.ts` 100 / 100 / 100 / 100                                                |
+| new unit cases    | callback consumer 10 / 10; provider engine-type 2 cases (arbitrary host name, omitted default)       |
+| static gates      | `check:neutrality`, `check:docs-api`, `check:doc-examples`, `check:public-types`, English, ESM green |
+| local preflight   | to be filled on the clean commit                                                                     |
+| CI run            | to be filled after the push                                                                          |
+
+### Residue
+
+`db-cluster` still carries the legacy PostgreSQL write-forwarding fallback (`setPgPorts`
+and the optional `pg` driver) beside its engine-neutral `forward` hook; removing that
+fallback is the next engine-neutrality step. Mutation targets are unchanged.

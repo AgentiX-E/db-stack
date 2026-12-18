@@ -11,8 +11,12 @@
 //  Component Identity
 // ══════════════════════════════════════════════════════════════════════
 
-/** Engine type identifier. Each database engine registers under a unique type. */
-export type EngineType = 'sqlvec' | 'graphvec' | 'custom';
+/**
+ * Engine type identifier. The stack names no engine: a host picks any string
+ * for its own database (the stack never reserves a vendor name), and `custom`
+ * is the default when a registration omits it.
+ */
+export type EngineType = 'custom' | (string & {});
 
 /** Component lifecycle phase. */
 export type LifecyclePhase = 'created' | 'starting' | 'started' | 'stopping' | 'stopped' | 'failed';
@@ -535,7 +539,7 @@ export interface MigrationPlan {
   targetVersion: number;
   /** Ordered list of pending migrations. */
   pending: MigrationDescriptor[];
-  /** Namespace (e.g., 'sqlvec', 'graphvec', or per-engine). */
+  /** Host-defined engine namespace for this migration plan. */
   namespace: string;
 }
 // ── Backwards-compatible aliases ──

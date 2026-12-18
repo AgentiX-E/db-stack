@@ -282,18 +282,8 @@ export type {
   IRaftTransport,
 } from './transport/TcpSecureTransport';
 
-export { SqlVecFederationConsumer } from './integration/SqlVecFederationConsumer';
-export type {
-  SqlVecFederationConsumerConfig,
-  FederationConsensusLayer,
-  FederationOutboxWriter,
-} from './integration/SqlVecFederationConsumer';
-
-export { GraphVecFederationConsumer } from './integration/GraphVecFederationConsumer';
-export type {
-  GraphVecFederationConsumerConfig,
-  IGraphVecConsensusProvider,
-} from './integration/GraphVecFederationConsumer';
+export { CallbackFederationConsumer } from './integration/CallbackFederationConsumer';
+export type { CallbackFederationConsumerConfig } from './integration/CallbackFederationConsumer';
 
 // Query routing and schema federation. The router assigns a query to nodes by load,
 // health and geography; the federator watches the schemas those nodes agree on and

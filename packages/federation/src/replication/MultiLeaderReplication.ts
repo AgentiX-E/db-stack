@@ -13,7 +13,7 @@
  *   - On success: markDelivered
  *   - On failure: markFailed (handles retry/DDL)
  *
- * Backoff strategy (matches graphvec-db topology):
+ * Backoff strategy (topology-aware):
  *   - intra-DC: 3s between retries
  *   - cross-DC: 60s between retries
  *   - edge: 300s between retries

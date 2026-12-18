@@ -28,7 +28,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { RaftAdapter, type RaftConfig } from '../../consensus/core/RaftAdapter';
-import { SqlVecError, SqlVecErrorCode } from '../../interfaces/types';
+import { ClusterError, ClusterErrorCode } from '../../interfaces/types';
 import { SwappableTransport } from '../../consensus/transport/SwappableTransport';
 
 function minimalConfig(overrides: Partial<RaftConfig> = {}): RaftConfig {
@@ -98,8 +98,8 @@ describe('RaftAdapter — propose / proposeAndWait force-leader & error paths', 
     const adapter = adapterWithNode(
       fakeNode({ submitCommand: () => Promise.resolve({ success: false, leaderId: '2' }) }),
     );
-    await expect(adapter.propose('data')).rejects.toThrow(SqlVecError);
-    await expect(adapter.propose('data')).rejects.toMatchObject({ code: SqlVecErrorCode.NOT_LEADER });
+    await expect(adapter.propose('data')).rejects.toThrow(ClusterError);
+    await expect(adapter.propose('data')).rejects.toMatchObject({ code: ClusterErrorCode.NOT_LEADER });
   });
 
   // AC 34.25
@@ -310,17 +310,17 @@ describe('RaftAdapter — getter try/catch isolation', () => {
     await expect(adapter.proposeAndWait('x')).rejects.toThrow(/Force-leader apply failed/);
   });
 
-  // AC 34.27c: _doPropose re-throws an SqlVecError from submitCommand verbatim.
-  it('proposeAndWait re-throws a SqlVecError from submitCommand', async () => {
+  // AC 34.27c: _doPropose re-throws an ClusterError from submitCommand verbatim.
+  it('proposeAndWait re-throws a ClusterError from submitCommand', async () => {
     const adapter = adapterWithNode(
       fakeNode({
         submitCommand: () => {
-          throw new SqlVecError('already-leader-switched', SqlVecErrorCode.NOT_LEADER);
+          throw new ClusterError('already-leader-switched', ClusterErrorCode.NOT_LEADER);
         },
       }),
     );
     await expect(adapter.proposeAndWait('data')).rejects.toMatchObject({
-      code: SqlVecErrorCode.NOT_LEADER,
+      code: ClusterErrorCode.NOT_LEADER,
       message: 'already-leader-switched',
     });
   });

@@ -61,7 +61,7 @@ import { EngineBackedReplica } from '../../engines/EngineBackedReplica';
 import { MemoryStorageEngine } from '../../engines/MemoryStorageEngine';
 import { SqliteStorage } from '../../consensus/storage/SqliteStorage';
 import { SqliteSnapshotStorage } from '../../consensus/storage/SqliteNodeStorage';
-import { SqlVecError, SqlVecErrorCode } from '../../interfaces/types';
+import { ClusterError, ClusterErrorCode } from '../../interfaces/types';
 import { generateClusterCerts } from '../../testing/test-certs';
 import { cleanupTempDir, createTempDir, getFreePorts } from '../../testing/test-utils';
 
@@ -226,9 +226,9 @@ describe('a restart whose engine is behind the log', () => {
       );
     running.push(restart);
 
-    expect(failure).toBeInstanceOf(SqlVecError);
-    const error = failure as SqlVecError;
-    expect(error.code).toBe(SqlVecErrorCode.FAILED_PRECONDITION);
+    expect(failure).toBeInstanceOf(ClusterError);
+    const error = failure as ClusterError;
+    expect(error.code).toBe(ClusterErrorCode.FAILED_PRECONDITION);
     expect(error.message).toContain(`holds a snapshot at index ${boundary}`);
     expect(error.message).toContain('registers no installSnapshot');
     // The message has to be actionable: the three ways out are in it.
@@ -276,9 +276,9 @@ describe('a restart whose engine is behind the log', () => {
       );
     running.push(restart);
 
-    expect(failure).toBeInstanceOf(SqlVecError);
-    const error = failure as SqlVecError;
-    expect(error.code).toBe(SqlVecErrorCode.FAILED_PRECONDITION);
+    expect(failure).toBeInstanceOf(ClusterError);
+    const error = failure as ClusterError;
+    expect(error.code).toBe(ClusterErrorCode.FAILED_PRECONDITION);
     expect(error.message).toContain(`applied to index ${boundary}`);
     expect(error.message).toContain('the application reports 0');
     expect(error.message).toContain(`The ${boundary} entries in between`);
@@ -408,9 +408,9 @@ describe('a restart whose engine is behind the log', () => {
       (err: unknown) => err,
     );
 
-    expect(failure).toBeInstanceOf(SqlVecError);
-    const error = failure as SqlVecError;
-    expect(error.code).toBe(SqlVecErrorCode.FAILED_PRECONDITION);
+    expect(failure).toBeInstanceOf(ClusterError);
+    const error = failure as ClusterError;
+    expect(error.code).toBe(ClusterErrorCode.FAILED_PRECONDITION);
     // Both positions, and the tear named as a cause: an operator reading this must
     // not be told the node "applied entries without telling the application" when
     // what actually happened is that the snapshot never carried them.
@@ -473,10 +473,10 @@ describe('a restart whose engine is behind the log', () => {
       );
     running.push(adapter);
 
-    expect(failure).toBeInstanceOf(SqlVecError);
-    expect((failure as SqlVecError).code).toBe(SqlVecErrorCode.INVALID_ARGUMENT);
-    expect((failure as SqlVecError).message).toContain('returned undefined');
-    expect((failure as SqlVecError).message).toContain('non-negative log index');
+    expect(failure).toBeInstanceOf(ClusterError);
+    expect((failure as ClusterError).code).toBe(ClusterErrorCode.INVALID_ARGUMENT);
+    expect((failure as ClusterError).message).toContain('returned undefined');
+    expect((failure as ClusterError).message).toContain('non-negative log index');
   });
   it('AC 72.10: a provider that fails during a status read leaves the rest of the status standing', async () => {
     const storagePath = join(newDir(), 'raft.db');

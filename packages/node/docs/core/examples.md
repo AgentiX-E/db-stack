@@ -49,20 +49,20 @@ startup().then((registry) => {
 ```typescript
 const registry = new ProviderRegistry();
 
-// sqlvec engine — high priority
-registry.register(IRepository, new SqlvecRepository(), {
-  engineType: 'sqlvec',
+// engine A — high priority
+registry.register(IRepository, new EngineARepository(), {
+  engineType: 'engine-a',
   priority: 50,
 });
 
-// graphvec engine — lower priority (fallback)
-registry.register(IRepository, new GraphvecRepository(), {
-  engineType: 'graphvec',
+// engine B — lower priority (fallback)
+registry.register(IRepository, new EngineBRepository(), {
+  engineType: 'engine-b',
   priority: 30,
 });
 
-// sqlvec wins for default lookup
-const repo = registry.get(IRepository); // returns SqlvecRepository
+// engine A wins for default lookup
+const repo = registry.get(IRepository); // returns EngineARepository
 ```
 
 ## Token Namespace Convention

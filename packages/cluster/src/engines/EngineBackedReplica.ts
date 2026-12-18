@@ -28,7 +28,7 @@
 
 import type { ApplyEntry, IShardReplica } from '../interfaces/IShardReplica';
 import type { IStorageEngine } from '../interfaces/IStorageEngine';
-import { SqlVecError, SqlVecErrorCode } from '../interfaces/types';
+import { ClusterError, ClusterErrorCode } from '../interfaces/types';
 import { crc32 } from '../consensus/helpers/crc32';
 import { getErrorMessage } from '../consensus/helpers/errorUtils';
 
@@ -72,9 +72,9 @@ export interface SnapshotEnvelope {
 export function encodeSnapshotEnvelope(envelope: SnapshotEnvelope): Buffer {
   const { shardId, index, term, payload } = envelope;
   if (!Number.isSafeInteger(index) || index < 0) {
-    throw new SqlVecError(
+    throw new ClusterError(
       `Cannot frame snapshot: index ${index} is not a safe non-negative integer`,
-      SqlVecErrorCode.INVALID_ARGUMENT,
+      ClusterErrorCode.INVALID_ARGUMENT,
     );
   }
   const header = Buffer.alloc(HEADER_SIZE);
@@ -95,26 +95,26 @@ export function encodeSnapshotEnvelope(envelope: SnapshotEnvelope): Buffer {
  */
 export function decodeSnapshotEnvelope(buffer: Buffer, expectedShardId?: number): SnapshotEnvelope {
   if (buffer.length < HEADER_SIZE) {
-    throw new SqlVecError(
+    throw new ClusterError(
       `Snapshot is truncated: ${buffer.length} bytes is shorter than the ${HEADER_SIZE}-byte envelope header`,
-      SqlVecErrorCode.INVALID_ARGUMENT,
+      ClusterErrorCode.INVALID_ARGUMENT,
     );
   }
   if (!buffer.subarray(0, 4).equals(MAGIC)) {
-    throw new SqlVecError('Snapshot is not a db-cluster snapshot: bad magic', SqlVecErrorCode.INVALID_ARGUMENT);
+    throw new ClusterError('Snapshot is not a db-cluster snapshot: bad magic', ClusterErrorCode.INVALID_ARGUMENT);
   }
   const version = buffer.readUInt16BE(4);
   if (version !== SNAPSHOT_ENVELOPE_VERSION) {
-    throw new SqlVecError(
+    throw new ClusterError(
       `Unsupported snapshot envelope version ${version} (this build writes ${SNAPSHOT_ENVELOPE_VERSION})`,
-      SqlVecErrorCode.FAILED_PRECONDITION,
+      ClusterErrorCode.FAILED_PRECONDITION,
     );
   }
   const shardId = buffer.readUInt32BE(6);
   if (expectedShardId !== undefined && shardId !== expectedShardId) {
-    throw new SqlVecError(
+    throw new ClusterError(
       `Snapshot belongs to shard ${shardId}, not ${expectedShardId}`,
-      SqlVecErrorCode.FAILED_PRECONDITION,
+      ClusterErrorCode.FAILED_PRECONDITION,
     );
   }
   const index = Number(buffer.readBigUInt64BE(10));
@@ -123,9 +123,9 @@ export function decodeSnapshotEnvelope(buffer: Buffer, expectedShardId?: number)
   const payload = buffer.subarray(HEADER_SIZE);
   const actualCrc = crc32.unsigned(payload);
   if (actualCrc !== expectedCrc) {
-    throw new SqlVecError(
+    throw new ClusterError(
       `Snapshot payload is corrupt: CRC32 ${actualCrc.toString(16)} does not match header ${expectedCrc.toString(16)}`,
-      SqlVecErrorCode.INTERNAL,
+      ClusterErrorCode.INTERNAL,
     );
   }
   return { shardId, index, term, payload };
@@ -224,17 +224,17 @@ export class EngineBackedReplica implements IShardReplica {
   private async applyOnce(entry: ApplyEntry): Promise<void> {
     const { index } = entry;
     if (!Number.isSafeInteger(index) || index < 0) {
-      throw new SqlVecError(
+      throw new ClusterError(
         `Entry index ${index} is not a safe non-negative integer`,
-        SqlVecErrorCode.INVALID_ARGUMENT,
+        ClusterErrorCode.INVALID_ARGUMENT,
       );
     }
     if (this._restoreFailure !== null) {
-      throw new SqlVecError(
+      throw new ClusterError(
         `Refusing to apply index ${index}: the last snapshot install failed ` +
           `(${getErrorMessage(this._restoreFailure)}), so the state the snapshot covered was never restored. ` +
           'Applying past it would leave this replica with a current applied index and a hole in its state.',
-        SqlVecErrorCode.INTERNAL_ERROR,
+        ClusterErrorCode.INTERNAL_ERROR,
         { cause: this._restoreFailure },
       );
     }
@@ -299,14 +299,17 @@ export class EngineBackedReplica implements IShardReplica {
     const subEntries: DecodedBatchSub[] = [];
     for (const raw of record['entries'] as unknown[]) {
       if (raw === null || typeof raw !== 'object') {
-        throw new SqlVecError('proposeBatch entry contains a non-object sub-entry', SqlVecErrorCode.INVALID_ARGUMENT);
+        throw new ClusterError('proposeBatch entry contains a non-object sub-entry', ClusterErrorCode.INVALID_ARGUMENT);
       }
       const sub = raw as Record<string, unknown>;
       if (typeof sub['msgId'] !== 'string' || sub['msgId'].trim() === '') {
-        throw new SqlVecError('proposeBatch sub-entry is missing a non-empty msgId', SqlVecErrorCode.INVALID_ARGUMENT);
+        throw new ClusterError(
+          'proposeBatch sub-entry is missing a non-empty msgId',
+          ClusterErrorCode.INVALID_ARGUMENT,
+        );
       }
       if (typeof sub['data'] !== 'string') {
-        throw new SqlVecError('proposeBatch sub-entry data must be a string', SqlVecErrorCode.INVALID_ARGUMENT);
+        throw new ClusterError('proposeBatch sub-entry data must be a string', ClusterErrorCode.INVALID_ARGUMENT);
       }
       subEntries.push({
         msgId: sub['msgId'] as string,

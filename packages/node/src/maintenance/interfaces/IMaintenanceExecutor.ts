@@ -53,24 +53,24 @@ export interface IMaintenanceExecutor {
   /**
    * Run VACUUM — reclaim storage space.
    *
-   * sqlvec-db: wraps PRAGMA incremental_vacuum + PRAGMA optimize / full VACUUM
-   * graphvec-db: triggers graph engine compaction
+   * SQL engines: wrap their incremental vacuum / optimize statements
+   * graph engines: trigger their compaction pass
    */
   vacuum(options: VacuumOptions): Promise<MaintenanceResult>;
 
   /**
    * Run ANALYZE — update query planner statistics.
    *
-   * sqlvec-db: runs ANALYZE on target tables
-   * graphvec-db: updates graph index metadata
+   * SQL engines: refresh planner statistics for the target tables
+   * graph engines: refresh index metadata
    */
   analyze(options: AnalyzeOptions): Promise<MaintenanceResult>;
 
   /**
    * Run REINDEX — rebuild indexes to eliminate fragmentation.
    *
-   * sqlvec-db: drop + recreate index by stored DDL
-   * graphvec-db: rebuild graph index structures
+   * SQL engines: drop + recreate an index from its stored DDL
+   * graph engines: rebuild index structures
    */
   reindex(options: ReindexOptions): Promise<MaintenanceResult>;
 

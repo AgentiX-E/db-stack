@@ -1883,42 +1883,49 @@ applies per key, so an entry without one cannot be routed.
 The conflict report handed to a consumer: `key`, `localValue`, `remoteValue`,
 `localHlc`, `remoteHlc`, `sourceDc`.
 
-## Engine adapters
+## Callback consumer
 
-### `SqlVecFederationConsumer`
-
-An `IFederationConsumer` for SQL engines that expose a Raft group: it proposes
-the replicated entry into the local group and applies the HLC stamp on the way
-in. Its configuration supplies the propose callback, the local HLC and a
-conflict hook.
+The federation layer names no engine. `IFederationConsumer` is the two-method
+seam a host implements, and `CallbackFederationConsumer` is the callback-driven
+implementation for hosts that would rather pass functions than a class:
 
 ```typescript
-class SqlVecFederationConsumer implements IFederationConsumer {
-  constructor(config: SqlVecFederationConsumerConfig);
+class CallbackFederationConsumer implements IFederationConsumer {
+  constructor(config: CallbackFederationConsumerConfig);
   proposeReplicated(entry: ReplicatedEntry): Promise<void>;
   onConflict(conflict: ConflictEntry): Promise<void>;
 }
 ```
 
-### `GraphVecFederationConsumer`
+`CallbackFederationConsumerConfig` carries two required callbacks and one
+optional clock:
 
-The same contract for graph engines, whose apply step is keyed by vertex or edge
-rather than by a SQL statement, and whose conflict hook can rewrite an edge
-instead of a row.
+| Member         | Contract                                                                                    |
+| -------------- | ------------------------------------------------------------------------------------------- |
+| `onReplicated` | Receives the `ReplicatedEntry` object unchanged; the host decides how its engine applies it |
+| `onConflict`   | Receives the `ConflictEntry` unchanged; the host resolves, records or forwards it           |
+| `hlc`          | Optional `{ observe }` clock; the remote timestamp is observed before `onReplicated` runs   |
+
+Both callbacks may be synchronous or asynchronous and are awaited either way.
+The entry is handed over as the object the manager built — this class does not
+serialise it or wrap it in a payload envelope, so a SQL engine can propose it
+into a Raft group while a graph engine rewrites an edge from the same fields.
+A rejection from either callback propagates verbatim, which makes the manager
+fail the write instead of losing the notification.
 
 ```typescript
-class GraphVecFederationConsumer implements IFederationConsumer {
-  constructor(config: GraphVecFederationConsumerConfig);
-  proposeReplicated(entry: ReplicatedEntry): Promise<void>;
-  onConflict(conflict: ConflictEntry): Promise<void>;
-}
-```
+import { CallbackFederationConsumer } from '@agentix-e/db-federation';
 
-`GraphVecFederationConsumerConfig` also accepts an
-`IGraphVecConsensusProvider` — the seam (`propose`, `isLeader`) a graph
-engine exposes instead of a Raft group. The consumer owns the `HLC` (passed
-in as `config.hlc`) and observes the source timestamp on every replicated
-entry; the provider only proposes values and reports local leadership.
+const consumer = new CallbackFederationConsumer({
+  hlc: localClock,
+  onReplicated: async (entry) => {
+    await myEngine.apply(entry.key, entry.data, entry.hlcTimestamp);
+  },
+  onConflict: async (conflict) => {
+    await myConflictLog.record(conflict.key, conflict.localValue, conflict.remoteValue);
+  },
+});
+```
 
 ## Ordered decisions across sites
 

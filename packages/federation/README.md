@@ -89,7 +89,7 @@ solves three problems that a single consensus group cannot:
 ```
 ┌───────────────────────────────────────────────────────────┐
 │                    Your Application                       │
-│        (sqlvec-db / graphvec-db / custom clients)         │
+│        (any engine or client, via callbacks)              │
 ├───────────────────────────────────────────────────────────┤
 │                  Federation Manager                       │
 │      Top-level orchestrator — lifecycle, wiring           │
@@ -116,25 +116,25 @@ solves three problems that a single consensus group cannot:
 
 ## Core Modules
 
-| Module                     | Path               | Description                                                                                                                                     |
-| -------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| **ExactlyOnceCDCPipeline** | `src/replication/` | Primary CDC pipeline with exactly-once guarantees                                                                                               |
-| **createCDCPipeline**      | `src/composition/` | Composition root — refuses a simulated source unless `allowSimulated` is set                                                                    |
-| **CDCEngine**              | `src/replication/` | Change data capture engine — table watching, polling                                                                                            |
-| **CDCManager**             | `src/core/`        | One change-capture engine per remote DC, with lag backpressure                                                                                  |
-| **CDCPublicationRegistry** | `src/replication/` | Publication and subscription catalogue (records destinations, delivers nothing)                                                                 |
-| **CDCSubscriptionPump**    | `src/replication/` | Resolves each subscription's DSN to an `ICDCSink` and delivers engine changes to it, in order, once each                                        |
-| **CDCFailureInjector**     | `src/testing/`     | Published from `@agentix-e/db-federation/testing`: wraps any sink and injects the faults you name, so you can check the delivery rules yourself |
-| **runFederationConformance** | `src/testing/`   | Published from `@agentix-e/db-federation/testing`: framework-neutral conformance suite for the capture, outbox and transport adapter seams |
-| **CDCSinkResolver**        | `src/replication/` | Retry, batch splitting and health around any `ICDCSink`                                                                                         |
-| **OutboxStore**            | `src/replication/` | LMDB-backed outbox with batch read/write                                                                                                        |
-| **DedupRing**              | `src/replication/` | In-memory deduplication ring with configurable TTL                                                                                              |
-| **MultiLeaderReplication** | `src/replication/` | Multi-leader setup with conflict resolution                                                                                                     |
-| **ConflictResolver**       | `src/replication/` | LWW, CRDT-merge, and custom conflict strategies                                                                                                 |
-| **AntiEntropy**            | `src/replication/` | Merkle-tree based reconciliation and gap repair                                                                                                 |
-| **InMemoryCDCSink**        | `src/replication/` | Reference `ICDCSink` that keeps what it is given, for tests and development                                                                     |
-| **RoutedDecisionLog**      | `src/decisions/`   | Routes each decision to the site that owns the key; refuses with `E_NOT_ORDERED` instead of deciding locally                                    |
-| **migrateDecision**        | `src/decisions/`   | Hands a key from one site to another: quiesce, adopt, and only then change the ring                                                             |
+| Module                       | Path               | Description                                                                                                                                     |
+| ---------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| **ExactlyOnceCDCPipeline**   | `src/replication/` | Primary CDC pipeline with exactly-once guarantees                                                                                               |
+| **createCDCPipeline**        | `src/composition/` | Composition root — refuses a simulated source unless `allowSimulated` is set                                                                    |
+| **CDCEngine**                | `src/replication/` | Change data capture engine — table watching, polling                                                                                            |
+| **CDCManager**               | `src/core/`        | One change-capture engine per remote DC, with lag backpressure                                                                                  |
+| **CDCPublicationRegistry**   | `src/replication/` | Publication and subscription catalogue (records destinations, delivers nothing)                                                                 |
+| **CDCSubscriptionPump**      | `src/replication/` | Resolves each subscription's DSN to an `ICDCSink` and delivers engine changes to it, in order, once each                                        |
+| **CDCFailureInjector**       | `src/testing/`     | Published from `@agentix-e/db-federation/testing`: wraps any sink and injects the faults you name, so you can check the delivery rules yourself |
+| **runFederationConformance** | `src/testing/`     | Published from `@agentix-e/db-federation/testing`: framework-neutral conformance suite for the capture, outbox and transport adapter seams      |
+| **CDCSinkResolver**          | `src/replication/` | Retry, batch splitting and health around any `ICDCSink`                                                                                         |
+| **OutboxStore**              | `src/replication/` | LMDB-backed outbox with batch read/write                                                                                                        |
+| **DedupRing**                | `src/replication/` | In-memory deduplication ring with configurable TTL                                                                                              |
+| **MultiLeaderReplication**   | `src/replication/` | Multi-leader setup with conflict resolution                                                                                                     |
+| **ConflictResolver**         | `src/replication/` | LWW, CRDT-merge, and custom conflict strategies                                                                                                 |
+| **AntiEntropy**              | `src/replication/` | Merkle-tree based reconciliation and gap repair                                                                                                 |
+| **InMemoryCDCSink**          | `src/replication/` | Reference `ICDCSink` that keeps what it is given, for tests and development                                                                     |
+| **RoutedDecisionLog**        | `src/decisions/`   | Routes each decision to the site that owns the key; refuses with `E_NOT_ORDERED` instead of deciding locally                                    |
+| **migrateDecision**          | `src/decisions/`   | Hands a key from one site to another: quiesce, adopt, and only then change the ring                                                             |
 
 ---
 
@@ -154,10 +154,10 @@ solves three problems that a single consensus group cannot:
 ## Testing
 
 ```bash
-npm test    # 2 325 tests, 177 test files
+npm test    # 2 323 tests, 176 test files
 ```
 
-- **177 test files, 2 325 tests** — unit, integration, batch, performance, chaos
+- **176 test files, 2 323 tests** — unit, integration, batch, performance, chaos
 - **CDC exactly-once chaos tests** — crash & restart resilience
 - **Cross-repo end-to-end** — db-node + db-cluster + db-federation integration
 - **Stage isolation chaos** — fault injection & latency validation

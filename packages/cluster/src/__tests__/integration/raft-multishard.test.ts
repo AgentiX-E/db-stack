@@ -15,7 +15,7 @@
 
 import { describe, it, expect, afterAll } from 'vitest';
 import { RaftAdapter } from '../../consensus/core/RaftAdapter';
-import { SqlVecError, SqlVecErrorCode } from '../../interfaces/types';
+import { ClusterError, ClusterErrorCode } from '../../interfaces/types';
 import { generateClusterCerts } from './test-certs';
 import { getFreePorts, createTempDir, cleanupTempDir } from './test-utils';
 import { awaitAgreement } from '../../testing/convergence';
@@ -337,13 +337,13 @@ describe('Multi-shard Raft cluster', () => {
 
     // Propose to follower — should throw NOT_LEADER
     const proposePromise = follower!.adapter.propose('should-fail');
-    await expect(proposePromise).rejects.toThrow(SqlVecError);
+    await expect(proposePromise).rejects.toThrow(ClusterError);
 
     try {
       await follower!.adapter.propose('should-fail');
     } catch (err: any) {
-      expect(err).toBeInstanceOf(SqlVecError);
-      expect((err as SqlVecError).code).toBe(SqlVecErrorCode.NOT_LEADER);
+      expect(err).toBeInstanceOf(ClusterError);
+      expect((err as ClusterError).code).toBe(ClusterErrorCode.NOT_LEADER);
       expect(err.message).toContain('Not the Raft leader');
     }
   }, 40_000);

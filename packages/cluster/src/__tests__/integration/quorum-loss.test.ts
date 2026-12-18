@@ -29,7 +29,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { TestCluster, type TestNode } from '../../testing/TestCluster';
 import { PartitionTransport } from '../../testing/partition';
 import { pollUntil } from '../../testing/convergence';
-import { SqlVecError, SqlVecErrorCode } from '../../interfaces/types';
+import { ClusterError, ClusterErrorCode } from '../../interfaces/types';
 
 const CLUSTER_TIMEOUT = 180_000;
 
@@ -122,11 +122,13 @@ describe('quorum loss', () => {
       );
 
       const started = Date.now();
-      const error = (await leader.adapter.proposeAndWait('while-isolated').catch((err: unknown) => err)) as SqlVecError;
+      const error = (await leader.adapter
+        .proposeAndWait('while-isolated')
+        .catch((err: unknown) => err)) as ClusterError;
       const elapsed = Date.now() - started;
 
-      expect(error).toBeInstanceOf(SqlVecError);
-      expect(error.code).toBe(SqlVecErrorCode.QUORUM_FAILED);
+      expect(error).toBeInstanceOf(ClusterError);
+      expect(error.code).toBe(ClusterErrorCode.QUORUM_FAILED);
       expect(error.message).toMatch(/quorum/i);
       // The old behaviour was a 5 028 ms refusal from the library's own commit wait.
       // A refusal that arrives after the client has already timed out is not a signal.

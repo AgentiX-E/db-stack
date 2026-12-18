@@ -1,7 +1,7 @@
 /**
  * OutboxStore — Durable LMDB-backed outbox for cross-DC replication.
  *
- * Design principles (from sqlvec-db OutboxManager, stripped to essentials):
+ * Design principles:
  *   1. Entries are written BEFORE returning to caller (crash-safe, WAL consistency)
  *   2. O(1) ACK/delivery tracking via msgId → index in separate databases
  *   3. At-least-once delivery: retry with dedup on the receiving side
@@ -31,7 +31,7 @@
  * one `transactionSync` per operation makes the write atomic across every
  * index and reduces it to a single fsync.
  *
- * Differences from sqlvec-db OutboxManager (more complex, per-target DC indices):
+ * Scope:
  *   - Federation OutboxStore is simpler: flat pending queue, no per-DC index
  *   - Multi-DC routing is handled at the MultiLeaderReplication layer, not in the store
  *   - No per-peer outbox work partitioning — the store is a shared durable queue

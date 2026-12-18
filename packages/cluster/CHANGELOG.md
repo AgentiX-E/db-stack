@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking: `SqlVecError` and `SqlVecErrorCode` are now `ClusterError` and
+  `ClusterErrorCode`.** The error type carried the name of one historical host engine
+  across a package that is engine-agnostic; the `code` values and the `name` field are
+  otherwise unchanged, and every throw site now names the neutral class. Consumers that
+  matched on the class name should import `ClusterError` / `ClusterErrorCode`.
+
 ### Fixed
 
 - **A peer that has not opened its listener yet is no longer a dead peer.** `PeerCircuitBreaker`
@@ -38,15 +46,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `minTs` stays an explicit instant for a caller that genuinely means one. `nowMs` on the frame
   no longer derives anything and is instead reported:
 
-  | Witness field | Meaning |
-  | --- | --- |
-  | `nowMs` | this node's instant, the clock the bound was judged on |
+  | Witness field | Meaning                                                                  |
+  | ------------- | ------------------------------------------------------------------------ |
+  | `nowMs`       | this node's instant, the clock the bound was judged on                   |
   | `clockSkewMs` | the caller's stated clock minus that instant, when the frame carried one |
 
   A frame that states a duration and no instant — `{maxStaleMs}` alone — is now judged instead
   of refused with `E_CAPABILITY_GAP`. `StalenessWitness.stalenessMs` is a duration and can no
   longer be negative. `strong` mode is untouched: it compares indexes and never consults a
-  clock. A caller that relied on its own `nowMs` to *weaken* the bound loses that; the same
+  clock. A caller that relied on its own `nowMs` to _weaken_ the bound loses that; the same
   caller can read `clockSkewMs` to see the drift it was paying for.
 
 - **Breaking:** `IOutboxWriter` declares `append`, and only `append`.** This changelog announced
@@ -66,10 +74,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking: the SQL read path judges the bound on the node's clock, and names the caller's clock
   for what it is.** The entry above closed this at the frame. One layer below, `proposeRead()` with
   `mode: 'bounded_stale'` forwarded `nowMs` to `RaftGroup.readBoundedStale()`, which used it as
-  *the* clock: for `requiredTs`, for the witness's `nowMs`, and for the age it reported. Three
+  _the_ clock: for `requiredTs`, for the witness's `nowMs`, and for the age it reported. Three
   processes over mTLS, leader and one follower killed, survivor holding a 3000 ms-old proof: a
   caller 5 s behind was **served** under a 500 ms bound and told `stalenessMs: 0` while the
-  witness carried a `closedTs` 2000 ms *after* its own `nowMs`; a caller 5 s ahead was **refused**
+  witness carried a `closedTs` 2000 ms _after_ its own `nowMs`; a caller 5 s ahead was **refused**
   a 5 s bound for that same proof.
 
   `ReadModeOptions.nowMs` is now `ReadModeOptions.callerNowMs`, and `RaftGroup.readBoundedStale()`

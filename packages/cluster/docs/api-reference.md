@@ -470,12 +470,12 @@ engine returns.
 Four arrangements answer a read, and they differ in what they spend and what they
 promise. The fourth is the one a follower can honour without contacting anybody:
 
-| Arrangement                        | Needs                                   | Answers with                                  |
-| ---------------------------------- | --------------------------------------- | --------------------------------------------- |
-| `readBytes()` + engine handler     | a `setReadHandler()` on this shard      | the engine's own bytes, applied to this node  |
-| `read()` on the leader with a lease | `readLeaseMs` plus a majority answering | state at the commit index, proof included     |
-| `read()` on a follower             | `readQuorum <= 1`                       | whatever the replica holds — **no bound**     |
-| `proposeRead(…, { mode: 'bounded_stale', maxStaleMs })` | a leader message in the last `maxStaleMs` | rows plus the numbers they were served at |
+| Arrangement                                             | Needs                                     | Answers with                                 |
+| ------------------------------------------------------- | ----------------------------------------- | -------------------------------------------- |
+| `readBytes()` + engine handler                          | a `setReadHandler()` on this shard        | the engine's own bytes, applied to this node |
+| `read()` on the leader with a lease                     | `readLeaseMs` plus a majority answering   | state at the commit index, proof included    |
+| `read()` on a follower                                  | `readQuorum <= 1`                         | whatever the replica holds — **no bound**    |
+| `proposeRead(…, { mode: 'bounded_stale', maxStaleMs })` | a leader message in the last `maxStaleMs` | rows plus the numbers they were served at    |
 
 The third row is the arrangement this section is about: it is cheap, and until
 IT-287 it was unbounded, so a replica that had been cut off for an hour answered
@@ -492,16 +492,14 @@ sent yet, one for the delivery. No clock synchronisation between nodes is involv
 (both timestamps are the follower's own), and nothing is written to the log.
 
 ```typescript
-const { rows, witness } = await manager.proposeRead(
-  shardId,
-  'SELECT value FROM kv WHERE key = ?',
-  [key],
-  { mode: 'bounded_stale', maxStaleMs: 1_000 },
-);
+const { rows, witness } = await manager.proposeRead(shardId, 'SELECT value FROM kv WHERE key = ?', [key], {
+  mode: 'bounded_stale',
+  maxStaleMs: 1_000,
+});
 
 witness.stalenessMs; // how much older than "now" the answer may be
 witness.closedIndex; // the log position the proof rests on
-witness.marginMs;    // the assumption: two heartbeats
+witness.marginMs; // the assumption: two heartbeats
 ```
 
 A bound the node cannot meet is refused rather than rounded, and the refusal is a
@@ -517,13 +515,13 @@ class BoundedStaleReadError extends Error {
 }
 ```
 
-| `reason`                 | Meaning                                                        | What to do                                         |
-| ------------------------ | -------------------------------------------------------------- | -------------------------------------------------- |
-| `E_STALE_BOUND_EXCEEDED` | the newest evidence is older than `maxStaleMs` allows          | retry, widen the bound, or read from the leader     |
-| `E_NO_CLOSED_TS`         | no leader message has ever been observed on this node          | wait for the group to elect, or read from the leader |
-| `E_CAPABILITY_GAP`       | the mode was requested without `maxStaleMs`                    | state the bound — an unbounded "bounded" read is the third row above |
+| `reason`                 | Meaning                                               | What to do                                                           |
+| ------------------------ | ----------------------------------------------------- | -------------------------------------------------------------------- |
+| `E_STALE_BOUND_EXCEEDED` | the newest evidence is older than `maxStaleMs` allows | retry, widen the bound, or read from the leader                      |
+| `E_NO_CLOSED_TS`         | no leader message has ever been observed on this node | wait for the group to elect, or read from the leader                 |
+| `E_CAPABILITY_GAP`       | the mode was requested without `maxStaleMs`           | state the bound — an unbounded "bounded" read is the third row above |
 
-A leader is the trivial case of the same question: its own commit index *is* current,
+A leader is the trivial case of the same question: its own commit index _is_ current,
 so its witness reports `stalenessMs: 0` and `marginMs: 0`, and the bound is still
 required — the mode is about stating one.
 
@@ -2393,17 +2391,17 @@ to develop the bug.
 
 ## Errors and enums
 
-### `SqlVecError`
+### `ClusterError`
 
 The error type thrown across the package boundary. It carries a stable `code`
-from `SqlVecErrorCode` and preserves `cause`, so a caller can distinguish a
+from `ClusterErrorCode` and preserves `cause`, so a caller can distinguish a
 retryable failure (port in use, `ENOENT`) from a fatal one without matching on
 message text.
 
 ```typescript
-class SqlVecError extends Error {
-  constructor(message: string, code?: SqlVecErrorCode, options?: { cause?: unknown });
-  readonly code: SqlVecErrorCode;
+class ClusterError extends Error {
+  constructor(message: string, code?: ClusterErrorCode, options?: { cause?: unknown });
+  readonly code: ClusterErrorCode;
 }
 ```
 
@@ -2439,11 +2437,11 @@ class ReadPathUnavailableError extends Error {
 }
 ```
 
-| `reason`                   | Thrown by                                 | Remedy                                                        |
-| -------------------------- | ----------------------------------------- | ------------------------------------------------------------- |
-| `engine-handler-installed` | `read()`, `proposeRead()`                 | Use `readBytes()`; the engine speaks its own format           |
-| `no-sql-port`              | `read()`, `proposeRead()`                 | Implement `sqlQuery()`, or install a handler and read bytes   |
-| `no-read-handler`          | `readBytes()`                             | Call `setReadHandler()`, or read SQL through `read()`         |
+| `reason`                   | Thrown by                 | Remedy                                                      |
+| -------------------------- | ------------------------- | ----------------------------------------------------------- |
+| `engine-handler-installed` | `read()`, `proposeRead()` | Use `readBytes()`; the engine speaks its own format         |
+| `no-sql-port`              | `read()`, `proposeRead()` | Implement `sqlQuery()`, or install a handler and read bytes |
+| `no-read-handler`          | `readBytes()`             | Call `setReadHandler()`, or read SQL through `read()`       |
 
 ### `ConsensusRole`
 
@@ -2458,7 +2456,7 @@ The three Raft roles: `ConsensusRole.Follower`, `ConsensusRole.Candidate`,
 | `Membership` / `MembershipChange` / `MembershipChangeResult`                             | Voters, learners, the change being proposed, and whether it committed                                                                                                                                     |
 | `QuorumHealth`                                                                           | Window size, majority, whether a quorum was heard inside it, and which peers were not                                                                                                                     |
 | `ReadProof` / `ReadProofAbsence`                                                         | Whether a node may answer a read locally, the index to reach first, and the five reasons it may not                                                                                                       |
-| `ReadPath` / `ReadPathAbsence` / `SqlReadPort`                                            | Which of the three read arrangements a shard has — engine bytes, a SQL port, or neither — and why                                                                                                          |
+| `ReadPath` / `ReadPathAbsence` / `SqlReadPort`                                           | Which of the three read arrangements a shard has — engine bytes, a SQL port, or neither — and why                                                                                                         |
 | `CommittedEntry`                                                                         | `{ index, term, data }` — a log position and its payload                                                                                                                                                  |
 | `ApplyEntry`                                                                             | The entry shape a replica applies, including the idempotency `msgId`                                                                                                                                      |
 | `EngineIOHooks` / `EngineReadHandler` / `EntryForwardHandler` / `LeaderLocalityResolver` | Engine-supplied read, forward and locality callbacks that carry opaque bytes without SQL or PG-port assumptions                                                                                           |
@@ -2479,7 +2477,7 @@ The three Raft roles: `ConsensusRole.Follower`, `ConsensusRole.Candidate`,
 | `RaftMessage` / `RaftEntry`                                                              | The wire shape a transport sends: numeric `msgType`, decimal-string ids, and the entries it carries                                                                                                       |
 | `FramesDroppedEvent`                                                                     | Why the transport discarded frames: `buffer-full` or `flush-failed`, with the count and the head of the oldest                                                                                            |
 | `RaftConsensusPhase`                                                                     | The phase a joint-consensus transition is in: `stable`, `joint`, `transitional`                                                                                                                           |
-| `SqlVecErrorCode`                                                                        | The stable codes `SqlVecError` carries across the package boundary                                                                                                                                        |
+| `ClusterErrorCode`                                                                       | The stable codes `ClusterError` carries across the package boundary                                                                                                                                       |
 | `OperationResult`                                                                        | `{ success, error? }` — the sharding layer's non-throwing result                                                                                                                                          |
 
 ## Where the exhaustive list lives

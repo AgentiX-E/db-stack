@@ -12,9 +12,8 @@
  * The replicate() method is now the write hot path:
  *   conflict resolution → outbox → replication → CDC event
  *
- * Consumers (sqlvec-db, graphvec-db) register via registerConsumer() to:
- *   - Receive replicated entries for local Raft proposal
- *   - Provide HLC for timestamp attachment
+ * Consumers register via registerConsumer() to:
+ *   - Receive replicated entries for local application (any engine, via callbacks)
  *   - Receive conflict resolution notifications
  */
 
@@ -1234,7 +1233,7 @@ export class FederationManager {
   }
 
   /**
-   * Register a downstream consumer (sqlvec-db or graphvec-db adapter).
+   * Register a downstream consumer that applies replicated entries to its engine.
    */
   registerConsumer(consumer: IFederationConsumer): void {
     this.consumers.push(consumer);

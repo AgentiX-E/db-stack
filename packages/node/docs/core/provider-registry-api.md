@@ -3,7 +3,7 @@
 ## Constructor
 
 ```typescript
-new ProviderRegistry()
+new ProviderRegistry();
 ```
 
 Creates an empty provider registry with lifecycle phase `'created'`.
@@ -17,11 +17,13 @@ Creates an empty provider registry with lifecycle phase `'created'`.
 Register a provider instance under an interface token.
 
 **Parameters:**
+
 - `iface` — Typed interface token (created via `token<T>(namespace)`)
 - `instance` — Concrete implementation of T
 - `options` — Optional `{ engineType?: EngineType; priority?: number; name?: string }`
 
 **Behavior:**
+
 - If a higher-priority registration already exists for the same token, the new registration is stored but `get()` still returns the highest-priority instance
 - Priority defaults to `0`
 - Provider is not started automatically
@@ -123,6 +125,7 @@ class ProviderStopError extends Error {
 Create a typed interface token.
 
 **Parameters:**
+
 - `namespace` — Human-readable identifier string (e.g., `'db-ops.health.probe'`)
 
 **Returns:** An `InterfaceToken<T>` instance with a `namespace` property.
@@ -166,10 +169,10 @@ produces two entries, one of them unreachable, and nothing reports it.
 
 ```typescript
 try {
-  registry.registerUnique(IHealthProbe, probe, { name: 'health.graphvec' });
+  registry.registerUnique(IHealthProbe, probe, { name: 'health.engine-b' });
 } catch (error) {
-  // E_PROVIDER_DUPLICATE: "health.graphvec" cannot be registered for token
-  // "health.probe" — "health.sqlvec" already holds it; two providers under one
+  // E_PROVIDER_DUPLICATE: "health.engine-b" cannot be registered for token
+  // "health.probe" — "health.engine-a" already holds it; two providers under one
   // token means one of them is unreachable while still holding whatever it opened
 }
 ```
@@ -183,9 +186,9 @@ report before; one row per registration with the unreachable ones marked is the 
 
 ```typescript
 [
-  { token: 'health.probe', name: 'health.graphvec', engineType: 'graphvec', shadowed: false },
-  { token: 'health.probe', name: 'health.sqlvec', engineType: 'sqlvec', shadowed: true },
-]
+  { token: 'health.probe', name: 'health.engine-b', engineType: 'engine-b', shadowed: false },
+  { token: 'health.probe', name: 'health.engine-a', engineType: 'engine-a', shadowed: true },
+];
 ```
 
 ---

@@ -3,7 +3,7 @@
  * `interfaces/types.ts` and neither of which was ever measured.
  *
  * That file sits in a tree excluded from coverage as "type-only modules, erased by
- * the compiler". Three enums and `SqlVecError` are not erased, and two exported
+ * the compiler". Three enums and `ClusterError` are not erased, and two exported
  * functions are not types at all — one of them, `majorityQuorum`, had no caller
  * anywhere in the package while the identical expression was written out by hand
  * four lines above it in `resolveFlexibleQuorumConfig`. A quorum formula is the kind
@@ -18,8 +18,8 @@ import { describe, expect, it } from 'vitest';
 import {
   majorityQuorum,
   resolveFlexibleQuorumConfig,
-  SqlVecError,
-  SqlVecErrorCode,
+  ClusterError,
+  ClusterErrorCode,
   ConsensusRole,
   RaftConsensusPhase,
 } from '../../interfaces/types';
@@ -106,14 +106,14 @@ describe('resolveFlexibleQuorumConfig', () => {
   });
 });
 
-describe('SqlVecError', () => {
+describe('ClusterError', () => {
   it('carries a code, a name and a cause that survives the wrapper', () => {
     const cause = new Error('connect ECONNREFUSED 127.0.0.1:7000');
-    const error = new SqlVecError('peer unreachable', SqlVecErrorCode.UNAVAILABLE, { cause });
+    const error = new ClusterError('peer unreachable', ClusterErrorCode.UNAVAILABLE, { cause });
 
     expect(error).toBeInstanceOf(Error);
-    expect(error.name).toBe('SqlVecError');
-    expect(error.code).toBe(SqlVecErrorCode.UNAVAILABLE);
+    expect(error.name).toBe('ClusterError');
+    expect(error.code).toBe(ClusterErrorCode.UNAVAILABLE);
     expect(error.message).toBe('peer unreachable');
     // The wrapped error is the difference between "the port was refused" and "the
     // peer said no": a caller that cannot read it has to match on message text.
@@ -122,24 +122,24 @@ describe('SqlVecError', () => {
 
   it('defaults to INTERNAL rather than to the first enumerator', () => {
     // `OK` is 0 and sorts first; an error that defaulted to it would report success.
-    const error = new SqlVecError('something went wrong');
-    expect(error.code).toBe(SqlVecErrorCode.INTERNAL);
-    expect(error.code).not.toBe(SqlVecErrorCode.OK);
+    const error = new ClusterError('something went wrong');
+    expect(error.code).toBe(ClusterErrorCode.INTERNAL);
+    expect(error.code).not.toBe(ClusterErrorCode.OK);
     expect(error.cause).toBeUndefined();
   });
 
   it('keeps the codes the package compares against stable', () => {
     // These numbers cross the control plane in error payloads; a renumbering is a
     // protocol change disguised as a refactor.
-    expect(SqlVecErrorCode.OK).toBe(0);
-    expect(SqlVecErrorCode.RAFT_NOT_LEADER).toBe(100);
-    expect(SqlVecErrorCode.QUORUM_FAILED).toBe(200);
+    expect(ClusterErrorCode.OK).toBe(0);
+    expect(ClusterErrorCode.RAFT_NOT_LEADER).toBe(100);
+    expect(ClusterErrorCode.QUORUM_FAILED).toBe(200);
     // The compat aliases must stay aliases: code that compares a numeric code to
     // `INTERNAL_ERROR` would otherwise never match.
-    expect(SqlVecErrorCode.INTERNAL_ERROR).toBe(SqlVecErrorCode.INTERNAL);
-    expect(SqlVecErrorCode.NOT_LEADER).toBe(SqlVecErrorCode.RAFT_NOT_LEADER);
-    expect(SqlVecErrorCode.NOT_SUPPORTED).toBe(SqlVecErrorCode.UNIMPLEMENTED);
-    expect(SqlVecErrorCode.TRANSACTION_ERROR).toBe(SqlVecErrorCode.ABORTED);
+    expect(ClusterErrorCode.INTERNAL_ERROR).toBe(ClusterErrorCode.INTERNAL);
+    expect(ClusterErrorCode.NOT_LEADER).toBe(ClusterErrorCode.RAFT_NOT_LEADER);
+    expect(ClusterErrorCode.NOT_SUPPORTED).toBe(ClusterErrorCode.UNIMPLEMENTED);
+    expect(ClusterErrorCode.TRANSACTION_ERROR).toBe(ClusterErrorCode.ABORTED);
   });
 
   it('exports the role and phase vocabularies as the strings on the wire', () => {

@@ -387,7 +387,7 @@ export function adjudicate(input: AdjudicationInput): Decision {
  *
  * An id is what a decision selects and what a trace prints, so a set with two rows under
  * one id is a set whose winner cannot be named. Returned as a list rather than a boolean
- * because the caller's message names them: "two rows called `health.graphvec`" is a
+ * because the caller's message names them: "two rows called `health.engine-b`" is a
  * diagnosis, and "duplicate id" is a category.
  */
 export function duplicateImplIds(candidates: readonly DecisionCandidate[]): readonly string[] {

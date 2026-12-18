@@ -123,7 +123,7 @@ const MAX_START_ATTEMPTS = 3;
  * Whether a start failure is a lost port race rather than a real defect.
  *
  * Walks the cause chain: `RaftAdapter.init` reports every failure as a
- * `SqlVecError`, and the code that says EADDRINUSE lives on the error it wraps.
+ * `ClusterError`, and the code that says EADDRINUSE lives on the error it wraps.
  */
 function isAddressInUse(err: unknown): boolean {
   let current: unknown = err;

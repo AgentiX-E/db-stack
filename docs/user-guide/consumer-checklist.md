@@ -67,6 +67,10 @@ Checklist:
       index and the state unchanged.
 - [ ] Federation adapters declare only the sections they implement; undeclared sections are not
       silently treated as passing.
+- [ ] No published export names a database engine: engine identifiers (`engineType`) are
+      host-defined strings, and the callback seams (`IFederationConsumer`, `IStorageEngine`,
+      `ICDCEngine`, `ITransport`, `IOutboxStore`) hand your engine the structured data unchanged
+      — no vendor envelope is added around it.
 
 See [Engine adapters](engine-adapters.md) for the full contracts and
 [Federation](federation.md) for the cross-datacenter wiring.

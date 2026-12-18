@@ -360,9 +360,9 @@ export {
   SnapshotMeta,
   NodeHealth,
   OperationResult,
-  SqlVecError,
+  ClusterError,
   RaftConsensusPhase,
-  SqlVecErrorCode,
+  ClusterErrorCode,
 } from './interfaces/types';
 export type {
   AdaptiveElectionConfig,

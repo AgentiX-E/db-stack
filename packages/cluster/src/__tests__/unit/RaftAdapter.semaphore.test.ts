@@ -18,7 +18,7 @@
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { RaftAdapter, type RaftConfig } from '../../consensus/core/RaftAdapter';
-import { SqlVecError, SqlVecErrorCode } from '../../interfaces/types';
+import { ClusterError, ClusterErrorCode } from '../../interfaces/types';
 
 function minimalConfig(overrides: Partial<RaftConfig> = {}): RaftConfig {
   return {

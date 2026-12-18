@@ -8,7 +8,7 @@
  * ║                                                                  ║
  * ║  For SQL connection pooling, use:                               ║
  * ║    src/pool/ConnectionPoolWrapper.ts  (facade)                   ║
- * ║    src/pool/SqlVecConnectionPool.ts    (implementation)          ║
+ * ║    src/consensus/transport/ConnectionPool.ts (implementation)     ║
  * ║    src/pool/PoolModeRouter.ts          (pool mode routing)       ║
  * ║                                                                  ║
  * ║  This Raft pool module will be consolidated into                ║

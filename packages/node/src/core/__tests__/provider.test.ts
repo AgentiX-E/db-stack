@@ -234,10 +234,10 @@ describe('ProviderRegistry', () => {
   });
 
   describe('engineType', () => {
-    it('should register with engine type metadata', () => {
+    it('should register any host-defined engine name and report it verbatim', () => {
       registry.register(ITestService, new GreeterService(), {
-        engineType: 'sqlvec',
-        name: 'sqlvec-greeter',
+        engineType: 'lakehouse',
+        name: 'lakehouse-greeter',
       });
 
       const summary = registry.getSummary();
@@ -245,10 +245,18 @@ describe('ProviderRegistry', () => {
         expect.arrayContaining([
           expect.objectContaining({
             token: 'test.service',
-            name: 'sqlvec-greeter',
-            engineType: 'sqlvec',
+            name: 'lakehouse-greeter',
+            engineType: 'lakehouse',
           }),
         ]),
+      );
+    });
+
+    it('should default an omitted engine type to custom', () => {
+      registry.register(ITestService, new GreeterService(), { name: 'untyped' });
+
+      expect(registry.getSummary()).toEqual(
+        expect.arrayContaining([expect.objectContaining({ name: 'untyped', engineType: 'custom' })]),
       );
     });
   });

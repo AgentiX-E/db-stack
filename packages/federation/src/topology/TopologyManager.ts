@@ -7,7 +7,7 @@
  *   3. Partition-to-region assignments (for shard routing)
  *   4. Topology-aware backoff: intra-DC=3s, cross-DC=60s, edge=300s
  *
- * Based on graphvec-db MultiRegionTopology, simplified for federation use:
+ * Scope:
  *   - No latency table in the core (optional)
  *   - Event-driven: fires connect/disconnect/change callbacks
  *   - Immutable state after construction (mutations via replaceAll)

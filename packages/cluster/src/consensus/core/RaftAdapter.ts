@@ -1,7 +1,7 @@
 /**
  * RaftAdapter — Wrapper around @maboke123/raft-core
  *
- * Normalizes the @maboke123/raft-core RaftNode API for SqlVec's consensus layer.
+ * Normalizes the @maboke123/raft-core RaftNode API for this package's consensus layer.
  * Keeps the exact same public API surface as the old adapter so that
  * RaftGroup.ts and its callers need zero changes.
  *
@@ -32,7 +32,7 @@ import { BatchedRaftTransport } from '../transport/BatchedRaftTransport';
 import { RaftTcpTransport as OriginalRaftTcpTransport } from '../transport/RaftTcpTransport';
 import type { PartitionSeam } from '../transport/PeerFilter';
 import type { RaftTcpTransportConfig } from '../transport/RaftTcpTransport';
-import { SqlVecError, SqlVecErrorCode } from '../../interfaces/types';
+import { ClusterError, ClusterErrorCode } from '../../interfaces/types';
 import type { SharedTransport } from '../../interfaces/types';
 import type { ApplyEntry } from '../../interfaces/IShardReplica';
 import { getErrorMessage } from '../helpers/errorUtils';
@@ -701,9 +701,9 @@ export class RaftAdapter {
     // supported way to restart. Checked before the handler is installed so a
     // refused call changes nothing at all.
     if (this.node || this.sqliteStorage) {
-      throw new SqlVecError(
+      throw new ClusterError(
         'RaftAdapter is already initialized; call stop() before init() again',
-        SqlVecErrorCode.INTERNAL_ERROR,
+        ClusterErrorCode.INTERNAL_ERROR,
       );
     }
 
@@ -744,17 +744,17 @@ export class RaftAdapter {
       } else if (this.config.useInMemoryStorage) {
         storage = new InMemoryNodeStorage();
       } else {
-        throw new SqlVecError(
+        throw new ClusterError(
           'RaftAdapter requires storagePath or a custom storage instance. Set useInMemoryStorage=true only for tests.',
-          SqlVecErrorCode.INTERNAL_ERROR,
+          ClusterErrorCode.INTERNAL_ERROR,
         );
       }
 
       // Production mode requires durable storage
       if (this.config.environment === 'production' && !this.config.storagePath && !this.config.storage) {
-        throw new SqlVecError(
+        throw new ClusterError(
           'Production mode requires durable Raft log storage (storagePath or custom storage instance)',
-          SqlVecErrorCode.INTERNAL_ERROR,
+          ClusterErrorCode.INTERNAL_ERROR,
         );
       }
 
@@ -808,14 +808,14 @@ export class RaftAdapter {
         this.originalTcpTransport = batchedTransport.underlying;
       } else {
         if (this.config.useInMemoryTransport) {
-          throw new SqlVecError(
+          throw new ClusterError(
             'InMemoryTransport is not needed with @maboke123/raft-core — use InMemoryNodeStorage for tests',
-            SqlVecErrorCode.INTERNAL_ERROR,
+            ClusterErrorCode.INTERNAL_ERROR,
           );
         }
-        throw new SqlVecError(
+        throw new ClusterError(
           'RaftAdapter requires sharedTransport, tcpConfig, or transport. Set useInMemoryStorage=true only for tests.',
-          SqlVecErrorCode.INTERNAL_ERROR,
+          ClusterErrorCode.INTERNAL_ERROR,
         );
       }
 
@@ -877,11 +877,11 @@ export class RaftAdapter {
 
           const data = await handler(this.node?.getLastApplied() ?? 0);
           if (!Buffer.isBuffer(data)) {
-            throw new SqlVecError(
+            throw new ClusterError(
               `takeSnapshot returned ${Object.prototype.toString.call(data)} instead of a Buffer. ` +
                 'A non-Buffer is stored as nothing, and the follower then installs an empty snapshot ' +
                 'while raft reports it as caught up.',
-              SqlVecErrorCode.INTERNAL_ERROR,
+              ClusterErrorCode.INTERNAL_ERROR,
             );
           }
           if (data.length === 0) {
@@ -889,10 +889,10 @@ export class RaftAdapter {
             // own state, yet it produced no bytes. Persisting that snapshot
             // truncates the log up to an index whose state nobody captured, and
             // every follower that installs it gets an empty application.
-            throw new SqlVecError(
+            throw new ClusterError(
               'takeSnapshot returned 0 bytes. An application that registers a snapshot handler owns ' +
                 'state, so an empty snapshot would truncate the log for an index it does not describe.',
-              SqlVecErrorCode.INTERNAL_ERROR,
+              ClusterErrorCode.INTERNAL_ERROR,
             );
           }
           return data;
@@ -996,10 +996,10 @@ export class RaftAdapter {
       // would prefix a dependency's name to a message that is not about the
       // dependency and rewrite FAILED_PRECONDITION to INTERNAL, which is the
       // difference between "your engine is behind your log" and "something broke".
-      if (err instanceof SqlVecError) throw err;
-      throw new SqlVecError(
+      if (err instanceof ClusterError) throw err;
+      throw new ClusterError(
         `Failed to initialize @maboke123/raft-core: ${getErrorMessage(err)}`,
-        SqlVecErrorCode.INTERNAL_ERROR,
+        ClusterErrorCode.INTERNAL_ERROR,
         { cause: err },
       );
     }
@@ -1046,7 +1046,7 @@ export class RaftAdapter {
     const applicationApplied = await this.readApplicationApplied();
     if (applicationApplied !== null) {
       if (applicationApplied < raftApplied) {
-        throw new SqlVecError(
+        throw new ClusterError(
           `application state is behind the Raft position: this node's log is applied to index ${raftApplied} ` +
             `(snapshot ${snapshotIndex === 0 ? 'none' : snapshotIndex}) but the application reports ${applicationApplied}. ` +
             `The ${raftApplied - applicationApplied} entries in between are not in the application: either they were ` +
@@ -1055,7 +1055,7 @@ export class RaftAdapter {
             'snapshot. Either way they are no longer in the log, so serving this node would answer reads with a hole ' +
             'in them. Restore the application from a snapshot at or above index ' +
             `${snapshotIndex} or resync this node from a leader.`,
-          SqlVecErrorCode.FAILED_PRECONDITION,
+          ClusterErrorCode.FAILED_PRECONDITION,
         );
       }
       return;
@@ -1065,14 +1065,14 @@ export class RaftAdapter {
       // No provider, so the engine's position is unknown; this configuration is the
       // one that is knowably wrong. A group that owns no state is not affected:
       // its snapshots are empty by design, and there is nothing to restore.
-      throw new SqlVecError(
+      throw new ClusterError(
         `this node's Raft storage holds a snapshot at index ${snapshotIndex}, it registers takeSnapshot ` +
           '(so the application owns state), and it registers no installSnapshot to receive that state. ' +
           'raft-core restores the snapshot during start() by calling installSnapshot, so with no handler the ' +
           `application is never told about indices up to ${snapshotIndex} while the node reports them as applied. ` +
           'Register installSnapshot (EngineBackedReplica exposes restore), register an appliedIndex provider ' +
           "so the position can be checked instead, or delete this node's Raft storage so it resyncs from a leader.",
-        SqlVecErrorCode.FAILED_PRECONDITION,
+        ClusterErrorCode.FAILED_PRECONDITION,
       );
     }
   }
@@ -1090,10 +1090,10 @@ export class RaftAdapter {
     if (!provider) return null;
     const value = await provider();
     if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
-      throw new SqlVecError(
+      throw new ClusterError(
         `the appliedIndex provider returned ${String(value)}; it must return the non-negative log index ` +
           "the application's state reflects",
-        SqlVecErrorCode.INVALID_ARGUMENT,
+        ClusterErrorCode.INVALID_ARGUMENT,
       );
     }
     return value;
@@ -1173,11 +1173,11 @@ export class RaftAdapter {
       if (!this.hasQuorum()) {
         const health = this.getQuorumHealth();
         const heard = health ? health.size - health.unheardPeers.length : 0;
-        throw new SqlVecError(
+        throw new ClusterError(
           `write refused: this node is raft's leader but has lost its quorum — heard from ` +
             `${heard} of ${health?.size ?? 0} members within ${health?.windowMs ?? 0}ms, ` +
             `${health?.majority ?? 0} needed (silent: ${health?.unheardPeers.join(',') || 'none'})`,
-          SqlVecErrorCode.QUORUM_FAILED,
+          ClusterErrorCode.QUORUM_FAILED,
         );
       }
     }
@@ -1207,7 +1207,7 @@ export class RaftAdapter {
    */
   private async _doPropose(data: string): Promise<{ index: string; term: string }> {
     if (!this.node) {
-      throw new SqlVecError('Raft node not initialized', SqlVecErrorCode.INTERNAL_ERROR);
+      throw new ClusterError('Raft node not initialized', ClusterErrorCode.INTERNAL_ERROR);
     }
 
     // ── Force leader bypass ──
@@ -1219,9 +1219,9 @@ export class RaftAdapter {
         }
         return { index: '0', term: '0' };
       } catch (applyErr: unknown) {
-        throw new SqlVecError(
+        throw new ClusterError(
           `Force-leader apply failed: ${getErrorMessage(applyErr)}`,
-          SqlVecErrorCode.INTERNAL_ERROR,
+          ClusterErrorCode.INTERNAL_ERROR,
         );
       }
     }
@@ -1234,23 +1234,23 @@ export class RaftAdapter {
       });
 
       if (!result.success && !result.leaderId) {
-        throw new SqlVecError(
+        throw new ClusterError(
           `Raft propose failed: ${result.error || 'unknown error'}`,
-          SqlVecErrorCode.INTERNAL_ERROR,
+          ClusterErrorCode.INTERNAL_ERROR,
         );
       }
 
       if (!result.success && result.leaderId) {
-        throw new SqlVecError(
+        throw new ClusterError(
           `Not the Raft leader for this shard (leader=${result.leaderId})`,
-          SqlVecErrorCode.NOT_LEADER,
+          ClusterErrorCode.NOT_LEADER,
         );
       }
 
       return { index: String(result.index ?? 0), term: String(this.node.getCurrentTerm()) };
     } catch (err: unknown) {
-      if (err instanceof SqlVecError) throw err;
-      throw new SqlVecError(`Raft propose failed: ${getErrorMessage(err)}`, SqlVecErrorCode.INTERNAL_ERROR);
+      if (err instanceof ClusterError) throw err;
+      throw new ClusterError(`Raft propose failed: ${getErrorMessage(err)}`, ClusterErrorCode.INTERNAL_ERROR);
     } finally {
       this._inFlight--;
       // Service the next queued proposal — must be in finally so that
@@ -1367,9 +1367,9 @@ export class RaftAdapter {
   set transport(next: Transport | null) {
     if (!this.transportProxy) {
       if (next === null) return; // shutdown from a state that never installed one
-      throw new SqlVecError(
+      throw new ClusterError(
         'RaftAdapter: transport cannot be installed before init(); pass it through init(tcpConfig) instead',
-        SqlVecErrorCode.INVALID_ARGUMENT,
+        ClusterErrorCode.INVALID_ARGUMENT,
       );
     }
     this.transportProxy.swap(this.wrapForObservation(next));

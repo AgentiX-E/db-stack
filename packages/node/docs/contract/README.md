@@ -186,13 +186,13 @@ Two strings, one comparison each, and both live here because rule 13 refuses a s
 owner of "are these the same contract".
 
 `contractIdentity` covers the four fields a declaration is decided on — id, version,
-compatibility level, scope. The owner and the capability list are *description*: two
+compatibility level, scope. The owner and the capability list are _description_: two
 packages agreeing on those four are serving one agreement even if they list different
 capabilities, and a catalog that treated them as a conflict would report a disagreement
 the deployment does not have.
 
 `offerIdentity` covers three, because an offer has no scope: scope is what a declaration
-promises a *registry*, and comparing two hosts' offers is a question about the agreement,
+promises a _registry_, and comparing two hosts' offers is a question about the agreement,
 not about what they intend to share.
 
 ## `compareImplIds(left, right)`
@@ -214,7 +214,7 @@ were.
 The ids that appear more than once, in first-seen order.
 
 A decision selects an id, so a set with two rows under one id has no answer anybody can
-name afterwards. This matters only when the id was *needed*: `adjudicate` refuses with
+name afterwards. This matters only when the id was _needed_: `adjudicate` refuses with
 `E_DUPLICATE_IMPL_ID` when the tied group at the top shares an id, and selects normally
 when a numeric key already separated the winner. The distinction is deliberate — most
 registrations are never named, and refusing a ranked pair because both defaulted to the
@@ -242,9 +242,9 @@ const catalog = new ContractCatalog();
 catalog.declare(declaration, { packageName: '@agentix-e/db-node', manifestPath: '/app/node_modules/...' });
 catalog.implement('db-node.host', {
   token: 'health.probe',
-  implId: 'health.sqlvec',
+  implId: 'health.engine-a',
   contractVersion: '2.0.0',
-  engineType: 'sqlvec',
+  engineType: 'engine-a',
   effectivePriority: 5,
   prioritySource: 'host-policy',
   selected: true,

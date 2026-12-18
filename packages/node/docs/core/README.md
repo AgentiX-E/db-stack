@@ -36,9 +36,9 @@ const IHealthProbe = token<IHealthProbe>('health.probe');
 // 2. Create a registry and register providers
 const registry = new ProviderRegistry();
 registry.register(IHealthProbe, myProbeImpl, {
-  engineType: 'sqlvec',
+  engineType: 'engine-a',
   priority: 10,
-  name: 'sqlvec-health-probe',
+  name: 'engine-a-health-probe',
 });
 
 // 3. Look up and use the provider
@@ -57,48 +57,48 @@ await registry.stop();
 
 ### Types (`@agentix-e/db-node/core/types`)
 
-| Type | Description |
-|---|---|
-| `EngineType` | `'sqlvec'` \| `'graphvec'` \| `'custom'` |
-| `LifecyclePhase` | `'created'` \| `'starting'` \| `'started'` \| `'stopping'` \| `'stopped'` \| `'failed'` |
-| `ProbeResult` | `{ ok: boolean; message?: string; details?: Record<string, unknown> }` |
-| `ComponentHealth` | Composite health for a registered component (liveness + readiness + uptime) |
-| `HealthStatus` | Aggregate health with `'healthy'` \| `'degraded'` \| `'unhealthy'` status |
-| `MetricType` | `'counter'` \| `'gauge'` \| `'histogram'` \| `'summary'` |
-| `MetricLabel` | `{ key: string; value: string }` |
-| `MetricPoint` | A single metric datapoint with labels and timestamp |
-| `MetricsSnapshot` | Full snapshot of all current metrics |
-| `SnapshotType` | `'full'` \| `'incremental'` \| `'logical'` |
-| `SnapshotState` | Full lifecycle of a backup snapshot |
-| `BackupMetadata` | Metadata for a backup snapshot |
-| `BackupResult` | Backup operation result |
-| `RestoreResult` | Restore operation result |
-| `PITRTarget` | Point-in-time recovery target specification |
-| `RetentionPolicy` | Backup retention policy configuration |
-| `AuditSeverity` | `'info'` \| `'warning'` \| `'error'` \| `'critical'` |
-| `AuditEntry` | Canonical audit log entry |
-| `CertInfo` | TLS certificate metadata |
-| `CertWarningLevel` | `'ok'` \| `'warning'` \| `'critical'` \| `'expired'` |
-| `SecurityCheck` | Security compliance check result |
-| `ConnectionPoolStatus` | Connection pool utilization |
-| `ResourceUsageSnapshot` | Full resource usage snapshot |
-| `SlowQueryEntry` | Slow query record |
-| `DeadlockEvent` | Deadlock detection event |
-| `AlertSeverity` | `'info'` \| `'warning'` \| `'critical'` |
-| `AlertRule` | Alert rule configuration |
-| `MaintenanceOp` | `'VACUUM'` \| `'ANALYZE'` \| `'REINDEX'` \| `'REBUILD'` |
-| `MaintenanceResult` | Maintenance operation result |
-| `StorageStats` | Database storage statistics |
-| `IndexFragmentation` | Index fragmentation report |
-| `ImportExportFormat` | `'csv'` \| `'jsonl'` \| `'ndjson'` \| `'json-array'` |
-| `ImportResult` | Import operation result |
-| `ExportResult` | Export operation result |
-| `LagLevel` | Replication lag classification |
-| `ReplicationTargetStatus` | Per-target replication status |
-| `ReplicationStatus` | Aggregate replication status |
-| `MigrationState` | Migration execution state |
-| `MigrationDescriptor` | Single migration step |
-| `MigrationPlan` | Ordered migration plan |
+| Type                      | Description                                                                             |
+| ------------------------- | --------------------------------------------------------------------------------------- |
+| `EngineType`              | Host-defined engine identifier (`string`); defaults to `'custom'`                       |
+| `LifecyclePhase`          | `'created'` \| `'starting'` \| `'started'` \| `'stopping'` \| `'stopped'` \| `'failed'` |
+| `ProbeResult`             | `{ ok: boolean; message?: string; details?: Record<string, unknown> }`                  |
+| `ComponentHealth`         | Composite health for a registered component (liveness + readiness + uptime)             |
+| `HealthStatus`            | Aggregate health with `'healthy'` \| `'degraded'` \| `'unhealthy'` status               |
+| `MetricType`              | `'counter'` \| `'gauge'` \| `'histogram'` \| `'summary'`                                |
+| `MetricLabel`             | `{ key: string; value: string }`                                                        |
+| `MetricPoint`             | A single metric datapoint with labels and timestamp                                     |
+| `MetricsSnapshot`         | Full snapshot of all current metrics                                                    |
+| `SnapshotType`            | `'full'` \| `'incremental'` \| `'logical'`                                              |
+| `SnapshotState`           | Full lifecycle of a backup snapshot                                                     |
+| `BackupMetadata`          | Metadata for a backup snapshot                                                          |
+| `BackupResult`            | Backup operation result                                                                 |
+| `RestoreResult`           | Restore operation result                                                                |
+| `PITRTarget`              | Point-in-time recovery target specification                                             |
+| `RetentionPolicy`         | Backup retention policy configuration                                                   |
+| `AuditSeverity`           | `'info'` \| `'warning'` \| `'error'` \| `'critical'`                                    |
+| `AuditEntry`              | Canonical audit log entry                                                               |
+| `CertInfo`                | TLS certificate metadata                                                                |
+| `CertWarningLevel`        | `'ok'` \| `'warning'` \| `'critical'` \| `'expired'`                                    |
+| `SecurityCheck`           | Security compliance check result                                                        |
+| `ConnectionPoolStatus`    | Connection pool utilization                                                             |
+| `ResourceUsageSnapshot`   | Full resource usage snapshot                                                            |
+| `SlowQueryEntry`          | Slow query record                                                                       |
+| `DeadlockEvent`           | Deadlock detection event                                                                |
+| `AlertSeverity`           | `'info'` \| `'warning'` \| `'critical'`                                                 |
+| `AlertRule`               | Alert rule configuration                                                                |
+| `MaintenanceOp`           | `'VACUUM'` \| `'ANALYZE'` \| `'REINDEX'` \| `'REBUILD'`                                 |
+| `MaintenanceResult`       | Maintenance operation result                                                            |
+| `StorageStats`            | Database storage statistics                                                             |
+| `IndexFragmentation`      | Index fragmentation report                                                              |
+| `ImportExportFormat`      | `'csv'` \| `'jsonl'` \| `'ndjson'` \| `'json-array'`                                    |
+| `ImportResult`            | Import operation result                                                                 |
+| `ExportResult`            | Export operation result                                                                 |
+| `LagLevel`                | Replication lag classification                                                          |
+| `ReplicationTargetStatus` | Per-target replication status                                                           |
+| `ReplicationStatus`       | Aggregate replication status                                                            |
+| `MigrationState`          | Migration execution state                                                               |
+| `MigrationDescriptor`     | Single migration step                                                                   |
+| `MigrationPlan`           | Ordered migration plan                                                                  |
 
 ### Provider Registry (`@agentix-e/db-node/core`)
 
@@ -117,27 +117,27 @@ Helper to create a typed `InterfaceToken`.
 
 Central provider registry with lifecycle management.
 
-| Method | Signature | Description |
-|---|---|---|
-| `register` | `<T>(iface, instance, options?)` | Register a provider under an interface token |
-| `registerScoped` | `<T>(iface, instance, scope)` | Register one that states its `implId`, so a decision can name it |
-| `registerUnique` | `<T>(iface, instance, options?)` | Register one, refusing to shadow an existing registration |
-| `has` | `<T>(iface)` | Check if a registration exists |
-| `get` | `<T>(iface)` | The instance the adjudicator selected; throws on a tie, a foreign epoch or absence |
-| `decisionFor` | `<T>(iface)` | The decision itself, refusals included, and never thrown |
-| `getAll` | `<T>(iface)` | Get all registered instances, ordered by priority (desc) |
-| `implementations` | `()` | Every row with the priority the host actually gave it (a peek: it records nothing) |
-| `resolveByCatalog` | `(catalog)` | One decision per token filed under that catalog |
-| `resolveByKind` | `(kind)` | One decision per token in a family, e.g. every `health.*` |
-| `usage` | `()` | Per-token lookups, misses, refusals and the last decision id |
-| `bindContract` | `(contract)` | Declare the host's contract; a second, different one is refused |
-| `unregister` | `<T>(iface)` | Remove all registrations for a token |
-| `clear` | `()` | Clear all registrations |
-| `registerAll` | `(registrations[])` | Register multiple providers in one call |
-| `start` | `async ()` | Start all lifecycle-managed providers |
-| `stop` | `async ()` | Stop all lifecycle-managed providers |
-| `phase` | property | Get current lifecycle phase |
-| `getSummary` | `()` | Get summary of all registered providers |
+| Method             | Signature                        | Description                                                                        |
+| ------------------ | -------------------------------- | ---------------------------------------------------------------------------------- |
+| `register`         | `<T>(iface, instance, options?)` | Register a provider under an interface token                                       |
+| `registerScoped`   | `<T>(iface, instance, scope)`    | Register one that states its `implId`, so a decision can name it                   |
+| `registerUnique`   | `<T>(iface, instance, options?)` | Register one, refusing to shadow an existing registration                          |
+| `has`              | `<T>(iface)`                     | Check if a registration exists                                                     |
+| `get`              | `<T>(iface)`                     | The instance the adjudicator selected; throws on a tie, a foreign epoch or absence |
+| `decisionFor`      | `<T>(iface)`                     | The decision itself, refusals included, and never thrown                           |
+| `getAll`           | `<T>(iface)`                     | Get all registered instances, ordered by priority (desc)                           |
+| `implementations`  | `()`                             | Every row with the priority the host actually gave it (a peek: it records nothing) |
+| `resolveByCatalog` | `(catalog)`                      | One decision per token filed under that catalog                                    |
+| `resolveByKind`    | `(kind)`                         | One decision per token in a family, e.g. every `health.*`                          |
+| `usage`            | `()`                             | Per-token lookups, misses, refusals and the last decision id                       |
+| `bindContract`     | `(contract)`                     | Declare the host's contract; a second, different one is refused                    |
+| `unregister`       | `<T>(iface)`                     | Remove all registrations for a token                                               |
+| `clear`            | `()`                             | Clear all registrations                                                            |
+| `registerAll`      | `(registrations[])`              | Register multiple providers in one call                                            |
+| `start`            | `async ()`                       | Start all lifecycle-managed providers                                              |
+| `stop`             | `async ()`                       | Stop all lifecycle-managed providers                                               |
+| `phase`            | property                         | Get current lifecycle phase                                                        |
+| `getSummary`       | `()`                             | Get summary of all registered providers                                            |
 
 `get()` no longer answers "whichever was registered first". Two candidates at the same
 priority are a `ProviderTieError` (`E_TIE_BROKEN`), because registration order is a
@@ -157,23 +157,23 @@ the registry actually did.
 
 Provider lifecycle contract. Optional for registered instances.
 
-| Method | Signature | Description |
-|---|---|---|
-| `start()` | `async` | Start the provider (idempotent) |
-| `stop()` | `async` | Stop the provider (idempotent) |
-| `getHealth()` | `()` | Health check, returns `null` if healthy |
+| Method        | Signature | Description                             |
+| ------------- | --------- | --------------------------------------- |
+| `start()`     | `async`   | Start the provider (idempotent)         |
+| `stop()`      | `async`   | Stop the provider (idempotent)          |
+| `getHealth()` | `()`      | Health check, returns `null` if healthy |
 
 #### Error Classes
 
-| Class | Description |
-|---|---|
-| `ProviderNotFoundError` | Thrown when `get()` is called for an unregistered token |
-| `ProviderTieError` | Thrown when two candidates are equal on every key the host ranks by (`E_TIE_BROKEN`), carrying the decision |
-| `ProviderDuplicateImplError` | Thrown when the id needed to decide is claimed twice (`E_DUPLICATE_IMPL_ID`) |
-| `ProviderContractMismatchError` | Thrown when a candidate is at another contract epoch (`E_CONTRACT_MISMATCH`) |
-| `ProviderDuplicateError` | Thrown by `registerUnique` when the token is already held |
-| `ProviderStartError` | Thrown with `failures[]` when one or more providers fail to start |
-| `ProviderStopError` | Thrown with `failures[]` when one or more providers fail to stop |
+| Class                           | Description                                                                                                 |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `ProviderNotFoundError`         | Thrown when `get()` is called for an unregistered token                                                     |
+| `ProviderTieError`              | Thrown when two candidates are equal on every key the host ranks by (`E_TIE_BROKEN`), carrying the decision |
+| `ProviderDuplicateImplError`    | Thrown when the id needed to decide is claimed twice (`E_DUPLICATE_IMPL_ID`)                                |
+| `ProviderContractMismatchError` | Thrown when a candidate is at another contract epoch (`E_CONTRACT_MISMATCH`)                                |
+| `ProviderDuplicateError`        | Thrown by `registerUnique` when the token is already held                                                   |
+| `ProviderStartError`            | Thrown with `failures[]` when one or more providers fail to start                                           |
+| `ProviderStopError`             | Thrown with `failures[]` when one or more providers fail to stop                                            |
 
 ---
 
@@ -192,11 +192,11 @@ import { token, ProviderRegistry } from '@agentix-e/db-node/core';
 import type { IHealthProbe } from '@agentix-e/db-node/health';
 
 const registry = new ProviderRegistry();
-registry.register(
-  token<IHealthProbe>('health.probe'),
-  myHealthProbe,
-  { engineType: 'sqlvec', priority: 10, name: 'sqlvec-probe' },
-);
+registry.register(token<IHealthProbe>('health.probe'), myHealthProbe, {
+  engineType: 'engine-a',
+  priority: 10,
+  name: 'engine-a-probe',
+});
 ```
 
 ### Lifecycle Orchestration
