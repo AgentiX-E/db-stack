@@ -9848,6 +9848,22 @@ and publishes the proposal concurrency ceiling the benchmark has measured since 
 | local preflight  | 21 / 21 steps on clean commit `1f7a4bf` (wire `5959f62`)                                                                                                                                                                                     |
 | CI run           | 58 / 58 jobs green — run [50289809671](https://github.com/AgentiX-E/db-stack/actions/runs/50289809671) on `5959f62`; storage conformance 4 files / 87 cases; coverage gate green; node mutation 96.94 %, cluster 97.93 %, federation 96.49 % |
 
+### Follow-up — the port lease in the stress harness
+
+The evidence commit for IT-371 (`1ec907e`) ran CI [50295826584](https://github.com/AgentiX-E/db-stack/actions/runs/50295826584),
+where `Integration (packages/cluster)` (job `155137186374`) failed `AC 8.11 — 1000 sequential
+propose + commit on 3-node cluster`: node 2 exited before printing "ready". `raft-stress.test.ts`
+still carried its own `getFreePort` — bind port 0, read the port, close — so a parallel integration
+worker could be handed the same port, and a node died on `EADDRINUSE`. Fix `bc57616` deletes that
+helper and routes `startCluster`, the partition heal, the learner join and the unreachable-port
+probe through the `PortLeases`-backed `getFreePort` / `getFreePorts` from
+`packages/cluster/src/testing/test-utils.ts`, as the other integration suites already do.
+
+Re-verified: `raft-stress.test.ts` 9 / 9 locally; cluster coverage 3 683 cases / 276 files green;
+local preflight 21 / 21 at `1e601f2` (wire `bc57616`); CI run
+[50304032743](https://github.com/AgentiX-E/db-stack/actions/runs/50304032743) 58 / 58 jobs green on
+`bc57616`, CodeQL [50304032981](https://github.com/AgentiX-E/db-stack/actions/runs/50304032981) green.
+
 ### Residue
 
 The Helm operator controller remains out of scope by requirement (no Docker or Helm support).
