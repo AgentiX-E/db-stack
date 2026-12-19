@@ -291,7 +291,7 @@
     },
     "node": {
       "capMs": 30000,
-      "resolvedOn": "2026-12-15",
+      "resolvedOn": "2026-12-19",
       "entries": [
         {
           "file": "packages/node/src/audit/impl/FileAuditStore.ts",
@@ -340,6 +340,102 @@
           "detail": "no test reported anything before the cap",
           "evidence": "30011ms",
           "tail": "^ ⏎ : expected { code: 13, signal: null } to match object { code: +0, signal: null } ⏎ ↓ AC 86 — two writers, one directory > TW.2: no segment holds lines from both processes"
+        },
+        {
+          "file": "packages/node/src/backup/impl/BackupVerifier.ts",
+          "line": 101,
+          "mutator": "AssignmentOperator",
+          "replacement": "offset -= chunkSize",
+          "reason": "Hit limit reached (6601/6600)",
+          "id": "20",
+          "verdict": "stuck",
+          "detail": "no test reported anything before the cap",
+          "evidence": "30007ms",
+          "tail": "RUN  v3.2.6 /workspace/db-stack/packages/node"
+        },
+        {
+          "file": "packages/node/src/backup/impl/BackupVerifier.ts",
+          "line": 81,
+          "mutator": "BlockStatement",
+          "replacement": "{}",
+          "reason": "",
+          "id": "1",
+          "verdict": "stuck",
+          "detail": "no test reported anything before the cap",
+          "evidence": "30010ms",
+          "tail": "× IT-159: verifyStream chunkSize validation > rejects a non-positive or fractional chunkSize before reading the stream 8ms ⏎ → promise resolved \"{ valid: true, …(6) }\" instead of rejecting ⏎ ✓ IT-159: verifyStream chunkSize validation > keeps accepting a valid chunkSize and counts the pieces handed to it 1ms"
+        },
+        {
+          "file": "packages/node/src/backup/impl/BackupVerifier.ts",
+          "line": 83,
+          "mutator": "BlockStatement",
+          "replacement": "{}",
+          "reason": "",
+          "id": "10",
+          "verdict": "stuck",
+          "detail": "no test reported anything before the cap",
+          "evidence": "30012ms",
+          "tail": "× IT-159: verifyStream chunkSize validation > rejects a non-positive or fractional chunkSize before reading the stream 8ms ⏎ → promise resolved \"{ valid: true, …(6) }\" instead of rejecting ⏎ ↓ IT-159: verifyStream chunkSize validation > keeps accepting a valid chunkSize and counts the pieces handed to it"
+        },
+        {
+          "file": "packages/node/src/backup/impl/BackupVerifier.ts",
+          "line": 83,
+          "mutator": "ConditionalExpression",
+          "replacement": "false",
+          "reason": "",
+          "id": "4",
+          "verdict": "stuck",
+          "detail": "no test reported anything before the cap",
+          "evidence": "30011ms",
+          "tail": "× IT-159: verifyStream chunkSize validation > rejects a non-positive or fractional chunkSize before reading the stream 11ms ⏎ → promise resolved \"{ valid: true, …(6) }\" instead of rejecting ⏎ ✓ IT-159: verifyStream chunkSize validation > keeps accepting a valid chunkSize and counts the pieces handed to it 1ms"
+        },
+        {
+          "file": "packages/node/src/backup/impl/BackupVerifier.ts",
+          "line": 83,
+          "mutator": "ConditionalExpression",
+          "replacement": "false",
+          "reason": "",
+          "id": "7",
+          "verdict": "stuck",
+          "detail": "no test reported anything before the cap",
+          "evidence": "30032ms",
+          "tail": "× IT-159: verifyStream chunkSize validation > rejects a non-positive or fractional chunkSize before reading the stream 8ms ⏎ → promise resolved \"{ valid: true, …(6) }\" instead of rejecting ⏎ ✓ IT-159: verifyStream chunkSize validation > keeps accepting a valid chunkSize and counts the pieces handed to it 1ms"
+        },
+        {
+          "file": "packages/node/src/backup/impl/BackupVerifier.ts",
+          "line": 83,
+          "mutator": "EqualityOperator",
+          "replacement": "chunkSize < 0",
+          "reason": "",
+          "id": "8",
+          "verdict": "stuck",
+          "detail": "no test reported anything before the cap",
+          "evidence": "30033ms",
+          "tail": "× IT-159: verifyStream chunkSize validation > rejects a non-positive or fractional chunkSize before reading the stream 8ms ⏎ → promise resolved \"{ valid: true, …(6) }\" instead of rejecting ⏎ ✓ IT-159: verifyStream chunkSize validation > keeps accepting a valid chunkSize and counts the pieces handed to it 1ms"
+        },
+        {
+          "file": "packages/node/src/backup/impl/BackupVerifier.ts",
+          "line": 83,
+          "mutator": "LogicalOperator",
+          "replacement": "!Number.isInteger(chunkSize) && chunkSize <= 0",
+          "reason": "",
+          "id": "5",
+          "verdict": "stuck",
+          "detail": "no test reported anything before the cap",
+          "evidence": "30025ms",
+          "tail": "× IT-159: verifyStream chunkSize validation > rejects a non-positive or fractional chunkSize before reading the stream 8ms ⏎ → promise resolved \"{ valid: true, …(6) }\" instead of rejecting ⏎ ✓ IT-159: verifyStream chunkSize validation > keeps accepting a valid chunkSize and counts the pieces handed to it 1ms"
+        },
+        {
+          "file": "packages/node/src/backup/impl/BackupVerifier.ts",
+          "line": 94,
+          "mutator": "CallExpression",
+          "replacement": ";",
+          "reason": "",
+          "id": "14",
+          "verdict": "stuck",
+          "detail": "no test reported anything before the cap",
+          "evidence": "30033ms",
+          "tail": "RUN  v3.2.6 /workspace/db-stack/packages/node ⏎ ✓ src/backup/__tests__/MutationKillers.test.ts (14 tests | 12 skipped) 3ms"
         },
         {
           "file": "packages/node/src/backup/impl/S3StorageBackend.ts",
