@@ -193,7 +193,7 @@ export class InMemoryAutoScaler implements IAutoScaler {
         timestamp: now,
         policy: 'override',
       };
-      this._applyAction(action, undefined, now, 'none');
+      this._applyAction(action, undefined, now, undefined);
       return action;
     }
 
@@ -260,7 +260,7 @@ export class InMemoryAutoScaler implements IAutoScaler {
     action: ScaleAction,
     metrics: AutoScalerMetrics | undefined,
     now: number,
-    direction: 'up' | 'down' | 'none',
+    direction: 'up' | 'down' | undefined,
   ): void {
     this.currentNodes = action.targetCount;
     this.peakNodes = Math.max(this.peakNodes, this.currentNodes);

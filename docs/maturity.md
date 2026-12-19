@@ -10211,7 +10211,7 @@ publish of the retired names, and Docker/Helm support remains out of scope by re
 P2-14's selection rule — _mutate what decides deletion, durability, or when work runs_ — reached
 the two remaining small modules that decide how a node reacts to its workload and its failures.
 `InMemoryAutoTuner` (99 lines) decides which threshold edges fire a recommendation, what the
-reasontext says, and which produced record an apply marks. `InMemoryChaosEngine` (27 lines)
+reason text says, and which produced record an apply marks. `InMemoryChaosEngine` (27 lines)
 decides the id an injected fault is stored under, whether resolve removes it, and what copies a
 caller reads back. Both reach 100 % targeted mutation (74 and 19 killed mutants, no survivor or
 timeout). On the way, the chaos engine's `inject` — which generated an id internally and returned
@@ -10234,8 +10234,8 @@ interface says `Promise<string>`, and every read returns a copy including a copi
 | node suite              | 5 016 cases in 310 files green (`test:unit` 291 / 4 684; `test:integration` 19 / 332); totals 99.84 statements / 99.37 branches / 100 functions / 99.84 lines |
 | P2-14 targeted mutation | `InMemoryAutoTuner.ts` 86.49 % → **100.00 %** (74 killed); `InMemoryChaosEngine.ts` 72.73 % → **100.00 %** (19 killed)                                        |
 | static gates            | check:gates, check:test-counts, format, typecheck, typecheck:tests, lint:root, check:english, check:docs-api, check:doc-examples green                        |
-| local preflight         | pending                                                                                                                                                       |
-| CI run                  | pending                                                                                                                                                       |
+| local preflight         | 22/22 on clean commit `a1e2f6a`                                                                                                                               |
+| CI run                  | 50485310481 on `778025d` (58/58 green; CodeQL 50485310187; docs-quality 50485328475 on `3ca6b4e`)                                                             |
 
 ### Residue
 
@@ -10246,3 +10246,50 @@ reader copies keep history truthful. Two modules remain outside mutation — `au
 is the next gate-hardening task before the larger files join. P3-55's registry deprecation still
 needs an external publish of the retired names, and Docker/Helm support remains out of scope by
 requirement.
+
+## IT-381 — Mutation job split into shard legs, and the autoscaler joins at 100 %
+
+The node mutation leg reached 45.2 minutes on 62 files (CI 50473809732) — three quarters of its
+sixty-minute cap — and the next two modules behind the selection rule are larger still
+(`InMemoryAutoScaler` 289 lines, `RollingUpgradeOrchestrator` 781). A cap one large module away
+from being hit is the clock deciding which mutants run, so the job was sharded before the files
+grew. `shardMutate` in `mutation/targets.mjs` reads `MUTATION_SHARD=<index>of<count>`, validates
+the form (count ≥ 2, index ≤ count, a non-empty selection) and interleaves the ordered list —
+`position % count === index - 1` — so each shard draws from every module rather than one carrying
+the slow suites. `configFor(target, env)` resolves the shard against the environment it is
+handed, and the CI matrix becomes an include of four legs: `cluster`/`all`, `federation`/`all`,
+`node`/`1of2` and `node`/`2of2`. Each mutation step declares `MUTATION_SHARD` from the matrix, the
+job name carries the shard, and each artifact is named per shard. Every leg still writes
+`reports/mutation/node.json`; the timeout proof and untouched-worktree checks stay inside the leg
+that produced the report. Three script cases pin the interleave, the refusals and the partition
+across two shards. Then the autoscaler joined mutation behind the same rule: it decides when a
+cooldown is over, which side of a threshold a metric sits on, and how evaluation intervals
+average — every one of those an operator reads back and believes.
+
+### Changes
+
+| Area                 | Change                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | Files                                                                           |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Mutation sharding    | `shardMutate` interleaves a target's file list by `MUTATION_SHARD=<index>of<count>`; `configFor(target, env)` reads it; malformed, out-of-range or empty selections are refused; CI matrix becomes four include legs (`cluster`/`all`, `federation`/`all`, `node`/`1of2`, `node`/`2of2`) with per-shard step env, job name and artifact name                                                                                                                                                                                 | `mutation/targets.mjs`, `.github/workflows/ci.yml`, `scripts/mutation.test.mjs` |
+| P2-14 target growth  | node mutation target grows from 64 to **65 files** in twenty-four modules: `autoscaler/impl/InMemoryAutoScaler.ts` joins behind the rule; the include list gains every autoscaler suite that imports it plus the new residual suite                                                                                                                                                                                                                                                                                          | `mutation/targets.mjs`, `packages/node/vitest.mutation.config.ts`               |
+| Autoscaler residuals | 15 cases pin configure clamping of current and peak nodes, monotonic timestamps when the injected clock steps backwards, CPU-only and QPS-only triggers, the exact `>` threshold edges for QPS and CPU, the scale-down and scale-up reason text with trigger and target, the scale-down boundary at the exact end of a cooldown, forced `none`/`scale_up`/`scale_down` action fields, counters and cooldowns, policy registration resetting intervals, and evaluation-interval averaging with its 256-entry window and reset | `packages/node/src/autoscaler/__tests__/IT382-autoscaler-residuals.test.ts`     |
+| Direction narrowing  | `_applyAction`'s `direction` becomes `'up' \| 'down' \| undefined`; `forceScale('none')` passes `undefined` because the former `'none'` value entered no branch and named a state the action never took                                                                                                                                                                                                                                                                                                                      | `packages/node/src/autoscaler/impl/InMemoryAutoScaler.ts`                       |
+| Docs                 | node README refreshed to 5 031 cases in 311 files (`test:unit` 292 / 4 699; `test:integration` 19 / 332), autoscaler 195, coverage 99.84 / 99.84 / 100 / 99.37, 65 mutated files in twenty-four modules                                                                                                                                                                                                                                                                                                                      | `packages/node/README.md`                                                       |
+
+### Acceptance
+
+| Criterion               | Result                                                                                                                                                        |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| node suite              | 5 031 cases in 311 files green (`test:unit` 292 / 4 699; `test:integration` 19 / 332); totals 99.84 statements / 99.37 branches / 100 functions / 99.84 lines |
+| P2-14 targeted mutation | `InMemoryAutoScaler.ts` 69.94 % → **100.00 %** (173 killed, no survivor or timeout)                                                                           |
+| shard partition         | node 65 files split 33 / 32 across `1of2` / `2of2`, disjoint and exhaustive; script suite 41 cases green                                                      |
+| static gates            | check:gates, check:test-counts, format, typecheck, typecheck:tests, lint:root, check:english, check:docs-api, check:doc-examples green                        |
+| local preflight         | pending                                                                                                                                                       |
+| CI run                  | pending                                                                                                                                                       |
+
+### Residue
+
+`RollingUpgradeOrchestrator` (781 lines) is the only node module outside mutation; its 65-file
+sibling set is now covered at 100 % behind four CI legs that each carry half the node list.
+P3-55's registry deprecation still needs an external publish of the retired names, and
+Docker/Helm support remains out of scope by requirement.

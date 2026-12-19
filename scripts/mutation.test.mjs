@@ -32,7 +32,11 @@ import {
   snapshotFiles,
   strykerBin,
 } from "./mutation.mjs";
-import { TARGETS as REPOSITORY_TARGETS } from "../mutation/targets.mjs";
+import {
+  TARGETS as REPOSITORY_TARGETS,
+  configFor,
+  shardMutate,
+} from "../mutation/targets.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const TARGETS = { cluster: {}, operations: {} };
@@ -690,4 +694,39 @@ test("changedFiles treats an unreadable file as absent", () => {
   const before = new Map([["locked.ts", "bytes"]]);
 
   assert.deepEqual(changedFiles(before, "/repo", fs), ["locked.ts"]);
+});
+
+test("shardMutate interleaves files across shards and accepts all as the whole set", () => {
+  const files = ["a", "b", "c", "d", "e"];
+  assert.deepEqual(shardMutate(files, "1of2"), ["a", "c", "e"]);
+  assert.deepEqual(shardMutate(files, "2of2"), ["b", "d"]);
+  assert.deepEqual(shardMutate(files, "all"), files);
+  assert.deepEqual(shardMutate(files, ""), files);
+});
+
+test("shardMutate refuses malformed, out-of-range or empty shards", () => {
+  const files = ["a", "b"];
+  assert.throws(() => shardMutate(files, "half"), /must look like/);
+  assert.throws(() => shardMutate(files, "0of2"), /must look like/);
+  assert.throws(() => shardMutate(files, "1of1"), /count >= 2/);
+  assert.throws(() => shardMutate(files, "3of2"), /index <= count/);
+  assert.throws(() => shardMutate(["a"], "2of2"), /selected no files/);
+});
+
+test("configFor partitions the node target across two shards without overlap", () => {
+  const full = configFor("node", {});
+  const first = configFor("node", { MUTATION_SHARD: "1of2" });
+  const second = configFor("node", { MUTATION_SHARD: "2of2" });
+
+  assert.equal(first.mutate.length, Math.ceil(full.mutate.length / 2));
+  assert.equal(second.mutate.length, Math.floor(full.mutate.length / 2));
+  assert.equal(
+    new Set([...first.mutate, ...second.mutate]).size,
+    full.mutate.length,
+  );
+  assert.deepEqual(
+    [...first.mutate, ...second.mutate].sort(),
+    [...full.mutate].sort(),
+  );
+  assert.equal(first.jsonReporter.fileName, second.jsonReporter.fileName);
 });

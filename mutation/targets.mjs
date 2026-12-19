@@ -138,6 +138,7 @@ export const TARGETS = {
       // back and believe.
       "packages/node/src/autotuner/impl/InMemoryAutoTuner.ts",
       "packages/node/src/chaosengine/impl/InMemoryChaosEngine.ts",
+      "packages/node/src/autoscaler/impl/InMemoryAutoScaler.ts",
       "packages/node/src/security/impl/KeyRotationManager.ts",
       "packages/node/src/audit/impl/FileAuditStore.ts",
       "packages/node/src/audit/impl/DurableFileSystem.ts",
@@ -420,8 +421,43 @@ export const TARGETS = {
   },
 };
 
+/**
+ * Select one shard of a target's mutated files.
+ *
+ * `MUTATION_SHARD` is `<index>of<count>` (for example `1of2`), or unset/`all`
+ * for the whole list. The CI matrix sets one shard per node leg so a single job
+ * stays comfortably under its sixty-minute cap instead of spending 45 of them
+ * on the whole target. The split interleaves the ordered list, so each shard
+ * draws from every module rather than one carrying all the slow suites.
+ */
+export function shardMutate(mutate, shard = process.env.MUTATION_SHARD) {
+  if (!shard || shard === "all") return mutate;
+  const match = /^([1-9]\d*)of([1-9]\d*)$/.exec(String(shard));
+  if (!match) {
+    throw new Error(
+      `MUTATION_SHARD must look like "1of2" or "all", received "${shard}".`,
+    );
+  }
+  const index = Number(match[1]);
+  const count = Number(match[2]);
+  if (count < 2 || index > count) {
+    throw new Error(
+      `MUTATION_SHARD "${shard}" needs count >= 2 and index <= count.`,
+    );
+  }
+  const selected = mutate.filter(
+    (_, position) => position % count === index - 1,
+  );
+  if (selected.length === 0) {
+    throw new Error(
+      `MUTATION_SHARD "${shard}" selected no files out of ${mutate.length}.`,
+    );
+  }
+  return selected;
+}
+
 /** The Stryker configuration for one target. */
-export function configFor(target) {
+export function configFor(target, env = process.env) {
   const entry = TARGETS[target];
   if (!entry) {
     throw new Error(
@@ -431,7 +467,7 @@ export function configFor(target) {
   return {
     ...SHARED,
     vitest: { configFile: entry.testConfig, related: true },
-    mutate: entry.mutate,
+    mutate: shardMutate(entry.mutate, env.MUTATION_SHARD),
     concurrency: entry.concurrency,
     thresholds: entry.thresholds,
     jsonReporter: { fileName: `reports/mutation/${target}.json` },
