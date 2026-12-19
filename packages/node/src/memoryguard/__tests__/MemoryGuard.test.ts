@@ -98,3 +98,50 @@ describe('InMemoryMemoryGuard zero-heapTotal division guard', () => {
     vi.restoreAllMocks();
   });
 });
+
+describe('InMemoryMemoryGuard threshold boundary (IT-376)', () => {
+  const usage = (heapUsed: number, heapTotal: number) => () => ({
+    heapUsed,
+    heapTotal,
+    external: 7,
+    rss: 11,
+  });
+
+  it('MG.1 a heap exactly at the configured threshold is unhealthy', () => {
+    const guard = new InMemoryMemoryGuard(usage(900, 1_000));
+    guard.configure(0.9);
+    expect(guard.isHealthy()).toBe(false);
+    expect(guard.getStats()).toEqual({
+      heapUsed: 900,
+      heapTotal: 1_000,
+      external: 7,
+      rss: 11,
+      threshold: 0.9,
+    });
+  });
+
+  it('MG.2 a heap one byte under the threshold is healthy and protect runs the task', async () => {
+    const guard = new InMemoryMemoryGuard(usage(899, 1_000));
+    guard.configure(0.9);
+    expect(guard.isHealthy()).toBe(true);
+    await expect(guard.protect(async () => 'ran')).resolves.toBe('ran');
+  });
+
+  it('MG.3 a heap over the threshold refuses the task before calling it', async () => {
+    const guard = new InMemoryMemoryGuard(usage(950, 1_000));
+    guard.configure(0.9);
+    let called = false;
+    const result = await guard.protect(async () => {
+      called = true;
+      return 'should not run';
+    });
+    expect(result).toBeNull();
+    expect(called).toBe(false);
+  });
+
+  it('MG.4 a zero heapTotal is ratio 0 and healthy even at the smallest positive threshold', () => {
+    const guard = new InMemoryMemoryGuard(usage(1_024, 0));
+    guard.configure(1e-9);
+    expect(guard.isHealthy()).toBe(true);
+  });
+});

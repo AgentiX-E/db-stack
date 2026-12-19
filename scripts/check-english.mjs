@@ -17,6 +17,11 @@
  *   - **Test titles** — the first argument of `it`, `test`, `describe`, `suite` and
  *     `bench`. A title is the name a failure is reported under; a Chinese title in
  *     an English report is the same defect one layer out.
+ *   - **Identifiers** — any binding, function, class or private name, parsed from
+ *     the syntax tree rather than matched by text. A Chinese identifier compiles
+ *     and runs, so a reader of the stack trace or a `.d.ts` is the one who meets
+ *     it; a regex literal or string key holding CJK data is not an identifier and
+ *     is left alone.
  *
  * What does not count:
  *
@@ -33,6 +38,8 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+
+import ts from "typescript";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
@@ -88,7 +95,7 @@ const CJK =
  *
  * @param {string} text File contents.
  * @param {string} file Path used in the report.
- * @returns {Array<{file: string, line: number, kind: 'comment' | 'title', text: string}>}
+ * @returns {Array<{file: string, line: number, kind: 'comment' | 'title' | 'identifier', text: string}>}
  */
 export function findCjk(text, file) {
   if (DOCUMENT_EXTENSIONS.some((ext) => file.endsWith(ext)))
@@ -103,7 +110,44 @@ export function findCjk(text, file) {
     findings.push(finding);
   for (const finding of titleFindings(text, file, lines))
     findings.push(finding);
+  // Identifiers only exist in source: a YAML key or a Markdown heading is prose
+  // and is read by the two checks above or by `proseFindings`.
+  if (SOURCE_EXTENSIONS.some((ext) => file.endsWith(ext)))
+    for (const finding of identifierFindings(text, file, lines))
+      findings.push(finding);
   findings.sort((a, b) => a.line - b.line);
+  return findings;
+}
+
+/**
+ * CJK inside a source identifier, read from the syntax tree.
+ *
+ * A text scan would have to tell an identifier from a regex literal and from a
+ * template's static text; the parser already made that decision, so the gate
+ * asks it. Identifiers inside a template interpolation are ordinary identifier
+ * nodes and are found; CJK in a regex literal or string is data and is not.
+ */
+function identifierFindings(text, file, lineText) {
+  const findings = [];
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const report = (node) => {
+    const line =
+      source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+    const shown = (lineText[line - 1] ?? "").trim();
+    if (shown.includes(OPT_OUT)) return;
+    if (findings.some((f) => f.line === line && f.kind === "identifier"))
+      return;
+    findings.push({ file, line, kind: "identifier", text: shown });
+  };
+  const visit = (node) => {
+    if (
+      (ts.isIdentifier(node) || ts.isPrivateIdentifier(node)) &&
+      CJK.test(node.text)
+    )
+      report(node);
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
   return findings;
 }
 
@@ -321,7 +365,7 @@ export function report(findings, options = {}) {
 
   if (findings.length === 0) {
     out.write(
-      "English gate passed: no CJK in comments, test titles or document prose.\n",
+      "English gate passed: no CJK in comments, test titles, identifiers or document prose.\n",
     );
     return 0;
   }
@@ -332,8 +376,8 @@ export function report(findings, options = {}) {
     );
   }
   err.write(
-    `\nEnglish gate failed: ${findings.length} line(s) of CJK in comments or test titles.\n` +
-      `Comments and titles are English by rule; a fixture that needs CJK belongs in a string literal.\n`,
+    `\nEnglish gate failed: ${findings.length} line(s) of CJK in comments, titles or identifiers.\n` +
+      `Comments, titles and identifiers are English by rule; a fixture that needs CJK belongs in a string literal.\n`,
   );
   return 1;
 }

@@ -1,6 +1,6 @@
 # @agentix-e/db-node
 
-**Everything a single database node needs — 25 modules, 4 923 test cases in 296 files, every
+**Everything a single database node needs — 25 modules, 4 930 test cases in 297 files, every
 coverage dimension at or above 95 %.**
 
 Twenty-five modules that operate on **one node**, in one package. A probe probes its own
@@ -41,17 +41,17 @@ node.health.HealthOrchestrator;
 | [`health`](./src/health/)                 | Liveness, readiness and startup probes, awaited, with a bounded deadline.                                                                                                                                                                                                                                     | 184   |
 | [`logger`](./src/logger/)                 | The `ILogger` port and an in-memory implementation.                                                                                                                                                                                                                                                           | 59    |
 | [`maintenance`](./src/maintenance/)       | VACUUM / ANALYZE / REINDEX scheduling.                                                                                                                                                                                                                                                                        | 432   |
-| [`memoryguard`](./src/memoryguard/)       | Heap-pressure guard.                                                                                                                                                                                                                                                                                          | 13    |
+| [`memoryguard`](./src/memoryguard/)       | Heap-pressure guard.                                                                                                                                                                                                                                                                                          | 17    |
 | [`metrics`](./src/metrics/)               | Counters, gauges and histograms.                                                                                                                                                                                                                                                                              | 52    |
 | [`monitor`](./src/monitor/)               | Slow-query, connection-pool and deadlock detection.                                                                                                                                                                                                                                                           | 142   |
 | [`observability`](./src/observability/)   | W3C trace context and spans.                                                                                                                                                                                                                                                                                  | 52    |
 | [`otel`](./src/otel/)                     | The OpenTelemetry bridge.                                                                                                                                                                                                                                                                                     | 18    |
 | [`rollingupgrade`](./src/rollingupgrade/) | Upgrade plans, batching, version verification and health gating.                                                                                                                                                                                                                                              | 158   |
-| [`security`](./src/security/)             | TLS, RBAC and encryption at rest — the implementation of `auth`.                                                                                                                                                                                                                                              | 703   |
+| [`security`](./src/security/)             | TLS, RBAC and encryption at rest — the implementation of `auth`.                                                                                                                                                                                                                                              | 706   |
 | [`slacollector`](./src/slacollector/)     | SLA event collection.                                                                                                                                                                                                                                                                                         | 13    |
 
-**Total: `pnpm coverage` reports 296 files and 4 923 tests, 0 failures** (`test:unit`: 277 files /
-4 591; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
+**Total: `pnpm coverage` reports 297 files and 4 930 tests, 0 failures** (`test:unit`: 278 files /
+4 598; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
 column adds up to the total. `pnpm check:test-counts` reads the runner's JSON report and fails when
 any of these numbers disagrees with it — a number in prose has no compiler, so this gate is that
 compiler.
@@ -60,12 +60,12 @@ compiler.
 
 | Measure                                              | Result                                                                                                                                                   |
 | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Coverage — lines / statements / functions / branches | 99.78 % / 99.78 % / 99.92 % / 99.12 %, every file gated at 95 %                                                                                          |
-| Mutation — 46 files in twelve modules, gate at 86    | each mutant read against the tests the report attributes to it; the score and the survivor arguments are in [`docs/maturity.md`](../../docs/maturity.md) |
+| Coverage — lines / statements / functions / branches | 99.81 % / 99.81 % / 100 % / 99.81 %, every file gated at 95 %                                                                                          |
+| Mutation — 50 files in thirteen modules, gate at 86  | each mutant read against the tests the report attributes to it; the score and the survivor arguments are in [`docs/maturity.md`](../../docs/maturity.md) |
 | Published surface                                    | 27 entry points, 755 exports, 79 documents, and `pnpm check:docs-api` fails if a documented symbol is not exported                                       |
 
-The 46 mutated files — in `backup`, `audit`, `security`, `maintenance`, `core`, `governance`,
-`experiment`, `control`, `contract`, `extension`, `health` and `auth` — are the ones that decide
+The 50 mutated files — in `backup`, `audit`, `security`, `maintenance`, `core`, `governance`,
+`experiment`, `control`, `contract`, `extension`, `health`, `memoryguard` and `auth` — are the ones that decide
 what gets deleted, whether a backup can be restored, which key material survives at all, which key
 a blob was sealed with, whether a compliance window passed, whether evidence is tamper-evident,
 when a maintenance window runs, how every duration survives a backwards clock step, whether a
@@ -106,7 +106,7 @@ the one to read first: it states what the module decides and what it deliberatel
 does not.
 
 ```bash
-npm test              # 296 files, 4 923 tests
+npm test              # 297 files, 4 930 tests
 npm run coverage      # writes coverage/test-report.json, the file check:test-counts reads
 ```
 

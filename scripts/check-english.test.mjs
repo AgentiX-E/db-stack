@@ -158,7 +158,7 @@ test("report writes the pass sentence and returns 0", () => {
 
   assert.equal(code, 0);
   assert.deepEqual(out, [
-    "English gate passed: no CJK in comments, test titles or document prose.\n",
+    "English gate passed: no CJK in comments, test titles, identifiers or document prose.\n",
   ]);
 });
 
@@ -241,4 +241,62 @@ test("a template literal that spans lines does not make its lines look like code
   const text = "const payload = `\n中文载荷\n`;\n// 真正的注释\n";
 
   assert.deepEqual(lines(text), [4]);
+});
+
+test("reports a Chinese binding identifier", () => {
+  assert.deepEqual(
+    findCjk("const 租户 = 1;\n", "sample.ts").map((f) => [f.line, f.kind]),
+    [[1, "identifier"]],
+  );
+});
+
+test("reports Chinese function, class, parameter and private field names", () => {
+  const text =
+    [
+      "class 会话 {",
+      "  #租户 = 1;",
+      "  查询(连接) { return 连接; }",
+      "}",
+      "function 启动() {}",
+    ].join("\n") + "\n";
+
+  assert.deepEqual(
+    findCjk(text, "sample.ts").map((f) => [f.line, f.kind]),
+    [
+      [1, "identifier"],
+      [2, "identifier"],
+      [3, "identifier"],
+      [5, "identifier"],
+    ],
+  );
+});
+
+test("finds a Chinese identifier inside a template interpolation", () => {
+  const text = "const label = `tenant ${租户}`;\n";
+
+  assert.deepEqual(
+    findCjk(text, "sample.ts").map((f) => f.kind),
+    ["identifier"],
+  );
+});
+
+test("leaves CJK in a regex literal and in a string key alone", () => {
+  const text = "const re = /租户/;\nconst row = { '租户': 1 };\n";
+
+  assert.deepEqual(kinds(text), []);
+});
+
+test("honours the opt-out marker on an identifier line", () => {
+  const text = "const 租户 = 1; // english-ok: fixture identifier\n";
+
+  assert.deepEqual(kinds(text), []);
+});
+
+test("a CJK identifier on a comment line is reported as both kinds", () => {
+  const text = "const 租户 = 1; // 注释\n";
+
+  assert.deepEqual(
+    findCjk(text, "sample.ts").map((f) => f.kind),
+    ["comment", "identifier"],
+  );
 });

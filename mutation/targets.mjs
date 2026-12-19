@@ -96,6 +96,15 @@ export const TARGETS = {
       // streamed chunk verification, size and digest checks, and the refusal paths
       // an operator relies on when a backup is not a backup.
       "packages/node/src/backup/impl/BackupVerifier.ts",
+      // IT-376: the deadline decides when a probe answer is abandoned, the probe
+      // factory decides which check answers when readiness or startup is absent,
+      // the rate limiter decides when a key is refused work, and the memory guard
+      // decides whether a protected task runs at all. Four files, one question:
+      // when does work stop or never start.
+      "packages/node/src/health/impl/ProbeTimeout.ts",
+      "packages/node/src/health/impl/ComponentProbe.ts",
+      "packages/node/src/security/impl/InMemoryRateLimiter.ts",
+      "packages/node/src/memoryguard/impl/InMemoryMemoryGuard.ts",
       "packages/node/src/security/impl/KeyRotationManager.ts",
       "packages/node/src/audit/impl/FileAuditStore.ts",
       "packages/node/src/audit/impl/DurableFileSystem.ts",

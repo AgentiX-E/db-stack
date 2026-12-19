@@ -287,6 +287,19 @@ export default defineConfig({
       // IT-328: the tenant observability projections and the four tenant endpoints.
       'src/control/__tests__/IT328-tenant-observability.test.ts',
       'src/maintenance/__tests__/IT325-cron-next-occurrence-boundaries.test.ts',
+      // IT-376: the four files that decide when work stops or never starts — the
+      // probe deadline, the probe fallbacks, the rate-limit window and the memory
+      // guard. Every suite that imports one of them is named here so its mutants
+      // are asked of a test rather than reported as NoCoverage.
+      'src/health/__tests__/AsyncProbes.test.ts',
+      'src/health/__tests__/ComponentProbe.test.ts',
+      'src/health/__tests__/HealthOrchestrator.test.ts',
+      'src/health/__tests__/MutationKillers.test.ts',
+      'src/health/__tests__/ProbeTimeout.test.ts',
+      'src/memoryguard/__tests__/MemoryGuard.test.ts',
+      'src/security/__tests__/InMemorySecurity.test.ts',
+      'src/security/impl/InMemoryRateLimiter.monotonic.test.ts',
+      'src/security/__tests__/IT376-rate-limit-window-boundary.test.ts',
     ],
     exclude: [],
     pool: 'forks',
