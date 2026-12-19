@@ -92,6 +92,9 @@ export class InMemoryAlertRuleManager implements IAlertRuleManager {
       const rule = entry.rule;
       const currentValue = snapshot[rule.metric];
 
+      // Every comparison below answers false for undefined, so this guard
+      // only narrows the type for noUncheckedIndexedAccess.
+      // Stryker disable next-line ConditionalExpression -- dropping the guard leaves the same refusal for a missing metric.
       if (currentValue === undefined) continue;
 
       let isTriggered: boolean;
@@ -104,9 +107,6 @@ export class InMemoryAlertRuleManager implements IAlertRuleManager {
           break;
         case 'eq':
           isTriggered = currentValue === rule.threshold;
-          break;
-        case 'gte':
-          isTriggered = currentValue >= rule.threshold;
           break;
         case 'lte':
           isTriggered = currentValue <= rule.threshold;

@@ -314,6 +314,15 @@ export default defineConfig({
       'src/configwatcher/__tests__/ConfigWatcher.test.ts',
       'src/configwatcher/__tests__/IT377-inmemory-config-watcher-residuals.test.ts',
       'src/security/__tests__/IT377-cert-monitor-residuals.test.ts',
+      // IT-378: the four files that decide when an alert is suppressed, when a
+      // quota refuses work, whether an SLA window was met and what a security
+      // score counts. Every suite that imports one of them is named here.
+      'src/monitor/__tests__/InMemoryImpls.test.ts',
+      'src/monitor/__tests__/AlertSilenceMonotonic.test.ts',
+      'src/monitor/__tests__/IT378-monitor-residuals.test.ts',
+      'src/slacollector/__tests__/SLACollector.test.ts',
+      'src/slacollector/__tests__/IT378-sla-collector-residuals.test.ts',
+      'src/security/__tests__/IT378-security-compliance-residuals.test.ts',
     ],
     exclude: [],
     pool: 'forks',

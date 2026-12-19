@@ -114,6 +114,14 @@ export const TARGETS = {
       // handler is invoked.
       "packages/node/src/security/impl/InMemoryCertMonitor.ts",
       "packages/node/src/configwatcher/impl/InMemoryConfigWatcher.ts",
+      // IT-378: the alert rule manager decides when an alert is suppressed or
+      // fires, the quota manager decides which read or write is refused, the
+      // SLA collector decides whether a window was met, and the security
+      // compliance scorer decides what a compliance score counts.
+      "packages/node/src/monitor/impl/InMemoryAlertRuleManager.ts",
+      "packages/node/src/monitor/impl/InMemoryResourceQuotaManager.ts",
+      "packages/node/src/slacollector/impl/InMemorySLACollector.ts",
+      "packages/node/src/security/impl/InMemorySecurityCompliance.ts",
       "packages/node/src/security/impl/KeyRotationManager.ts",
       "packages/node/src/audit/impl/FileAuditStore.ts",
       "packages/node/src/audit/impl/DurableFileSystem.ts",

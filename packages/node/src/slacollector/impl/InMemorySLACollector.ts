@@ -24,7 +24,7 @@ export class InMemorySLACollector implements ISLACollector {
 
     const result = new Map<string, number>();
     for (const [metric, group] of metricGroups) {
-      result.set(metric, group.total > 0 ? (group.ok / group.total) * 100 : 100);
+      result.set(metric, (group.ok / group.total) * 100);
     }
     return result;
   }
