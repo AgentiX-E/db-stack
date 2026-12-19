@@ -122,6 +122,14 @@ export const TARGETS = {
       "packages/node/src/monitor/impl/InMemoryResourceQuotaManager.ts",
       "packages/node/src/slacollector/impl/InMemorySLACollector.ts",
       "packages/node/src/security/impl/InMemorySecurityCompliance.ts",
+      // IT-379: the OTEL bridge that refuses signals after shutdown and records
+      // spans at start, the W3C context that validates and propagates span
+      // identity, the logger that resolves overloads and evicts oldest entries,
+      // and the registry that aggregates counters, gauges and histograms.
+      "packages/node/src/otel/impl/InMemoryOTELBridge.ts",
+      "packages/node/src/observability/impl/W3CTraceContext.ts",
+      "packages/node/src/logger/impl/InMemoryLogger.ts",
+      "packages/node/src/metrics/impl/MetricsRegistry.ts",
       "packages/node/src/security/impl/KeyRotationManager.ts",
       "packages/node/src/audit/impl/FileAuditStore.ts",
       "packages/node/src/audit/impl/DurableFileSystem.ts",

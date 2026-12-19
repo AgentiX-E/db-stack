@@ -323,6 +323,31 @@ export default defineConfig({
       'src/slacollector/__tests__/SLACollector.test.ts',
       'src/slacollector/__tests__/IT378-sla-collector-residuals.test.ts',
       'src/security/__tests__/IT378-security-compliance-residuals.test.ts',
+      // IT-379: the bridge that refuses signals after shutdown, the W3C context
+      // that validates and propagates span identity, the logger that resolves
+      // overloads and evicts oldest entries, and the registry that aggregates
+      // counters, gauges and histograms. Every suite that imports one of them is
+      // named here so its mutants are asked of a test rather than reported as
+      // NoCoverage.
+      'src/otel/__tests__/OTELBridge.test.ts',
+      'src/otel/__tests__/InMemoryOTELBridge.branches.test.ts',
+      'src/otel/__tests__/IT153-span-recorded-at-start.test.ts',
+      'src/observability/__tests__/W3CTraceContext.test.ts',
+      'src/observability/__tests__/W3CTraceContext.branches.test.ts',
+      'src/observability/__tests__/IT148-w3c-propagation.test.ts',
+      'src/observability/__tests__/IT161-set-status-empty-description.test.ts',
+      'src/logger/__tests__/InMemoryLogger.test.ts',
+      'src/logger/__tests__/LoggerOverload.test.ts',
+      'src/logger/__tests__/IT160-error-message-context-overload.test.ts',
+      'src/logger/__tests__/MutationKillers.test.ts',
+      'src/metrics/__tests__/MetricsRegistry.test.ts',
+      'src/metrics/__tests__/PrometheusPushExporter.test.ts',
+      'src/metrics/__tests__/PrometheusPushExporter.branches.test.ts',
+      'src/metrics/__tests__/IT181-push-exporter-lifecycle.test.ts',
+      'src/otel/__tests__/IT379-otel-bridge-residuals.test.ts',
+      'src/observability/__tests__/IT379-trace-context-residuals.test.ts',
+      'src/logger/__tests__/IT379-logger-residuals.test.ts',
+      'src/metrics/__tests__/IT379-metrics-registry-residuals.test.ts',
     ],
     exclude: [],
     pool: 'forks',

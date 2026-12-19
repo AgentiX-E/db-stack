@@ -15,15 +15,13 @@ import type { MetricsSnapshot, MetricPoint, MetricType } from '../../core/types.
 
 // ── Helpers ──────────────────────────────────────────────────
 
-function canonicalLabels(labels?: Record<string, string>): string {
-  if (!labels || Object.keys(labels).length === 0) return '';
+function canonicalLabels(labels: Record<string, string>): string {
   // JSON encoding keeps the key unambiguous: a comma-joined `k=v` form makes
   // { x: '1,y=2' } collide with { x: '1', y: '2' }.
   return JSON.stringify(Object.entries(labels).sort(([a], [b]) => a.localeCompare(b)));
 }
 
-function labelsToPairs(labels?: Record<string, string>): Array<{ key: string; value: string }> {
-  if (!labels) return [];
+function labelsToPairs(labels: Record<string, string>): Array<{ key: string; value: string }> {
   return Object.entries(labels).map(([key, value]) => ({ key, value }));
 }
 
@@ -86,10 +84,8 @@ class Histogram implements IHistogram {
   }
 
   getQuantile(p: number): number | undefined {
-    if (this._values.length === 0) return undefined;
     const sorted = [...this._values].sort((a, b) => a - b);
-    const idx = Math.floor(p * (sorted.length - 1));
-    return sorted[idx];
+    return sorted[Math.floor(p * (sorted.length - 1))];
   }
 
   reset(): void {
@@ -107,7 +103,8 @@ interface MetricKey {
 }
 
 function makeKey(name: string, labels?: Record<string, string>): MetricKey {
-  return { name, labels: labels ?? {}, labelStr: canonicalLabels(labels) };
+  const resolved = labels ?? {};
+  return { name, labels: resolved, labelStr: canonicalLabels(resolved) };
 }
 
 /**

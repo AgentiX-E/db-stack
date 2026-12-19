@@ -137,109 +137,76 @@ export class InMemoryLogger implements ILogger {
    * Only treat it as context if it is a non-string truthy object.
    */
   private _log(level: LogLevel, contextOrMsg: unknown, extra?: unknown): void {
-    const firstIsString = typeof contextOrMsg === 'string';
-    const firstIsObject = contextOrMsg !== null && typeof contextOrMsg === 'object' && !Array.isArray(contextOrMsg);
-
-    if (firstIsString) {
-      // Case 1: log("message")         → extra is undefined
-      // Case 3: log("message", {ctx})   → extra is the extra context object
-      const extraNotNull = extra !== undefined;
-      const extraIsObject = typeof extra === 'object';
-      const extraNotArray = !Array.isArray(extra);
-      let validCtx = false;
-      if (extraNotNull) {
-        if (extraIsObject) {
-          if (extraNotArray) {
-            validCtx = true;
-          }
-        }
-      }
-      const extraCtx = validCtx ? (extra as Record<string, unknown>) : undefined;
+    if (typeof contextOrMsg === 'string') {
+      // Message first: the second argument is structured context when it is an
+      // object (arrays and primitives are not context).
+      const extraCtx =
+        typeof extra === 'object' && !Array.isArray(extra) ? (extra as Record<string, unknown>) : undefined;
       this._pushEntry(this._makeEntry(level, contextOrMsg, extraCtx));
-    } else if (firstIsObject) {
-      const ctx = contextOrMsg as Record<string, unknown>;
-      const msg = typeof extra === 'string' ? extra : String(extra ?? '');
-      this._pushEntry(this._makeEntry(level, msg, ctx));
-    } else {
-      // Case 2 variant or fallback
-      const extraNotNull = extra !== undefined;
-      const extraIsString = typeof extra === 'string';
-      let useExtra = false;
-      if (extraNotNull) {
-        useExtra = extraIsString;
-      }
-      const msg = useExtra ? (extra as string) : String(contextOrMsg ?? '');
-      this._pushEntry(this._makeEntry(level, msg));
+      return;
     }
+
+    if (contextOrMsg !== null && typeof contextOrMsg === 'object' && !Array.isArray(contextOrMsg)) {
+      // Context first: the second argument is the message string, if present.
+      const msg = String(extra ?? '');
+      this._pushEntry(this._makeEntry(level, msg, contextOrMsg as Record<string, unknown>));
+      return;
+    }
+
+    // Non-string, non-object first argument: coerce it to a message, or take a
+    // trailing string when the first argument is absent or already consumed.
+    const msg = typeof extra === 'string' ? extra : String(contextOrMsg ?? '');
+    this._pushEntry(this._makeEntry(level, msg));
   }
 
   private _logError(level: LogLevel, ...args: unknown[]): void {
-    if (args.length === 1) {
-      // error(msg: string) or error(err: Error)
-      const arg = args[0];
-      if (arg instanceof Error) {
-        const entry = this._makeEntry(level, arg.message);
-        entry.error = {
-          message: arg.message,
-          stack: arg.stack,
-          name: arg.name,
-        };
-        this._pushEntry(entry);
-      } else {
-        this._pushEntry(this._makeEntry(level, arg as string));
-      }
-    } else if (args.length === 2) {
-      // error(context, msg) or error(context, err, msg?) or error(err, msg)
-      const [first, second] = args;
-      if (first instanceof Error) {
-        // error(err, msg?)
-        const msg = (second as string) ?? first.message;
-        const entry = this._makeEntry(level, msg);
-        entry.error = {
-          message: first.message,
-          stack: first.stack,
-          name: first.name,
-        };
-        this._pushEntry(entry);
-      } else if (first && typeof first === 'object' && second instanceof Error) {
-        // error(context, err) or error(context, err, msg?)
-        const ctx = first as Record<string, unknown>;
-        const err = second as Error;
-        const msg = (args[2] as string) ?? err.message;
-        const entry = this._makeEntry(level, msg, ctx);
-        entry.error = {
-          message: err.message,
-          stack: err.stack,
-          name: err.name,
-        };
-        this._pushEntry(entry);
-      } else if (
-        typeof first === 'string' &&
-        second !== null &&
-        typeof second === 'object' &&
-        !(second instanceof Error)
-      ) {
-        // error(msg, context) — the documented message-first form. Without
-        // this branch the generic else below reversed the two arguments.
-        this._pushEntry(this._makeEntry(level, first, second as Record<string, unknown>));
-      } else {
-        // error(context, msg)
-        const ctx = first as Record<string, unknown>;
-        const msg = second as string;
-        this._pushEntry(this._makeEntry(level, msg, ctx));
-      }
-    } else if (args.length >= 3) {
-      // error(context, err, msg)
-      const [ctx, err, msg] = args;
-      const entry = this._makeEntry(level, msg as string, ctx as Record<string, unknown>);
-      if (err instanceof Error) {
-        entry.error = {
-          message: err.message,
-          stack: err.stack,
-          name: err.name,
-        };
-      }
-      this._pushEntry(entry);
+    if (args.length === 0) return;
+    const [first, second, third] = args;
+
+    if (first instanceof Error) {
+      const message = typeof second === 'string' ? second : first.message;
+      this._pushErrorEntry(level, message, undefined, first);
+      return;
     }
+
+    if (args.length >= 3) {
+      const message = typeof third === 'string' ? third : second instanceof Error ? second.message : '';
+      if (second instanceof Error) {
+        this._pushErrorEntry(level, message, first as Record<string, unknown>, second);
+      } else {
+        this._pushEntry(this._makeEntry(level, message, first as Record<string, unknown>));
+      }
+      return;
+    }
+
+    if (second instanceof Error) {
+      const message = typeof first === 'string' ? first : second.message;
+      const context = typeof first === 'object' ? (first as Record<string, unknown>) : undefined;
+      this._pushErrorEntry(level, message, context, second);
+      return;
+    }
+
+    if (typeof first === 'string') {
+      const context = typeof second === 'object' ? (second as Record<string, unknown>) : undefined;
+      this._pushEntry(this._makeEntry(level, first, context));
+      return;
+    }
+
+    this._pushEntry(this._makeEntry(level, second as string, first as Record<string, unknown>));
+  }
+
+  private _pushErrorEntry(
+    level: LogLevel,
+    message: string,
+    context: Record<string, unknown> | undefined,
+    error: Error,
+  ): void {
+    const entry = this._makeEntry(level, message, context);
+    entry.error = {
+      message: error.message,
+      stack: error.stack,
+      name: error.name,
+    };
+    this._pushEntry(entry);
   }
 }
