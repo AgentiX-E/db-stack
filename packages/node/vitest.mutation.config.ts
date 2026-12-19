@@ -275,6 +275,12 @@ export default defineConfig({
       // branch of `compareLsn`. The suite imports `BackupManager` directly and spawns
       // nothing, so `check:gates` expects it here.
       'src/backup/__tests__/IT324-backup-horizon-survivors.test.ts',
+      // IT-375: the backup verifier's chunk, digest and refusal decisions, and the
+      // retention composition that hands a policy to the evaluator.
+      'src/backup/__tests__/BackupVerifier.test.ts',
+      'src/backup/__tests__/IT159-verify-stream-chunksize.test.ts',
+      'src/backup/__tests__/i106-retention-schedule.test.ts',
+      'src/backup/__tests__/IT375-retention-and-verifier-mutants.test.ts',
       // IT-325: every filter, fallback and warning branch of the contract port and the
       // ordering and boundary minutes of the cron search.
       'src/control/__tests__/IT325-contract-port-survivors.test.ts',

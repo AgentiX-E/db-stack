@@ -83,6 +83,19 @@ export const TARGETS = {
       "packages/node/src/audit/impl/auditAnchor.ts",
       "packages/node/src/backup/impl/backupChain.ts",
       "packages/node/src/maintenance/impl/cron.ts",
+      // IT-375: the maintenance executor decides what a VACUUM / ANALYZE / REINDEX
+      // reports it did: compaction floors, the full-vacuum page bound, the target
+      // match that decides which indexes are touched, and the dry-run shapes.
+      "packages/node/src/maintenance/impl/InMemoryMaintenanceExecutor.ts",
+      // IT-375: the retention window derivation decides how far back a log horizon
+      // lets a restore reach, and the composition decides which backup policy is
+      // handed to the evaluator — the two inputs to "what gets deleted when".
+      "packages/node/src/backup/impl/retentionWindows.ts",
+      "packages/node/src/backup/impl/retentionComposition.ts",
+      // IT-375: the verifier decides whether a stored artefact is believed intact:
+      // streamed chunk verification, size and digest checks, and the refusal paths
+      // an operator relies on when a backup is not a backup.
+      "packages/node/src/backup/impl/BackupVerifier.ts",
       "packages/node/src/security/impl/KeyRotationManager.ts",
       "packages/node/src/audit/impl/FileAuditStore.ts",
       "packages/node/src/audit/impl/DurableFileSystem.ts",

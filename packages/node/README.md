@@ -1,6 +1,6 @@
 # @agentix-e/db-node
 
-**Everything a single database node needs — 25 modules, 4 907 test cases in 294 files, every
+**Everything a single database node needs — 25 modules, 4 923 test cases in 296 files, every
 coverage dimension at or above 95 %.**
 
 Twenty-five modules that operate on **one node**, in one package. A probe probes its own
@@ -29,7 +29,7 @@ node.health.HealthOrchestrator;
 | [`auth`](./src/auth/)                     | Auth interfaces plus opt-in identity decision primitives (bootstrap, catalog, decision engine, gate, explicit host-supplied tenancy vocabulary with binding masks). The tenancy seam makes delegation checkable, not closed: host-supplied `nonDelegable` / `reservedRole` refuse with `E_TENANT_ADMIN_ONLY`. | 326   |
 | [`autoscaler`](./src/autoscaler/)         | Scaling decisions from multi-dimensional metrics.                                                                                                                                                                                                                                                             | 180   |
 | [`autotuner`](./src/autotuner/)           | Tuning recommendations for engine parameters.                                                                                                                                                                                                                                                                 | 36    |
-| [`backup`](./src/backup/)                 | Real capture, digests, bucket confirmation, a durable inventory, chains, PITR, serialized restores.                                                                                                                                                                                                           | 355   |
+| [`backup`](./src/backup/)                 | Real capture, digests, bucket confirmation, a durable inventory, chains, PITR, serialized restores.                                                                                                                                                                                                           | 364   |
 | [`chaosengine`](./src/chaosengine/)       | Fault definitions and the scenario runner.                                                                                                                                                                                                                                                                    | 142   |
 | [`circuitbreaker`](./src/circuitbreaker/) | Breaker state per call site.                                                                                                                                                                                                                                                                                  | 23    |
 | [`configwatcher`](./src/configwatcher/)   | Configuration watching and change notification.                                                                                                                                                                                                                                                               | 132   |
@@ -40,7 +40,7 @@ node.health.HealthOrchestrator;
 | [`governance`](./src/governance/)         | Operator declarations: view policies and quota scopes, durable through one atomic file write.                                                                                                                                                                                                                 | 102   |
 | [`health`](./src/health/)                 | Liveness, readiness and startup probes, awaited, with a bounded deadline.                                                                                                                                                                                                                                     | 184   |
 | [`logger`](./src/logger/)                 | The `ILogger` port and an in-memory implementation.                                                                                                                                                                                                                                                           | 59    |
-| [`maintenance`](./src/maintenance/)       | VACUUM / ANALYZE / REINDEX scheduling.                                                                                                                                                                                                                                                                        | 425   |
+| [`maintenance`](./src/maintenance/)       | VACUUM / ANALYZE / REINDEX scheduling.                                                                                                                                                                                                                                                                        | 432   |
 | [`memoryguard`](./src/memoryguard/)       | Heap-pressure guard.                                                                                                                                                                                                                                                                                          | 13    |
 | [`metrics`](./src/metrics/)               | Counters, gauges and histograms.                                                                                                                                                                                                                                                                              | 52    |
 | [`monitor`](./src/monitor/)               | Slow-query, connection-pool and deadlock detection.                                                                                                                                                                                                                                                           | 142   |
@@ -50,8 +50,8 @@ node.health.HealthOrchestrator;
 | [`security`](./src/security/)             | TLS, RBAC and encryption at rest — the implementation of `auth`.                                                                                                                                                                                                                                              | 703   |
 | [`slacollector`](./src/slacollector/)     | SLA event collection.                                                                                                                                                                                                                                                                                         | 13    |
 
-**Total: `pnpm coverage` reports 294 files and 4 907 tests, 0 failures** (`test:unit`: 275 files /
-4 575; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
+**Total: `pnpm coverage` reports 296 files and 4 923 tests, 0 failures** (`test:unit`: 277 files /
+4 591; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
 column adds up to the total. `pnpm check:test-counts` reads the runner's JSON report and fails when
 any of these numbers disagrees with it — a number in prose has no compiler, so this gate is that
 compiler.
@@ -61,10 +61,10 @@ compiler.
 | Measure                                              | Result                                                                                                                                                   |
 | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Coverage — lines / statements / functions / branches | 99.78 % / 99.78 % / 99.92 % / 99.12 %, every file gated at 95 %                                                                                          |
-| Mutation — 36 files in twelve modules, gate at 86    | each mutant read against the tests the report attributes to it; the score and the survivor arguments are in [`docs/maturity.md`](../../docs/maturity.md) |
+| Mutation — 46 files in twelve modules, gate at 86    | each mutant read against the tests the report attributes to it; the score and the survivor arguments are in [`docs/maturity.md`](../../docs/maturity.md) |
 | Published surface                                    | 27 entry points, 755 exports, 79 documents, and `pnpm check:docs-api` fails if a documented symbol is not exported                                       |
 
-The 36 mutated files — in `backup`, `audit`, `security`, `maintenance`, `core`, `governance`,
+The 46 mutated files — in `backup`, `audit`, `security`, `maintenance`, `core`, `governance`,
 `experiment`, `control`, `contract`, `extension`, `health` and `auth` — are the ones that decide
 what gets deleted, whether a backup can be restored, which key material survives at all, which key
 a blob was sealed with, whether a compliance window passed, whether evidence is tamper-evident,
@@ -106,7 +106,7 @@ the one to read first: it states what the module decides and what it deliberatel
 does not.
 
 ```bash
-npm test              # 294 files, 4 907 tests
+npm test              # 296 files, 4 923 tests
 npm run coverage      # writes coverage/test-report.json, the file check:test-counts reads
 ```
 
