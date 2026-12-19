@@ -42,13 +42,17 @@ describe('InMemoryChaosEngine', () => {
     expect(engine.getActiveFaults()).toHaveLength(3);
   });
 
-  it('resolves a fault by ID', async () => {
+  it('resolves a fault by the ID that inject returned', async () => {
     const engine = new InMemoryChaosEngine();
     await engine.inject({ type: 'latency', target: 'db-1', durationMs: 100 });
-    await engine.inject({ type: 'error', target: 'db-2', durationMs: 200 });
-    const faultId = 'fault-1';
+    const faultId = await engine.inject({
+      type: 'error',
+      target: 'db-2',
+      durationMs: 200,
+    });
     await engine.resolve(faultId);
-    expect(engine.getActiveFaults()).toHaveLength(2);
+    expect(engine.getActiveFaults()).toHaveLength(1);
+    expect(engine.getActiveFaults()[0]!.target).toBe('db-1');
   });
 
   it('resolve with non-existent ID does nothing', async () => {

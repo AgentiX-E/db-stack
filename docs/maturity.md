@@ -10205,3 +10205,44 @@ guards that could never fire were removed rather than defended with fixtures. Fo
 outside mutation — `autoscaler`, `autotuner`, `chaosengine` and `rollingupgrade` — and the next
 batch takes their decision-dense files. P3-55's registry deprecation still needs an external
 publish of the retired names, and Docker/Helm support remains out of scope by requirement.
+
+## IT-380 — Autotuner and chaos-engine modules join mutation at 100 %, and fault ids become usable
+
+P2-14's selection rule — _mutate what decides deletion, durability, or when work runs_ — reached
+the two remaining small modules that decide how a node reacts to its workload and its failures.
+`InMemoryAutoTuner` (99 lines) decides which threshold edges fire a recommendation, what the
+reasontext says, and which produced record an apply marks. `InMemoryChaosEngine` (27 lines)
+decides the id an injected fault is stored under, whether resolve removes it, and what copies a
+caller reads back. Both reach 100 % targeted mutation (74 and 19 killed mutants, no survivor or
+timeout). On the way, the chaos engine's `inject` — which generated an id internally and returned
+`void`, so `resolve` could never be given the id of an injected fault — now returns that id, the
+interface says `Promise<string>`, and every read returns a copy including a copied config.
+
+### Changes
+
+| Area                | Change                                                                                                                                                                                                                                                                                                                                                                          | Files                                                                                                                                                                                                                                                    |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P2-14 target growth | node mutation target grows from 62 to **64 files** in twenty-three modules: `autotuner/impl/InMemoryAutoTuner.ts` and `chaosengine/impl/InMemoryChaosEngine.ts` join behind the rule — each decides which tuning or fault action an operator reads back and believes                                                                                                            | `mutation/targets.mjs`, `packages/node/vitest.mutation.config.ts`                                                                                                                                                                                        |
+| Autotuner           | 7 residual cases pin the three threshold edges (`cpu > 0.7`, `latency > 100`, `qps > 5000`), the exact latency and QPS reason text, a confidence exactly at `minConfidence`, and an apply for one parameter not marking an unapplied record for another while retaining every field of the applied record                                                                       | `packages/node/src/autotuner/__tests__/IT380-autotuner-boundaries.test.ts`                                                                                                                                                                               |
+| Chaos engine        | `inject` now returns the generated fault id and `IChaosEngine` types it as `Promise<string>`; `_copy` clones a fault and its nested config on inject and on every read; 4 residual cases pin sequential positive ids, resolving one id leaving the other active and history intact, config isolation across callers and readers, and a config-less fault owning no `config` key | `packages/node/src/chaosengine/impl/InMemoryChaosEngine.ts`, `packages/node/src/chaosengine/interfaces/index.ts`, `packages/node/src/chaosengine/__tests__/IT380-chaosengine-ids.test.ts`, `packages/node/src/chaosengine/__tests__/ChaosEngine.test.ts` |
+| Docs                | node README refreshed to 5 016 cases in 310 files (`test:unit` 291 / 4 684; `test:integration` 19 / 332), autotuner 43, chaosengine 146, coverage 99.84 / 99.84 / 100 / 99.37, 64 mutated files in twenty-three modules; chaos API document adds the v1 `InMemoryChaosEngine` contract and corrects its row                                                                     | `packages/node/README.md`, `packages/node/docs/chaosengine/api/chaos.md`                                                                                                                                                                                 |
+
+### Acceptance
+
+| Criterion               | Result                                                                                                                                                        |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| node suite              | 5 016 cases in 310 files green (`test:unit` 291 / 4 684; `test:integration` 19 / 332); totals 99.84 statements / 99.37 branches / 100 functions / 99.84 lines |
+| P2-14 targeted mutation | `InMemoryAutoTuner.ts` 86.49 % → **100.00 %** (74 killed); `InMemoryChaosEngine.ts` 72.73 % → **100.00 %** (19 killed)                                        |
+| static gates            | check:gates, check:test-counts, format, typecheck, typecheck:tests, lint:root, check:english, check:docs-api, check:doc-examples green                        |
+| local preflight         | pending                                                                                                                                                       |
+| CI run                  | pending                                                                                                                                                       |
+
+### Residue
+
+Both modules join mutation at 100 % with no survivor or timeout. The chaos engine's v1 record/replay
+surface is now observable end to end: an injected fault returns an id that `resolve` accepts, and
+reader copies keep history truthful. Two modules remain outside mutation — `autoscaler` and
+`rollingupgrade`. The node mutation job sits near its sixty-minute budget, so sharding its target
+is the next gate-hardening task before the larger files join. P3-55's registry deprecation still
+needs an external publish of the retired names, and Docker/Helm support remains out of scope by
+requirement.

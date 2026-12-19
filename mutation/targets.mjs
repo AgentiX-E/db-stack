@@ -130,6 +130,14 @@ export const TARGETS = {
       "packages/node/src/observability/impl/W3CTraceContext.ts",
       "packages/node/src/logger/impl/InMemoryLogger.ts",
       "packages/node/src/metrics/impl/MetricsRegistry.ts",
+      // IT-380: the trainer that turns metrics into tuning recommendations and the
+      // v0.1 chaos engine that records faults. A mutant here widens a threshold edge
+      // (cpu > 0.7 as >=), narrows the confidence bar, drops the reason text, marks
+      // the wrong history record, decrements the fault counter, or stops resolve
+      // from deleting — each one a tuning or chaos decision an operator would read
+      // back and believe.
+      "packages/node/src/autotuner/impl/InMemoryAutoTuner.ts",
+      "packages/node/src/chaosengine/impl/InMemoryChaosEngine.ts",
       "packages/node/src/security/impl/KeyRotationManager.ts",
       "packages/node/src/audit/impl/FileAuditStore.ts",
       "packages/node/src/audit/impl/DurableFileSystem.ts",

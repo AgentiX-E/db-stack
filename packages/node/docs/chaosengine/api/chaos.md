@@ -1,36 +1,44 @@
 # Chaos engineering
 
-Fault injection is only useful if it is *reproducible*, and reproducibility is the
+Fault injection is only useful if it is _reproducible_, and reproducibility is the
 difference between the two engines in this package:
 
-| Class | What it is |
-|---|---|
-| `InMemoryChaosEngine` | The v0.1 reference: it records faults and the callbacks registered against them. Nothing is actually broken |
-| `ChaosEngineV2` | Injects into live transports, runs declarative scenarios with invariant checks, and is deterministic under a seed |
+| Class                 | What it is                                                                                                                                 |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `InMemoryChaosEngine` | The v0.1 reference: it records faults, returns the id each injection was stored under, and resolves by that id. Nothing is actually broken |
+| `ChaosEngineV2`       | Injects into live transports, runs declarative scenarios with invariant checks, and is deterministic under a seed                          |
 
 ```ts
-import { ChaosEngineV2 } from "@agentix-e/db-node/chaosengine";
+import { ChaosEngineV2 } from '@agentix-e/db-node/chaosengine';
 
-const chaos = new ChaosEngineV2();          // no configuration: the seed belongs to the scenario
+const chaos = new ChaosEngineV2(); // no configuration: the seed belongs to the scenario
 await chaos.start([transportA, transportB, transportC]);
 
-await chaos.inject({ type: "latency-injection", targets: ["a"], durationMs: 5_000, config: { ms: 250 } });
+await chaos.inject({ type: 'latency-injection', targets: ['a'], durationMs: 5_000, config: { ms: 250 } });
 await chaos.healAll();
 ```
 
+## `InMemoryChaosEngine`
+
+| Member                               | Contract                                                                                                                                                                                           |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `inject(fault)`                      | Records the fault and returns its id (`fault-<n>-<timestamp>`). The stored fault and its nested config are copies, so editing the object or its config after injection does not rewrite the record |
+| `resolve(faultId)`                   | Removes the named fault from the active set; history keeps every injection                                                                                                                         |
+| `getActiveFaults()` / `getHistory()` | Copies of what is active now / everything ever injected                                                                                                                                            |
+
 ## `ChaosEngineV2`
 
-| Member | Contract |
-|---|---|
-| `start(transports)` | Registers the transports that may be faulted. Injection before `start` is refused |
-| `stop()` | Stops the engine and heals what it injected |
-| `inject(fault)` | Injects one fault and returns its id. Time-bounded faults auto-resolve after `durationMs`; `0` means manual |
-| `injectMany(faults)` | Injects a set atomically from the caller's point of view — a partially-applied set is not a state this leaves behind |
-| `resolve(faultId)` / `healAll()` | Undo one fault / undo all of them |
-| `getActiveFaults()` / `getHistory()` | What is broken now / everything that ever was |
-| `getAllTransportStats()` | Per-transport `ChaosTransportStats`: sent, lost, delayed, partitioned, average latency, connected peers |
-| `runScenario(scenario, checker)` | Runs a scenario and verifies its invariants |
-| `onFaultInjected` / `onFaultResolved` / `onStepCompleted` / `onScenarioCompleted` | Lifecycle callbacks. Each returns an unsubscribe function |
+| Member                                                                            | Contract                                                                                                             |
+| --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `start(transports)`                                                               | Registers the transports that may be faulted. Injection before `start` is refused                                    |
+| `stop()`                                                                          | Stops the engine and heals what it injected                                                                          |
+| `inject(fault)`                                                                   | Injects one fault and returns its id. Time-bounded faults auto-resolve after `durationMs`; `0` means manual          |
+| `injectMany(faults)`                                                              | Injects a set atomically from the caller's point of view — a partially-applied set is not a state this leaves behind |
+| `resolve(faultId)` / `healAll()`                                                  | Undo one fault / undo all of them                                                                                    |
+| `getActiveFaults()` / `getHistory()`                                              | What is broken now / everything that ever was                                                                        |
+| `getAllTransportStats()`                                                          | Per-transport `ChaosTransportStats`: sent, lost, delayed, partitioned, average latency, connected peers              |
+| `runScenario(scenario, checker)`                                                  | Runs a scenario and verifies its invariants                                                                          |
+| `onFaultInjected` / `onFaultResolved` / `onStepCompleted` / `onScenarioCompleted` | Lifecycle callbacks. Each returns an unsubscribe function                                                            |
 
 ## The transport seam
 
@@ -43,10 +51,10 @@ interface IChaosTransport {
   isolate(peerIds: string[]): void;
   heal(peerIds: string[]): void;
   healAll(): void;
-  setMessageLoss(rate: number): void;   // 0–1
+  setMessageLoss(rate: number): void; // 0–1
   setLatency(ms: number): void;
-  stop(): Promise<void>;                // simulate a crash
-  start(): Promise<void>;               // come back
+  stop(): Promise<void>; // simulate a crash
+  start(): Promise<void>; // come back
 }
 ```
 
@@ -69,13 +77,23 @@ loss, `{ skewMs: 500 }` for clock skew.
 ```ts
 const result = await chaos.runScenario(
   {
-    name: "leader flap during write",
-    description: "a write must not be lost when leadership moves",
+    name: 'leader flap during write',
+    description: 'a write must not be lost when leadership moves',
     seed: 7,
     maxDurationMs: 30_000,
     steps: [
-      { name: "warm", fault: { type: "latency-injection", targets: ["a"], durationMs: 1_000, config: { ms: 5 } }, waitMs: 100 },
-      { name: "flap", fault: { type: "leadership-flap", targets: ["a"], durationMs: 3_000, config: {} }, waitMs: 5_000, invariants: ["no-data-loss"], sampleIntervalMs: 250 },
+      {
+        name: 'warm',
+        fault: { type: 'latency-injection', targets: ['a'], durationMs: 1_000, config: { ms: 5 } },
+        waitMs: 100,
+      },
+      {
+        name: 'flap',
+        fault: { type: 'leadership-flap', targets: ['a'], durationMs: 3_000, config: {} },
+        waitMs: 5_000,
+        invariants: ['no-data-loss'],
+        sampleIntervalMs: 250,
+      },
     ],
   },
   myInvariantChecker,
@@ -106,7 +124,7 @@ The PRNG behind that contract: Mulberry32, seeded, with `next()`, `pick(arr)`,
 
 ```ts
 const rng = new SeededRNG(42);
-rng.next();                 // deterministic in [0, 1)
+rng.next(); // deterministic in [0, 1)
 ```
 
 It is exported because a scenario's own decisions — which node to hit first, which

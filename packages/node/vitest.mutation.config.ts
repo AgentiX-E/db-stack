@@ -348,6 +348,18 @@ export default defineConfig({
       'src/observability/__tests__/IT379-trace-context-residuals.test.ts',
       'src/logger/__tests__/IT379-logger-residuals.test.ts',
       'src/metrics/__tests__/IT379-metrics-registry-residuals.test.ts',
+      // IT-380: the autotuner and chaosengine implementations. Every unit suite
+      // that imports `InMemoryAutoTuner` or `InMemoryChaosEngine` is listed, so a
+      // mutant in either is judged rather than reported as NoCoverage.
+      'src/autotuner/__tests__/AutoTuner.test.ts',
+      'src/autotuner/__tests__/AutoTunerWorker.test.ts',
+      'src/autotuner/__tests__/IT163-learning-rate.test.ts',
+      'src/autotuner/__tests__/IT164-metric-window.test.ts',
+      'src/autotuner/__tests__/IT172-getHistory-produced.test.ts',
+      'src/chaosengine/__tests__/ChaosEngine.test.ts',
+      'src/chaosengine/__tests__/ChaosEngineV2.test.ts',
+      'src/autotuner/__tests__/IT380-autotuner-boundaries.test.ts',
+      'src/chaosengine/__tests__/IT380-chaosengine-ids.test.ts',
     ],
     exclude: [],
     pool: 'forks',
