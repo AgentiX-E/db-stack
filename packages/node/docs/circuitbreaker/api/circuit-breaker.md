@@ -25,6 +25,7 @@ const rows = await breaker.call(
 |---|---|
 | `constructor(name, config?)` | `name` is the identity a log line carries. Omitted fields take the defaults below |
 | `getState()` | `'closed'`, `'open'` or `'half-open'` |
+| `getStats()` | A point-in-time `CircuitBreakerStats`: `state`, `failureCount`, `successCount`, `callCount`, `halfOpenProbeInFlight`, `lastFailureTime`. Optional on `ICircuitBreaker` so existing implementations stay valid |
 | `call(fn, fallback?)` | Runs `fn` through the breaker. While **open**, rejects immediately with `Circuit breaker 'name' is open` — or runs `fallback` when one was supplied |
 | `onSuccess()` / `onFailure()` | Report an outcome for work the breaker did not run. Use these when the call is not a promise this class can wrap |
 | `reset()` | Back to `closed` with every counter cleared. The escape hatch for an operator who has fixed the dependency |

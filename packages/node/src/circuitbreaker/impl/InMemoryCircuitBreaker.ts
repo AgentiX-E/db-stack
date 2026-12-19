@@ -1,5 +1,5 @@
 import type { ICircuitBreaker } from '../interfaces/index.js';
-import type { CircuitState, CircuitBreakerConfig } from '../interfaces/types.js';
+import type { CircuitState, CircuitBreakerConfig, CircuitBreakerStats } from '../interfaces/types.js';
 import { createMonotonicClock, type MonotonicClock } from '../../core/index.js';
 
 export class InMemoryCircuitBreaker implements ICircuitBreaker {
@@ -34,6 +34,17 @@ export class InMemoryCircuitBreaker implements ICircuitBreaker {
       this.state = 'half-open';
     }
     return this.state;
+  }
+
+  getStats(): CircuitBreakerStats {
+    return {
+      state: this.getState(),
+      failureCount: this.failureCount,
+      successCount: this.successCount,
+      callCount: this.callCount,
+      halfOpenProbeInFlight: this.halfOpenProbeInFlight,
+      lastFailureTime: this.lastFailureTime,
+    };
   }
 
   async call<T>(fn: () => Promise<T>, fallback?: () => Promise<T>): Promise<T> {

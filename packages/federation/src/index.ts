@@ -143,13 +143,20 @@ export type {
 } from './core/FederationOrchestrator';
 
 // ConflictResolver
-export { ConflictResolver } from './replication/ConflictResolver';
+export {
+  BUILTIN_CONFLICT_STRATEGIES,
+  ConflictResolver,
+  DEFAULT_CONFLICT_STRATEGY,
+} from './replication/ConflictResolver';
 export type {
+  BuiltinConflictStrategy,
   ConflictStrategy,
   ConflictValue,
   ConflictResult,
   ConflictPredicate,
   CustomResolver,
+  StrategySelection,
+  StrategySource,
 } from './replication/ConflictResolver';
 
 // Edge replica — engine-agnostic CDC intake. Exported now that dialing and

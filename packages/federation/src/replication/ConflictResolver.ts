@@ -19,6 +19,36 @@ import { compareHLC } from '../hlc/HLC';
 
 export type ConflictStrategy = 'lww' | 'crdt-counter' | 'crdt-set' | 'crdt-map' | 'custom';
 
+/** Strategies that need no registered resolver, and are therefore selectable as a policy. */
+export type BuiltinConflictStrategy = Exclude<ConflictStrategy, 'custom'>;
+
+/** The strategies `setTableStrategy` accepts, in documentation order. */
+export const BUILTIN_CONFLICT_STRATEGIES: readonly BuiltinConflictStrategy[] = [
+  'lww',
+  'crdt-counter',
+  'crdt-set',
+  'crdt-map',
+];
+
+/**
+ * The documented default applied when no custom resolver matches the key, no
+ * table policy names its table, and the caller passed no explicit strategy.
+ * LWW is a policy this constant states, not a branch an unknown value falls
+ * into.
+ */
+export const DEFAULT_CONFLICT_STRATEGY: BuiltinConflictStrategy = 'lww';
+
+/** Where a resolution's strategy came from: a table policy, the caller, or the default. */
+export type StrategySource = 'table' | 'explicit' | 'default';
+
+/** The decision `selectStrategy()` publishes for one key. */
+export interface StrategySelection {
+  strategy: ConflictStrategy;
+  source: StrategySource;
+  /** The table whose policy selected the strategy; present only when `source === 'table'`. */
+  table?: string;
+}
+
 export interface ConflictValue {
   key: string;
   value: string;
@@ -78,8 +108,70 @@ export class ConflictResolver {
     { resolver: CustomResolver; predicate: ConflictPredicate; token: string }
   >();
 
+  /**
+   * Explicit per-table policy: table name → built-in strategy. A key belongs
+   * to a table when it is `table` itself or starts with `table:` or `table/`,
+   * the same boundary the custom-resolver predicate uses. Matching is by
+   * longest table name so a more specific table always wins, independent of
+   * registration order.
+   */
+  private readonly tableStrategies = new Map<string, BuiltinConflictStrategy>();
+
   constructor(localNodeId: string) {
     this.localNodeId = localNodeId;
+  }
+
+  /**
+   * Select a built-in strategy for every key in `table`.
+   *
+   * Refuses an empty table name, `'custom'` (which needs a resolver predicate,
+   * not a strategy token) and any strategy outside the built-in set, by name.
+   */
+  setTableStrategy(table: string, strategy: BuiltinConflictStrategy): void {
+    if (typeof table !== 'string' || table.length === 0) {
+      throw new Error('table name must be a non-empty string');
+    }
+    if ((strategy as ConflictStrategy) === 'custom') {
+      throw new Error(
+        `table "${table}" cannot select "custom": register a resolver with registerCustomResolver instead`,
+      );
+    }
+    if (!BUILTIN_CONFLICT_STRATEGIES.includes(strategy as BuiltinConflictStrategy)) {
+      throw new Error(`unknown conflict strategy "${String(strategy)}" for table "${table}"`);
+    }
+    this.tableStrategies.set(table, strategy);
+  }
+
+  /** Remove the policy for `table`, if one was set. */
+  unsetTableStrategy(table: string): void {
+    this.tableStrategies.delete(table);
+  }
+
+  /** The policy registered for `table`, or `undefined` when none is set. */
+  getTableStrategy(table: string): BuiltinConflictStrategy | undefined {
+    return this.tableStrategies.get(table);
+  }
+
+  /**
+   * Decide which strategy a key is resolved under, and where that choice came
+   * from. Order: longest matching table policy, then the caller's explicit
+   * strategy, then `DEFAULT_CONFLICT_STRATEGY` — so LWW is the documented
+   * default rather than a fall-through an unrecognised value happens to hit.
+   */
+  selectStrategy(key: string, explicit?: ConflictStrategy): StrategySelection {
+    let best: { table: string; strategy: BuiltinConflictStrategy } | null = null;
+    for (const [table, strategy] of this.tableStrategies) {
+      if (ConflictResolver.matchesTable(key, table) && (best === null || table.length > best.table.length)) {
+        best = { table, strategy };
+      }
+    }
+    if (best !== null) {
+      return { strategy: best.strategy, source: 'table', table: best.table };
+    }
+    if (explicit !== undefined) {
+      return { strategy: explicit, source: 'explicit' };
+    }
+    return { strategy: DEFAULT_CONFLICT_STRATEGY, source: 'default' };
   }
 
   /** Namespace-qualified storage key; the token alone is not unique. */
@@ -122,7 +214,7 @@ export class ConflictResolver {
     key: string,
     local: ConflictValue,
     remote: ConflictValue,
-    defaultStrategy: ConflictStrategy = 'lww',
+    defaultStrategy?: ConflictStrategy,
   ): Promise<ConflictResult> {
     // Check for custom resolver first (AC 44.4)
     const custom = this.findCustomResolver(key);
@@ -131,7 +223,8 @@ export class ConflictResolver {
       return result;
     }
 
-    switch (defaultStrategy) {
+    const selection = this.selectStrategy(key, defaultStrategy);
+    switch (selection.strategy) {
       case 'lww':
         return this.resolveLWW(key, local, remote);
       case 'crdt-counter':
@@ -141,6 +234,8 @@ export class ConflictResolver {
       case 'crdt-map':
         return this.resolveCRDTMap(key, local, remote);
       default:
+        // An explicit strategy outside the built-in set has always been read as
+        // LWW; keeping that answer preserves the documented contract.
         return this.resolveLWW(key, local, remote);
     }
   }

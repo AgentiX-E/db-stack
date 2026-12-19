@@ -105,6 +105,15 @@ export const TARGETS = {
       "packages/node/src/health/impl/ComponentProbe.ts",
       "packages/node/src/security/impl/InMemoryRateLimiter.ts",
       "packages/node/src/memoryguard/impl/InMemoryMemoryGuard.ts",
+      // IT-377: the health verdict decides whether a node stays in rotation and
+      // the circuit breaker decides when calls to a failing dependency stop.
+      "packages/node/src/health/impl/HealthOrchestrator.ts",
+      "packages/node/src/circuitbreaker/impl/InMemoryCircuitBreaker.ts",
+      // IT-377: the certificate monitor decides when an expiry warning is
+      // delivered, and the in-memory watcher decides when a config change
+      // handler is invoked.
+      "packages/node/src/security/impl/InMemoryCertMonitor.ts",
+      "packages/node/src/configwatcher/impl/InMemoryConfigWatcher.ts",
       "packages/node/src/security/impl/KeyRotationManager.ts",
       "packages/node/src/audit/impl/FileAuditStore.ts",
       "packages/node/src/audit/impl/DurableFileSystem.ts",

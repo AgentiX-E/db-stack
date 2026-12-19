@@ -1157,9 +1157,20 @@ then higher node id), `'crdt-counter'`, `'crdt-set'`, `'crdt-map'`, and
 `'custom'`, which dispatches to resolvers registered by table name or key
 prefix. The result records which strategy ran and which nodes lost.
 
+A table policy selects one of the built-in strategies for every key in a table
+(`table`, `table:key` or `table/key`); `BUILTIN_CONFLICT_STRATEGIES` lists them
+and `DEFAULT_CONFLICT_STRATEGY` is the documented default, `'lww'`. The strategy
+for a key is chosen in this order: a matching custom resolver, the longest
+matching table policy (published by `selectStrategy` with its `source`), the
+caller's explicit strategy, then the default.
+
 ```typescript
 class ConflictResolver {
   constructor(localNodeId: string);
+  setTableStrategy(table: string, strategy: BuiltinConflictStrategy): void;
+  unsetTableStrategy(table: string): void;
+  getTableStrategy(table: string): BuiltinConflictStrategy | undefined;
+  selectStrategy(key: string, explicit?: ConflictStrategy): StrategySelection;
   registerCustomResolver(predicate: ConflictPredicate, resolver: CustomResolver): void;
   unregisterCustomResolver(predicate: ConflictPredicate): void;
   resolve(
@@ -1175,6 +1186,12 @@ class ConflictResolver {
 `ConflictResult`: `{ resolvedValue, strategyUsed, loserNodeIds, merged }`.
 `ConflictPredicate`: `{ tableName?, keyPrefix? }`.
 `CustomResolver`: `(key, local, remote) => Promise<ConflictResult>`.
+`BuiltinConflictStrategy`: `'lww' | 'crdt-counter' | 'crdt-set' | 'crdt-map'`.
+`StrategySource`: `'table' | 'explicit' | 'default'`.
+`StrategySelection`: `{ strategy, source, table? }`.
+
+`setTableStrategy` refuses an empty table name, `'custom'` (which needs a
+resolver predicate) and any unknown strategy by name.
 
 Custom-resolver selection is deterministic and independent of registration
 order. An **exact table match** wins first — a table name is a whole token, so

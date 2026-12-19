@@ -292,7 +292,9 @@ sequential rather than nested.
 
 ## 3. Conflict resolution
 
-Two DCs can write the same key. You choose the semantics per table or key prefix:
+Two DCs can write the same key. You choose the semantics per table: a table policy
+(`setTableStrategy`) selects one of the built-in strategies for every key in that table, and a
+custom resolver can claim a more specific table or key prefix:
 
 | Strategy               | Config value     | Behaviour                                | Discards data?  |
 | ---------------------- | ---------------- | ---------------------------------------- | --------------- |
@@ -303,9 +305,16 @@ Two DCs can write the same key. You choose the semantics per table or key prefix
 | Custom                 | `'custom'`       | Your resolver decides                    | Up to you       |
 
 ```ts
-import { ConflictResolver } from "@agentix-e/db-federation";
+import {
+  ConflictResolver,
+  DEFAULT_CONFLICT_STRATEGY,
+} from "@agentix-e/db-federation";
 
 const resolver = new ConflictResolver("dc-east-1");
+
+// A table policy selects a built-in strategy for every key in that table:
+// `counters:1`, `counters/2` and the bare key `counters` all resolve as CRDT counters.
+resolver.setTableStrategy("counters", "crdt-counter");
 
 // A predicate names the keys this rule owns; the resolver decides the value.
 resolver.registerCustomResolver(
@@ -320,11 +329,18 @@ resolver.registerCustomResolver(
 );
 
 const verdict = await resolver.resolve("inventory:sku-7", localValue, remoteValue);
+// Where the choice came from: "custom" resolver first, then the longest matching
+// table policy, then an explicit strategy passed to resolve(), then the documented
+// default — DEFAULT_CONFLICT_STRATEGY, which is "lww".
+const selection = resolver.selectStrategy("counters:1");
 ```
 
-`resolve()` picks the strategy itself: a registered custom resolver whose predicate
-matches the key wins, otherwise the built-in CRDT strategies apply when the stored value
-parses as one, and `lww` is the fallback.
+`resolve()` selects the strategy in this order: a custom resolver whose predicate matches the
+key; the longest matching table policy (table names match whole tokens, so `user` does not claim
+`users_archive`); an explicit strategy passed by the caller; and finally
+`DEFAULT_CONFLICT_STRATEGY` (`'lww'`). LWW is a named default, not a fall-through for unknown
+values: `setTableStrategy` refuses an empty table, `'custom'` and any strategy outside the
+built-in set by name.
 
 **LWW is lossy by design.** If a lost write is unacceptable, use a CRDT or an
 application-level merge — the transport cannot invent information the merge discards.

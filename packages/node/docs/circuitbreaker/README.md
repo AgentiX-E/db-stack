@@ -62,6 +62,7 @@ streak, so successes from separate probe windows never add up to a close.
 | ----------------------------- | -------------- | ------------------------------------------------------------- |
 | `constructor(name, config?)`  | —              | `name` is the identity a log line carries                     |
 | `getState()`                  | `CircuitState` | `'closed'`, `'open'` or `'half-open'`                         |
+| `getStats()`                  | `CircuitBreakerStats` | State plus `failureCount`, `successCount`, `callCount`, `halfOpenProbeInFlight` and `lastFailureTime`             |
 | `call(fn, fallback?)`         | `Promise<T>`   | Runs `fn` through the breaker; rejects immediately while open |
 | `onSuccess()` / `onFailure()` | `void`         | Report an outcome for work the breaker did not run            |
 | `reset()`                     | `void`         | Back to `closed` with every counter cleared                   |

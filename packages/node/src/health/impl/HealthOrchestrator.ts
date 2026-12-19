@@ -64,7 +64,9 @@ export class HealthOrchestrator implements IHealthOrchestrator {
     this._probes.set(probe.probeId, {
       probe,
       registeredAt: this._clock.now(),
-      critical: options?.critical ?? true,
+      // Normalised at the boundary: a component is critical unless its
+      // registration says otherwise, and the stored value is always a boolean.
+      critical: options?.critical !== false,
       lastError: null,
     });
   }
@@ -166,36 +168,18 @@ export class HealthOrchestrator implements IHealthOrchestrator {
   // ── Structured Health Status ───────────────────────────────
 
   async getComponentHealth(): Promise<ComponentHealth[]> {
-    const results: ComponentHealth[] = [];
-    for (const [, entry] of this._probes) {
-      const livenessResult = await this._safeProbe(() => entry.probe.liveness());
-      const readinessResult = await this._safeProbe(() => entry.probe.readiness());
-      const elapsedMs = this._clock.now() - entry.registeredAt;
-      const componentUptimeS = Math.trunc(elapsedMs / 1000);
-      results.push({
-        componentId: entry.probe.probeId,
-        componentName: entry.probe.componentName,
-        liveness: livenessResult,
-        readiness: readinessResult,
-        uptimeSeconds: componentUptimeS,
-        lastError: entry.lastError,
-      });
-    }
-    return results;
+    return (await this._collectHealth()).components;
   }
 
   async getAggregateStatus(): Promise<{
     status: 'healthy' | 'degraded' | 'unhealthy';
     count: number;
   }> {
-    const components = await this.getComponentHealth();
+    const { components, critical } = await this._collectHealth();
     const total = components.length;
-    if (total === 0) return { status: 'healthy', count: 0 };
-
     // Only critical components determine the overall status: the registration
     // contract says a non-critical component's failure does not degrade it.
     // `count` stays the number of registered components.
-    const critical = components.filter((c) => this._probes.get(c.componentId)?.critical !== false);
     if (critical.length === 0) return { status: 'healthy', count: total };
 
     const healthy = critical.filter((c) => c.liveness.ok && c.readiness.ok).length;
@@ -207,13 +191,13 @@ export class HealthOrchestrator implements IHealthOrchestrator {
   }
 
   async getHealthStatus(): Promise<HealthStatus> {
-    const components = await this.getComponentHealth();
-    const total = components.length;
+    const { components, critical } = await this._collectHealth();
     // Non-critical components are reported in `components` but excluded from
     // the overall status, per the registration contract.
-    const critical = components.filter((c) => this._probes.get(c.componentId)?.critical !== false);
     const healthy = critical.filter((c) => c.liveness.ok && c.readiness.ok).length;
-    const allUnhealthy = critical.length > 0 && critical.every((c) => !(c.liveness.ok || c.readiness.ok));
+    // The `critical.length === 0` case is selected first below, so an empty
+    // critical list is reported healthy rather than vacuously unhealthy.
+    const allUnhealthy = critical.every((c) => !(c.liveness.ok || c.readiness.ok));
 
     const status: 'healthy' | 'degraded' | 'unhealthy' =
       critical.length === 0
@@ -255,6 +239,36 @@ export class HealthOrchestrator implements IHealthOrchestrator {
   }
 
   // ── Private ────────────────────────────────────────────────
+
+  /**
+   * Collect every component's health and which of them are critical in one
+   * pass. Returning both halves together means the aggregation never re-reads
+   * the registry to ask whether an id it just produced is critical.
+   */
+  private async _collectHealth(): Promise<{
+    components: ComponentHealth[];
+    critical: ComponentHealth[];
+  }> {
+    const components: ComponentHealth[] = [];
+    const critical: ComponentHealth[] = [];
+    for (const [, entry] of this._probes) {
+      const livenessResult = await this._safeProbe(() => entry.probe.liveness());
+      const readinessResult = await this._safeProbe(() => entry.probe.readiness());
+      const elapsedMs = this._clock.now() - entry.registeredAt;
+      const componentUptimeS = Math.trunc(elapsedMs / 1000);
+      const component: ComponentHealth = {
+        componentId: entry.probe.probeId,
+        componentName: entry.probe.componentName,
+        liveness: livenessResult,
+        readiness: readinessResult,
+        uptimeSeconds: componentUptimeS,
+        lastError: entry.lastError,
+      };
+      components.push(component);
+      if (entry.critical) critical.push(component);
+    }
+    return { components, critical };
+  }
 
   private async _safeProbe(fn: () => ProbeAnswer): Promise<ProbeResult> {
     try {
