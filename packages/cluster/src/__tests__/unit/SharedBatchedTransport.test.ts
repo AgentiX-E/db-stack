@@ -4,7 +4,7 @@
  * Iteration 23 — Request-response Transport bridge for SharedTransport.
  *
  * SharedBatchedTransport wraps a SharedTransport (e.g. NodeTransport) to
- * implement the @agentix-e/db-raft-core Transport interface, supporting
+ * implement the the embedded Raft core Transport interface, supporting
  * single-process multi-RaftGroup communication via per-shard message routing.
  *
  * Acceptance Criteria:
@@ -27,7 +27,7 @@
 
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { SharedBatchedTransport } from '../../consensus/transport/SharedBatchedTransport';
-import type { RPCMessage } from '@agentix-e/db-raft-core';
+import type { RPCMessage } from '../../raft-core/index.js';
 
 // Mock SharedTransport
 function createMockShared() {

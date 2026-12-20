@@ -1,6 +1,6 @@
 # @agentix-e/db-node
 
-**Everything a single database node needs — 25 modules, 5 060 test cases in 312 files, every
+**Everything a single database node needs — 25 modules, 5 098 test cases in 314 files, every
 coverage dimension at or above 95 %.**
 
 Twenty-five modules that operate on **one node**, in one package. A probe probes its own
@@ -26,7 +26,7 @@ node.health.HealthOrchestrator;
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
 | [`core`](./src/core/)                     | The shared base: 40+ types, the provider registry and a monotonic clock.                                                                                                                                                                                                                                      | 662   |
 | [`audit`](./src/audit/)                   | Append-only audit log: crash-safe segments, a hash chain per writer, rotation, export, query, verification.                                                                                                                                                                                                   | 330   |
-| [`auth`](./src/auth/)                     | Auth interfaces plus opt-in identity decision primitives (bootstrap, catalog, decision engine, gate, explicit host-supplied tenancy vocabulary with binding masks). The tenancy seam makes delegation checkable, not closed: host-supplied `nonDelegable` / `reservedRole` refuse with `E_TENANT_ADMIN_ONLY`. | 326   |
+| [`auth`](./src/auth/)                     | Auth interfaces plus opt-in identity decision primitives (bootstrap, catalog, decision engine, gate, explicit host-supplied tenancy vocabulary with binding masks) and opt-in token verifiers: OIDC/OAuth 2.0 (`SsoVerifier`) and SAML 2.0 (`SamlVerifier`). The tenancy seam makes delegation checkable, not closed: host-supplied `nonDelegable` / `reservedRole` refuse with `E_TENANT_ADMIN_ONLY`. | 364   |
 | [`autoscaler`](./src/autoscaler/)         | Scaling decisions from multi-dimensional metrics.                                                                                                                                                                                                                                                             | 195   |
 | [`autotuner`](./src/autotuner/)           | Tuning recommendations for engine parameters.                                                                                                                                                                                                                                                                 | 43    |
 | [`backup`](./src/backup/)                 | Real capture, digests, bucket confirmation, a durable inventory, chains, PITR, serialized restores.                                                                                                                                                                                                           | 364   |
@@ -50,8 +50,8 @@ node.health.HealthOrchestrator;
 | [`security`](./src/security/)             | TLS, RBAC and encryption at rest — the implementation of `auth`.                                                                                                                                                                                                                                              | 713   |
 | [`slacollector`](./src/slacollector/)     | SLA event collection.                                                                                                                                                                                                                                                                                         | 19    |
 
-**Total: `pnpm coverage` reports 312 files and 5 060 tests, 0 failures** (`test:unit`: 293 files /
-4 728; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
+**Total: `pnpm coverage` reports 314 files and 5 098 tests, 0 failures** (`test:unit`: 295 files /
+4 766; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
 column adds up to the total. `pnpm check:test-counts` reads the runner's JSON report and fails when
 any of these numbers disagrees with it — a number in prose has no compiler, so this gate is that
 compiler.
@@ -113,7 +113,7 @@ the one to read first: it states what the module decides and what it deliberatel
 does not.
 
 ```bash
-npm test              # 312 files, 5 060 tests
+npm test              # 314 files, 5 098 tests
 npm run coverage      # writes coverage/test-report.json, the file check:test-counts reads
 ```
 

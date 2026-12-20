@@ -255,6 +255,9 @@ export default defineConfig({
       // import derivation names both suites here.
       'src/auth/__tests__/IT322-standard-tenancy.test.ts',
       'src/auth/__tests__/IT351-virtualization-vocabulary.test.ts',
+      // IT-388: SAML 2.0 assertion verification, metadata cache and XML helpers.
+      'src/auth/__tests__/IT388-saml-verifier.test.ts',
+      'src/auth/__tests__/IT388-saml-xml.test.ts',
       // IT-352: SSO verifier, JWKS lifecycle, claim projection and audited identity blocks.
       'src/auth/__tests__/IT352-sso-verifier.test.ts',
       'src/auth/__tests__/IT352-sso-audit-identity.test.ts',

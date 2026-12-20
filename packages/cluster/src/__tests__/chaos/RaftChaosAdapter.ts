@@ -5,7 +5,7 @@
  * Each Raft node's network layer is wrapped by a ChaosInjectingTransport
  * (defined in chaos-harness.ts). This adapter exposes that transport
  * as an IChaosTransport so ChaosEngineV2 can inject faults without
- * knowing about Raft or @agentix-e/db-raft-core internals.
+ * knowing about Raft or the embedded Raft core internals.
  *
  * Naming convention:
  *   transportId = "raft:<nodeId>"  →  ChaosEngine targets via ["raft:1", "raft:3"]

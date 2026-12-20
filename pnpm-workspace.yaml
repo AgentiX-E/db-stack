@@ -1,6 +1,5 @@
 packages:
   - "packages/*"
-  - "vendor/raft-core"
   - e2e
 
 # @mongodb-js/zstd ships a native prebuilt binary fetched at install time.

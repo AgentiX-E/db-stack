@@ -126,7 +126,7 @@ without reinventing it.
 
 | Module                   | Path                             | Role                                                                                 |
 | ------------------------ | -------------------------------- | ------------------------------------------------------------------------------------ |
-| **RaftAdapter**          | `src/consensus/core/`            | Raft consensus adapter wrapping @agentix-e/db-raft-core (fork of @maboke123/raft-core 0.2.1) |
+| **RaftAdapter**          | `src/consensus/core/`            | Raft consensus adapter wrapping the embedded Raft core in `src/raft-core/` (patched fork of @maboke123/raft-core 0.2.1) |
 | **RaftGroupManager**     | `src/consensus/core/`            | Multi-RaftGroup lifecycle and message routing                                        |
 | **JointConsensusEngine** | `src/consensus/joint-consensus/` | Two-phase membership change (C_old → C_joint → C_new)                                |
 | **Transport**            | `src/consensus/transport/`       | TCP/mTLS/Batched/Shared transport with circuit breaker                               |
@@ -469,7 +469,7 @@ Every important operation emits structured logs and optional OTEL spans:
 
 ```typescript
 // Structured logging (pino)
-// [RaftAdapter] Initialized with @agentix-e/db-raft-core
+// [RaftAdapter] Initialized with embedded Raft core
 // { nodeId: 1, term: 5, role: "leader" }
 
 // OTEL spans

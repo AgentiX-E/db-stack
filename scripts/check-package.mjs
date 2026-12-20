@@ -52,22 +52,6 @@ const ROOT = resolve(import.meta.dirname, "..");
  */
 export const TARGETS = [
   {
-    dir: "vendor/raft-core",
-    entry: ".",
-    expect: [
-      "RaftNode",
-      "InMemoryNodeStorage",
-      "LocalEventBus",
-      "createConfig",
-      "validateConfig",
-    ],
-  },
-  {
-    dir: "vendor/raft-core",
-    entry: "./testing",
-    expect: ["MockTransport", "MockClock", "SeededRandom"],
-  },
-  {
     dir: "packages/cluster",
     entry: ".",
     expect: [
@@ -341,7 +325,13 @@ export function orphanOutputs(pkgDir, srcDir = "src") {
         .replace(/\.d\.ts$/, ".ts")
         .replace(/\.js\.map$/, ".ts")
         .replace(/\.js$/, ".ts");
-      if (!existsSync(join(pkgDir, srcDir, source))) orphans.push(emitted);
+      // A prebuilt tree copied verbatim into `dist/` (the embedded Raft core,
+      // which ships as .js/.d.ts rather than compiled .ts) keeps its own
+      // extension, so the same relative path under `src/` is its source.
+      const produced =
+        existsSync(join(pkgDir, srcDir, source)) ||
+        existsSync(join(pkgDir, srcDir, emitted));
+      if (!produced) orphans.push(emitted);
     }
   };
   walk(dist);

@@ -3,7 +3,7 @@
  *
  * Why this file exists
  * --------------------
- * `@agentix-e/db-raft-core` 0.2.1 had two defects that a three-node cluster cannot
+ * `the embedded Raft core` 0.2.1 had two defects that a three-node cluster cannot
  * reach, and every suite in this repository used three nodes:
  *
  * 1. **A candidate never counted its own vote as an election win.** The

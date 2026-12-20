@@ -1129,6 +1129,11 @@ jobs:
           DBSTACK_KEYCLOAK_URL: http://127.0.0.1:18080
           DBSTACK_REQUIRE_REAL_IDP: "1"
         run: pnpm --filter @agentix-e/db-e2e run test:real-idp
+      - name: Real open-source IdP end to end — Keycloak SAML 2.0 (SIDP-1..SIDP-6)
+        env:
+          DBSTACK_KEYCLOAK_URL: http://127.0.0.1:18080
+          DBSTACK_REQUIRE_REAL_IDP: "1"
+        run: pnpm --filter @agentix-e/db-e2e run test:real-idp-saml
       - name: Keycloak container logs on failure
         if: failure()
         run: docker logs dbstack-keycloak

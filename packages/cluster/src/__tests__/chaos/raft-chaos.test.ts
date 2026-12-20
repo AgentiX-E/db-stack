@@ -510,7 +510,7 @@ describe('Raft Chaos Suite', () => {
           // check that it's not leading
           const isIsolatedLeader = await isolatedNode.adapter.isLeader();
           // It should NOT be the leader (pre-vote should prevent term bump)
-          // But if @agentix-e/db-raft-core doesn't have pre-vote, it might still try
+          // But if the embedded Raft core doesn't have pre-vote, it might still try
           // We just record this — the main invariant is no split brain
         }
 

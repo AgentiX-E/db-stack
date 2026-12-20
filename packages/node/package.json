@@ -1,7 +1,7 @@
 {
   "name": "@agentix-e/db-node",
   "version": "3.0.0",
-  "description": "Everything a single database node needs \u2014 operations, audit, backup, security, metrics \u2014 in one package with twenty-five modules and typed subpaths",
+  "description": "Everything a single database node needs — operations, audit, backup, security, metrics — in one package with twenty-five modules and typed subpaths",
   "type": "module",
   "private": false,
   "publishConfig": {
@@ -170,6 +170,7 @@
     "test:mutation": "pnpm -w run test:mutation:node"
   },
   "devDependencies": {
+    "@agentix-e/db-specs": "workspace:*",
     "@eslint/js": "^10.0.1",
     "@types/node": "^22.15.0",
     "@vitest/coverage-v8": "3.2.6",
@@ -177,8 +178,7 @@
     "tsx": "^4.23.0",
     "typescript": "^5.7.3",
     "typescript-eslint": "^8.72.2",
-    "vitest": "3.2.6",
-    "@agentix-e/db-specs": "workspace:*"
+    "vitest": "3.2.6"
   },
   "engines": {
     "node": ">=20.11"
@@ -201,7 +201,9 @@
     "observability"
   ],
   "dependencies": {
-    "@agentix-e/db-extension": "workspace:*"
+    "@agentix-e/db-extension": "workspace:*",
+    "@xmldom/xmldom": "^0.8.15",
+    "xml-crypto": "^6.4.0"
   },
   "novadb": {
     "singleton": true,

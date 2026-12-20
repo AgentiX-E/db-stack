@@ -126,7 +126,10 @@ const tracerA = new InMemoryDistributedTracer();
 
 function handleRequest(req: Request) {
   // `extract` takes a plain string map; a fetch `Headers` is not one.
-  const incoming: Record<string, string> = Object.fromEntries(req.headers.entries());
+  const incoming: Record<string, string> = {};
+  req.headers.forEach((value, key) => {
+    incoming[key] = value;
+  });
   const incomingCtx = tracerA.extract(incoming);
   const span = tracerA.startSpan('gateway.handle', {
     traceId: incomingCtx?.traceId,

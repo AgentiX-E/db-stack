@@ -55,8 +55,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   product verifier, claim projection, decision engine and audit identity block against a
   pinned Keycloak 26.0.7 realm imported from `e2e/fixtures/keycloak/db-stack-realm.json` on
   the GitHub Runner, covering discovery, real JWKS, real access/ID tokens, named refusals and
-  JWKS cache refresh. The SSO reference states the real-IdP evidence and the explicit
-  SAML 2.0 / authorization-code boundary.
+  JWKS cache refresh. The SSO reference states the OIDC evidence and links to the SAML 2.0
+  reference for that surface.
+- **SAML 2.0 assertion verification.** `@agentix-e/db-node/auth` now exports `SamlVerifier`,
+  which verifies an Entra-ID-compatible SAML 2.0 HTTP-POST response end to end: metadata-derived
+  trust anchor (X.509 SHA-256 thumbprint), XMLDSig over the Response or Assertion with
+  exclusive C14N and enveloped-signature transforms, XSW and duplicate-ID refusal, Conditions
+  and SubjectConfirmationData time windows plus audience/recipient/destination/InResponseTo
+  checks, optional replay hook, Entra claim URI aliases and a closed 17-code refusal set
+  (`E_SAML_*`) carrying an audit shape that never echoes assertion material. It produces the
+  same `SsoPrincipal` as OIDC, so `principalToSubject`, `DecisionEngine` and the audit
+  identity blocks work unchanged. `HttpSamlMetadataSource`, `StaticSamlMetadataSource` and
+  `SamlMetadataCache` cache IdP metadata with single-flight refresh, rotation grace and
+  fingerprint pinning, failing closed when metadata is unavailable. Verified by `IT388` unit
+  suites and `e2e/tests/real-idp-saml.test.ts` (SIDP-1..SIDP-6) against a real Keycloak
+  26.0.7 realm on the GitHub Runner.
 - **Pause interval observability.** `PauseInterval`, `PausePhase` and
   `MaintenanceWindowScheduler.getPauseInterval` / `getPauseIntervals` track each pause
   interval from `scheduled` through `paused` to `resumed` with `pausedAt` / `resumedAt`.

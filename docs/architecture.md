@@ -140,9 +140,9 @@ The boundary is enforced by what the packages can see, not by convention: nothin
 therefore has no way to take a group's quorum away, and a cluster deployment does not
 reimplement majority arithmetic in every caller.
 
-Two supporting packages are published on the same version line: `@agentix-e/db-extension`
-ships the type-only extension contract, and `@agentix-e/db-raft-core` ships the patched
-Raft consensus core (forked from `@maboke123/raft-core` 0.2.1) that `db-cluster` depends on.
+One supporting package is published on the same version line: `@agentix-e/db-extension`
+ships the type-only extension contract. The patched Raft consensus core (forked from
+`@maboke123/raft-core` 0.2.1) is embedded in `db-cluster` and ships in its tarball.
 
 Every package is independently publishable, has no dependency on a database engine, and
 exposes its engine-facing seams as interfaces behind the `core` provider registry.

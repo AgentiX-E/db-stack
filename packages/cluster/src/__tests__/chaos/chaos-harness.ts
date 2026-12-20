@@ -17,8 +17,8 @@
  *   6. Cleanup: stop all nodes
  */
 
-import type { Transport, NodeId, MessageHandler } from '@agentix-e/db-raft-core';
-import type { RPCMessage } from '@agentix-e/db-raft-core';
+import type { Transport, NodeId, MessageHandler } from '../../raft-core/index.js';
+import type { RPCMessage } from '../../raft-core/index.js';
 
 import { TestCluster, type TestNode } from '../integration/TestCluster';
 import { refusal } from '../../testing/partition';
@@ -97,7 +97,7 @@ export class SeededRandom {
 // ── ChaosInjectingTransport ──────────────────────────────────
 
 /**
- * Wraps a @agentix-e/db-raft-core Transport to inject faults:
+ * Wraps a the embedded Raft core Transport to inject faults:
  *   - loss: drops message based on probability
  *   - latency: delays message by up to maxLatencyMs
  *   - partition: drops ALL messages to/from certain nodes

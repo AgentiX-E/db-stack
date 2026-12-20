@@ -1,5 +1,5 @@
 /**
- * SqliteNodeStorage — Adapter between @agentix-e/db-raft-core NodeStorage and existing SqliteStorage
+ * SqliteNodeStorage — Adapter between the embedded Raft core NodeStorage and existing SqliteStorage
  *
  * Implements the four sub-storage interfaces (MetaStorage, LogStorage,
  * SnapshotStorage, ConfigStorage) by bridging to the existing SqliteStorage
@@ -19,10 +19,10 @@ import type {
   SnapshotStorage,
   ConfigStorage,
   ConfigStorageData,
-} from '@agentix-e/db-raft-core';
+} from '../../raft-core/index.js';
 import type { SnapshotMetaData, Snapshot } from './snapshotTypes';
 
-import { LogEntryType as CoreLogEntryType } from '@agentix-e/db-raft-core';
+import { LogEntryType as CoreLogEntryType } from '../../raft-core/index.js';
 import { SqliteStorage } from './SqliteStorage';
 import pino from 'pino';
 import { resolveLogLevel } from '../../observability/logLevel';

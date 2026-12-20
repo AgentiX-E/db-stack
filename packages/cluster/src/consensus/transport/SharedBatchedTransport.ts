@@ -2,7 +2,7 @@
  * SharedBatchedTransport — Request-response Transport bridge for SharedTransport.
  *
  * Wraps a SharedTransport (e.g. NodeTransport) to implement the
- * @agentix-e/db-raft-core Transport interface (request-response via requestId).
+ * the embedded Raft core Transport interface (request-response via requestId).
  *
  * Architectural Role:
  *   In single-process multi-RaftGroup scenarios, all groups share one
@@ -30,7 +30,7 @@
  * for correct routing by NodeTransport._handleIncoming.
  */
 
-import type { Transport, MessageHandler, RPCMessage } from '@agentix-e/db-raft-core';
+import type { Transport, MessageHandler, RPCMessage } from '../../raft-core/index.js';
 import type { SharedTransport } from '../../interfaces/types';
 
 let _reqIdCounter = 0;

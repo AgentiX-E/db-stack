@@ -171,6 +171,32 @@ test("walk collects JavaScript and declaration files, recursively, and nothing e
   );
 });
 
+test("walk stops at a nested package scope and leaves its tree untouched", async () => {
+  await withTree(
+    {
+      "dist/index.d.ts": "export * from './core/index';\n",
+      "dist/core/index.js": "",
+      "dist/core/index.d.ts": "",
+      "dist/core/package.json": '{"type":"commonjs"}\n',
+      "dist/core/uses.js": "const x = require('./dep');\n",
+    },
+    async (dir) => {
+      const files = (await walk(join(dir, "dist")))
+        .map((file) => file.slice(dir.length + 1))
+        .sort();
+
+      assert.deepEqual(files, ["dist/index.d.ts"]);
+      const file = join(dir, "dist/index.d.ts");
+      assert.equal(await processFile(file), 1);
+      assert.match(readFileSync(file, "utf8"), /from '\.\/core\/index\.js'/);
+      assert.equal(
+        readFileSync(join(dir, "dist/core/uses.js"), "utf8"),
+        "const x = require('./dep');\n",
+      );
+    },
+  );
+});
+
 test("walk returns what it has when a directory cannot be read", async () => {
   await withTree({}, async (dir) => {
     assert.deepEqual(await walk(join(dir, "absent")), []);

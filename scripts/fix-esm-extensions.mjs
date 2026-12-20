@@ -52,7 +52,10 @@ export async function walk(dir, files = []) {
   for (const entry of entries) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
-      await walk(full, files);
+      // A nested package.json opens a new module scope. The embedded Raft core
+      // ships under `dist/raft-core` as CommonJS that Node already loads without
+      // extensions, so this pass leaves that tree byte-for-byte intact.
+      if (!(await exists(join(full, "package.json")))) await walk(full, files);
     } else if (entry.name.endsWith(".js") || entry.name.endsWith(".d.ts")) {
       files.push(full);
     }

@@ -29,14 +29,14 @@ The published subpaths are documented in their own places: `./testing` in
 ```
 
 `RaftGroupManager` owns one `RaftGroup` per local shard, each group wrapping a
-`RaftAdapter` (the `@agentix-e/db-raft-core` node, a fork of `@maboke123/raft-core` 0.2.1) around an `IShardReplica`. A
+`RaftAdapter` (the embedded Raft core node, a patched fork of `@maboke123/raft-core` 0.2.1) around an `IShardReplica`. A
 transport carries `RaftMessage`s between nodes; storage persists the log.
 
 ## Consensus core
 
 ### `RaftAdapter`
 
-The wrapper around `@agentix-e/db-raft-core`'s `RaftNode`. It normalises the
+The wrapper around the embedded Raft core's `RaftNode`. It normalises the
 upstream API, proxies the transport so it can be swapped or observed, and adds
 the queries this middleware needs — retained log length, log bounds, log
 entries, membership, peer progress — that the upstream node does not expose
@@ -1435,7 +1435,7 @@ reset: a reset would let a leak be cleared instead of fixed.
 
 ### `SqliteNodeStorage`
 
-The `@agentix-e/db-raft-core` `NodeStorage` implementation over one `SqliteStorage`:
+The embedded Raft core's `NodeStorage` implementation over one `SqliteStorage`:
 it exposes `meta`, `log`, `snapshot` and `config` sub-stores that share the same
 connection and the same transaction boundary.
 
@@ -2470,6 +2470,29 @@ class ReadPathUnavailableError extends Error {
 
 The three Raft roles: `ConsensusRole.Follower`, `ConsensusRole.Candidate`,
 `ConsensusRole.Leader`.
+
+### `LogEntryType` and the embedded Raft core types
+
+The patched Raft core (a fork of `@maboke123/raft-core` 0.2.1) ships inside this
+package, so the shapes its public members expose (`RaftAdapter.transport`,
+`SqliteNodeStorage.meta/log/snapshot/config`) are re-exported from the package
+root. `LogEntryType` is the replicated entry category enum: `COMMAND`, `CONFIG`
+or `NOOP`.
+
+Three names collide with the cluster's own types and are published under a
+`Core` alias: `CoreLogEntry` (`LogEntry`), `CoreInstallSnapshotRequest`
+(`InstallSnapshotRequest`) and `CoreInstallSnapshotResponse`
+(`InstallSnapshotResponse`). The other re-exports keep the core's names:
+`Transport`, `MessageHandler`, `RPCMessage`, the payload interfaces
+(`RequestVoteRequest`, `RequestVoteResponse`, `AppendEntriesRequest`,
+`AppendEntriesResponse`, `InstallSnapshotRequest`,
+`InstallSnapshotResponse`), the six message envelopes
+(`RequestVoteRequestMessage`, `RequestVoteResponseMessage`,
+`AppendEntriesRequestMessage`, `AppendEntriesResponseMessage`,
+`InstallSnapshotRequestMessage`, `InstallSnapshotResponseMessage`), `Command`,
+`ClusterConfig`, `ClusterMember`, and the storage contracts `MetaStorage`,
+`MetaData`, `LogStorage`, `LogStorageMeta`, `SnapshotStorage`, `SnapshotMetaData`,
+`Snapshot`, `ConfigStorage` and `ConfigStorageData`.
 
 ## Types
 

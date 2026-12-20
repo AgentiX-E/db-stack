@@ -42,7 +42,7 @@
  * Usage: node scripts/check-esm-require.mjs
  */
 
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -148,6 +148,24 @@ export function findBareRequire(source, file) {
   return findings;
 }
 
+/**
+ * True when `dir` opens a nested CommonJS module scope.
+ *
+ * A package.json with `"type": "commonjs"` changes how Node reads every file
+ * beneath it. The embedded Raft core ships inside `packages/cluster/src/raft-core`
+ * with exactly that manifest, so its `require()` calls are correct CommonJS
+ * rather than a defect in the surrounding ESM package.
+ */
+export function isCommonJsScope(dir) {
+  const manifestPath = join(dir, "package.json");
+  if (!existsSync(manifestPath)) return false;
+  try {
+    return JSON.parse(readFileSync(manifestPath, "utf8")).type === "commonjs";
+  } catch {
+    return false;
+  }
+}
+
 export function isEsmPackage(dir) {
   try {
     const manifest = JSON.parse(
@@ -170,7 +188,7 @@ export function collectFiles(dir, files = []) {
     if (SKIPPED_SEGMENTS.includes(entry.name)) continue;
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
-      collectFiles(full, files);
+      if (!isCommonJsScope(full)) collectFiles(full, files);
     } else if (
       SOURCE_EXTENSIONS.includes(entry.name.slice(entry.name.lastIndexOf(".")))
     ) {

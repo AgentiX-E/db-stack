@@ -218,6 +218,14 @@ export const TARGETS = {
       "packages/node/src/auth/sso/SsoJwks.ts",
       "packages/node/src/auth/sso/ClaimProjection.ts",
       "packages/node/src/auth/sso/AuditIdentity.ts",
+      // IT-388: the SAML 2.0 assertion verifier, metadata trust anchor and XML
+      // safety helpers. A mutant that skips signature placement binding, accepts
+      // a signature outside the signed element, widens a condition window,
+      // trusts an assertion-embedded certificate or drops a replay refusal is an
+      // authentication bypass, not a wrong sentence.
+      "packages/node/src/auth/saml/SamlVerifier.ts",
+      "packages/node/src/auth/saml/SamlMetadata.ts",
+      "packages/node/src/auth/saml/SamlXml.ts",
     ],
     testConfig: "packages/node/vitest.mutation.config.ts",
     concurrency: 4,

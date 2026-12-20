@@ -9,15 +9,15 @@ One monorepo for the three layers of the AgentiX-E database platform:
 | `@agentix-e/db-federation` | [`./packages/federation/`](./packages/federation/) | Several datacenters: CDC, outbox, conflict resolution, anti-entropy, identity, query and schema federation          |
 | `@agentix-e/db-specs`      | [`./packages/specs/`](./packages/specs/)           | Type-only contract layer: shared aliases and interfaces, zero runtime dependencies (private)                        |
 | `@agentix-e/db-extension`  | [`./packages/extension/`](./packages/extension/)   | Optional extension contract: type-only over db-specs, no runtime code                                               |
-| `@agentix-e/db-raft-core`  | [`./vendor/raft-core/`](./vendor/raft-core/)       | Patched Raft consensus core shipped for `db-cluster` — fork of `@maboke123/raft-core` 0.2.1                         |
 | `@agentix-e/db-e2e`        | `e2e/`                                             | End-to-end acceptance suites, benchmarks and the private real-database conformance fixture (private, not published) |
 
 The three product packages are divided by the deployment a consumer has, not by a
 control-plane/data-plane split: a single node needs `db-node` and nothing else, one
 datacenter adds `db-cluster`, several datacenters add `db-federation`. Each package
-carries both the interfaces and the implementations for its scope. Two supporting
-packages publish the same version line: `db-extension` carries the type-only extension
-contract, and `db-raft-core` carries the patched Raft core that `db-cluster` depends on.
+carries both the interfaces and the implementations for its scope. One supporting package
+publishes the same version line: `db-extension` carries the type-only extension
+contract. The patched Raft core (a fork of `@maboke123/raft-core` 0.2.1) is embedded
+inside `db-cluster` and ships in its tarball (`dist/raft-core`), not as a package of its own.
 
 They depend in one direction only:
 
@@ -187,7 +187,7 @@ long-term stability soak.
 
 `.github/workflows/release.yml` is the OIDC trusted-publishing path. Dispatched on
 `master` or on a published GitHub release, it builds and verifies the artefacts, packs
-the five published packages in dependency order (`raft-core` → `extension` → `node` →
+the four published packages in dependency order (`extension` → `node` →
 `cluster` → `federation`) so `workspace:*` ranges resolve to the release version, and publishes
 each tarball with provenance. No npm token is stored in the repository; the trusted
 publisher is configured on the registry per package.

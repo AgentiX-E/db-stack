@@ -23,7 +23,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import type { MessageHandler, NodeId, RPCMessage, Transport } from '@agentix-e/db-raft-core';
+import type { MessageHandler, NodeId, RPCMessage, Transport } from '../../raft-core/index.js';
 import { SwappableTransport } from '../../consensus/transport/SwappableTransport';
 
 import { RaftGroup } from '../../consensus/core/RaftGroup';

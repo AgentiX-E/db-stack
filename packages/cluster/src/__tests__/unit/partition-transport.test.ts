@@ -30,7 +30,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import type { MessageHandler, NodeId, RPCMessage, Transport } from '@agentix-e/db-raft-core';
+import type { MessageHandler, NodeId, RPCMessage, Transport } from '../../raft-core/index.js';
 import { PartitionTransport } from '../../testing/partition';
 
 const appendEntries = {

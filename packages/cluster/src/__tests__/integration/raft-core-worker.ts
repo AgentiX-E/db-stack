@@ -1,10 +1,10 @@
 /**
- * Raft node worker process using @agentix-e/db-raft-core.
+ * Raft node worker process using the embedded Raft core.
  *
  * Launched via `tsx` as child_process. Each worker runs a real Raft node with:
  *   - BatchedRaftTransport (TCP + mTLS) or in-memory transport for tests
  *   - SqliteStorage / InMemoryNodeStorage
- *   - RaftAdapter (wrapping @agentix-e/db-raft-core)
+ *   - RaftAdapter (wrapping the embedded Raft core)
  *   - In-memory committed log tracking
  *
  * Communicates via IPC (process.send / process.on('message')).
@@ -76,7 +76,7 @@ async function main() {
         heartbeatTick: clusterConfig.heartbeatTick,
         tickIntervalMs: 50,
         useInMemoryStorage: true,
-        useInMemoryTransport: false, // @agentix-e/db-raft-core uses its own; set up manual transport
+        useInMemoryTransport: false, // the embedded Raft core uses its own; set up manual transport
         address: `node-${nodeConfig.id}:0`,
         snapshotInterval: 1000,
         preVote: true,

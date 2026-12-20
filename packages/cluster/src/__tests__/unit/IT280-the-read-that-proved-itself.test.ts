@@ -2,7 +2,7 @@
  * IT-280 — the read that proved itself, and the barrier that used to be a comment.
  *
  * `RaftAdapter.readBarrier()` was declared `async (): Promise<void>` with an empty body and
- * the comment "@agentix-e/db-raft-core guarantees linearizable reads natively". Three user
+ * the comment "the embedded Raft core guarantees linearizable reads natively". Three user
  * documents told a reader to `await adapter.readBarrier()` and then read from a follower,
  * "safe if the follower is in the same position" — so the method's whole effect was to
  * return `undefined` slightly later. Nothing failed, because a barrier that does nothing is

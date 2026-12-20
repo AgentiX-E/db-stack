@@ -531,3 +531,33 @@ export type {
   AuditAnchorPublisherOptions,
   IAnchorWitness,
 } from './audit/AuditAnchors';
+// ── Embedded Raft core types ──────────────────────────────
+// The patched Raft core ships inside this package instead of a separate
+// published dependency, and its shapes appear in the public signatures above
+// (`RaftAdapter.transport`, `SqliteNodeStorage.meta/log/snapshot/config`).
+// Re-export them so a consumer can name what it is handed. Three names collide
+// with the cluster's own types (`LogEntry`, `InstallSnapshotRequest`,
+// `InstallSnapshotResponse`) and are published under a `Core` alias.
+export type { Transport, MessageHandler } from './raft-core/transport/Transport';
+export type {
+  RPCMessage,
+  RequestVoteRequest,
+  RequestVoteResponse,
+  AppendEntriesRequest,
+  AppendEntriesResponse,
+  InstallSnapshotRequest as CoreInstallSnapshotRequest,
+  InstallSnapshotResponse as CoreInstallSnapshotResponse,
+  RequestVoteRequestMessage,
+  RequestVoteResponseMessage,
+  AppendEntriesRequestMessage,
+  AppendEntriesResponseMessage,
+  InstallSnapshotRequestMessage,
+  InstallSnapshotResponseMessage,
+} from './raft-core/rpc/RPCTypes';
+export type { LogEntry as CoreLogEntry, Command } from './raft-core/log/LogEntry';
+export { LogEntryType } from './raft-core/log/LogEntry';
+export type { ClusterConfig, ClusterMember } from './raft-core/config/ClusterConfig';
+export type { MetaStorage, MetaData } from './raft-core/storage/interfaces/MetaStorage';
+export type { LogStorage, LogStorageMeta } from './raft-core/storage/interfaces/LogStorage';
+export type { SnapshotStorage, SnapshotMetaData, Snapshot } from './raft-core/storage/interfaces/SnapshotStorage';
+export type { ConfigStorage, ConfigStorageData } from './raft-core/storage/interfaces/ConfigStorage';

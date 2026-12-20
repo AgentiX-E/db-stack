@@ -62,7 +62,7 @@ describe(
 
       // Raft serializes proposals through a single leader pipeline (mutex).
       // Each worker submits entries in batches to avoid overwhelming the
-      // AppendEntries RPC timeout (1s default in @agentix-e/db-raft-core).
+      // AppendEntries RPC timeout (1s default in the embedded Raft core).
       const worker = async (clientId: number) => {
         const results: boolean[] = [];
         for (let j = 0; j < entriesPerClient; j++) {
@@ -155,7 +155,7 @@ describe(
           );
 
           // 5K proposals batched 16-way — constrained by AppendEntries RPC
-          // timeout (1s in @agentix-e/db-raft-core). Expect > 90% success.
+          // timeout (1s in the embedded Raft core). Expect > 90% success.
           expect(successes).toBeGreaterThan(4_500);
           expect(heapGrowthMB).toBeLessThan(retainedGrowthBudgetMB(TOTAL));
           // Must finish within 5 minutes
@@ -182,7 +182,7 @@ describe(
 
           // 16 concurrent clients hitting single Raft leader's serialized
           // commit pipeline. AppendEntries RPC default timeout is 1s in
-          // @agentix-e/db-raft-core — too many concurrent proposers overwhelm
+          // the embedded Raft core — too many concurrent proposers overwhelm
           // follower RPCs. 16 concurrent strikes balance.
           // Expect > 90% proposal success.
           expect(result.failures).toBeLessThan(80);
@@ -201,7 +201,7 @@ describe(
         // Raft serializes proposals through a single leader pipeline (mutex).
         // Burst 1,000 proposals in 16-way concurrent batches — this is the
         // practical max before AppendEntries RPCs (1s default timeout in
-        // @agentix-e/db-raft-core) start failing to followers.
+        // the embedded Raft core) start failing to followers.
         const start = Date.now();
         const startHeap = retainedHeapMB();
         const BATCH_SIZE = 16;

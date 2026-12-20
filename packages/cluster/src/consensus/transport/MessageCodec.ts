@@ -1,12 +1,12 @@
 /**
- * MessageCodec — TCP wire protocol for @agentix-e/db-raft-core Raft messages.
+ * MessageCodec — TCP wire protocol for the embedded Raft core Raft messages.
  *
  * Wire format:
  *   [4 bytes: Big-Endian uint32 payload length][N bytes: JSON payload]
  *
  * Length=0 signals end-of-stream (caller should close the connection).
  *
- * Key facts verified against @agentix-e/db-raft-core WASM:
+ * Key facts verified against the embedded Raft core WASM:
  * - Messages are JSON-serializable with base64 entry data
  * - entry.data is a base64 string (WASM expects string, not Uint8Array)
  * - Field name is `entryType` (not `type`)
@@ -15,7 +15,7 @@
  * ⚠️ Shard routing: This module handles per-message encoding only.
  * Shard routing across nodes is delegated to RaftGroupManager +
  * RaftTcpTransport + NodeTransport. Currently, RaftGroup routes
- * messages by @agentix-e/db-raft-core peer ID (which maps 1:1 to node IDs).
+ * messages by the embedded Raft core peer ID (which maps 1:1 to node IDs).
  *
  * In the future, if a hashring-based shard placement is needed
  * (e.g., to support dynamic shard migration), the routing layer
@@ -71,7 +71,7 @@ type Readable = net.Socket | tls.TLSSocket | NodeJS.ReadableStream;
  * only because `toJSON()` formats it that way, and `JSON.parse` still hands the
  * reader a plain object: `data.length` is `undefined`.
  *
- * That difference is not cosmetic. `@agentix-e/db-raft-core` installs a snapshot
+ * That difference is not cosmetic. `the embedded Raft core` installs a snapshot
  * chunk with
  *
  *     if (request.data.length > 0) { session.chunks.push(request.data); … }
@@ -249,7 +249,7 @@ export class MessageCodec {
    * MsgPack serializes binary fields as Uint8Array.  Convert back to
    * Buffer so the roundtrip (encode → decode) preserves the original
    * Buffer type.  Call normaliseForWasm() separately before passing
-   * messages to @agentix-e/db-raft-core WASM, which converts Buffer → base64.
+   * messages to the embedded Raft core WASM, which converts Buffer → base64.
    */
   private static normaliseEntryData(msg: unknown): void {
     const entries = (msg as { entries?: unknown }).entries;
@@ -262,7 +262,7 @@ export class MessageCodec {
   }
 
   /**
-   * Ensure a RaftMessage is safe for @agentix-e/db-raft-core WASM step().
+   * Ensure a RaftMessage is safe for the embedded Raft core WASM step().
    *
    * Handles fields that may arrive as raw Buffer/Uint8Array from
    * TCP deserialization (MsgPack or incompatible source) but must

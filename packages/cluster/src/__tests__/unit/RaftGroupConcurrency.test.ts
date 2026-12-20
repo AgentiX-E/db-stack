@@ -5,7 +5,7 @@
  * propose, read-only mode, and membership changes.
  *
  * Key Architecture Findings:
- * - propose() relies on @agentix-e/db-raft-core's internal serialization.
+ * - propose() relies on the embedded Raft core's internal serialization.
  * - propose() is lock-free at the RaftGroup layer.
  *
  * AC 26.4 was withdrawn in iteration 48 together with the pipeline window it

@@ -1,7 +1,7 @@
 /**
  * MessageCodec Unit Tests
  *
- * Iteration 24 — TCP wire protocol for @agentix-e/db-raft-core messages.
+ * Iteration 24 — TCP wire protocol for the embedded Raft core messages.
  *
  * Wire format: [4 bytes BE length][1 byte format][N bytes JSON/MsgPack payload].
  * IMPORTANT: encode() returns full wire frame; decode() expects buffer WITHOUT

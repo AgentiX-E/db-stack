@@ -3,7 +3,10 @@
 This page documents the SSO/OIDC product surface exported from
 `@agentix-e/db-node/auth`: a fail-closed token verifier with a JWKS cache, a
 canonical claim-to-subject projection, a typed audit identity block, the named
-identity audit operations, and the shared conformance vectors.
+identity audit operations, and the shared conformance vectors. The companion
+SAML 2.0 assertion verifier is documented on [SAML 2.0 Verification](saml.md);
+both protocols produce the same `SsoPrincipal`, projection subject and audit
+identity block.
 
 It is opt-in and host-injected. The verifier performs no ambient I/O and reads
 no wall clock: the JWKS source is a port (`JwksSource`), the clock is an
@@ -467,10 +470,12 @@ JWKS endpoint of that IdP:
 | IDP-5     | The ID token verifies; the audit identity block built from the real principal validates and contains no raw token or signature material                                              |
 | IDP-6     | The JWKS cache refreshes against the real endpoint after its TTL                                                                                                                     |
 
-The boundary table at the top of this page still holds: this package verifies OIDC/OAuth 2.0
-JWS tokens over a JWKS port. It does not parse SAML 2.0 assertions and does not implement the
-OIDC authorization-code/PKCE browser flow; a host IdP or federating proxy supplies those and
-hands the resulting token to `SsoVerifier`.
+The boundary table at the top of this page still holds for this page: it documents OIDC/OAuth
+2.0 JWS token verification over a JWKS port. SAML 2.0 assertion consumption is implemented by
+`SamlVerifier` and documented on [SAML 2.0 Verification](saml.md), with its own real-Keycloak
+evidence suite (`e2e/tests/real-idp-saml.test.ts`, SIDP-1..SIDP-6). Neither verifier implements
+the browser-facing authorization-code/PKCE or login-page flow; a host IdP or federating proxy
+supplies those and hands the resulting token or SAML Response to the product verifier.
 
 ---
 

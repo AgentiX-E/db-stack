@@ -83,6 +83,9 @@ export function createConfig(options = {}) {
         "**/.stryker-tmp/**",
         "**/data/**",
         "**/*.d.ts",
+        // Compiled CommonJS of the patched Raft core embedded in db-cluster; it
+        // is vendored build output, not TypeScript source of this repository.
+        "**/src/raft-core/**",
       ],
     },
     eslint.configs.recommended,

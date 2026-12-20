@@ -1,10 +1,10 @@
 /**
- * Integration tests for Raft multi-node cluster using @agentix-e/db-raft-core.
+ * Integration tests for Raft multi-node cluster using the embedded Raft core.
  *
  * Each test case spawns 3 child processes, each running a full Raft node:
  *   - BatchedRaftTransport over real TCP with TLSv1.3 + mTLS
  *   - SqliteStorage with temporary SQLite file (or InMemoryNodeStorage)
- *   - @agentix-e/db-raft-core consensus engine (wrapped via RaftAdapter)
+ *   - the embedded Raft core consensus engine (wrapped via RaftAdapter)
  *   - In-memory state machine tracking committed entries
  *
  * Tests verify:

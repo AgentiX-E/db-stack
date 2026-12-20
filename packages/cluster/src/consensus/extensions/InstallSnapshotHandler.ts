@@ -16,7 +16,7 @@
  *   - Each chunk is streamed, assembled, checksum-verified, and applied
  *
  * Wire protocol:
- *   - Chunks are sent via @agentix-e/db-raft-core step() with MsgInstallSnapshot (type 14)
+ *   - Chunks are sent via the embedded Raft core step() with MsgInstallSnapshot (type 14)
  *   - The handler manages reassembly at the receiving end
  *   - Full snapshot is installed after the last chunk is received
  */

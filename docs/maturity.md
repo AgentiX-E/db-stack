@@ -1903,7 +1903,7 @@ replicating to its healthy peer in the same interval, the transport counted 47 a
 peer with no timeout, and splitting those by outcome showed **20 rejections** — the follower was
 rejecting correctly and the leader was discarding the evidence. `LeaderState.setNextIndex` in
 `@maboke123/raft-core` 0.2.1 clamps every backtrack to `matchIndex + 1`, and `matchIndex` is exactly
-the belief a rejection disproves. The fix ships in the published fork `@agentix-e/db-raft-core`
+the belief a rejection disproves. The fix ships in the Raft core embedded in `@agentix-e/db-cluster`
 3.0.0 (with the argument beside the code), and the
 wiped follower catches up in **2 s** with a single rejection. `AC 8.17` is the case; the per-peer
 counters `sent / answered / accepted / rejected / timedOut / failed` are the instrument, now on
@@ -3231,8 +3231,8 @@ configuration names one voter, one answer is a majority, and `hasQuorum` is `tru
 because it has to be."_
 
 Iteration 72 wrote the first test that starts a one-voter group. It did not elect
-a leader. Two independent defects in `@maboke123/raft-core` 0.2.1 (fixed in the published
-fork `@agentix-e/db-raft-core` 3.0.0), neither reachable with a peer:
+a leader. Two independent defects in `@maboke123/raft-core` 0.2.1 (fixed in the Raft core
+embedded in `@agentix-e/db-cluster` 3.0.0), neither reachable with a peer:
 
 | #   | Mechanism                                                                                                                                                                                                                                     | Measurement before the patch                                                                                  |
 | --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
@@ -3242,7 +3242,7 @@ fork `@agentix-e/db-raft-core` 3.0.0), neither reachable with a peer:
 Neither is a misreading of Raft: the algorithm says a candidate holding a majority
 has won, and that a leader's own log counts toward the majority that commits an
 entry. Both fixes are four lines, both carry the measurement in the comment, and
-both ship in `@agentix-e/db-raft-core` 3.0.0 — the published fork of
+both ship in the Raft core embedded in `@agentix-e/db-cluster` 3.0.0 — a patched fork of
 `@maboke123/raft-core` 0.2.1 — beside the two that were already there.
 
 The interesting part of the fix is the control. "A candidate that holds a quorum
@@ -5641,7 +5641,7 @@ node that is still a follower.
    unreachable every decision asked the same question and got the same answer, so thirty
    proposals queued thirty full transfers that all completed on reconnection.
 
-Both are in `@agentix-e/db-raft-core` 3.0.0, the published fork of `@maboke123/raft-core` 0.2.1,
+Both are in the Raft core embedded in `@agentix-e/db-cluster` 3.0.0, a patched fork of `@maboke123/raft-core` 0.2.1,
 next to the consensus corrections already there. The cost being removed is not the bytes on a loopback socket: it is the _restore_, which a
 real engine pays in state-sized I/O, thirty times per catch-up, at the moment the cluster is least
 healthy. Measured after: **2** transfers — the one in flight when the peer died, and the one for
@@ -10361,7 +10361,7 @@ of a skip, so the CI job cannot pass without the IdP. Locally the suite skips un
 | Real IdP suite    | IDP-1..IDP-6: discovery and signing key; product `HttpJwksSource` + `SsoVerifier` verifies real access token and preserves claims; `principalToSubject` + `DecisionEngine` permit/deny/deny-overrides; fail-closed wrong audience, tampered payload, unknown kid, wrong issuer, expiry, `alg:none`, malformed token and real `invalid_grant`; ID token and audit identity block without token material; JWKS cache refresh after TTL | `e2e/tests/real-idp-oidc.test.ts`                              |
 | CI wiring         | `e2e-host-infra` starts the pinned Keycloak container after the build, waits for discovery, runs `test:real-idp` with the required-IdP environment, reports container logs on failure; script added to `e2e/package.json` and the root `e2e` chain                                                                                                                                                                                   | `.github/workflows/ci.yml`, `e2e/package.json`, `package.json` |
 | Workflow filename | `.github/workflows/publish.yml` renamed to `.github/workflows/release.yml`; npm trusted publishing accepts any filename that matches the configured value exactly, and `release.yml` is now the single name to configure                                                                                                                                                                                                             | `.github/workflows/release.yml`, `README.md`                   |
-| Docs              | SSO page states the real-IdP evidence and the explicit SAML 2.0 / authorization-code boundary; the auth maturity row gains `E`                                                                                                                                                                                                                                                                                                       | `packages/node/docs/auth/api/sso.md`, `docs/maturity.md`       |
+| Docs              | SSO page states the real-IdP evidence and the boundary as of this iteration (SAML 2.0 assertion verification was added in IT-388); the auth maturity row gains `E`                                                                                                                                                                                                                                                                                                       | `packages/node/docs/auth/api/sso.md`, `docs/maturity.md`       |
 
 ### Acceptance
 
@@ -10370,4 +10370,35 @@ of a skip, so the CI job cannot pass without the IdP. Locally the suite skips un
 | real IdP suite | `test:real-idp` 6/6 cases green locally against Keycloak 26.0.7 on `127.0.0.1:18080`; skipped only when no IdP URL is configured and not required                                             |
 | no silent skip | `DBSTACK_REQUIRE_REAL_IDP=1` makes a missing `DBSTACK_KEYCLOAK_URL` fail in `beforeAll`; the CI step sets both                                                                                |
 | static gates   | `check:gates`, `check:e2e-inventory` (75 files, 72 scripts, 72 in chain), `check:english`, `check:neutrality`, lint, typecheck and format green                                               |
-| scope          | OIDC/OAuth 2.0 token verification is tested; SAML 2.0 assertion verification and the authorization-code/PKCE browser flow remain host IdP responsibilities and are not claimed by the product |
+| scope          | OIDC/OAuth 2.0 token verification is tested; the authorization-code/PKCE browser flow remains a host IdP responsibility. SAML 2.0 assertion verification is a separate product surface covered by IT-388 |
+
+
+## IT-388 — SAML 2.0 assertion verification against a real IdP
+
+The previous boundary said SAML 2.0 assertion verification was a host IdP responsibility.
+That left Entra ID-style SAML deployments without a product verifier, so the capability was
+added rather than assumed: `SamlVerifier` consumes a base64 SAML Response, validates the
+XMLDSig and the web-browser-SSO profile, and projects the assertion into the same
+`SsoPrincipal` OIDC produces.
+
+### What shipped
+
+| Area | Change | Files |
+| ---- | ------ | ----- |
+| Verifier | `SamlVerifier`: strict base64/UTF-8 bounds, DTD/entity refusal, unique direct-child Assertion, duplicate-ID refusal, signature placement and single `Reference` bound to the signed parent's `ID`, exclusive C14N and enveloped-signature transforms, algorithm allow-list, metadata-only trust anchor, Status/Issuer/Destination/InResponseTo, Conditions and bearer SubjectConfirmationData windows, AttributeStatement claims, Entra claim URI aliases, optional replay hook, closed 17-code `E_SAML_*` refusal set and a material-free audit shape | `packages/node/src/auth/saml/SamlVerifier.ts`, `SamlErrors.ts` |
+| Metadata | `HttpSamlMetadataSource`, `StaticSamlMetadataSource` and `SamlMetadataCache`: strict metadata XML with unique IDPSSODescriptor, SHA-256 certificate thumbprints, single-flight refresh, TTL, rotation grace, re-admission and fingerprint pinning; refresh failure fails closed | `packages/node/src/auth/saml/SamlMetadata.ts` |
+| XML helpers | Strict base64, strict UTC instant and XML parsing with DTD/entity/error refusal | `packages/node/src/auth/saml/SamlXml.ts` |
+| Identity integration | `AuditIdentity` accepts a `SamlVerificationError` and emits a SAML-shaped failure event without assertion material; `SamlVerifier` returns `SsoPrincipal`, so `principalToSubject`, `DecisionEngine` and the existing audit blocks are reused unchanged | `packages/node/src/auth/sso/AuditIdentity.ts`, `packages/node/src/auth/index.ts` |
+| Real IdP E2E | Keycloak 26.0.7 realm gains SAML client `https://db-stack.test/saml` with `excl-c14n#` signing, Entra URI claim mappers for email/tenant/roles/groups and basic attributes; `SIDP-1..SIDP-6` drive a real HTTP-Redirect AuthnRequest, login form POST and HTTP-POST SAMLResponse through `SamlVerifier`, refusal matrix, audit identity blocks and metadata cache | `e2e/tests/real-idp-saml.test.ts`, `e2e/fixtures/keycloak/db-stack-realm.json` |
+| CI wiring | `e2e-host-infra` runs `test:real-idp-saml` with `DBSTACK_KEYCLOAK_URL` and `DBSTACK_REQUIRE_REAL_IDP=1`; script added to `e2e/package.json` and the root `e2e` chain | `.github/workflows/ci.yml`, `e2e/package.json`, `package.json` |
+| Docs | Dedicated SAML reference with boundary table, refusal codes, verification order, metadata/replay guidance and the SIDP evidence table; SSO page cross-links it; docs-api and doc-examples gates cover both | `packages/node/docs/auth/api/saml.md`, `packages/node/docs/auth/api/sso.md`, `packages/node/docs/auth/README.md` |
+
+### Verification
+
+| Criterion | Result |
+| --------- | ------ |
+| product coverage | `SamlVerifier.ts`, `SamlMetadata.ts`, `SamlXml.ts` and `SamlErrors.ts` at 100% statements/branches/functions/lines under the node coverage run |
+| unit evidence | `IT388-saml-verifier.test.ts` (35 cases) and `IT388-saml-xml.test.ts` (3 cases) green; mutations wired for the three product files |
+| real IdP suite | `test:real-idp-saml` 6/6 (`SIDP-1..SIDP-6`) green locally against Keycloak 26.0.7 on `127.0.0.1:18080`; `DBSTACK_REQUIRE_REAL_IDP=1` prevents a silent skip |
+| static gates | `check:gates`, `check:e2e-inventory` (76 files, 73 scripts, 73 in chain), `check:english`, `check:docs-api`, `check:doc-examples`, `check:public-types` and the package typecheck/lint/format checks green |
+| scope | SAML 2.0 assertion verification and OIDC/OAuth 2.0 token verification are product capabilities; the browser authorization-code/PKCE login flow remains a host IdP responsibility |

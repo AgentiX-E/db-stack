@@ -1,10 +1,11 @@
 # Third-party build output is dependency code, like node_modules.
 #
-# vendor/raft-core/dist is the compiled @agentix-e/db-raft-core fork of
-# @maboke123/raft-core 0.2.1; its JavaScript was not written in this
-# repository and has no sources here to fix against. Scanning it reports
-# findings against upstream's generated arithmetic and file code rather than
-# against this tree's source, so the fork's dist directory is excluded the same
-# way installed dependencies are.
+# packages/cluster/src/raft-core is the compiled fork of @maboke123/raft-core
+# 0.2.1 that ships inside @agentix-e/db-cluster; its JavaScript was not written
+# in this repository's TypeScript sources and is carried for publication, so
+# scanning it reports findings against upstream's generated code rather than
+# against this tree's source. It is excluded the same way installed
+# dependencies are.
 paths-ignore:
-  - vendor/raft-core/dist
+  - packages/cluster/src/raft-core
+  - packages/cluster/dist/raft-core

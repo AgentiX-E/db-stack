@@ -10,7 +10,7 @@
  *   BOF.4 — Verify sustained throughput after concurrent load
  *
  * Design rationale:
- *   @agentix-e/db-raft-core uses commandLock.runExclusive (mutex) for
+ *   the embedded Raft core uses commandLock.runExclusive (mutex) for
  *   submitCommand + AppendEntries RPCs have a hard 1s timeout.
  *   Batching proposals into 16-way Promise.all groups keeps each
  *   round-trip below the RPC ceiling while maintaining throughput.
@@ -86,7 +86,7 @@ describe('Boundary: Adaptive Backoff (A2)', () => {
         );
 
         // 2,500 proposals batched 16-way through Raft's single-pipeline.
-        // RPC timeout ceiling (1s in @agentix-e/db-raft-core) makes mass
+        // RPC timeout ceiling (1s in the embedded Raft core) makes mass
         // burst impractical. Batching gives > 90% success.
         expect(successes).toBeGreaterThan(2_250);
         expect(elapsedMs).toBeLessThan(300_000);

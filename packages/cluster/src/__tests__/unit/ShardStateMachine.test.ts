@@ -11,7 +11,7 @@
 
 import { describe, it, expect, vi } from 'vitest';
 import { ShardStateMachine } from '../../consensus/core/ShardStateMachine';
-import type { Command } from '@agentix-e/db-raft-core';
+import type { Command } from '../../raft-core/index.js';
 
 describe('ShardStateMachine', () => {
   describe('apply', () => {

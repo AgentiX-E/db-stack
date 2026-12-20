@@ -1,4 +1,2 @@
-dist/
-node_modules/
-memory/
-*.config.*
+# Compiled CommonJS of the embedded Raft core: vendored build output, not source.
+src/raft-core/

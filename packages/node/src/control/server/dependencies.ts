@@ -37,6 +37,8 @@ export const DEPENDENCY_NOTES: Readonly<Record<string, string>> = {
   'better-sqlite3': 'Raft log and metadata persistence',
   '@mongodb-js/zstd': 'Snapshot shard compression',
   pg: 'Wire-protocol forwarding to a PostgreSQL endpoint',
+  '@xmldom/xmldom': 'XML parsing for SAML 2.0 assertion verification',
+  'xml-crypto': 'XMLDSig verification for SAML 2.0 assertions',
   pino: 'Structured logging',
   '@agentix-e/db-specs': 'Type-only contract leaf',
   '@agentix-e/db-extension': 'Type-only contract an extension author codes against',

@@ -17,8 +17,9 @@
  * without string matching.
  */
 
-import type { SsoFailureCode, SsoTokenShape, SsoVerificationError } from './SsoErrors.js';
+import type { SsoTokenShape, SsoVerificationError } from './SsoErrors.js';
 import type { SsoPrincipal } from './SsoVerifier.js';
+import type { SamlResponseShape, SamlVerificationError } from '../saml/SamlErrors.js';
 
 /** Layout version of the audit identity block. */
 export const AUDIT_IDENTITY_VERSION = 1 as const;
@@ -249,7 +250,7 @@ export function identityVerifySuccessEvent(input: IdentityVerifySuccessInput): I
 }
 
 export interface IdentityVerifyFailureInput {
-  error: SsoVerificationError;
+  error: SsoVerificationError | SamlVerificationError;
   actor?: string;
   resource?: string;
   traceId?: string;
@@ -260,19 +261,28 @@ export interface IdentityVerifyFailureInput {
  * non-secret token shape; never claims, token text or a signature.
  */
 export function identityVerifyFailureEvent(input: IdentityVerifyFailureInput): IdentityAuditEvent {
-  const shape: SsoTokenShape = {
-    segments: input.error.shape.segments,
-    alg: input.error.shape.alg,
-    kid: input.error.shape.kid,
-    bytes: input.error.shape.bytes,
-  };
+  const rawShape: SsoTokenShape | SamlResponseShape = input.error.shape;
+  const shape: SsoTokenShape | SamlResponseShape =
+    'assertions' in rawShape
+      ? {
+          bytes: rawShape.bytes,
+          root: rawShape.root,
+          assertions: rawShape.assertions,
+          signatures: rawShape.signatures,
+        }
+      : {
+          segments: rawShape.segments,
+          alg: rawShape.alg,
+          kid: rawShape.kid,
+          bytes: rawShape.bytes,
+        };
   const event: IdentityAuditEvent = {
     operation: 'identity.verify.failure',
     actor: input.actor ?? 'sso',
     resource: input.resource ?? 'sso:token',
     result: 'failure',
     severity: 'warning',
-    details: { code: input.error.code as SsoFailureCode, shape: { ...shape } },
+    details: { code: input.error.code, shape: { ...shape } },
   };
   if (input.traceId !== undefined) event.traceId = input.traceId;
   return event;

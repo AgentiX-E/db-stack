@@ -8,3 +8,4 @@ export * from './identity/Catalog.js';
 export * from './identity/SuperAdminGate.js';
 export * from './identity/TenancyVocabulary.js';
 export * from './sso/index.js';
+export * from './saml/index.js';
