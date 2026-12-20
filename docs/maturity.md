@@ -10278,14 +10278,14 @@ average — every one of those an operator reads back and believes.
 
 ### Acceptance
 
-| Criterion               | Result                                                                                                                                                        |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| node suite              | 5 031 cases in 311 files green (`test:unit` 292 / 4 699; `test:integration` 19 / 332); totals 99.84 statements / 99.37 branches / 100 functions / 99.84 lines |
-| P2-14 targeted mutation | `InMemoryAutoScaler.ts` 69.94 % → **100.00 %** (173 killed, no survivor or timeout)                                                                           |
-| shard partition         | node 65 files split 33 / 32 across `1of2` / `2of2`, disjoint and exhaustive; script suite 41 cases green                                                      |
-| static gates            | check:gates, check:test-counts, format, typecheck, typecheck:tests, lint:root, check:english, check:docs-api, check:doc-examples green                        |
-| local preflight         | pending                                                                                                                                                       |
-| CI run                  | pending                                                                                                                                                       |
+| Criterion               | Result                                                                                                                                                                               |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| node suite              | 5 031 cases in 311 files green (`test:unit` 292 / 4 699; `test:integration` 19 / 332); totals 99.84 statements / 99.37 branches / 100 functions / 99.84 lines                        |
+| P2-14 targeted mutation | `InMemoryAutoScaler.ts` 69.94 % → **100.00 %** (173 killed, no survivor or timeout)                                                                                                  |
+| shard partition         | node 65 files split 33 / 32 across `1of2` / `2of2`, disjoint and exhaustive; script suite 41 cases green                                                                             |
+| static gates            | check:gates, check:test-counts, format, typecheck, typecheck:tests, lint:root, check:english, check:docs-api, check:doc-examples green                                               |
+| local preflight         | 22/22 on clean commit `d1f39d1` (pushed as `5eef30d`)                                                                                                                                |
+| CI run                  | 50508033580 on `5eef30d`, 59/59 green; CodeQL 50508033575; docs-quality 50508052379 on `96125a1`; mutation legs 24.7 (cluster) / 20.3 and 21.7 (node shards) / 24.3 (federation) min |
 
 ### Residue
 
