@@ -46,8 +46,10 @@ jobs:
           cache: pnpm
       # The npm bundled with Node 22 is older than the release that introduced
       # OIDC trusted publishing; install a current CLI before any registry call.
+      # Pin the 11.x line: npm 12 requires Node >=22.22.2 and this workflow pins
+      # Node 22.15.1, so `npm@latest` failed at install time with EBADENGINE.
       - name: Install npm with OIDC trusted publishing support
-        run: npm install -g npm@latest
+        run: npm install -g npm@11.21.3
       - run: pnpm install --frozen-lockfile
       - name: Build and verify the published artefacts
         run: |
