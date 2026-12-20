@@ -321,6 +321,9 @@
       "redirectUris": [
         "https://db-stack.test/acs"
       ],
+      "defaultClientScopes": [
+        "saml_organization"
+      ],
       "attributes": {
         "saml.server.signature": "true",
         "saml.assertion.signature": "true",
@@ -412,7 +415,7 @@
           "consentRequired": false,
           "config": {
             "attribute.name": "http://schemas.microsoft.com/ws/2008/06/identity/claims/role",
-            "attribute.nameformat": "URI",
+            "attribute.nameformat": "URI Reference",
             "friendly.name": "roles",
             "single": "false"
           }
