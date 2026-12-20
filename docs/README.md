@@ -79,10 +79,12 @@ its public surface in [`cluster/docs/api-reference.md`](../packages/cluster/docs
 | `@agentix-e/db-cluster`    | 3.0.0   | ≥ 20.11 | ESM (NodeNext) |
 | `@agentix-e/db-federation` | 3.0.0   | ≥ 20.11 | ESM (NodeNext) |
 | `@agentix-e/db-extension`  | 3.0.0   | ≥ 20.11 | ESM (NodeNext) |
+| `@agentix-e/db-raft-core` | 3.0.0   | ≥ 20.11 | CommonJS       |
 
 All published packages share one version line, currently **3.0.0**, and are released
-together. `@agentix-e/db-specs` is the private type-only contract layer behind them and
-carries the same version.
+together. `db-raft-core` is a CommonJS fork of `@maboke123/raft-core` 0.2.1 and is
+installed transitively through `db-cluster`. `@agentix-e/db-specs` is the private
+type-only contract layer behind them and carries the same version.
 
 The cluster package publishes a **conformance suite** in its `/testing` entry point
 (`runEngineConformance`). It is the executable form of the storage-engine contract: an engine

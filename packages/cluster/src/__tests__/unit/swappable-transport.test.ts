@@ -43,7 +43,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import type { MessageHandler, NodeId, RPCMessage, Transport } from '@maboke123/raft-core';
+import type { MessageHandler, NodeId, RPCMessage, Transport } from '@agentix-e/db-raft-core';
 import { SwappableTransport } from '../../consensus/transport/SwappableTransport';
 
 /** A transport that answers with its own name, for telling two of them apart. */

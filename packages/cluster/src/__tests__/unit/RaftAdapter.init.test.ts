@@ -26,8 +26,8 @@
  */
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { MockTransport } from '@maboke123/raft-core/testing';
-import { InMemoryNodeStorage } from '@maboke123/raft-core';
+import { MockTransport } from '@agentix-e/db-raft-core/testing';
+import { InMemoryNodeStorage } from '@agentix-e/db-raft-core';
 import { RaftAdapter, type RaftConfig } from '../../consensus/core/RaftAdapter';
 import { ObservedTransport } from '../../consensus/transport/ObservedTransport';
 import { PeerFilter } from '../../consensus/transport/PeerFilter';
@@ -38,8 +38,8 @@ import { PartitionTransport } from '../../testing/partition';
 type LoggerFn = (...args: unknown[]) => void;
 let capturedLogger: { debug: LoggerFn; info: LoggerFn; warn: LoggerFn; error: LoggerFn } | undefined;
 
-vi.mock('@maboke123/raft-core', async (importOriginal) => {
-  const original = await importOriginal<typeof import('@maboke123/raft-core')>();
+vi.mock('@agentix-e/db-raft-core', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@agentix-e/db-raft-core')>();
   return {
     ...original,
     RaftNode: class {
@@ -120,7 +120,7 @@ vi.mock('../../consensus/core/ShardStateMachine', () => {
 // thin wrapper over raft-core's InMemoryNodeStorage, which already conforms to
 // the NodeStorage contract that raft-core consumes.
 vi.mock('../../consensus/storage/SqliteNodeStorage', () => {
-  const { InMemoryNodeStorage: Inner } = require('@maboke123/raft-core');
+  const { InMemoryNodeStorage: Inner } = require('@agentix-e/db-raft-core');
   return {
     SqliteNodeStorage: class {
       public readonly sqlite: unknown;
@@ -157,7 +157,7 @@ vi.mock('../../consensus/storage/SqliteNodeStorage', () => {
 // so the sharedTransport/tcpConfig/storagePath branches can be exercised
 // without opening real sockets or SQLite files.
 vi.mock('../../consensus/transport/SharedBatchedTransport', () => {
-  const { MockTransport: MT } = require('@maboke123/raft-core/testing');
+  const { MockTransport: MT } = require('@agentix-e/db-raft-core/testing');
   return {
     SharedBatchedTransport: class {
       private inner = new MT('shared');
@@ -186,7 +186,7 @@ vi.mock('../../consensus/transport/SharedBatchedTransport', () => {
 });
 
 vi.mock('../../consensus/transport/BatchedRaftTransport', () => {
-  const { MockTransport: MT } = require('@maboke123/raft-core/testing');
+  const { MockTransport: MT } = require('@agentix-e/db-raft-core/testing');
   return {
     // The constructor argument is recorded because it is the thing under test:
     // `RaftAdapter.init()` used to hand this constructor a copy of seven fields

@@ -9,7 +9,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { MessageHandler, RPCMessage } from '@maboke123/raft-core';
+import type { MessageHandler, RPCMessage } from '@agentix-e/db-raft-core';
 
 const mockSendToPeer = vi.fn();
 const mockRegister = vi.fn();

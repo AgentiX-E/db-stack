@@ -1903,8 +1903,8 @@ replicating to its healthy peer in the same interval, the transport counted 47 a
 peer with no timeout, and splitting those by outcome showed **20 rejections** — the follower was
 rejecting correctly and the leader was discarding the evidence. `LeaderState.setNextIndex` in
 `@maboke123/raft-core` 0.2.1 clamps every backtrack to `matchIndex + 1`, and `matchIndex` is exactly
-the belief a rejection disproves. One patch (`patches/@maboke123__raft-core@0.2.1.patch`, with the
-argument beside the code and a `check-gates` rule that fails when it stops being applied) and the
+the belief a rejection disproves. The fix ships in the published fork `@agentix-e/db-raft-core`
+3.0.0 (with the argument beside the code), and the
 wiped follower catches up in **2 s** with a single rejection. `AC 8.17` is the case; the per-peer
 counters `sent / answered / accepted / rejected / timedOut / failed` are the instrument, now on
 `getTransportStats()`.
@@ -3231,8 +3231,8 @@ configuration names one voter, one answer is a majority, and `hasQuorum` is `tru
 because it has to be."_
 
 Iteration 72 wrote the first test that starts a one-voter group. It did not elect
-a leader. Two independent defects in `@maboke123/raft-core` 0.2.1, neither reachable
-with a peer:
+a leader. Two independent defects in `@maboke123/raft-core` 0.2.1 (fixed in the published
+fork `@agentix-e/db-raft-core` 3.0.0), neither reachable with a peer:
 
 | #   | Mechanism                                                                                                                                                                                                                                     | Measurement before the patch                                                                                  |
 | --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
@@ -3241,9 +3241,9 @@ with a peer:
 
 Neither is a misreading of Raft: the algorithm says a candidate holding a majority
 has won, and that a leader's own log counts toward the majority that commits an
-entry. Both patches are four lines, both carry the measurement in the comment, and
-both live in `patches/@maboke123__raft-core@0.2.1.patch` beside the two that were
-already there.
+entry. Both fixes are four lines, both carry the measurement in the comment, and
+both ship in `@agentix-e/db-raft-core` 3.0.0 — the published fork of
+`@maboke123/raft-core` 0.2.1 — beside the two that were already there.
 
 The interesting part of the fix is the control. "A candidate that holds a quorum
 wins" is one line away from "a candidate wins", and a patch that made every
@@ -5641,8 +5641,8 @@ node that is still a follower.
    unreachable every decision asked the same question and got the same answer, so thirty
    proposals queued thirty full transfers that all completed on reconnection.
 
-Both are in the vendored `@maboke123/raft-core` patch, next to the consensus corrections already
-there. The cost being removed is not the bytes on a loopback socket: it is the _restore_, which a
+Both are in `@agentix-e/db-raft-core` 3.0.0, the published fork of `@maboke123/raft-core` 0.2.1,
+next to the consensus corrections already there. The cost being removed is not the bytes on a loopback socket: it is the _restore_, which a
 real engine pays in state-sized I/O, thirty times per catch-up, at the moment the cluster is least
 healthy. Measured after: **2** transfers — the one in flight when the peer died, and the one for
 the boundary the leader reached afterwards.

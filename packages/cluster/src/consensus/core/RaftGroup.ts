@@ -793,7 +793,7 @@ export class RaftGroup {
    * Transfer leadership to a target node.
    *
    * Delegates to RaftAdapter.transferLeadership which handles the
-   * @maboke123/raft-core interaction (stop heartbeat → wait for election).
+   * @agentix-e/db-raft-core interaction (stop heartbeat → wait for election).
    */
   async transferLeadership(targetNodeId: string): Promise<LeaderTransferResult> {
     if (this.leaderTransferInProgress) {
@@ -818,7 +818,7 @@ export class RaftGroup {
     this.leaderTransferInProgress = true;
 
     try {
-      // Delegate to the RaftAdapter which handles the @maboke123/raft-core interaction
+      // Delegate to the RaftAdapter which handles the @agentix-e/db-raft-core interaction
       await this.raft.transferLeadership(targetNodeId);
 
       const durationMs = Date.now() - startTime;
@@ -1405,7 +1405,7 @@ export class RaftGroup {
    * Legacy inbound hook for applications that wire `NodeTransport.onMessage`
    * themselves.
    *
-   * @maboke123/raft-core owns message routing: its transport hands every inbound
+   * @agentix-e/db-raft-core owns message routing: its transport hands every inbound
    * message to `RPCHandler`, notably `InstallSnapshot`, which it reassembles in
    * chunks and installs atomically. This method therefore does not forward
    * anything — an earlier version intercepted `InstallSnapshot` here and pushed

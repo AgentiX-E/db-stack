@@ -1,5 +1,5 @@
 /**
- * BatchedRaftTransport — Adapter for @maboke123/raft-core Transport interface
+ * BatchedRaftTransport — Adapter for @agentix-e/db-raft-core Transport interface
  *
  * Wraps RaftTcpTransport (message routing by msg.to) into request-response mode.
  *
@@ -8,7 +8,7 @@
  */
 
 import { RaftTcpTransport, RaftTcpTransportConfig } from './RaftTcpTransport';
-import type { Transport, MessageHandler, RPCMessage } from '@maboke123/raft-core';
+import type { Transport, MessageHandler, RPCMessage } from '@agentix-e/db-raft-core';
 import { MessageCodec } from './MessageCodec.js';
 import { createMonotonicClock, type MonotonicClock, type MonotonicClockOptions } from '../helpers/MonotonicClock';
 

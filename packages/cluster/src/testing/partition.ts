@@ -17,7 +17,7 @@
  * symmetric: a node that cannot be reached cannot answer either. Half-open isolation
  * is the shape that makes a "partitioned" follower keep up with its leader.
  */
-import type { MessageHandler, NodeId, RPCMessage, Transport } from '@maboke123/raft-core';
+import type { MessageHandler, NodeId, RPCMessage, Transport } from '@agentix-e/db-raft-core';
 
 export interface PartitionStats {
   /** Outbound requests handed to the wrapped transport. */

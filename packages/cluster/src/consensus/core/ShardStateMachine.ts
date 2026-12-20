@@ -1,5 +1,5 @@
 /**
- * ShardStateMachine — Adapter between @maboke123/raft-core ApplicationStateMachine
+ * ShardStateMachine — Adapter between @agentix-e/db-raft-core ApplicationStateMachine
  * and the db-cluster apply handler used by ShardReplica.
  *
  * Delegates committed commands to the applyHandler callback, and
@@ -8,7 +8,7 @@
  * @module consensus/core/ShardStateMachine
  */
 
-import type { ApplicationStateMachine, Command } from '@maboke123/raft-core';
+import type { ApplicationStateMachine, Command } from '@agentix-e/db-raft-core';
 import type { SnapshotMetaData } from '../storage/snapshotTypes';
 import pino from 'pino';
 import { resolveLogLevel } from '../../observability/logLevel';

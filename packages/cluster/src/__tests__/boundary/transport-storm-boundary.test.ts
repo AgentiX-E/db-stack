@@ -9,7 +9,7 @@
  *   TS.4 — Transport pool null-safety during stop() (race condition test)
  *
  * Design note:
- *   @maboke123/raft-core AppendEntries RPCs have a hard 1s timeout.
+ *   @agentix-e/db-raft-core AppendEntries RPCs have a hard 1s timeout.
  *   Unbatched burst proposals cause mass timeouts. Using 16-way batching
  *   keeps each round-trip under the RPC ceiling.
  *

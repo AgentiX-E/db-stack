@@ -64,6 +64,10 @@ const LOOSE_DOCUMENTS = [
   "packages/node/README.md",
   "packages/specs/README.md",
   "packages/extension/README.md",
+  "vendor/raft-core/README.md",
+  "vendor/raft-core/CHANGELOG.md",
+  "vendor/raft-core/NOTICE.md",
+  "vendor/raft-core/UPSTREAM-README.md",
   "e2e/adapters/README.md",
   "e2e/README.md",
 ];

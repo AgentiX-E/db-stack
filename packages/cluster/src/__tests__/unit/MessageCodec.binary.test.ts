@@ -7,7 +7,7 @@
  * A `Buffer` reaches the wire as `{type: 'Buffer', data: [1, 2, 3]}`, and the
  * reader gets a *plain object*: `data.length` is `undefined`.
  *
- * `@maboke123/raft-core` installs a snapshot chunk with
+ * `@agentix-e/db-raft-core` installs a snapshot chunk with
  *
  *     if (request.data.length > 0) { session.chunks.push(request.data); … }
  *

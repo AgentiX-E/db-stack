@@ -27,6 +27,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The consensus core is published as `@agentix-e/db-raft-core` 3.0.0.** The four
+  upstream 0.2.1 defects this package already fixed through a workspace-only `pnpm` patch
+  — single-voter election, single-voter commit, one snapshot transfer per peer with
+  `nextIndex` advanced on completion, and follower `matchIndex` back-fill — now ship in a
+  published fork of `@maboke123/raft-core` 0.2.1. `@agentix-e/db-cluster` depends on
+  `@agentix-e/db-raft-core` directly, so a consumer installing the package from the
+  registry runs the same patched code the acceptance suite verifies instead of unpatched
+  upstream code. The public API and `./testing` entry point match upstream. The root
+  `pnpm.patchedDependencies` entry and `patches/@maboke123__raft-core@0.2.1.patch` are gone.
+
 - **Follower write routing lives in an engine-neutral `EngineWriteRouter`.** The rules
   that decide whether a write is proposed locally or handed to `EngineIOHooks.forward`
   — including the named refusals for a missing group, an unknown leader and a missing
@@ -144,8 +154,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     so the very next decision found it "behind" again. It now advances to
     `lastIncludedIndex + 1`, which is what the snapshot establishes.
 
-  Both live in the vendored `@maboke123/raft-core` patch, where the rest of this project's
-  consensus corrections already are. Measured after: **2** transfers for the same drill — the
+  Both live in `@agentix-e/db-raft-core` 3.0.0, the published fork of `@maboke123/raft-core`
+  0.2.1, where the rest of this project's consensus corrections already are. Measured after: **2** transfers for the same drill — the
   one that was in flight when the peer died, and the one for the boundary the leader reached
   afterwards — and the revived replica answers from its own SQLite engine with every write it
   never received, including the absence of a row the leader deleted while it was down.
@@ -1016,7 +1026,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   did not. (2) The only caller of `tryAdvanceCommitIndex` was the `AppendEntriesResponse` handler, so
   even with (1) fixed every `propose()` answered `Failed to commit command within timeout` while
   `commitIndex` stayed at 0 — the entry was in the leader's own majority and was never counted.
-  Both are patched (`patches/@maboke123__raft-core@0.2.1.patch`), and `RaftAdapter.single-voter.test.ts`
+  Both are fixed in `@agentix-e/db-raft-core` 3.0.0 (the published fork of `@maboke123/raft-core`
+  0.2.1), and `RaftAdapter.single-voter.test.ts`
   guards them together with the control that keeps the fix honest: a two-voter group whose peer is
   unreachable still never takes office, and its term does not move, because the election ends in
   pre-vote.
@@ -1165,7 +1176,7 @@ this.sendAppendEntries(peer)`) and holds no per-peer guard, so several transfers
 - **A `Buffer` could not survive the JSON frame.** `MessageCodec` serialises frames with
   `JSON.stringify` and read them back with `JSON.parse`, so a `Buffer` field reached the peer as
   `{type: 'Buffer', data: […]}` — a plain object whose `.length` is `undefined` (measured: 5 bytes
-  in, `undefined` out). `@maboke123/raft-core` installs a snapshot chunk with
+  in, `undefined` out). `@agentix-e/db-raft-core` installs a snapshot chunk with
   `if (request.data.length > 0)`, so the chunk was silently dropped, the assembled snapshot was
   zero bytes, and the application's `restore` rejected it — once a second, forever, while the
   follower kept answering reads from the state it had before. Both directions now normalise

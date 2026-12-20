@@ -148,9 +148,13 @@ Automated equivalents: the published-artefact probes for `node/core`, `node/heal
 
 - [ ] `@agentix-e/db-node`, `db-cluster`, `db-federation` and `db-extension` publish ESM with
       `engines.node >= 20.11`, `MIT` licence, `README.md`, `CHANGELOG.md` and their `docs/` tree
-      inside the tarball.
+      inside the tarball. `@agentix-e/db-raft-core` is the fifth published package: a CommonJS
+      fork of `@maboke123/raft-core` 0.2.1 installed transitively by `db-cluster`, carrying
+      upstream's MIT `LICENSE` and a `NOTICE.md` beside its `README.md` and `CHANGELOG.md`.
 - [ ] Dependencies point one way: `node` never depends on `cluster`; `cluster` never depends on
-      `federation`; `extension` has no runtime dependency.
+      `federation`; `extension` has no runtime dependency. `cluster` depends on
+      `@agentix-e/db-raft-core` rather than on upstream `@maboke123/raft-core`, so the
+      consumer runs the patched consensus core the acceptance suite verifies.
 - [ ] `@agentix-e/db-node` and `@agentix-e/db-federation` require no database driver;
       `@agentix-e/db-cluster` requires only `better-sqlite3` for the default Raft log store and
       ships no database driver at all. Engine reads and write forwarding run through the

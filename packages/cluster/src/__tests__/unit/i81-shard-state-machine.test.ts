@@ -23,7 +23,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { ShardStateMachine } from '../../consensus/core/ShardStateMachine';
-import type { Command } from '@maboke123/raft-core';
+import type { Command } from '@agentix-e/db-raft-core';
 
 function command(payload: unknown): Command {
   return { type: 'command', payload } as Command;

@@ -10,7 +10,7 @@
  *   BC.4 — Multi-cycle compaction: write 5k → compact (×3)
  *
  * Design rationale:
- *   Raft's single-pipeline (commandLock.runExclusive in @maboke123/raft-core)
+ *   Raft's single-pipeline (commandLock.runExclusive in @agentix-e/db-raft-core)
  *   serializes all proposals. Each test uses its own ephemeral cluster to
  *   guarantee clean state and avoid inter-test I/O contention. Proposals
  *   are submitted serially (await each) so the single commit pipeline

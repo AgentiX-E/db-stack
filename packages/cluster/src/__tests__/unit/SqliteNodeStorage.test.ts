@@ -17,7 +17,7 @@ import {
   SqliteSnapshotStorage,
   SqliteConfigStorage,
 } from '../../consensus/storage/SqliteNodeStorage';
-import { LogEntryType } from '@maboke123/raft-core';
+import { LogEntryType } from '@agentix-e/db-raft-core';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';

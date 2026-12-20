@@ -68,16 +68,22 @@ export const TOOLS = [
  * smaller set than the repository has.
  */
 export function publishedPackages(root = ROOT) {
-  const packagesDir = join(root, "packages");
   const found = [];
-  for (const name of readdirSync(packagesDir).sort()) {
-    const manifestPath = join(packagesDir, name, "package.json");
-    if (!existsSync(manifestPath)) continue;
-    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-    if (manifest.private === true) continue;
-    found.push({ name: manifest.name, dir: `packages/${name}` });
+  // `packages/` holds the product packages; `vendor/` holds packages whose
+  // build output is carried into this repository rather than compiled here.
+  // Both publish to the registry, so both are judged by the consumer's tools.
+  for (const base of ["packages", "vendor"]) {
+    const baseDir = join(root, base);
+    if (!existsSync(baseDir)) continue;
+    for (const name of readdirSync(baseDir).sort()) {
+      const manifestPath = join(baseDir, name, "package.json");
+      if (!existsSync(manifestPath)) continue;
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+      if (manifest.private === true) continue;
+      found.push({ name: manifest.name, dir: `${base}/${name}` });
+    }
   }
-  return found;
+  return found.sort((a, b) => a.dir.localeCompare(b.dir));
 }
 
 /**

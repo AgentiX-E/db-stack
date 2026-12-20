@@ -495,6 +495,55 @@ test("orphanOutputs names every emitted file of a module deleted from src", () =
   );
 });
 
+test("orphanOutputs trusts a vendored package that ships dist without src", () => {
+  withFixture({ "raft/dist/index.js": "\n" }, (dir) => {
+    assert.deepEqual(orphanOutputs(join(dir, "raft")), []);
+  });
+});
+
+test("checkPublishedManifests judges a vendored published package", () => {
+  withFixture(
+    {
+      "package.json": JSON.stringify({ license: "MIT" }),
+      "vendor/raft/package.json": JSON.stringify({
+        name: "@acme/raft",
+        license: "MIT",
+        engines: { node: ">=20" },
+        publishConfig: { access: "public" },
+        files: ["dist"],
+      }),
+    },
+    (dir) => {
+      const errors = [];
+      const count = checkPublishedManifests(dir, {
+        error: (line) => errors.push(line),
+      });
+      assert.equal(count, 2);
+      assert.match(
+        errors.join("\n"),
+        /vendor\/raft: LICENSE is not in the package directory/,
+      );
+      assert.match(
+        errors.join("\n"),
+        /vendor\/raft: README\.md is not in the package directory/,
+      );
+    },
+  );
+});
+
+test("checkPublishedManifests skips vendor entries that are not packages", () => {
+  withFixture(
+    {
+      "package.json": JSON.stringify({ license: "MIT" }),
+      "vendor/notes.txt": "not a package\n",
+      "vendor/empty/.keep": "\n",
+    },
+    (dir) => {
+      assert.equal(checkPublishedManifests(dir, { error: () => {} }), 0);
+    },
+  );
+});
+
 test("orphanOutputs does not judge a package that was never built", () => {
   // The Quality job deliberately does not build; a gate that failed there would be a
   // gate somebody switches off.

@@ -1,12 +1,12 @@
 /**
- * RaftAdapter — Wrapper around @maboke123/raft-core
+ * RaftAdapter — Wrapper around @agentix-e/db-raft-core
  *
- * Normalizes the @maboke123/raft-core RaftNode API for this package's consensus layer.
+ * Normalizes the @agentix-e/db-raft-core RaftNode API for this package's consensus layer.
  * Keeps the exact same public API surface as the old adapter so that
  * RaftGroup.ts and its callers need zero changes.
  *
  * Key differences from the previous WASM adapter:
- *   - No WASM serialization queue (no RefCell issue — @maboke123/raft-core is
+ *   - No WASM serialization queue (no RefCell issue — @agentix-e/db-raft-core is
  *     pure TypeScript with async-safe internals)
  *   - No manual tick driving (RaftNode internally manages timers and elections)
  *   - No manual leader tracking (RaftNode.getLeaderId() is authoritative)
@@ -14,8 +14,8 @@
  *   - applyHandler passed directly to ShardStateMachine
  */
 
-import { RaftNode, InMemoryNodeStorage, LogEntryType } from '@maboke123/raft-core';
-import type { RaftConfig as CoreRaftConfig, NodeStorage, Transport } from '@maboke123/raft-core';
+import { RaftNode, InMemoryNodeStorage, LogEntryType } from '@agentix-e/db-raft-core';
+import type { RaftConfig as CoreRaftConfig, NodeStorage, Transport } from '@agentix-e/db-raft-core';
 import { SqliteNodeStorage } from '../storage/SqliteNodeStorage';
 import type { SqliteStorage } from '../storage/SqliteStorage';
 import { ShardStateMachine } from './ShardStateMachine';
@@ -327,7 +327,7 @@ export interface RaftConfig {
    * (storagePath or custom storage instance). Default: 'development'.
    */
   environment?: 'development' | 'production';
-  /** Local transport address (used for @maboke123/raft-core RaftConfig). */
+  /** Local transport address (used for @agentix-e/db-raft-core RaftConfig). */
   address?: string;
 }
 
@@ -612,7 +612,7 @@ export class RaftAdapter {
    * pipeline, so 1K simultaneous proposals would all time out at ~5s.
    * The internal queue + queue timeout ensures controlled pipeline depth
    * without blocking callers indefinitely.
-   * Sized by `SUBMIT_PIPELINE_MAX`: measured against @maboke123/raft-core,
+   * Sized by `SUBMIT_PIPELINE_MAX`: measured against @agentix-e/db-raft-core,
    * whose commit path is a single pipeline guarded by one mutex. At depth 128 a
    * 100-proposal burst lost ~93% of entries (7 committed); at depth 16 the queue
    * absorbs the burst and every entry commits. Deeper pipelines only move the
@@ -679,7 +679,7 @@ export class RaftAdapter {
   }
 
   /**
-   * Initialize the @maboke123/raft-core RaftNode.
+   * Initialize the @agentix-e/db-raft-core RaftNode.
    *
    * @param applyHandler - Called for every committed entry with data, plus optional index/term
    * @param tcpConfig - Optional TCP transport config (mutually exclusive with sharedTransport)
@@ -809,7 +809,7 @@ export class RaftAdapter {
       } else {
         if (this.config.useInMemoryTransport) {
           throw new ClusterError(
-            'InMemoryTransport is not needed with @maboke123/raft-core — use InMemoryNodeStorage for tests',
+            'InMemoryTransport is not needed with @agentix-e/db-raft-core — use InMemoryNodeStorage for tests',
             ClusterErrorCode.INTERNAL_ERROR,
           );
         }
@@ -909,7 +909,7 @@ export class RaftAdapter {
         },
       });
 
-      // ── Step 4: Build RaftConfig for @maboke123/raft-core ────
+      // ── Step 4: Build RaftConfig for @agentix-e/db-raft-core ────
       const tickIntervalMs = this.config.tickIntervalMs || 100;
       const electionTimeoutMinMs = Math.max(100, this.config.electionTick * tickIntervalMs);
       const electionTimeoutMaxMs = Math.max(150, electionTimeoutMinMs + tickIntervalMs * 2);
@@ -986,7 +986,7 @@ export class RaftAdapter {
       // decides whether this node may serve.
       await this.verifyApplicationState();
 
-      logger.info({ nodeId: this.config.id }, '[RaftAdapter] Initialized with @maboke123/raft-core');
+      logger.info({ nodeId: this.config.id }, '[RaftAdapter] Initialized with @agentix-e/db-raft-core');
     } catch (err: unknown) {
       // Release whatever got built before the failure. Nothing else can: the
       // caller only sees a rejected promise and has no handle on the storage or
@@ -998,7 +998,7 @@ export class RaftAdapter {
       // difference between "your engine is behind your log" and "something broke".
       if (err instanceof ClusterError) throw err;
       throw new ClusterError(
-        `Failed to initialize @maboke123/raft-core: ${getErrorMessage(err)}`,
+        `Failed to initialize @agentix-e/db-raft-core: ${getErrorMessage(err)}`,
         ClusterErrorCode.INTERNAL_ERROR,
         { cause: err },
       );
@@ -1150,7 +1150,7 @@ export class RaftAdapter {
    */
   async propose(data: string): Promise<{ index: string; term: string }> {
     // Bursts must be funnelled through the same bounded pipeline as
-    // proposeAndWait: @maboke123/raft-core commits through a single pipeline,
+    // proposeAndWait: @agentix-e/db-raft-core commits through a single pipeline,
     // so firing N concurrent submitCommand calls makes most of them fail
     // (observed: 7 of 100 committed) instead of simply queueing.
     return this._submit(data);
@@ -1869,19 +1869,19 @@ export class RaftAdapter {
 
   /**
    * Trigger an election campaign.
-   * @maboke123/raft-core handles elections automatically; this is a no-op.
+   * @agentix-e/db-raft-core handles elections automatically; this is a no-op.
    */
   async campaign(): Promise<void> {
-    // @maboke123/raft-core handles elections automatically via timer.
+    // @agentix-e/db-raft-core handles elections automatically via timer.
     // No manual campaign needed.
   }
 
   /**
    * Step a Raft protocol message from a peer (public API).
-   * @maboke123/raft-core handles routing via Transport; no manual step needed.
+   * @agentix-e/db-raft-core handles routing via Transport; no manual step needed.
    */
   step(msg: any): void {
-    // @maboke123/raft-core's Transport.onMessage handler automatically
+    // @agentix-e/db-raft-core's Transport.onMessage handler automatically
     // routes incoming messages. No manual step() needed.
   }
 
@@ -2365,10 +2365,10 @@ export class RaftAdapter {
   }
 
   /**
-   * Flush pending apply queue (no-op for @maboke123/raft-core — apply is synchronous).
+   * Flush pending apply queue (no-op for @agentix-e/db-raft-core — apply is synchronous).
    */
   flushApplyQueue(): void {
-    // @maboke123/raft-core applies entries synchronously in its apply loop.
+    // @agentix-e/db-raft-core applies entries synchronously in its apply loop.
     // No background apply queue needed.
   }
 

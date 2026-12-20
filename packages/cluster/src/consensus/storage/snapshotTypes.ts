@@ -1,5 +1,5 @@
 /**
- * Snapshot types derived from the `@maboke123/raft-core` storage contract.
+ * Snapshot types derived from the `@agentix-e/db-raft-core` storage contract.
  *
  * raft-core re-exports `SnapshotStorage` from its root but not the
  * `SnapshotMetaData` / `Snapshot` interfaces it is built from, and its
@@ -8,7 +8,7 @@
  * single source of truth: if upstream widens the contract, these follow.
  */
 
-import type { SnapshotStorage } from '@maboke123/raft-core';
+import type { SnapshotStorage } from '@agentix-e/db-raft-core';
 
 /** Snapshot boundary metadata (`lastIncludedIndex` + `lastIncludedTerm`). */
 export type SnapshotMetaData = NonNullable<Awaited<ReturnType<SnapshotStorage['readMetadata']>>>;

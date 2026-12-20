@@ -79,6 +79,23 @@ test("the published set is derived from the tree, and a private package is not p
   }
 });
 
+test("a published package under vendor/ is discovered with the product packages", () => {
+  const root = tree({ one: { name: "@acme/one", version: "1.0.0" } });
+  try {
+    mkdirSync(join(root, "vendor", "raft"), { recursive: true });
+    writeFileSync(
+      join(root, "vendor", "raft", "package.json"),
+      JSON.stringify({ name: "@acme/raft", version: "1.0.0" }),
+    );
+    assert.deepEqual(publishedPackages(root), [
+      { name: "@acme/one", dir: "packages/one" },
+      { name: "@acme/raft", dir: "vendor/raft" },
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("both tools run over every published package", () => {
   const root = tree({ one: { name: "@acme/one" }, two: { name: "@acme/two" } });
   const { exec, calls } = fakeExec({});
@@ -247,10 +264,11 @@ test("a failing run says what failed and answers 1, quietly when asked", () => {
   }
 });
 
-test("the real repository publishes four packages, and this gate knows all of them", () => {
-  // Derived, which is the point: `packages/extension` is a published package that no
-  // hand-kept list in this repository's gates had ever named. The assertion is exact so a
-  // fifth package is a decision somebody makes here rather than a gap nobody sees.
+test("the real repository publishes five packages, and this gate knows all of them", () => {
+  // Derived, which is the point: `packages/extension` and `vendor/raft-core` are
+  // published packages that no hand-kept list in this repository's gates had ever
+  // named. The assertion is exact so a sixth package is a decision somebody makes
+  // here rather than a gap nobody sees.
   assert.deepEqual(
     publishedPackages().map((pkg) => pkg.name),
     [
@@ -258,6 +276,7 @@ test("the real repository publishes four packages, and this gate knows all of th
       "@agentix-e/db-extension",
       "@agentix-e/db-federation",
       "@agentix-e/db-node",
+      "@agentix-e/db-raft-core",
     ],
   );
 });

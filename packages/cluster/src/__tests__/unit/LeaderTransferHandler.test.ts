@@ -3,7 +3,7 @@
  *
  * Verifies:
  *   1. transfer rejects when not leader
- *   2. transfer succeeds via @maboke123/raft-core's transferLeadership
+ *   2. transfer succeeds via @agentix-e/db-raft-core's transferLeadership
  *   3. transfer fails and falls back to campaign when transferLeadership unavailable
  *   4. transferInProgress flag prevents concurrent transfers
  *   5. waitForNewLeader returns success on leader change

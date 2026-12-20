@@ -47,7 +47,7 @@ function rootLogger(): PinoLogger {
 // ── Trace context (AsyncLocalStorage) ───────────────────────
 
 // Lightweight trace context using Node.js AsyncLocalStorage.
-// No external deps — works with @maboke123/raft-core.
+// No external deps — works with @agentix-e/db-raft-core.
 //
 // `node:async_hooks` is imported statically. It is a core module, present in
 // every Node version this package supports (engines: >=20.11), so there is no

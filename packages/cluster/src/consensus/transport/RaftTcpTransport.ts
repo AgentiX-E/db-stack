@@ -1,5 +1,5 @@
 /**
- * RaftTcpTransport — TCP + mTLS transport layer for @maboke123/raft-core
+ * RaftTcpTransport — TCP + mTLS transport layer for @agentix-e/db-raft-core
  *
  * Implements the Raft transport interface used by RaftGroupManager:
  *   send(fromId: number, msgs: RaftMessage[]): Promise<void>
@@ -10,7 +10,7 @@
  *   - ConnectionPool (outgoing connections with mTLS + backoff)
  *   - MessageCodec (JSON frame serialization)
  *
- * Messages use wire format verified with @maboke123/raft-core WASM:
+ * Messages use wire format verified with @agentix-e/db-raft-core WASM:
  *   - entries[i].data = base64 string (not Uint8Array)
  *   - entries[i].entryType (not "type")
  *   - All u64 fields = strings (e.g. "1" not 1)
@@ -540,7 +540,7 @@ export class RaftTcpTransport extends EventEmitter {
    * Core interface called by RaftGroupManager.
    *
    * @param fromId - sender node ID
-   * @param msgs - message list from @maboke123/raft-core step()
+   * @param msgs - message list from @agentix-e/db-raft-core step()
    */
   /**
    * Send wire frames addressed by their `to` field.
@@ -563,8 +563,8 @@ export class RaftTcpTransport extends EventEmitter {
     for (const msg of msgs) {
       const targetId = parseInt(msg.to, 10);
 
-      // Map @maboke123/raft-core node IDs to connection peer IDs
-      // Node IDs in @maboke123/raft-core are the same as our peer IDs
+      // Map @agentix-e/db-raft-core node IDs to connection peer IDs
+      // Node IDs in @agentix-e/db-raft-core are the same as our peer IDs
       const peerId = targetId;
 
       if (!byPeer.has(peerId)) {
@@ -602,7 +602,7 @@ export class RaftTcpTransport extends EventEmitter {
 
   /**
    * Send message directly to specified peer, bypassing `msg.to` routing.
-   * For BatchedRaftTransport adaptation with @maboke123/raft-core.
+   * For BatchedRaftTransport adaptation with @agentix-e/db-raft-core.
    */
   sendToPeer(peerId: number, payload: Buffer): void {
     if (this._stopped || !this.pool) return;

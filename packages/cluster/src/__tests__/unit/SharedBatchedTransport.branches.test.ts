@@ -9,7 +9,7 @@
 
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { SharedBatchedTransport } from '../../consensus/transport/SharedBatchedTransport';
-import type { RPCMessage } from '@maboke123/raft-core';
+import type { RPCMessage } from '@agentix-e/db-raft-core';
 
 function createMockShared() {
   const handlers: Map<string, (shardId: number, msg: any) => void> = new Map();

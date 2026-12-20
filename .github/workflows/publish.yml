@@ -4,7 +4,7 @@ name: Publish
 # publisher is configured for each package on the registry, npm CLI (>= 11.5.1)
 # exchanges GitHub's short-lived OIDC token for a publish credential.
 #
-# The packages are published in dependency order — extension, node, cluster,
+# The packages are published in dependency order — raft-core, extension, node, cluster,
 # federation — from tarballs produced by `pnpm pack`, which rewrites `workspace:*`
 # ranges to the concrete version. Each package is skipped when its exact version is
 # already on the registry, so a partially completed run can be re-dispatched safely.
@@ -58,7 +58,7 @@ jobs:
         run: |
           node --input-type=module -e '
             import { readFileSync } from "node:fs";
-            const dirs = ["packages/extension", "packages/node", "packages/cluster", "packages/federation"];
+            const dirs = ["vendor/raft-core", "packages/extension", "packages/node", "packages/cluster", "packages/federation"];
             const versions = new Set(dirs.map((d) => JSON.parse(readFileSync(`${d}/package.json`, "utf8")).version));
             if (versions.size !== 1) {
               console.error(`publishable packages disagree on version: ${[...versions].join(", ")}`);
@@ -70,7 +70,7 @@ jobs:
         run: |
           rm -rf "$RUNNER_TEMP/npm-pack"
           mkdir -p "$RUNNER_TEMP/npm-pack"
-          for dir in packages/extension packages/node packages/cluster packages/federation; do
+          for dir in vendor/raft-core packages/extension packages/node packages/cluster packages/federation; do
             (cd "$dir" && pnpm pack --pack-destination "$RUNNER_TEMP/npm-pack")
           done
           for tgz in "$RUNNER_TEMP"/npm-pack/*.tgz; do
@@ -84,7 +84,7 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
-          for dir in packages/extension packages/node packages/cluster packages/federation; do
+          for dir in vendor/raft-core packages/extension packages/node packages/cluster packages/federation; do
             name=$(node -p "require('./$dir/package.json').name")
             version=$(node -p "require('./$dir/package.json').version")
             slug=$(node -p "require('./$dir/package.json').name.replace('@', '').replace('/', '-')")

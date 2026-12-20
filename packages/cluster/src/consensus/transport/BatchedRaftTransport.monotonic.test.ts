@@ -18,7 +18,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { RPCMessage } from '@maboke123/raft-core';
+import type { RPCMessage } from '@agentix-e/db-raft-core';
 import { createMonotonicClock, type MonotonicClock } from '../helpers/MonotonicClock';
 
 const mockSendToPeer = vi.fn();

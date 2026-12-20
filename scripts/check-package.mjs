@@ -52,6 +52,22 @@ const ROOT = resolve(import.meta.dirname, "..");
  */
 export const TARGETS = [
   {
+    dir: "vendor/raft-core",
+    entry: ".",
+    expect: [
+      "RaftNode",
+      "InMemoryNodeStorage",
+      "LocalEventBus",
+      "createConfig",
+      "validateConfig",
+    ],
+  },
+  {
+    dir: "vendor/raft-core",
+    entry: "./testing",
+    expect: ["MockTransport", "MockClock", "SeededRandom"],
+  },
+  {
     dir: "packages/cluster",
     entry: ".",
     expect: [
@@ -305,6 +321,9 @@ export function summarise(result) {
 export function orphanOutputs(pkgDir, srcDir = "src") {
   const dist = join(pkgDir, "dist");
   if (!existsSync(dist)) return [];
+  // A vendored package ships its build output without the TypeScript sources;
+  // there is no `src/` to compare against, so every emitted file is expected.
+  if (!existsSync(join(pkgDir, srcDir))) return [];
 
   const orphans = [];
   const walk = (directory) => {
@@ -412,6 +431,25 @@ export function checkPublishedDocs(root, options = {}) {
 }
 
 /**
+ * Every directory whose manifest describes a published package: the workspace
+ * packages that document a source entry point, plus the vendored packages under
+ * `vendor/` whose build output is published directly.
+ */
+function publishedManifestPackages(root) {
+  const packages = workspacePackages(root);
+  const vendor = join(root, "vendor");
+  if (existsSync(vendor)) {
+    for (const entry of readdirSync(vendor, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const abs = join(vendor, entry.name);
+      if (!existsSync(join(abs, "package.json"))) continue;
+      packages.push({ dir: `vendor/${entry.name}`, abs });
+    }
+  }
+  return packages;
+}
+
+/**
  * Whether a package can be *published at all*, read from its manifest and its directory.
  *
  * The gate above answers "does the emitted entry point import"; this answers the
@@ -442,7 +480,7 @@ export function checkPublishedManifests(root, options = {}) {
   const readManifest =
     options.readManifest ??
     ((dir) => JSON.parse(readFileSync(join(dir, "package.json"), "utf8")));
-  const packages = options.packages ?? workspacePackages(root);
+  const packages = options.packages ?? publishedManifestPackages(root);
 
   // A workspace with no root manifest is a fixture, not a repository; reading it as
   // an empty manifest makes every package's licence a mismatch, which is the finding

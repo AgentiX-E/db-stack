@@ -20,7 +20,7 @@
  *   usually wrappers around the one they replace, so stopping it would kill the
  *   sockets the new chain depends on. Ownership stays with whoever installed it.
  */
-import type { MessageHandler, NodeId, RPCMessage, Transport } from '@maboke123/raft-core';
+import type { MessageHandler, NodeId, RPCMessage, Transport } from '@agentix-e/db-raft-core';
 
 export class SwappableTransport implements Transport {
   private inner: Transport | null;

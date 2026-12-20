@@ -12,7 +12,7 @@
  * message that did not arrive, which is precisely the event that must not be
  * recorded as contact.
  */
-import type { MessageHandler, NodeId, RPCMessage, Transport } from '@maboke123/raft-core';
+import type { MessageHandler, NodeId, RPCMessage, Transport } from '@agentix-e/db-raft-core';
 
 export class ObservedTransport implements Transport {
   private readonly inner: Transport;

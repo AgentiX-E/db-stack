@@ -29,14 +29,14 @@ The published subpaths are documented in their own places: `./testing` in
 ```
 
 `RaftGroupManager` owns one `RaftGroup` per local shard, each group wrapping a
-`RaftAdapter` (the `@maboke123/raft-core` node) around an `IShardReplica`. A
+`RaftAdapter` (the `@agentix-e/db-raft-core` node, a fork of `@maboke123/raft-core` 0.2.1) around an `IShardReplica`. A
 transport carries `RaftMessage`s between nodes; storage persists the log.
 
 ## Consensus core
 
 ### `RaftAdapter`
 
-The wrapper around `@maboke123/raft-core`'s `RaftNode`. It normalises the
+The wrapper around `@agentix-e/db-raft-core`'s `RaftNode`. It normalises the
 upstream API, proxies the transport so it can be swapped or observed, and adds
 the queries this middleware needs — retained log length, log bounds, log
 entries, membership, peer progress — that the upstream node does not expose
@@ -1435,7 +1435,7 @@ reset: a reset would let a leak be cleared instead of fixed.
 
 ### `SqliteNodeStorage`
 
-The `@maboke123/raft-core` `NodeStorage` implementation over one `SqliteStorage`:
+The `@agentix-e/db-raft-core` `NodeStorage` implementation over one `SqliteStorage`:
 it exposes `meta`, `log`, `snapshot` and `config` sub-stores that share the same
 connection and the same transaction boundary.
 

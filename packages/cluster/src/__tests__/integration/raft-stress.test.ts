@@ -884,9 +884,9 @@ describe('Raft Transport Stress & Resilience', () => {
 
       // The leader still believes this peer holds the entries it acknowledged before
       // the disk was lost. Every rejection used to be clamped back to `matchIndex + 1`
-      // by @maboke123/raft-core's LeaderState, so `{next: 5, match: 4}` was pinned for
-      // 596 polls while the node applied nothing — see the patch in
-      // `patches/@maboke123__raft-core@0.2.1.patch`. The back-fill is the assertion.
+      // by @agentix-e/db-raft-core's LeaderState, so `{next: 5, match: 4}` was pinned for
+      // 596 polls while the node applied nothing. The back-fill in the published fork is
+      // the assertion.
       const applied = await awaitApplied(revived, 6);
       expect(applied).toBeGreaterThanOrEqual(6);
 

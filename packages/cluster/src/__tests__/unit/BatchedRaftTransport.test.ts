@@ -32,7 +32,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import type { MessageHandler, RPCMessage } from '@maboke123/raft-core';
+import type { MessageHandler, RPCMessage } from '@agentix-e/db-raft-core';
 
 // ── Mock RaftTcpTransport ────────────────────────────────────────────────────
 

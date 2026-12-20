@@ -121,7 +121,7 @@ face exists for the cases where the client-facing tier has a different failure
 budget and a different release cadence than the node that owns the log. See the
 [access layer guide](user-guide/access-layer.md).
 
-### 2.4 The three publishable packages
+### 2.4 The three product packages
 
 The split is by the deployment a consumer has — one process, one datacenter, several
 datacenters — and inside each package by one question: **does this code need to know how
@@ -139,6 +139,10 @@ The boundary is enforced by what the packages can see, not by convention: nothin
 `RollingUpgradePlan.nodes`) that `cluster` turns into a sequence. A node-local module
 therefore has no way to take a group's quorum away, and a cluster deployment does not
 reimplement majority arithmetic in every caller.
+
+Two supporting packages are published on the same version line: `@agentix-e/db-extension`
+ships the type-only extension contract, and `@agentix-e/db-raft-core` ships the patched
+Raft consensus core (forked from `@maboke123/raft-core` 0.2.1) that `db-cluster` depends on.
 
 Every package is independently publishable, has no dependency on a database engine, and
 exposes its engine-facing seams as interfaces behind the `core` provider registry.

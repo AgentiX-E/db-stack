@@ -122,7 +122,7 @@ describe('Batch Learner Management', () => {
     expect(manager.getShardLearnerCount(shardId)).toBe(0);
 
     // Add 3 learners — these will fail because the RaftGroup requires
-    // @maboke123/raft-core initialization. But we verify the batch
+    // @agentix-e/db-raft-core initialization. But we verify the batch
     // API function exists and executes all 3.
     const nodeIds = ['learner-a', 'learner-b', 'learner-c'];
     const results = await manager.addLearners(shardId, nodeIds);

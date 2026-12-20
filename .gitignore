@@ -1,6 +1,11 @@
 node_modules/
 dist/
 coverage/
+
+# vendor/raft-core publishes the compiled fork because upstream ships no TypeScript
+# sources here; its build output is the package, not a local artefact.
+!vendor/raft-core/dist/
+!vendor/raft-core/dist/**
 .tmp/
 *.tmp
 stryker-setup-*.js
