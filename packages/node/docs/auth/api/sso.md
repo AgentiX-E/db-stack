@@ -448,6 +448,32 @@ identity?.claimsDigest; // digest of the complete claim set
 
 ---
 
+## Real IdP interoperability evidence
+
+The acceptance suite `e2e/tests/real-idp-oidc.test.ts` runs against **Keycloak 26.0.7**
+(`quay.io/keycloak/keycloak:26.0.7`), an open-source IdP that speaks OIDC/OAuth 2.0 and
+SAML 2.0 and can federate with Microsoft Entra ID. The GitHub Runner's `e2e-host-infra`
+job imports `e2e/fixtures/keycloak/db-stack-realm.json` and runs the suite with
+`DBSTACK_KEYCLOAK_URL` and `DBSTACK_REQUIRE_REAL_IDP=1`; a missing IdP makes the suite fail
+rather than skip. The suite proves, through the real discovery document, token endpoint and
+JWKS endpoint of that IdP:
+
+| Criterion | Evidence                                                                                                                                                                             |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| IDP-1     | Discovery names the issuer, authorization endpoint, token endpoint and JWKS; the JWKS carries a real RS256 signing key                                                               |
+| IDP-2     | `HttpJwksSource` + `SsoVerifier` verify a Keycloak-issued access token and preserve every asserted claim, including custom attributes, numeric clearance, roles and groups           |
+| IDP-3     | `principalToSubject` and `DecisionEngine` permit, deny and apply deny-overrides on the IdP's real claims                                                                             |
+| IDP-4     | Real tokens and the real token endpoint fail closed: wrong audience, tampered payload, unknown `kid`, wrong issuer, expiry, `alg:none`, malformed input and HTTP 401 `invalid_grant` |
+| IDP-5     | The ID token verifies; the audit identity block built from the real principal validates and contains no raw token or signature material                                              |
+| IDP-6     | The JWKS cache refreshes against the real endpoint after its TTL                                                                                                                     |
+
+The boundary table at the top of this page still holds: this package verifies OIDC/OAuth 2.0
+JWS tokens over a JWKS port. It does not parse SAML 2.0 assertions and does not implement the
+OIDC authorization-code/PKCE browser flow; a host IdP or federating proxy supplies those and
+hands the resulting token to `SsoVerifier`.
+
+---
+
 ## Shared conformance vectors
 
 `SSO_CONFORMANCE_FIXTURE` (shape `SsoConformanceFixture`, version

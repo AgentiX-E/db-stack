@@ -51,6 +51,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Real-IdP SSO/OIDC acceptance evidence.** `e2e/tests/real-idp-oidc.test.ts` exercises the
+  product verifier, claim projection, decision engine and audit identity block against a
+  pinned Keycloak 26.0.7 realm imported from `e2e/fixtures/keycloak/db-stack-realm.json` on
+  the GitHub Runner, covering discovery, real JWKS, real access/ID tokens, named refusals and
+  JWKS cache refresh. The SSO reference states the real-IdP evidence and the explicit
+  SAML 2.0 / authorization-code boundary.
 - **Pause interval observability.** `PauseInterval`, `PausePhase` and
   `MaintenanceWindowScheduler.getPauseInterval` / `getPauseIntervals` track each pause
   interval from `scheduled` through `paused` to `resumed` with `pausedAt` / `resumedAt`.

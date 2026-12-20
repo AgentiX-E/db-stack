@@ -75,6 +75,7 @@
     "test:extension-copies": "vitest run tests/extension-copy-unreadable.test.ts",
     "test:extension-fixtures": "vitest run tests/fixture-exercise.test.ts",
     "test:host-oidc": "vitest run tests/oidc-jwks.test.ts",
+    "test:real-idp": "vitest run tests/real-idp-oidc.test.ts",
     "test:host-rls": "vitest run tests/postgres-rls.test.ts",
     "test:host-differential": "vitest run tests/differential-corpora.test.ts",
     "test:federation-epoch": "vitest run tests/federation-epoch.test.ts",

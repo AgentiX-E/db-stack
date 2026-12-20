@@ -1105,6 +1105,33 @@ jobs:
         run: pnpm build
       - name: Host-infrastructure evidence (AC-J4, AC-D5, AC-R4)
         run: pnpm --filter @agentix-e/db-e2e run test:host-infra
+      # A pinned real open-source IdP (Keycloak 26.0.7) with the realm fixture
+      # imported. The suite requires the URL, so a missing or dead IdP fails the
+      # job instead of skipping.
+      - name: Starting Keycloak 26.0.7 (real OIDC/OAuth 2.0 IdP with the imported realm)
+        run: |
+          docker run -d --name dbstack-keycloak --rm -p 18080:8080 \
+            -e KC_BOOTSTRAP_ADMIN_USERNAME=admin \
+            -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
+            -v "$PWD/e2e/fixtures/keycloak:/opt/keycloak/data/import:ro" \
+            quay.io/keycloak/keycloak:26.0.7 start-dev --import-realm
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18080/realms/db-stack/.well-known/openid-configuration >/dev/null; then
+              echo "Keycloak is ready on attempt $attempt"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs dbstack-keycloak
+          exit 1
+      - name: Real open-source IdP end to end — Keycloak OIDC/OAuth 2.0 (IDP-1..IDP-6)
+        env:
+          DBSTACK_KEYCLOAK_URL: http://127.0.0.1:18080
+          DBSTACK_REQUIRE_REAL_IDP: "1"
+        run: pnpm --filter @agentix-e/db-e2e run test:real-idp
+      - name: Keycloak container logs on failure
+        if: failure()
+        run: docker logs dbstack-keycloak
       # The pure halves of the three host-infrastructure capabilities. They run in
       # the same job so the Runner's real PostgreSQL service and TLS sockets are
       # available, and each file keeps the refusal cases the combined evidence
