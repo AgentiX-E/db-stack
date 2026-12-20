@@ -342,6 +342,18 @@
           "tail": "^ ⏎ : expected { code: 13, signal: null } to match object { code: +0, signal: null } ⏎ ↓ AC 86 — two writers, one directory > TW.2: no segment holds lines from both processes"
         },
         {
+          "file": "packages/node/src/auth/saml/SamlXml.ts",
+          "line": 38,
+          "mutator": "AssignmentOperator",
+          "replacement": "index -= 1",
+          "reason": "Hit limit reached (3765901/3765900)",
+          "id": "29",
+          "verdict": "stuck",
+          "detail": "no test reported anything before the cap",
+          "evidence": "30025ms",
+          "tail": "RUN  v3.2.6 /workspace/db-stack/packages/node"
+        },
+        {
           "file": "packages/node/src/backup/impl/BackupVerifier.ts",
           "line": 101,
           "mutator": "AssignmentOperator",
