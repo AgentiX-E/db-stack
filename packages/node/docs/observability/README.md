@@ -207,13 +207,12 @@ class ConsoleTelemetryExporter implements ITelemetryExporter {
 ## Testing
 
 ```bash
-cd packages/observability
-npm test
-npm run test:watch
+cd packages/node
+pnpm exec vitest run src/observability   # Run the observability suite
 ```
 
 ---
 
 ## Dependencies
 
-- `@agentix-e/db-node/core` (`^0.1.0`) — Core type definitions
+- `@agentix-e/db-node/core` (`^2.0.0`) — Core type definitions

@@ -533,13 +533,12 @@ console.log(`Remaining: ${await store.count()}`);
 ## Testing
 
 ```bash
-cd packages/audit
-npm test
-npm run test:watch
+cd packages/node
+pnpm exec vitest run src/audit   # Run the audit suite
 ```
 
 ---
 
 ## Dependencies
 
-- `@agentix-e/db-node/core` (`^0.1.0`) — Provides `AuditEntry`, `AuditSeverity`, `ImportExportFormat` types
+- `@agentix-e/db-node/core` (`^2.0.0`) — Provides `AuditEntry`, `AuditSeverity`, `ImportExportFormat` types

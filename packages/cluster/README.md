@@ -4,7 +4,7 @@
 high-availability failover, and WAL-backed durability for any database engine.**
 
 Package: `@agentix-e/db-cluster`  
-Version: 0.1.0  
+Version: 2.1.0  
 License: MIT
 
 ---
@@ -488,10 +488,10 @@ pnpm test:perf             # performance benchmarks on a real 3-node TLS cluster
 pnpm tla-check             # bounded TLC model check (runs in CI)
 ```
 
-- **276 test files, 3 683 tests** — unit, integration, boundary, chaos, LTS — 99.37 % lines,
-  99.67 % functions, 98.41 % branches, with a per-file floor of 95 %
-- **TLA+ formal verification** — joint consensus, election, log-replication and joint-configuration safety
-  models, bounded TLC check gated on every push
+- **276 test files, 3 683 tests** — unit, integration, boundary, chaos, LTS — 99.53 % statements,
+  99.53 % lines, 99.70 % functions, 98.60 % branches, with a per-file floor of 95 %
+- **TLA+ formal verification** — five bounded TLC models: joint consensus, election, log replication,
+  joint configuration and commit liveness, gated on every push
 - **Jepsen-style validation** — fuzzy register checker + end-state scanning
 - **LTS soak tests** — 5-minute adaptive stability cycles, 0 leader changes
 

@@ -4,7 +4,7 @@
 CDC, conflict resolution, and anti-entropy reconciliation.**
 
 Package: `@agentix-e/db-federation`  
-Version: 0.1.0  
+Version: 2.0.0  
 License: MIT
 
 ---
@@ -157,7 +157,8 @@ solves three problems that a single consensus group cannot:
 npm test    # 2 331 tests, 177 test files
 ```
 
-- **177 test files, 2 331 tests** — unit, integration, batch, performance, chaos
+- **177 test files, 2 331 tests** — unit, integration, batch, performance, chaos — 99.59 %
+  statements, 99.59 % lines, 100 % functions, 98.86 % branches, with a per-file floor of 95 %
 - **CDC exactly-once chaos tests** — crash & restart resilience
 - **Cross-repo end-to-end** — db-node + db-cluster + db-federation integration
 - **Stage isolation chaos** — fault injection & latency validation

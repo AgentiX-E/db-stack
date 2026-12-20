@@ -265,9 +265,8 @@ console.log(`Active: ${utilization.active}, Waiting: ${utilization.waiting}`);
 ## Testing
 
 ```bash
-cd packages/monitor
-npm test
-npm run test:watch
+cd packages/node
+pnpm exec vitest run src/monitor   # Run the monitor suite
 ```
 
 ---

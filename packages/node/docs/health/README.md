@@ -197,13 +197,12 @@ class ShardManager {
 ## Testing
 
 ```bash
-cd packages/health
-npm test
-npm run test:watch  # Watch mode
+cd packages/node
+pnpm exec vitest run src/health   # Run the health suite
 ```
 
 ---
 
 ## Dependencies
 
-- `@agentix-e/db-node/core` (`^0.1.0`) — Provides `ProbeResult`, `ComponentHealth`, `HealthStatus`, `ComponentRegistrationOptions` types
+- `@agentix-e/db-node/core` (`^2.0.0`) — Provides `ProbeResult`, `ComponentHealth`, `HealthStatus`, `ComponentRegistrationOptions` types

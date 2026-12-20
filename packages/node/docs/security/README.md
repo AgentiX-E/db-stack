@@ -219,13 +219,12 @@ for (const check of checks) {
 ## Testing
 
 ```bash
-cd packages/security
-npm test
-npm run test:watch
+cd packages/node
+pnpm exec vitest run src/security   # Run the security suite
 ```
 
 ---
 
 ## Dependencies
 
-- `@agentix-e/db-node/core` (`^0.1.0`) — Provides `CertInfo`, `CertWarningLevel`, `SecurityCheck` types
+- `@agentix-e/db-node/core` (`^2.0.0`) — Provides `CertInfo`, `CertWarningLevel`, `SecurityCheck` types

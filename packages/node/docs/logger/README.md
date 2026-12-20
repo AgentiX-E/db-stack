@@ -200,13 +200,12 @@ class TraceContext implements ITraceContextProvider {
 ## Testing
 
 ```bash
-cd packages/logger
-npm test
-npm run test:watch
+cd packages/node
+pnpm exec vitest run src/logger   # Run the logger suite
 ```
 
 ---
 
 ## Dependencies
 
-- `@agentix-e/db-node/core` (`^0.1.0`) — Core type definitions
+- `@agentix-e/db-node/core` (`^2.0.0`) — Core type definitions

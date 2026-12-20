@@ -193,13 +193,12 @@ console.assert(result.durationMs === 0);
 ## Testing
 
 ```bash
-cd packages/maintenance
-npm test
-npm run test:watch
+cd packages/node
+pnpm exec vitest run src/maintenance   # Run the maintenance suite
 ```
 
 ---
 
 ## Dependencies
 
-- `@agentix-e/db-node/core` (`^0.1.0`) — Provides `MaintenanceResult`, `StorageStats`, `IndexFragmentation`, `MaintenanceOp` types
+- `@agentix-e/db-node/core` (`^2.0.0`) — Provides `MaintenanceResult`, `StorageStats`, `IndexFragmentation`, `MaintenanceOp` types

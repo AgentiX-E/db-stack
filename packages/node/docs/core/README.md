@@ -234,9 +234,8 @@ try {
 ## Testing
 
 ```bash
-cd packages/core
-npm test        # Run unit tests
-npm run test:watch  # Watch mode
+cd packages/node
+pnpm exec vitest run src/core   # Run the core suite
 ```
 
 ---

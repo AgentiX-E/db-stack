@@ -105,7 +105,7 @@ packages/node/
   src/health/ src/metrics/ src/monitor/ src/logger/ src/observability/ src/otel/
   src/autoscaler/ src/autotuner/ src/circuitbreaker/ src/configwatcher/
   src/memoryguard/ src/rollingupgrade/ src/slacollector/ src/chaosengine/
-  docs/<module>/      one reference tree per module, 79 documents
+  docs/<module>/      one reference tree per module, 80 documents
   bench/              YCSB-style operations benchmark
 
 packages/cluster/

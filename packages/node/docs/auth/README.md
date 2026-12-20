@@ -170,9 +170,8 @@ class SecureService {
 ## Testing
 
 ```bash
-cd packages/auth
-npm test
-npm run test:watch
+cd packages/node
+pnpm exec vitest run src/auth   # Run the auth suite
 ```
 
 ---

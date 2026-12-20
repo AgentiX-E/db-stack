@@ -180,13 +180,12 @@ export function snapshotToPrometheus(snapshot: MetricsSnapshot): string {
 ## Testing
 
 ```bash
-cd packages/metrics
-npm test
-npm run test:watch
+cd packages/node
+pnpm exec vitest run src/metrics   # Run the metrics suite
 ```
 
 ---
 
 ## Dependencies
 
-- `@agentix-e/db-node/core` (`^0.1.0`) — Provides `MetricsSnapshot`, `MetricPoint`, `MetricType` type definitions
+- `@agentix-e/db-node/core` (`^2.0.0`) — Provides `MetricsSnapshot`, `MetricPoint`, `MetricType` type definitions
