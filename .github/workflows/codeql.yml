@@ -71,6 +71,10 @@ jobs:
           # Empty means the pack's default suite; the extended run names its own and
           # keeps a separate category so the two baselines never merge.
           queries: ${{ matrix.queries }}
+          # Excludes the vendored @agentix-e/db-raft-core build output: it is
+          # third-party compiled JavaScript carried for publication, not source of
+          # this repository (see .github/codeql/codeql-config.yml).
+          config-file: .github/codeql/codeql-config.yml
 
       - name: Analyze
         uses: github/codeql-action/analyze@v3

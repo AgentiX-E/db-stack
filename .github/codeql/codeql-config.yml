@@ -1,0 +1,10 @@
+# Third-party build output is dependency code, like node_modules.
+#
+# vendor/raft-core/dist is the compiled @agentix-e/db-raft-core fork of
+# @maboke123/raft-core 0.2.1; its JavaScript was not written in this
+# repository and has no sources here to fix against. Scanning it reports
+# findings against upstream's generated arithmetic and file code rather than
+# against this tree's source, so the fork's dist directory is excluded the same
+# way installed dependencies are.
+paths-ignore:
+  - vendor/raft-core/dist
