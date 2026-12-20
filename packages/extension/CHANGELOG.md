@@ -5,7 +5,7 @@ All notable changes to `@agentix-e/db-extension` are recorded here. The format f
 semantic versioning: this is a contract, so a type that changes shape is a major
 release even when nothing runs.
 
-## [Unreleased]
+## [3.0.0] — 2026-12-20
 
 ### Changed
 

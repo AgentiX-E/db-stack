@@ -188,4 +188,4 @@ pnpm exec vitest run src/metrics   # Run the metrics suite
 
 ## Dependencies
 
-- `@agentix-e/db-node/core` (`^2.0.0`) — Provides `MetricsSnapshot`, `MetricPoint`, `MetricType` type definitions
+- `@agentix-e/db-node/core` (`^3.0.0`) — Provides `MetricsSnapshot`, `MetricPoint`, `MetricType` type definitions

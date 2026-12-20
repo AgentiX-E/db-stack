@@ -541,4 +541,4 @@ pnpm exec vitest run src/audit   # Run the audit suite
 
 ## Dependencies
 
-- `@agentix-e/db-node/core` (`^2.0.0`) — Provides `AuditEntry`, `AuditSeverity`, `ImportExportFormat` types
+- `@agentix-e/db-node/core` (`^3.0.0`) — Provides `AuditEntry`, `AuditSeverity`, `ImportExportFormat` types

@@ -4,7 +4,7 @@
 high-availability failover, and WAL-backed durability for any database engine.**
 
 Package: `@agentix-e/db-cluster`  
-Version: 2.1.0  
+Version: 3.0.0  
 License: MIT
 
 ---

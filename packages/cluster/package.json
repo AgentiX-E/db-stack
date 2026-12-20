@@ -1,6 +1,6 @@
 {
   "name": "@agentix-e/db-cluster",
-  "version": "2.1.0",
+  "version": "3.0.0",
   "description": "Database cluster orchestration layer with Raft consensus, WAL, sharding, and HA",
   "type": "module",
   "novadb": {
@@ -12,7 +12,7 @@
     "singleton": true,
     "contract": {
       "contractId": "db-cluster.raft",
-      "contractVersion": "2.1.0",
+      "contractVersion": "3.0.0",
       "compatibilityLevel": "exact",
       "scope": "shared",
       "ownedBy": "@agentix-e/db-cluster"
@@ -148,7 +148,7 @@
     "singleton": true,
     "contract": {
       "contractId": "db-cluster.raft",
-      "contractVersion": "2.1.0",
+      "contractVersion": "3.0.0",
       "compatibilityLevel": "exact",
       "scope": "shared",
       "ownedBy": "@agentix-e/db-cluster"

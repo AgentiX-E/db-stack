@@ -1,0 +1,102 @@
+name: Publish
+
+# OIDC trusted publishing. No npm token is stored in the repository: after a trusted
+# publisher is configured for each package on the registry, npm CLI (>= 11.5.1)
+# exchanges GitHub's short-lived OIDC token for a publish credential.
+#
+# The packages are published in dependency order — extension, node, cluster,
+# federation — from tarballs produced by `pnpm pack`, which rewrites `workspace:*`
+# ranges to the concrete version. Each package is skipped when its exact version is
+# already on the registry, so a partially completed run can be re-dispatched safely.
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Pack and validate the tarballs without publishing"
+        required: false
+        type: boolean
+        default: false
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: "22.15.1"
+  NPM_REGISTRY: "https://registry.npmjs.org"
+
+jobs:
+  publish:
+    name: Publish packages (OIDC trusted publishing)
+    if: github.event_name == 'release' || github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      # The npm bundled with Node 22 is older than the release that introduced
+      # OIDC trusted publishing; install a current CLI before any registry call.
+      - name: Install npm with OIDC trusted publishing support
+        run: npm install -g npm@latest
+      - run: pnpm install --frozen-lockfile
+      - name: Build and verify the published artefacts
+        run: |
+          pnpm build
+          pnpm check:package
+          pnpm check:artifact-types
+      - name: Verify one version line across the publishable packages
+        run: |
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const dirs = ["packages/extension", "packages/node", "packages/cluster", "packages/federation"];
+            const versions = new Set(dirs.map((d) => JSON.parse(readFileSync(`${d}/package.json`, "utf8")).version));
+            if (versions.size !== 1) {
+              console.error(`publishable packages disagree on version: ${[...versions].join(", ")}`);
+              process.exit(1);
+            }
+            console.log(`publishing version ${[...versions][0]}`);
+          '
+      - name: Pack publishable packages in dependency order
+        run: |
+          rm -rf "$RUNNER_TEMP/npm-pack"
+          mkdir -p "$RUNNER_TEMP/npm-pack"
+          for dir in packages/extension packages/node packages/cluster packages/federation; do
+            (cd "$dir" && pnpm pack --pack-destination "$RUNNER_TEMP/npm-pack")
+          done
+          for tgz in "$RUNNER_TEMP"/npm-pack/*.tgz; do
+            if tar -xOf "$tgz" package/package.json | grep -q '"workspace:'; then
+              echo "unresolved workspace range in $tgz"
+              exit 1
+            fi
+          done
+      - name: Publish to npm
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          for dir in packages/extension packages/node packages/cluster packages/federation; do
+            name=$(node -p "require('./$dir/package.json').name")
+            version=$(node -p "require('./$dir/package.json').version")
+            slug=$(node -p "require('./$dir/package.json').name.replace('@', '').replace('/', '-')")
+            tarball="$RUNNER_TEMP/npm-pack/${slug}-${version}.tgz"
+            test -f "$tarball"
+            if npm view "${name}@${version}" version --registry="$NPM_REGISTRY" >/dev/null 2>&1; then
+              echo "skip ${name}@${version}: already published"
+              continue
+            fi
+            if [ "${DRY_RUN:-false}" = "true" ]; then
+              npm publish "$tarball" --dry-run --access public --registry="$NPM_REGISTRY"
+            else
+              npm publish "$tarball" --access public --provenance --registry="$NPM_REGISTRY"
+            fi
+          done

@@ -4,7 +4,7 @@
 CDC, conflict resolution, and anti-entropy reconciliation.**
 
 Package: `@agentix-e/db-federation`  
-Version: 2.0.0  
+Version: 3.0.0  
 License: MIT
 
 ---

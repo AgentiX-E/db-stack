@@ -182,6 +182,13 @@ security (SCA + secret scan).
 `.github/workflows/benchmark.yml` runs nightly: YCSB against a real cluster and the
 long-term stability soak.
 
+`.github/workflows/publish.yml` is the OIDC trusted-publishing path. Dispatched on
+`master` or on a published GitHub release, it builds and verifies the artefacts, packs
+the four published packages in dependency order (`extension` → `node` → `cluster` →
+`federation`) so `workspace:*` ranges resolve to the release version, and publishes
+each tarball with provenance. No npm token is stored in the repository; the trusted
+publisher is configured on the registry per package.
+
 ## Licence
 
 MIT — see [LICENSE](./LICENSE).

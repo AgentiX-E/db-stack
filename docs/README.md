@@ -75,12 +75,14 @@ its public surface in [`cluster/docs/api-reference.md`](../packages/cluster/docs
 
 | Package                    | Version | Node    | Module format  |
 | -------------------------- | ------- | ------- | -------------- |
-| `@agentix-e/db-node`       | 2.0.0   | ≥ 20.11 | ESM (NodeNext) |
-| `@agentix-e/db-cluster`    | 2.1.0   | ≥ 20.11 | ESM (NodeNext) |
-| `@agentix-e/db-federation` | 2.0.0   | ≥ 20.11 | ESM (NodeNext) |
+| `@agentix-e/db-node`       | 3.0.0   | ≥ 20.11 | ESM (NodeNext) |
+| `@agentix-e/db-cluster`    | 3.0.0   | ≥ 20.11 | ESM (NodeNext) |
+| `@agentix-e/db-federation` | 3.0.0   | ≥ 20.11 | ESM (NodeNext) |
+| `@agentix-e/db-extension`  | 3.0.0   | ≥ 20.11 | ESM (NodeNext) |
 
-The three are versioned independently: they ship on their own cadence, and a change to
-`cluster` does not force a release of `node`.
+All published packages share one version line, currently **3.0.0**, and are released
+together. `@agentix-e/db-specs` is the private type-only contract layer behind them and
+carries the same version.
 
 The cluster package publishes a **conformance suite** in its `/testing` entry point
 (`runEngineConformance`). It is the executable form of the storage-engine contract: an engine

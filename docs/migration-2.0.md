@@ -60,7 +60,7 @@ and in `package.json`, twenty dependencies become one:
 ```diff
 -  "@agentix-e/db-operations-audit": "^1.11.3",
 -  "@agentix-e/db-operations-backup": "^1.11.3",
-+  "@agentix-e/db-node": "^2.0.0",
++  "@agentix-e/db-node": "^3.0.0",
 ```
 
 ## Two things did move
