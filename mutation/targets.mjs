@@ -139,6 +139,7 @@ export const TARGETS = {
       "packages/node/src/autotuner/impl/InMemoryAutoTuner.ts",
       "packages/node/src/chaosengine/impl/InMemoryChaosEngine.ts",
       "packages/node/src/autoscaler/impl/InMemoryAutoScaler.ts",
+      "packages/node/src/rollingupgrade/impl/RollingUpgradeOrchestrator.ts",
       "packages/node/src/security/impl/KeyRotationManager.ts",
       "packages/node/src/audit/impl/FileAuditStore.ts",
       "packages/node/src/audit/impl/DurableFileSystem.ts",

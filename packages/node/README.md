@@ -1,6 +1,6 @@
 # @agentix-e/db-node
 
-**Everything a single database node needs — 25 modules, 5 031 test cases in 311 files, every
+**Everything a single database node needs — 25 modules, 5 060 test cases in 312 files, every
 coverage dimension at or above 95 %.**
 
 Twenty-five modules that operate on **one node**, in one package. A probe probes its own
@@ -46,12 +46,12 @@ node.health.HealthOrchestrator;
 | [`monitor`](./src/monitor/)               | Slow-query, connection-pool and deadlock detection.                                                                                                                                                                                                                                                           | 161   |
 | [`observability`](./src/observability/)   | W3C trace context and spans.                                                                                                                                                                                                                                                                                  | 56    |
 | [`otel`](./src/otel/)                     | The OpenTelemetry bridge.                                                                                                                                                                                                                                                                                     | 22    |
-| [`rollingupgrade`](./src/rollingupgrade/) | Upgrade plans, batching, version verification and health gating.                                                                                                                                                                                                                                              | 158   |
+| [`rollingupgrade`](./src/rollingupgrade/) | Upgrade plans, batching, version verification and health gating.                                                                                                                                                                                                                                              | 187   |
 | [`security`](./src/security/)             | TLS, RBAC and encryption at rest — the implementation of `auth`.                                                                                                                                                                                                                                              | 713   |
 | [`slacollector`](./src/slacollector/)     | SLA event collection.                                                                                                                                                                                                                                                                                         | 19    |
 
-**Total: `pnpm coverage` reports 311 files and 5 031 tests, 0 failures** (`test:unit`: 292 files /
-4 699; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
+**Total: `pnpm coverage` reports 312 files and 5 060 tests, 0 failures** (`test:unit`: 293 files /
+4 728; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
 column adds up to the total. `pnpm check:test-counts` reads the runner's JSON report and fails when
 any of these numbers disagrees with it — a number in prose has no compiler, so this gate is that
 compiler.
@@ -61,13 +61,13 @@ compiler.
 | Measure                                                | Result                                                                                                                                                   |
 | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Coverage — lines / statements / functions / branches   | 99.84 % / 99.84 % / 100 % / 99.37 %, every file gated at 95 %                                                                                            |
-| Mutation — 65 files in twenty-four modules, gate at 86 | each mutant read against the tests the report attributes to it; the score and the survivor arguments are in [`docs/maturity.md`](../../docs/maturity.md) |
+| Mutation — 66 files in twenty-five modules, gate at 86 | each mutant read against the tests the report attributes to it; the score and the survivor arguments are in [`docs/maturity.md`](../../docs/maturity.md) |
 | Published surface                                      | 27 entry points, 827 exports, 80 documents, and `pnpm check:docs-api` fails if a documented symbol is not exported                                       |
 
-The 65 mutated files — in `backup`, `audit`, `security`, `maintenance`, `core`, `governance`,
+The 66 mutated files — in `backup`, `audit`, `security`, `maintenance`, `core`, `governance`,
 `experiment`, `control`, `contract`, `extension`, `health`, `memoryguard`, `auth`,
 `circuitbreaker`, `configwatcher`, `monitor`, `slacollector`, `otel`, `observability`,
-`logger`, `metrics`, `autotuner`, `chaosengine` and `autoscaler` — are the ones that decide
+`logger`, `metrics`, `autotuner`, `chaosengine`, `autoscaler` and `rollingupgrade` — are the ones that decide
 what gets deleted, whether a backup can be restored, which key material survives at all, which key
 a blob was sealed with, whether a compliance window passed, whether evidence is tamper-evident,
 when a maintenance window runs, how every duration survives a backwards clock step, whether a
@@ -77,9 +77,9 @@ allowed, whether an alert is suppressed or fires, which read a quota refuses, wh
 window was met, which signals a shut-down bridge refuses, how span identity propagates, how a
 logger resolves an overload, what a metrics snapshot aggregates, how a tuner's threshold edge
 and confidence bar are compared, which fault id resolve accepts, and when a cooldown is over,
-how a threshold edge is compared and how evaluation intervals average. The remaining module has
-unit, integration and coverage gates but no mutant
-measures its assertions — a selection rule, not an oversight, published in
+how a threshold edge is compared, how evaluation intervals average, when a drain
+window aborts a batch and which rollback a failure trigger selects. Every module now carries a
+mutation gate; the selection rule behind that list is published in
 [`docs/maturity.md`](../../docs/maturity.md) §5.
 
 ## What is not here
@@ -113,7 +113,7 @@ the one to read first: it states what the module decides and what it deliberatel
 does not.
 
 ```bash
-npm test              # 311 files, 5 031 tests
+npm test              # 312 files, 5 060 tests
 npm run coverage      # writes coverage/test-report.json, the file check:test-counts reads
 ```
 

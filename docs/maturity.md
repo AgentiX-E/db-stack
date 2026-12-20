@@ -10293,3 +10293,52 @@ average — every one of those an operator reads back and believes.
 sibling set is now covered at 100 % behind four CI legs that each carry half the node list.
 P3-55's registry deprecation still needs an external publish of the retired names, and
 Docker/Helm support remains out of scope by requirement.
+
+## IT-383 — The rolling upgrade orchestrator joins mutation, and all twenty-five node modules are measured
+
+`RollingUpgradeOrchestrator` (781 lines) was the last node module outside mutation and the largest
+file the selection rule reached. Its first run judged 602 mutants and detected 501 of them
+(488 killed, 13 timeouts) while 97 survived and 2 had no coverage — **83.50 %**, the lowest score
+on the node target. The 13 timeouts are loop mutants: rewriting a `remainingNodes.length > 0`
+guard to `>= 0`, or emptying the batch loop body, makes the batch builder spin until the cap.
+Each was replayed, read as `stuck` (no test reported anything before the cap), and recorded in
+`mutation/timeouts.json` as a proof; `resolve-timeouts --check` reads all thirteen and reports no
+unread verdict. `_handleFailure`, the canary lookup, the final phase condition and `_drainAndUpgrade`
+carried branches no plan can reach — a canary batch that `_buildBatches` always creates, a
+`health_checking` phase `_executeBatch` never leaves behind, a fresh batch whose nodes are never
+anything but `pending`, and an empty health-check list that the plan schema already refuses — so
+those branches were removed rather than pinned with tests that assert the impossible. The
+survivor set was then closed by a suite that records the emitted lifecycle end to end through the
+orchestrator's event stream: 29 cases covering phase transitions, per-node verdicts, drain
+timeout boundaries and the `DrainTimeoutError` message, rollback triggers (first-failure, canary,
+degradation, batch threshold, manual), version-wait timeouts with and without a probe error,
+`UpgradeNotVerified`, force-stop, the percentage split including the zero-size 20 % fallback, and
+the 50 % / 75 % health thresholds. The target grew from 65 to **66 files in twenty-five modules**;
+every node module now carries a mutation gate.
+
+### Changes
+
+| Area                | Change                                                                                                                                                                                                                                                                                                                                                                                                                                        | Files                                                                             |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| P2-14 target growth | node mutation target grows from 65 to **66 files** in twenty-five modules: `rollingupgrade/impl/RollingUpgradeOrchestrator.ts` joins behind the rule; the include list gains all eight rolling-upgrade suites, the new event-flow suite and the package-surface test                                                                                                                                                                          | `mutation/targets.mjs`, `packages/node/vitest.mutation.config.ts`                 |
+| Dead-branch removal | Canary lookup asserts the batch `_buildBatches` always creates; final phase keeps only `rolling`; `fixed_size` folds into the default arm; `_drainAndUpgrade` drops the always-true `pending` guard and non-null plan; `_checkBatchHealth` drops the unreachable empty-checks return; batch-threshold rollback keys on the trigger name alone; percentage batch size reads `plan.batchSize ?? 0` before the 20 % default                      | `packages/node/src/rollingupgrade/impl/RollingUpgradeOrchestrator.ts`             |
+| Event-flow suite    | 29 cases capture emitted events via `_emit`, asserting the full upgrade lifecycle, pause/resume events, fixed-size and percentage batch shapes, canary success/failure/non-Error rollback, `manual_only`, drain timeout and force-stop paths, version-wait timeout with and without probe error, `UpgradeNotVerified`, health thresholds at 50 % / 75 %, max-duration edges, and mid-run rollback from drain, await, report and health phases | `packages/node/src/rollingupgrade/__tests__/IT383-rolling-upgrade-events.test.ts` |
+| Timeout proofs      | 13 `stuck` verdicts recorded for loop mutants at lines 258, 308–310, 362, 373, 376 and 387; `resolve-timeouts --target node --check` reads all thirteen with zero unread and zero stale-in-report                                                                                                                                                                                                                                             | `mutation/timeouts.json`                                                          |
+| Docs                | node README refreshed to 5 060 cases in 312 files (`test:unit` 293 / 4 728; `test:integration` 19 / 332), rollingupgrade 187, coverage 99.84 / 99.84 / 100 / 99.37, 66 mutated files in twenty-five modules; module paragraph now states every module carries a mutation gate                                                                                                                                                                 | `packages/node/README.md`                                                         |
+
+### Acceptance
+
+| Criterion               | Result                                                                                                                                                        |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| node suite              | 5 060 cases in 312 files green (`test:unit` 293 / 4 728; `test:integration` 19 / 332); totals 99.84 statements / 99.37 branches / 100 functions / 99.84 lines |
+| P2-14 targeted mutation | `RollingUpgradeOrchestrator.ts` 83.50 % → **100.00 %** (554 killed, 13 stuck timeouts with proofs, 2 ignored, no survivor or no-coverage)                     |
+| timeout proofs          | 13 Timeout verdicts read; no Timeout counted without a proof and none hid a passing suite                                                                     |
+| static gates            | check:gates, check:test-counts, format, typecheck, typecheck:tests, lint:root, check:english, check:docs-api, check:doc-examples green                        |
+| local preflight         | pending                                                                                                                                                       |
+| CI run                  | pending                                                                                                                                                       |
+
+### Residue
+
+All twenty-five node modules are now under mutation at 100 % on their targeted files.
+P3-55's registry deprecation still needs an external publish of the retired names, and
+Docker/Helm support remains out of scope by requirement.

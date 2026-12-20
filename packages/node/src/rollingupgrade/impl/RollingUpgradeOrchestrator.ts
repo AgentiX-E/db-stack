@@ -221,21 +221,21 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
     // ── Canary phase ──────────────────────────────────────
     if (plan.canary) {
       this.phase = 'canary';
-      const canaryBatch = this.batches.find((b) => b.isCanary);
-      if (canaryBatch) {
-        try {
-          await this._executeCanary(canaryBatch, plan.canary);
-        } catch (err) {
-          // A drain timeout is a safety boundary, not a canary health verdict:
-          // it must reach the caller as an error instead of being rolled back
-          // over as if the node were merely unhealthy.
-          if (err instanceof DrainTimeoutError) throw err;
-          // Canary failed — rollback trigger. The reason is the actual one: a
-          // canary that never reported the target version and a canary that
-          // reported it and then failed its health check are different incidents.
-          this._handleFailure('canary', canaryBatch, err instanceof Error ? err.message : 'Canary failed');
-          return this._buildStats();
-        }
+      // `_buildBatches` creates the canary batch exactly when the plan carries a
+      // canary config, so the lookup cannot miss here.
+      const canaryBatch = this.batches.find((b) => b.isCanary)!;
+      try {
+        await this._executeCanary(canaryBatch, plan.canary);
+      } catch (err) {
+        // A drain timeout is a safety boundary, not a canary health verdict:
+        // it must reach the caller as an error instead of being rolled back
+        // over as if the node were merely unhealthy.
+        if (err instanceof DrainTimeoutError) throw err;
+        // Canary failed — rollback trigger. The reason is the actual one: a
+        // canary that never reported the target version and a canary that
+        // reported it and then failed its health check are different incidents.
+        this._handleFailure('canary', canaryBatch, err instanceof Error ? err.message : 'Canary failed');
+        return this._buildStats();
       }
     }
 
@@ -265,8 +265,10 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
       if (!ok) break; // Failure occurred, stop rolling
     }
 
-    // Determine final phase
-    if (this.phase === 'rolling' || this.phase === 'health_checking') {
+    // Determine final phase. `_executeBatch` always leaves `rolling` on success
+    // or `failed` after handling a failure, so the rolling phase is the only
+    // one that reaches here on a run with no failures.
+    if (this.phase === 'rolling') {
       // No failures — complete
       this.phase = 'completing';
       this._emit('upgrade_completed', {
@@ -369,7 +371,8 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
         break;
 
       case 'percentage': {
-        const pct = plan.batchSize && plan.batchSize > 0 ? plan.batchSize : 20;
+        const requested = plan.batchSize ?? 0;
+        const pct = requested > 0 ? requested : 20;
         while (remainingNodes.length > 0) {
           const pctDiv100 = pct / 100;
           const multiplied = remainingNodes.length * pctDiv100;
@@ -379,7 +382,6 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
         break;
       }
 
-      case 'fixed_size':
       default: {
         const size = plan.batchSize ?? 1;
         while (remainingNodes.length > 0) {
@@ -506,57 +508,56 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
   // ── Internal: Drain & Upgrade ────────────────────────────
 
   private async _drainAndUpgrade(batch: UpgradeBatch): Promise<void> {
-    const drain = this.plan?.drain ?? DEFAULT_DRAIN;
+    const drain = this.plan!.drain ?? DEFAULT_DRAIN;
 
     for (const node of batch.nodes) {
-      if (node.status === 'pending') {
-        // Phase 1: Drain connections
-        if (drain.waitForInflight) {
-          node.status = 'draining';
-          node.startedAt = Date.now();
-          // Keep the wait itself first: an injected sleep that throws is an
-          // interrupted drain (the node stays observable in `draining` for
-          // rollback), not a timeout verdict. `timeoutMs` bounds how long a
-          // graceful window is allowed to take.
-          await this._sleepFn(drain.connectionDrainMs);
+      // Phase 1: Drain connections. Every node of a fresh batch starts pending;
+      // this runs once per batch, straight from `_makeBatch`.
+      if (drain.waitForInflight) {
+        node.status = 'draining';
+        node.startedAt = Date.now();
+        // Keep the wait itself first: an injected sleep that throws is an
+        // interrupted drain (the node stays observable in `draining` for
+        // rollback), not a timeout verdict. `timeoutMs` bounds how long a
+        // graceful window is allowed to take.
+        await this._sleepFn(drain.connectionDrainMs);
 
-          if (drain.connectionDrainMs > drain.timeoutMs) {
-            this._emit(
-              'drain_timeout',
-              {
-                nodeId: node.nodeId,
-                connectionDrainMs: drain.connectionDrainMs,
-                timeoutMs: drain.timeoutMs,
-                hasForceStop: typeof drain.forceStop === 'function',
-              },
-              undefined,
+        if (drain.connectionDrainMs > drain.timeoutMs) {
+          this._emit(
+            'drain_timeout',
+            {
+              nodeId: node.nodeId,
+              connectionDrainMs: drain.connectionDrainMs,
+              timeoutMs: drain.timeoutMs,
+              hasForceStop: typeof drain.forceStop === 'function',
+            },
+            undefined,
+            node.nodeId,
+          );
+          if (drain.forceStop) {
+            await drain.forceStop(node.nodeId);
+            this._emit('force_stop_applied', { nodeId: node.nodeId }, undefined, node.nodeId);
+          } else {
+            // Fail fast: mark the plan aborted and surface the safety boundary
+            // to the caller. Never silently continue upgrading a node that
+            // still holds connections.
+            this.phase = 'aborted';
+            this._emit('upgrade_aborted', { reason: 'drain timeout without forceStop', nodeId: node.nodeId });
+            throw new DrainTimeoutError(
               node.nodeId,
+              `drain for ${node.nodeId} took ${drain.connectionDrainMs}ms, exceeding the ` +
+                `${drain.timeoutMs}ms budget, and no forceStop callback was provided`,
             );
-            if (drain.forceStop) {
-              await drain.forceStop(node.nodeId);
-              this._emit('force_stop_applied', { nodeId: node.nodeId }, undefined, node.nodeId);
-            } else {
-              // Fail fast: mark the plan aborted and surface the safety boundary
-              // to the caller. Never silently continue upgrading a node that
-              // still holds connections.
-              this.phase = 'aborted';
-              this._emit('upgrade_aborted', { reason: 'drain timeout without forceStop', nodeId: node.nodeId });
-              throw new DrainTimeoutError(
-                node.nodeId,
-                `drain for ${node.nodeId} took ${drain.connectionDrainMs}ms, exceeding the ` +
-                  `${drain.timeoutMs}ms budget, and no forceStop callback was provided`,
-              );
-            }
           }
         }
-
-        // Phase 2: Upgrade, and wait for the node to say so
-        node.status = 'upgrading';
-        await this._awaitReportedVersion(node);
-
-        // Phase 3: Health check post-upgrade
-        node.status = 'health_check';
       }
+
+      // Phase 2: Upgrade, and wait for the node to say so
+      node.status = 'upgrading';
+      await this._awaitReportedVersion(node);
+
+      // Phase 3: Health check post-upgrade
+      node.status = 'health_check';
     }
   }
 
@@ -636,10 +637,6 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
     // De-duplicate so a check named both plan-wide and as a canary required
     // check runs exactly once per node.
     const checks = [...new Set([...this.plan!.healthCheckNames, ...extraChecks])];
-    if (checks.length === 0) {
-      return { healthy: true, nodes: [], evaluatedAt: Date.now() };
-    }
-
     const nodeResults: BatchHealth['nodes'] = [];
     let allHealthy = true;
 
@@ -679,21 +676,23 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
 
   private _handleFailure(trigger: string, batch: UpgradeBatch, reason: string): void {
     batch.status = 'failed';
+    // No node of a failing batch is completed: promotion happens only after the
+    // health gate that can fail here, so every node takes the failure verdict.
     for (const node of batch.nodes) {
-      if (node.status !== 'completed') {
-        node.status = 'failed';
-        node.error = reason;
-      }
+      node.status = 'failed';
+      node.error = reason;
     }
     this._emit('batch_failed', { batchIndex: batch.index, reason }, batch.index);
 
     const plan = this.plan!;
 
-    // Determine rollback action based on trigger policy
+    // Determine rollback action based on trigger policy. `batch_threshold` is
+    // only ever passed from the `on_batch_threshold` branch, so the trigger
+    // name alone decides this arm.
     const isFirstFailure = plan.rollbackTrigger === 'on_first_failure';
     const isCanaryFailure = plan.rollbackTrigger === 'on_canary_failure';
     const isDegradation = plan.rollbackTrigger === 'on_degradation';
-    const isBatchThreshold = trigger === 'batch_threshold' && plan.rollbackTrigger === 'on_batch_threshold';
+    const isBatchThreshold = trigger === 'batch_threshold';
 
     const shouldRollback = isFirstFailure || isCanaryFailure || isDegradation || isBatchThreshold;
 
