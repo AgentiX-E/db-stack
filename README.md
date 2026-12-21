@@ -186,11 +186,14 @@ security (SCA + secret scan).
 long-term stability soak.
 
 `.github/workflows/release.yml` is the OIDC trusted-publishing path. Dispatched on
-`master` or on a published GitHub release, it builds and verifies the artefacts, packs
-the four published packages in dependency order (`extension` → `node` →
-`cluster` → `federation`) so `workspace:*` ranges resolve to the release version, and publishes
-each tarball with provenance. No npm token is stored in the repository; the trusted
-publisher is configured on the registry per package.
+`master` or on a published GitHub release, it builds and verifies the artefacts, installs
+npm 11.21.3 (the 11.x line carries OIDC trusted publishing and stays compatible with the
+workflow's pinned Node 22.15.1), packs the four published packages in dependency order
+(`extension` → `node` → `cluster` → `federation`) so `workspace:*` ranges resolve to the
+release version, and publishes each tarball with provenance. No npm token is stored in
+the repository; the trusted publisher is configured on the registry per package. The
+3.0.0 version line of all four packages is published on npm with SLSA provenance
+attestations.
 
 ## Licence
 
