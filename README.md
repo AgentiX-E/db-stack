@@ -192,7 +192,7 @@ workflow's pinned Node 22.15.1), packs the four published packages in dependency
 (`extension` → `node` → `cluster` → `federation`) so `workspace:*` ranges resolve to the
 release version, and publishes each tarball with provenance. No npm token is stored in
 the repository; the trusted publisher is configured on the registry per package. The
-3.0.0 version line of all four packages is published on npm with SLSA provenance
+3.1.0 version line of all four packages is published on npm with SLSA provenance
 attestations.
 
 ## Licence
