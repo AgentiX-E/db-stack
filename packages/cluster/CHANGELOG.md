@@ -28,6 +28,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   partition changes, names the peer and error on health-check reconnects, settles
   `waitForConnections` without a pool or with a refused dial, and keeps its reconnect and
   shutdown timers unreferenced and bounded.
+- **Stale `InstallSnapshot` no longer rolls back applied state.** A chunked snapshot at or
+  below the follower's committed index used to restore the application state to an older
+  boundary and then throw `Commit index cannot be decreased` (`VolatileStateError`), leaving
+  writes applied after that boundary missing from the restored engine with no replay; the
+  handler now acknowledges the stale transfer without touching the engine or positions.
+  Regression: `IT392-stale-install-snapshot.test.ts` over a real three-node mTLS cluster.
 
 ### Changed
 

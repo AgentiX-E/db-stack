@@ -352,6 +352,19 @@ class StateMachine {
                 this.timerManager.startElectionTimer(() => this.handleElectionTimeoutlocked());
             }
             this.lastLeaderContactAt = performance.now();
+            // A snapshot at or below what this node has already committed is stale:
+            // a chunked transfer can still be in flight after an AppendEntries
+            // advanced the commit index past the snapshot's boundary. Restoring it
+            // would roll the application back behind its applied state, and then
+            // `setCommitIndex` below throws "Commit index cannot be decreased" with
+            // that rollback already applied. Acknowledge the transfer instead: this
+            // node holds everything the snapshot covers, and the leader advances
+            // its match index to the boundary on the acknowledgement.
+            if (request.lastIncludedIndex <= this.volatileState.getCommitIndex()) {
+                this.installSnapshotSession = null;
+                this.logger.info(`Node ${this.nodeId} ignored stale InstallSnapshot from ${from} at index ${request.lastIncludedIndex} (commit index ${this.volatileState.getCommitIndex()})`);
+                return { term: this.persistentState.getCurrentTerm(), success: true };
+            }
             const hasMatchingSession = this.installSnapshotSession !== null
                 && this.installSnapshotSession.leaderId === from
                 && this.installSnapshotSession.term === request.term
