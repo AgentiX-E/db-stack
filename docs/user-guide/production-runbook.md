@@ -45,6 +45,20 @@ a handshake test before removing anything:
 openssl s_client -connect node-2:7001 -cert node-1.pem -key node-1.key -CAfile ca.pem -tls1_3 </dev/null
 ```
 
+**Revocation and live rotation.** Supply `tls.crl` (PEM X.509 CRL) with the transport's
+TLS material to make the handshake itself reject revoked certificates: the server checks
+client certificates and the dialling side checks the server certificate. A blank or
+malformed CRL (or a missing `cert`/`key`/`ca`) is refused eagerly with
+`TlsConfigurationError` — `ERR_INVALID_CRL` or `ERR_INVALID_TLS_CONFIGURATION` — so a bad
+paste fails at startup or rotation instead of as a silent connection timeout.
+
+`RaftTcpTransport.reloadTls()` and `TcpSecureTransport.reloadTls()` install a new
+`{ cert, key, ca, crl? }` bundle on a running transport without rebinding the listening
+port. Existing sockets negotiated with the old bundle are closed and peers reconnect with
+the new one; validation runs before anything is swapped, so a refused bundle leaves the
+last-known-good material serving. A CA change is a bundle rotation like any other: roll
+the trust bundle first so every peer accepts the new issuer, then rotate leaves and CRL.
+
 ---
 
 ## 3. Capacity planning

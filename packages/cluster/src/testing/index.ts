@@ -12,7 +12,7 @@ export { pollUntil, awaitAgreement, ConvergenceTimeoutError, DEFAULT_POLL_INTERV
 export type { AgreementOptions, ConvergenceFailure, ConvergeOptions, ConvergeResult } from './convergence';
 export { PartitionTransport } from './partition';
 export type { PartitionStats } from './partition';
-export { generateClusterCerts } from './test-certs';
+export { generateClusterCerts, generateTestCrl, issueClusterCert } from './test-certs';
 export type { CertBundle, TestClusterCerts } from './test-certs';
 export { getFreePort, getFreePorts, createTempDir, cleanupTempDir } from './test-utils';
 export { LinearizabilityChecker, OperationRecorder, fuzzyCheck } from './LinearizabilityChecker';

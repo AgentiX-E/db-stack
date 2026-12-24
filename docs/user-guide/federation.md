@@ -607,13 +607,33 @@ const transport = new TcpSecureTransport({
   nodeId: "dc-east-1",
   listen: { host: "0.0.0.0", port: 7443 },
   peers: [{ nodeId: "dc-west-1", host: "west.example.net", port: 7443 }],
-  tls: { cert, key, ca },
+  tls: { cert, key, ca, crl }, // crl is optional PEM
 });
 await transport.start();
 ```
 
 Certificates are the identity: a peer presenting a certificate from an unknown CA fails
 the handshake and appears as a connection error — never as a silent no-op.
+
+`tls.crl` is an optional PEM-encoded X.509 certificate revocation list. It is validated
+eagerly when the transport is constructed — an empty or malformed CRL throws
+`TlsConfigurationError` with code `ERR_INVALID_CRL` rather than waiting for a handshake —
+and is then passed to Node's TLS stack, which rejects a revoked client certificate during
+the handshake on the server side and a revoked server certificate on the dialling side.
+A certificate that is not listed (or a transport without `crl`) connects as before.
+Revocation is a handshake-level refusal, not an application error: the dialling side
+fails with a certificate-revoked TLS error (`CERT_REVOKED`), and the accepting side
+closes the connection after `tlsClientError`, before any federation frame is exchanged.
+
+To rotate credentials on a live transport without changing its listening port, call
+`reloadTls` with a complete bundle:
+
+```ts
+transport.reloadTls({ cert: nextCert, key: nextKey, ca: nextCa, crl: nextCrl });
+```
+
+The old sockets are closed and peers reconnect with the new material; if the bundle is
+invalid the call throws `TlsConfigurationError` and the previous material keeps serving.
 
 ### 7.1 The wire id comes from the certificate
 

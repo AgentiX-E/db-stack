@@ -10,9 +10,11 @@
  */
 
 export { TcpSecureTransport } from './TcpSecureTransport';
+export { TlsConfigurationError } from '@agentix-e/db-cluster';
 export type {
   FederationEnvelope,
   IRaftTransport,
   TcpSecureTransportConfig,
   TcpSecureTransportPeer,
+  TcpSecureTransportTlsConfig,
 } from './TcpSecureTransport';

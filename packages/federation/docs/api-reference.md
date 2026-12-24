@@ -12,7 +12,10 @@ mentioned here for the gate to pass, so the page cannot drift back into
 describing classes that were never written.
 
 Two subpaths are published beside the root. `./transport` exports
-`TcpSecureTransport` and its four types; `./testing` exports the fault injector
+`TcpSecureTransport`, its types (`TcpSecureTransportConfig`,
+`TcpSecureTransportPeer`, `TcpSecureTransportTlsConfig`, `FederationEnvelope`,
+`IRaftTransport`) and `TlsConfigurationError` re-exported from
+`@agentix-e/db-cluster`; `./testing` exports the fault injector
 and the conformance suite described in [testing.md](./testing.md):
 `runFederationConformance`, with the option and result types
 `FederationConformanceOptions`, `ConformanceFramework`, `CaptureConformance`,
@@ -145,14 +148,81 @@ class TcpSecureTransport implements ITransport {
   getLocalAddress(): { host: string; port: number };
   getLastSendError(): string | null;
   reconnect(peerId: string): Promise<void>;
+  reloadTls(tls: TcpSecureTransportTlsConfig): void;
   destroy(): void;
 }
 ```
 
 `TcpSecureTransportConfig`: `nodeId`, `transportNodeId?`, `listen?`
 (`{ host, port }`, default `127.0.0.1:0`), `peers?`, `peerAddresses?` (legacy
-`host:port` list), and the TLS material (`cert`, `key`, `ca`, plus the peer
-verification options the connection pool accepts).
+`host:port` list), and the TLS material (`cert`, `key`, `ca`, optional `crl`,
+plus the peer verification options the connection pool accepts).
+
+#### TLS material and revocation
+
+`TcpSecureTransportTlsConfig` extends the `{ cert, key, ca }` bundle with an
+optional `crl` (PEM-encoded X.509 CRL) and the pool's `verify` options. The CRL
+is validated eagerly when the transport is constructed or rotated: a blank or
+malformed value raises `TlsConfigurationError` with code `ERR_INVALID_CRL`, and
+missing material raises it with `ERR_INVALID_TLS_CONFIGURATION`, instead of
+failing silently on the first handshake. When present, Node's TLS stack enforces
+the CRL at handshake time: on the server side for client certificates (with
+`requestCert` / `rejectUnauthorized` active) and on the dialling side for the
+server certificate. Omitting `crl` leaves the previous behaviour unchanged.
+
+```typescript
+interface TcpSecureTransportTlsConfig {
+  cert: string | Buffer;
+  key: string | Buffer;
+  ca: string | Buffer;
+  crl?: string | Buffer;
+  verify?: PeerTlsVerifyOptions;
+}
+```
+
+`reloadTls({ cert, key, ca, crl?, verify? })` rotates the material on a running
+transport through the underlying cluster transport: the listening port stays
+bound, existing sockets negotiated with the old material are closed, and peers
+reconnect with the new bundle. The same validation runs first, so a refused
+rotation leaves the last-known-good material serving. A transport built around
+a non-cluster `IRaftTransport` that does not implement `reloadTls` rejects the
+call with a clear error.
+
+Enforcement is on both sides and happens during the TLS handshake: the accepting
+server checks the client certificate against its `crl`, and a dialling client
+that supplies `crl` checks the server certificate. A revoked peer therefore fails
+the handshake with a TLS alert (`CERT_REVOKED` on the dialling side, a
+`tlsClientError`/closed connection on the server) before any federation frame is
+read or written; an unlisted certificate signed by the same CA connects as usual.
+
+The material can be generated per test run, with no checked-in private key. The
+`@agentix-e/db-cluster/testing` helpers mint a CA, per-node leaves and a signed
+CRL; this example revokes the server's leaf while a second leaf stays valid:
+
+```ts
+import { generateClusterCerts, generateTestCrl } from '@agentix-e/db-cluster/testing';
+import { TcpSecureTransport } from '@agentix-e/db-federation';
+
+const certs = generateClusterCerts(2);
+const serverLeaf = certs.nodes[0]!;
+const clientLeaf = certs.nodes[1]!;
+const revokedCrl = generateTestCrl(certs.caPem, certs.caKeyPem, [serverLeaf.serialNumber]);
+
+const server = new TcpSecureTransport({
+  nodeId: 'dc-east-1',
+  listen: { host: '127.0.0.1', port: 0 },
+  tls: { cert: serverLeaf.cert, key: serverLeaf.key, ca: certs.caPem, crl: revokedCrl },
+});
+await server.start();
+```
+
+With that CRL, a client that dials this server and carries the same list in its
+own `tls.crl` rejects the server's revoked leaf during the handshake; a server
+whose leaf is not listed accepts the client normally. Re-issuing the revoked
+leaf with a fresh serial and calling `reloadTls` with a CRL that no longer lists
+it lets the peer connect without changing the listening port; passing
+`crl: 'not a crl'` throws `TlsConfigurationError` with `ERR_INVALID_CRL` and
+leaves the old material in place.
 
 ## Durable outbox
 

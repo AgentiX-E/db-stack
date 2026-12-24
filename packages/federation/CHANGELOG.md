@@ -5,6 +5,21 @@ All notable changes to @agentix-e/db-federation will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.0] — 2026-12-24
+
+### Added
+
+- **PEM CRL support and live rotation in `TcpSecureTransport`.** `TcpSecureTransportTlsConfig`
+  accepts an optional `crl` (PEM X.509 CRL) alongside `cert`, `key` and `ca`, validated
+  eagerly at construction and on rotation (`TlsConfigurationError` with `ERR_INVALID_CRL`
+  or `ERR_INVALID_TLS_CONFIGURATION` on refusal). The CRL is enforced during the TLS
+  handshake on both sides, and `TcpSecureTransport.reloadTls({ cert, key, ca, crl?,
+  verify? })` swaps the material while keeping the listening port bound, closing old
+  sockets so peers reconnect with the new bundle. A refused rotation keeps the
+  last-known-good material serving. `TlsConfigurationError` is now exported from the
+  package root and `./transport`. Omitting `crl` leaves `{ cert, key, ca }` behaviour
+  unchanged.
+
 ## [3.0.0] — 2026-12-20
 
 ### Changed

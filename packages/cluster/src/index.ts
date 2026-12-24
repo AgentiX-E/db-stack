@@ -148,9 +148,11 @@ export { PeerCircuitBreakerWrapper } from './consensus/opt/CircuitBreaker';
 export type { CircuitBreakerMetric, PeerCircuitBreakerOptions } from './consensus/opt/CircuitBreaker';
 
 // ── Transport ─────────────────────────────────────────────
-export { RaftTcpTransport } from './consensus/transport/RaftTcpTransport';
+export { RaftTcpTransport, TlsConfigurationError } from './consensus/transport/RaftTcpTransport';
 export type {
   RaftTcpTransportConfig,
+  RaftTcpTransportTlsConfig,
+  TlsConfigurationErrorCode,
   RaftNodeConfig,
   FramesDroppedEvent,
 } from './consensus/transport/RaftTcpTransport';

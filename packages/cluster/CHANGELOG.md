@@ -5,6 +5,44 @@ All notable changes to @agentix-e/db-cluster will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.0] — 2026-12-24
+
+### Added
+
+- **PEM CRL enforcement in the Raft transport.** `RaftTcpTransportTlsConfig` and
+  `ConnectionPoolConfig.tls` accept an optional `crl` (PEM-encoded X.509 certificate
+  revocation list). It is validated eagerly at construction and on rotation through
+  `validateTlsCrl` / `validateTlsMaterial`: an empty, malformed or non-CRL PEM raises
+  `TlsConfigurationError` with code `ERR_INVALID_CRL`, and missing or unloadable
+  `cert`/`key`/`ca` raises the same error with `ERR_INVALID_TLS_CONFIGURATION`. When
+  present, Node's TLS stack enforces the CRL during the handshake for client
+  certificates on the server and for the server certificate on a dialling client.
+  Omitting `crl` keeps the previous behaviour.
+- **Live TLS material rotation.** `RaftTcpTransport.reloadTls()` and
+  `ConnectionPool.reloadTls()` install a new `{ cert, key, ca, crl?, verify? }` bundle
+  without rebinding the listening port: the server secure context is replaced, existing
+  sockets are closed and peers reconnect with the new material. Validation runs before
+  anything is swapped, so a refused bundle leaves the last-known-good configuration
+  serving. `TlsConfigurationError` is exported from the package root and `./transport`.
+- **Test certificate and CRL helpers.** `generateTestCrl(caPem, caKeyPem, serials)` signs
+  an X.509 v2 CRL for the given serial numbers, `issueClusterCert(caPem, caKeyPem, cn)`
+  signs a fresh leaf with a new serial, `CertBundle` carries its `serialNumber`, and
+  `TestClusterCerts` exposes `caPem` and `caKeyPem`.
+
+### Fixed
+
+- **A candidate election timeout restarts pre-vote instead of raising the term.**
+  `StateMachine.handleElectionTimeoutUnlocked()` called `becomeCandidateUnlocked()`
+  directly for a timed-out candidate, skipping the pre-vote log up-to-date check. A
+  stale candidate could therefore keep incrementing the term, forcing up-to-date peers
+  to step down while denying its vote, and stall leader election indefinitely. The
+  candidate branch now steps down to follower at the current term and starts pre-vote,
+  matching the follower and pre-vote timeout paths. A real `TestCluster` regression
+  test isolates a stale follower, commits an entry with the majority, forces candidate
+  state and fires the timeout, then asserts the term is unchanged, the node returns to
+  follower with a pre-vote in progress, and the partition lift lets every node apply the
+  entry with a bounded term.
+
 ## [3.0.0] — 2026-12-20
 
 ### Removed

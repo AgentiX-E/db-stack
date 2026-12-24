@@ -27,7 +27,7 @@ import type { InboundMessage } from '../interfaces/transport/InboundMessage';
 import type { PeerInfo, TransportStats } from '../interfaces/types';
 import { RaftTcpTransport } from '@agentix-e/db-cluster';
 import { makeHLC } from '../hlc/HLC';
-import type { PeerTlsVerifyOptions, RaftTcpTransportConfig } from '@agentix-e/db-cluster';
+import type { PeerTlsVerifyOptions, RaftTcpTransportConfig, RaftTcpTransportTlsConfig } from '@agentix-e/db-cluster';
 
 /**
  * The envelope this gateway puts on the wire around a federation payload.
@@ -76,6 +76,23 @@ export interface IRaftTransport {
   /** Detach a handler installed with `onMessage`. */
   offMessage?(handler: MessageHandler): void;
   getBoundPort?(): number;
+  /** Hot-rotate the TLS material (absent on doubles with no sockets to rotate). */
+  reloadTls?(tls: RaftTcpTransportTlsConfig): void;
+}
+
+/** TLS material for `TcpSecureTransport`: identity, trust anchor, optional CRL and verification options. */
+export interface TcpSecureTransportTlsConfig {
+  cert: string | Buffer;
+  key: string | Buffer;
+  ca: string | Buffer;
+  /**
+   * Optional PEM-encoded X.509 certificate revocation list. Validated when the
+   * transport is constructed (and on every `reloadTls`), then enforced by the
+   * TLS handshake: on the server side for client certificates and on the client
+   * side for the peer's server certificate.
+   */
+  crl?: string | Buffer;
+  verify?: PeerTlsVerifyOptions;
 }
 
 export interface TcpSecureTransportPeer {
@@ -101,13 +118,8 @@ export interface TcpSecureTransportConfig {
    * index + 1 and logical ids default to `node-<index+1>`.
    */
   peerAddresses?: string[];
-  /** TLS material: node certificate, private key, the CA, and peer verification options. */
-  tls: {
-    cert: string | Buffer;
-    key: string | Buffer;
-    ca: string | Buffer;
-    verify?: PeerTlsVerifyOptions;
-  };
+  /** TLS material: node certificate, private key, the CA, optional CRL, and peer verification options. */
+  tls: TcpSecureTransportTlsConfig;
   /** Connection timeout in ms (default 5000). */
   connectTimeoutMs?: number;
   /** Initial retry interval in ms for reconnection (default 100). */
@@ -205,7 +217,13 @@ export class TcpSecureTransport implements ITransport {
           host: p.host,
           port: p.port,
         })),
-        tls: { cert: config.tls.cert, key: config.tls.key, ca: config.tls.ca, verify: config.tls.verify },
+        tls: {
+          cert: config.tls.cert,
+          key: config.tls.key,
+          ca: config.tls.ca,
+          crl: config.tls.crl,
+          verify: config.tls.verify,
+        },
         connectTimeoutMs: config.connectTimeoutMs ?? 5000,
         initialRetryMs: config.initialRetryMs ?? 100,
         maxRetryMs: config.maxRetryMs ?? 30000,
@@ -287,6 +305,30 @@ export class TcpSecureTransport implements ITransport {
     this._uptimeStart = Date.now();
     await this.transport.start();
     this.started = true;
+  }
+
+  /**
+   * Hot-rotate the TLS material without rebinding the listener.
+   *
+   * The bundle is validated eagerly: a malformed certificate, key, CA or CRL
+   * throws `TlsConfigurationError` and leaves the previous material in service
+   * (last known good). On success the listening socket stays the same, the
+   * secure context is swapped for new handshakes, dial material is replaced, and
+   * sockets negotiated with the old material are closed so peers reconnect with
+   * the new certificate.
+   */
+  reloadTls(tls: TcpSecureTransportTlsConfig): void {
+    if (typeof this.transport.reloadTls !== 'function') {
+      throw new Error('TcpSecureTransport: the configured transport does not support TLS reload');
+    }
+    this.transport.reloadTls({
+      cert: tls.cert,
+      key: tls.key,
+      ca: tls.ca,
+      crl: tls.crl,
+      verify: tls.verify,
+    });
+    this.config.tls = { ...tls };
   }
 
   /**

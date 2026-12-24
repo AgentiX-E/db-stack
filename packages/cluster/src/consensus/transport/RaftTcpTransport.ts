@@ -24,6 +24,7 @@ import { EventEmitter } from 'node:events';
 import { MessageCodec, type RaftMessage } from './MessageCodec';
 import { ConnectionPool, type PeerConnection } from './ConnectionPool';
 import { PeerFilter } from './PeerFilter';
+import { validateTlsCrl, validateTlsMaterial, type RaftTcpTransportTlsConfig } from './TlsConfig';
 import type { CircuitBreakerMetric } from '../opt/CircuitBreaker';
 import { MessageCompressor } from '../helpers/MessageCompressor';
 import { getErrorMessage } from '../helpers/errorUtils';
@@ -43,19 +44,16 @@ export interface RaftNodeConfig {
   port: number;
 }
 
+export type { RaftTcpTransportTlsConfig, PeerTlsVerifyOptions, TlsConfigurationErrorCode } from './TlsConfig';
+export { TlsConfigurationError } from './TlsConfig';
+
 export interface RaftTcpTransportConfig {
   /** local node info */
   node: RaftNodeConfig;
   /** peer node list */
   peers: RaftNodeConfig[];
-  /** mTLS certificates */
-  tls: {
-    cert: Buffer | string;
-    key: Buffer | string;
-    ca: Buffer | string;
-    /** certificate identity verification options. defaults to backward-compatible value if omitted (raft-node-{id} CN/SAN). */
-    verify?: import('./ConnectionPool').PeerTlsVerifyOptions;
-  };
+  /** mTLS certificates, optional PEM CRL, and peer identity verification options */
+  tls: RaftTcpTransportTlsConfig;
   /** connection timeout (ms, default 5000) */
   connectTimeoutMs?: number;
   /** initial retry interval (ms, default 100) */
@@ -205,6 +203,10 @@ export class RaftTcpTransport extends EventEmitter {
     for (const peer of config.peers) {
       this._registeredNodes.set(peer.id, peer);
     }
+
+    // Validate an optional CRL while constructing the transport, never on the
+    // first handshake: a malformed PEM CRL is a configuration error here.
+    validateTlsCrl(config.tls.crl);
   }
 
   // ──────────────────────────────────────────
@@ -360,6 +362,7 @@ export class RaftTcpTransport extends EventEmitter {
       cert: this.config.tls.cert,
       key: this.config.tls.key,
       ca: this.config.tls.ca,
+      ...(this.config.tls.crl !== undefined ? { crl: this.config.tls.crl } : {}),
       requestCert: true,
       rejectUnauthorized: true,
       minVersion: 'TLSv1.3',
@@ -500,6 +503,38 @@ export class RaftTcpTransport extends EventEmitter {
       }),
     );
   }
+  /**
+   * Hot-rotate the TLS material without rebinding the listener.
+   *
+   * The bundle is validated before anything is replaced; a refused rotation
+   * leaves the previous (last known good) context, dial material and sockets
+   * untouched. On success the server's secure context is swapped in place for
+   * new handshakes, the pool closes every connection negotiated with the old
+   * material and adopts the new dial material, and peers are re-dialled.
+   */
+  reloadTls(tlsConfig: RaftTcpTransportTlsConfig): void {
+    validateTlsMaterial(tlsConfig);
+    if (!this._started) {
+      this.config.tls = { ...tlsConfig };
+      return;
+    }
+    this.server!.setSecureContext({
+      cert: tlsConfig.cert,
+      key: tlsConfig.key,
+      ca: tlsConfig.ca,
+      ...(tlsConfig.crl !== undefined ? { crl: tlsConfig.crl } : {}),
+      minVersion: 'TLSv1.3',
+      maxVersion: 'TLSv1.3',
+      ciphers: 'TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:ECDHE-RSA-AES256-GCM-SHA384',
+      ecdhCurve: 'prime256v1:secp384r1',
+    });
+    this.pool!.reloadTls(tlsConfig);
+    this.config.tls = { ...tlsConfig };
+    for (const peer of this._getPeerList()) {
+      void this._initiateConnection(peer.id);
+    }
+  }
+
   async stop(): Promise<void> {
     this._stopped = true;
     this._started = false;

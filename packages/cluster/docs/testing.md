@@ -158,11 +158,27 @@ function generateClusterCerts(nodeCount: number): TestClusterCerts;
 
 Produces a CA and one leaf per node, valid for `localhost` and loopback, with
 mutual authentication on. Each `CertBundle` carries `ca`, `cert` and `key` as
-file paths, because that is what the transport's configuration takes.
+file paths, because that is what the transport's configuration takes, together
+with its hex `serialNumber`; `TestClusterCerts` also returns `caPem` and
+`caKeyPem`, the PEM inputs the CRL and re-issuance helpers need.
 
 The certificates are generated per run, not checked in: a fixture key in a
 repository is a key that has to be trusted everywhere, and these are worth
 nothing outside a test.
+
+Two helpers build on those aliases for revocation tests:
+
+```typescript
+function issueClusterCert(caPem: string, caKeyPem: string, commonName: string): CertBundle;
+function generateTestCrl(caPem: string, caKeyPem: string, revokedSerialNumbers: readonly string[]): string;
+```
+
+`issueClusterCert` signs a fresh leaf (new serial) with an existing CA and key,
+which is what a rotation test needs to replace a revoked identity.
+`generateTestCrl` signs an X.509 v2 CRL containing the given serial numbers and
+returns it as PEM; pass an empty list for a CRL that revokes nothing. Both are
+used with real TLS sockets: a peer whose serial is listed fails the handshake
+until it is re-issued and the CRL is rotated.
 
 ## Ports and temporary directories
 

@@ -450,8 +450,13 @@ class StateMachine {
             return;
         }
         if (this.currentState === RaftState.Candidate) {
-            this.logger.info(`Node ${this.nodeId} election timed out as candidate, restarting election`);
-            await this.becomeCandidateUnlocked();
+            // A timed-out candidate must not bump the term directly: that would skip
+            // the pre-vote log up-to-date check and let a stale node force up-to-date
+            // peers to step down on every RequestVote. Step down at the current term
+            // and restart from pre-vote, as followers and pre-voters do.
+            this.logger.info(`Node ${this.nodeId} election timed out as candidate, restarting pre-vote`);
+            await this.becomeFollowerUnlocked(this.persistentState.getCurrentTerm(), null);
+            await this.startPreVoteUnlocked();
             return;
         }
         this.logger.info(`Node ${this.nodeId} election timeout, starting pre-vote phase`);

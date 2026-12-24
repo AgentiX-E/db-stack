@@ -282,9 +282,11 @@ export { bucketPrefix } from './replication/AntiEntropy';
 
 // Integration Support
 export { TcpSecureTransport } from './transport/TcpSecureTransport';
+export { TlsConfigurationError } from '@agentix-e/db-cluster';
 export type {
   TcpSecureTransportConfig,
   TcpSecureTransportPeer,
+  TcpSecureTransportTlsConfig,
   FederationEnvelope,
   IRaftTransport,
 } from './transport/TcpSecureTransport';

@@ -26,6 +26,8 @@ export default defineConfig({
       'src/transport/TcpSecureTransport.test.ts',
       'src/transport/TcpSecureTransport.lifecycle.test.ts',
       'src/transport/TcpSecureTransport.delivery.test.ts',
+      // 3.1.0: PEM CRL enforcement and live TLS material rotation.
+      'src/transport/TcpSecureTransport.crl.test.ts',
       'src/transport/__tests__/IT161-tls-verify-passthrough.test.ts',
       'src/__tests__/chaos/tls-fault-injection.test.ts',
       'src/replication/ExactlyOnceCDCPipeline.ack.test.ts',

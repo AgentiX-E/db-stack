@@ -1091,6 +1091,7 @@ class RaftTcpTransport {
   unregister(nodeId: number): void;
   start(): Promise<void>;
   stop(): Promise<void>;
+  reloadTls(tlsConfig: RaftTcpTransportTlsConfig): void;
   send(fromId: number, msgs: RaftMessage[]): Promise<void>;
   sendToPeer(peerId: number, payload: Buffer): void;
   onMessage(handler: MessageHandler): void;
@@ -1118,6 +1119,53 @@ class RaftTcpTransport {
 failed at; a filtered frame is one an operator asked it not to attempt. Adding them
 takes a deliberate partition for transport instability, which is the one reading a
 drill must never produce.
+
+#### TLS material, CRL enforcement and rotation
+
+The transport's TLS material is a `RaftTcpTransportTlsConfig`: `cert`, `key` and
+`ca`, plus an optional `crl` (PEM-encoded X.509 certificate revocation list) and
+the `verify` options. Supplying `crl` hands it to Node's TLS stack, which checks
+client certificates against the list during the handshake when `requestCert` and
+`rejectUnauthorized` are active, and checks the server certificate on the dialling
+side when a client configures the same option. Omitting `crl` keeps the previous
+behaviour. A revoked certificate fails during the handshake, before any frame is
+exchanged: on the server the client's connection is refused (`tlsClientError`,
+then closed); on the dialling side `tls.connect` rejects with a certificate-revoked
+error (`CERT_REVOKED`). It is never deferred to an application callback.
+
+The material is validated eagerly, at construction and again before any rotation,
+by the shared `validateTlsMaterial` / `validateTlsCrl` helpers. A missing or blank
+`cert`/`key`/`ca` or material Node cannot load raises `TlsConfigurationError` with
+code `ERR_INVALID_TLS_CONFIGURATION`; an empty, malformed or non-CRL PEM raises the
+same error class with code `ERR_INVALID_CRL`. Validation happens before anything is
+swapped, so a refused rotation leaves the last-known-good context serving.
+
+`reloadTls(tlsConfig)` installs new `{ cert, key, ca, crl?, verify? }` on a running
+transport without rebinding the listening port: the TLS server's secure context is
+replaced with `setSecureContext`, the pool's dial material is replaced and its
+existing sockets are closed so peers renegotiate with the new material, then
+connections are re-initiated for every registered peer. Calling it before `start()`
+only records the material for the first listener.
+
+```typescript
+interface RaftTcpTransportTlsConfig {
+  cert: Buffer | string;
+  key: Buffer | string;
+  ca: Buffer | string;
+  crl?: Buffer | string;
+  verify?: PeerTlsVerifyOptions;
+}
+
+class TlsConfigurationError extends Error {
+  readonly code: TlsConfigurationErrorCode;
+  constructor(code: TlsConfigurationErrorCode, message: string, options?: { cause?: unknown });
+}
+
+type TlsConfigurationErrorCode = 'ERR_INVALID_CRL' | 'ERR_INVALID_TLS_CONFIGURATION';
+```
+
+`TlsConfigurationError` and `TlsConfigurationErrorCode` are also exported from
+`@agentix-e/db-cluster` and its `./transport` subpath.
 
 ### `PeerFilter`
 
@@ -1334,6 +1382,14 @@ predicate the pool consults before a dial, before a retry and on an inbound
 socket; it is a predicate rather than a copy of the set, because a partition can be
 injected and lifted between two ticks.
 
+`reloadTls()` validates a `RaftTcpTransportTlsConfig` before touching the pool,
+then swaps the material used for new dials (including the optional `crl`, which
+is passed to `tls.connect` so the server certificate is checked against it) and
+closes every established and incoming socket so the next connection is negotiated
+with the new bundle. It refuses to run after `stop()` with
+`ConnectionPool is stopped`, and a malformed bundle raises `TlsConfigurationError`
+while the previous material and sockets keep serving.
+
 ```typescript
 class ConnectionPool {
   constructor(config: ConnectionPoolConfig);
@@ -1345,6 +1401,7 @@ class ConnectionPool {
   tryGetConnection(peerId: number): PeerConnection | null;
   onIncoming(peerId: number, socket: TLSSocket): Promise<PeerConnection>;
   markStale(peerId: number): void;
+  reloadTls(tlsConfig: RaftTcpTransportTlsConfig): void;
   getCircuitBreakerMetrics(): CircuitBreakerMetric[];
   stop(): Promise<void>;
   readonly connectionCount: number;

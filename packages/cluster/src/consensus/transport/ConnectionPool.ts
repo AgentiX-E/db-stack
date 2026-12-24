@@ -42,6 +42,12 @@ import { Mutex } from 'async-mutex';
 
 import { PeerCircuitBreakerWrapper, PeerCircuitBreakerOptions, CircuitBreakerMetric } from '../opt/CircuitBreaker';
 import { createMonotonicClock, type MonotonicClock } from '../helpers/MonotonicClock';
+import {
+  validateTlsCrl,
+  validateTlsMaterial,
+  type PeerTlsVerifyOptions,
+  type RaftTcpTransportTlsConfig,
+} from './TlsConfig';
 
 import pino from 'pino';
 import { resolveLogLevel } from '../../observability/logLevel';
@@ -57,30 +63,13 @@ export interface PeerInfo {
   port: number;
 }
 
-export interface PeerTlsVerifyOptions {
-  /** CN prefix allowlist. Verifies the certificate CN starts with any of these prefixes.
-   *  Default: ["raft-node-"], validates CN === "raft-node-{peerId}".
-   *  Set ["*"] or empty array to skip CN check. */
-  allowedCNPrefixes?: string[];
-  /** SAN DNS entry prefix allowlist. Verifies SAN contains a DNS: entry starting with this prefix.
-   *  Default: ["raft-node-"], requires SAN to contain "DNS:raft-node-{peerId}". */
-  allowedSANPrefixes?: string[];
-  /** Whether to skip ext_key_usage check. Set true to accept certs without extKeyUsage.
-   *  Node.js v24+ maps extKeyUsage OID to OID strings instead of friendly names,
-   *  when false (default), matches both friendly names and OID strings. */
-  skipExtKeyUsageCheck?: boolean;
-}
+export type { PeerTlsVerifyOptions, RaftTcpTransportTlsConfig } from './TlsConfig';
 
 export interface ConnectionPoolConfig {
   nodeId: number;
   peers: Array<PeerInfo>;
-  tls: {
-    cert: Buffer | string;
-    key: Buffer | string;
-    ca: Buffer | string;
-    /** Certificate identity verification options (optional). Defaults to backward-compatible behavior. */
-    verify?: PeerTlsVerifyOptions;
-  };
+  /** TLS material: cert/key/ca, optional PEM CRL, and peer verification options. */
+  tls: RaftTcpTransportTlsConfig;
   connectTimeoutMs?: number;
   initialRetryMs?: number;
   maxRetryMs?: number;
@@ -404,6 +393,11 @@ function validatePeerCert(socket: tls.TLSSocket, expectedPeerId: number, verifyO
   return true;
 }
 
+/** Convert a PEM field to the Buffer shape `tls.connect` expects. */
+function toTlsBuffer(value: Buffer | string): Buffer {
+  return typeof value === 'string' ? Buffer.from(value) : value;
+}
+
 // ──────────────────────────────────────────
 //  ConnectionPool
 // ──────────────────────────────────────────
@@ -475,9 +469,14 @@ export class ConnectionPool {
     cert: Buffer;
     key: Buffer;
     ca: Buffer;
+    crl?: Buffer;
   };
 
   constructor(config: ConnectionPoolConfig) {
+    // Validate an optional CRL eagerly: a malformed list is a configuration
+    // error at construction, never a handshake that fails later.
+    validateTlsCrl(config.tls.crl);
+
     // The stamps and the health decision that reads them must share one clamped
     // domain. Wrap even an injected source; the default stays the host clock.
     const injected = config.clock;
@@ -499,11 +498,12 @@ export class ConnectionPool {
       clock: this._clock,
     };
 
-    // Resolve cert/key/ca to Buffer
+    // Resolve cert/key/ca/crl to Buffer
     this._tlsOptions = {
-      cert: typeof config.tls.cert === 'string' ? Buffer.from(config.tls.cert) : config.tls.cert,
-      key: typeof config.tls.key === 'string' ? Buffer.from(config.tls.key) : config.tls.key,
-      ca: typeof config.tls.ca === 'string' ? Buffer.from(config.tls.ca) : config.tls.ca,
+      cert: toTlsBuffer(config.tls.cert),
+      key: toTlsBuffer(config.tls.key),
+      ca: toTlsBuffer(config.tls.ca),
+      ...(config.tls.crl !== undefined ? { crl: toTlsBuffer(config.tls.crl) } : {}),
     };
 
     // Build peer info map
@@ -520,6 +520,30 @@ export class ConnectionPool {
   // ──────────────────────────────────────────
   //  Public API
   // ──────────────────────────────────────────
+
+  /**
+   * Replace the TLS material used for outgoing connections and close every live
+   * connection negotiated with the previous material.
+   *
+   * Validation happens before any state is touched, so a refused rotation leaves
+   * the previous material and its sockets serving. The caller (the transport)
+   * re-dials peers once this returns; each new dial uses the exported material.
+   */
+  reloadTls(tlsConfig: RaftTcpTransportTlsConfig): void {
+    if (this._stopped) {
+      throw new Error('ConnectionPool is stopped');
+    }
+    validateTlsMaterial(tlsConfig);
+    this._tlsOptions = {
+      cert: toTlsBuffer(tlsConfig.cert),
+      key: toTlsBuffer(tlsConfig.key),
+      ca: toTlsBuffer(tlsConfig.ca),
+      ...(tlsConfig.crl !== undefined ? { crl: toTlsBuffer(tlsConfig.crl) } : {}),
+    };
+    this.config.tls = tlsConfig;
+    const peerIds = new Set<number>([...this._connections.keys(), ...this._incoming.keys()]);
+    for (const peerId of peerIds) this.dropPeer(peerId);
+  }
 
   /**
    * Dynamically add a peer to the connection pool, or refresh one already known.
@@ -1043,6 +1067,7 @@ export class ConnectionPool {
           cert: this._tlsOptions.cert,
           key: this._tlsOptions.key,
           ca: this._tlsOptions.ca,
+          ...(this._tlsOptions.crl !== undefined ? { crl: this._tlsOptions.crl } : {}),
           rejectUnauthorized: true,
           minVersion: 'TLSv1.3',
           maxVersion: 'TLSv1.3',

@@ -60,7 +60,7 @@ compiler.
 
 | Measure                                                | Result                                                                                                                                                   |
 | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Coverage — lines / statements / functions / branches   | 99.84 % / 99.84 % / 100 % / 99.37 %, every file gated at 95 %                                                                                            |
+| Coverage — lines / statements / functions / branches   | 99.85 % / 99.85 % / 100 % / 99.41 %, every file gated at 95 %                                                                                            |
 | Mutation — 66 files in twenty-five modules, gate at 86 | each mutant read against the tests the report attributes to it; the score and the survivor arguments are in [`docs/maturity.md`](../../docs/maturity.md) |
 | Published surface                                      | 27 entry points, 827 exports, 80 documents, and `pnpm check:docs-api` fails if a documented symbol is not exported                                       |
 

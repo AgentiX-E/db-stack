@@ -228,10 +228,10 @@ divergence.
 | -------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | Safety               | No committed entry lost; no two leaders committing at the same index | Chaos suites with crash/pause/partition, plus a linearizability checker over recorded histories |
 | Durability           | Committed ⇒ fsynced on a majority                                    | Kill-and-restart tests that assert log contents after recovery                                  |
-| Availability         | A 3-node cluster survives one node loss without operator action      | E2E: kill the leader mid-workload, assert re-election and zero loss                             |
+| Availability         | A 3-node cluster survives one node loss without operator action; a stale candidate cannot stall elections | E2E: kill the leader mid-workload, assert re-election and zero loss; real-cluster stale-candidate regression test |
 | Read consistency     | Read-index and lease reads linearizable                              | Dedicated suites per read mode                                                                  |
 | Cross-DC convergence | Every write visible in the peer DC; no duplicates                    | E2E with two real clusters, 50-key burst, convergence assertions                                |
-| Transport security   | TLS 1.3 with mutual verification; rogue certificate rejected         | E2E handshake tests with a rogue CA                                                             |
+| Transport security   | TLS 1.3 with mutual verification; rogue certificate rejected; optional PEM CRL enforced at handshake and rotated live | E2E handshake tests with a rogue CA; real-socket CRL and rotation suites                         |
 | Performance          | Throughput and latency tracked per commit                            | YCSB workloads A–F on a real 3-node cluster, published as a CI artefact                         |
 | Operability          | Health, metrics, structured logs from day one                        | Unit + integration coverage of every operations package                                         |
 

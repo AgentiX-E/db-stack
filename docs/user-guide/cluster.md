@@ -40,7 +40,7 @@ import {
 | `storagePath` | SQLite file for the log | Put it on a local SSD; never on NFS |
 | `snapshotInterval` | Entries between snapshots | Default **200**. `0` disables snapshots (unbounded log growth) |
 | `maxLogEntries` | Forced compaction threshold | Default **0** (no forced snapshot; `snapshotInterval` alone decides). Set it or a slow follower pins the log forever |
-| `preVote` | Election disruption avoidance | Keep on in production |
+| `preVote` | Election disruption avoidance | Keep on in production. Followers, candidates and pre-vote timeouts all restart from pre-vote, so a stale candidate steps down at its current term instead of raising it |
 | `checkQuorum` | Leader steps down when isolated | Keep on in production |
 | `useInMemoryStorage` / `useInMemoryTransport` | Test-only shortcuts | Never in production — they silently remove durability |
 
@@ -545,6 +545,20 @@ zstd compression level.
 * TLS **1.3 only**, with mutual certificate verification.
 * Peer identity is checked against the certificate's CN/SAN (`raft-node-<id>` by default);
   a mismatched certificate fails the handshake — see [AC-C3](../README.md).
+* An optional PEM X.509 **CRL** (`tls.crl`) is enforced during the handshake: the server
+  checks client certificates against it and a dialling client checks the server certificate.
+  The CRL is validated when it is supplied — a blank or malformed value throws
+  `TlsConfigurationError` with code `ERR_INVALID_CRL`, and missing or unreadable
+  `cert`/`key`/`ca` throws the same class with `ERR_INVALID_TLS_CONFIGURATION` — instead of
+  failing on the first connection. Omitting `crl` keeps the previous behaviour.
+* `RaftTcpTransport.reloadTls({ cert, key, ca, crl?, verify? })` rotates the material of a
+  running transport without rebinding the listening port: the server's secure context is
+  replaced, existing peer sockets are closed and redialled with the new bundle, and a
+  refused bundle leaves the previous material serving.
+* Election liveness: every election timeout — follower, pre-vote or candidate — enters
+  pre-vote. A timed-out candidate steps down at its current term instead of bumping it,
+  so a candidate with a stale log cannot prevent up-to-date peers from electing a leader,
+  and term inflation stays bounded during startup races or after a partition heals.
 * `ConnectionPool` keeps one connection per peer, applies per-peer circuit breaking, and
   queues frames while a peer is reconnecting.
 * `MessageCodec` frames each message with a length prefix plus CRC32, so truncated or
