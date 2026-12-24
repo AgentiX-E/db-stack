@@ -17,7 +17,11 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 TLA_VERSION="1.8.0"
-TLA_SHA256="b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7"
+# tlaplus re-uploaded the v1.8.0 release asset on 2026-12-24 (asset id 931496851,
+# created_at 2026-12-24T01:04:20Z). The digest below is the one GitHub reports in
+# the release asset's `digest` field for that re-upload, not a value taken from the
+# download: the pin still refuses anything GitHub does not vouch for.
+TLA_SHA256="146093074e502bcb04763af8c32bb70d29f7ce7bc1a0f1107b139725385dcf89"
 TLA_URL="https://github.com/tlaplus/tlaplus/releases/download/v${TLA_VERSION}/tla2tools.jar"
 TLA_JAR="${TLA_JAR:-${SCRIPT_DIR}/tla2tools.jar}"
 

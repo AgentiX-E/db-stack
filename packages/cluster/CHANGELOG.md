@@ -42,6 +42,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   state and fires the timeout, then asserts the term is unchanged, the node returns to
   follower with a pre-vote in progress, and the partition lift lets every node apply the
   entry with a bounded term.
+- **TLA+ tools checksum pin refreshed after an upstream asset re-upload.** The tlaplus
+  project re-uploaded the v1.8.0 `tla2tools.jar` release asset on 2026-12-24; CI refused
+  the new bytes against the old pin. `tla-check.sh` now pins the digest GitHub reports
+  in the new asset's metadata (`146093074e502bcb04763af8c32bb70d29f7ce7bc1a0f1107b139725385dcf89`),
+  and all five bounded models pass under TLC with it.
 
 ## [3.0.0] — 2026-12-20
 
