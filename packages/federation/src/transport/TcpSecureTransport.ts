@@ -328,7 +328,6 @@ export class TcpSecureTransport implements ITransport {
       crl: tls.crl,
       verify: tls.verify,
     });
-    this.config.tls = { ...tls };
   }
 
   /**

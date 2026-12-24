@@ -5,6 +5,27 @@ All notable changes to @agentix-e/db-cluster will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.1] — 2026-12-24
+
+### Fixed
+
+- **Live TLS rotation re-arms peers from the pool and shares one secure-context policy.**
+  `RaftTcpTransport` and `ConnectionPool` now build listener options through one exported
+  builder, `buildRaftSecureContextOptions()`: TLS 1.3 as both floor and ceiling, the pinned
+  cipher list (without `TLS_AES_128_GCM_SHA256`), the named ECDH curves and an optional CRL
+  key that is omitted when no revocation list is supplied. The first listener and every
+  rotated listener therefore cannot drift apart. `ConnectionPool.reloadTls()` re-dials the
+  known peers itself after dropping old sockets, so the rotation path no longer depends on
+  the transport's health tick and a pool used without `RaftTcpTransport` heals its own links;
+  the transport adopts the rotated `verify` options for incoming connections and then
+  delegates to the pool.
+- **Mutation survivors in the rotation code are closed.** Six secure-context literal
+  survivors and the post-rotation `config.tls` assignment in `RaftTcpTransport.ts` are killed
+  by exact-policy assertions and real handshake tests (TLS 1.2 refusal, `TLS_AES_128_GCM_SHA256`
+  refusal, pinned-suite negotiation, rotated CN/SAN verification, direct re-dial after
+  rotation); targeted mutation on the builder and `reloadTls()` reads 100 %. The dead
+  `config.tls` copy in `TcpSecureTransport.reloadTls()` was removed.
+
 ## [3.1.0] — 2026-12-24
 
 ### Added

@@ -67,6 +67,34 @@ export interface RaftTcpTransportConfig {
 export type MessageHandler = (msg: RaftMessage) => void;
 
 /**
+ * Build the secure-context options shared by `start()` and `reloadTls()`.
+ *
+ * Keeping one builder for both paths is what stops the first listener and a
+ * rotated listener from drifting apart. The policy is deliberately pinned here
+ * rather than left to Node's defaults:
+ *   - TLS 1.3 is the only accepted protocol version; a TLS 1.2-only client is
+ *     refused during the handshake;
+ *   - the cipher list holds the two TLS 1.3 AEAD suites plus the TLS 1.2
+ *     ECDHE-RSA suite Node accepts in this position, so a TLS 1.3 client
+ *     restricted to `TLS_AES_128_GCM_SHA256` finds no shared suite;
+ *   - the `crl` key is omitted — not set to `undefined` — when no revocation
+ *     list is supplied.
+ */
+export function buildRaftSecureContextOptions(tlsConfig: RaftTcpTransportTlsConfig): tls.SecureContextOptions {
+  const options: tls.SecureContextOptions = {
+    cert: tlsConfig.cert,
+    key: tlsConfig.key,
+    ca: tlsConfig.ca,
+    minVersion: 'TLSv1.3',
+    maxVersion: 'TLSv1.3',
+    ciphers: 'TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:ECDHE-RSA-AES256-GCM-SHA384',
+    ecdhCurve: 'prime256v1:secp384r1',
+  };
+  if (tlsConfig.crl !== undefined) options.crl = tlsConfig.crl;
+  return options;
+}
+
+/**
  * How many frames the transport will hold for one unreachable peer.
  *
  * The pool used to carry a capped queue (1024 per peer) that nothing ever filled;
@@ -359,16 +387,9 @@ export class RaftTcpTransport extends EventEmitter {
 
     // 1. Start TLS server for incoming connections
     this.server = tls.createServer({
-      cert: this.config.tls.cert,
-      key: this.config.tls.key,
-      ca: this.config.tls.ca,
-      ...(this.config.tls.crl !== undefined ? { crl: this.config.tls.crl } : {}),
+      ...buildRaftSecureContextOptions(this.config.tls),
       requestCert: true,
       rejectUnauthorized: true,
-      minVersion: 'TLSv1.3',
-      maxVersion: 'TLSv1.3',
-      ciphers: 'TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:ECDHE-RSA-AES256-GCM-SHA384',
-      ecdhCurve: 'prime256v1:secp384r1',
     });
 
     this.server.on('secureConnection', (socket) => {
@@ -509,8 +530,10 @@ export class RaftTcpTransport extends EventEmitter {
    * The bundle is validated before anything is replaced; a refused rotation
    * leaves the previous (last known good) context, dial material and sockets
    * untouched. On success the server's secure context is swapped in place for
-   * new handshakes, the pool closes every connection negotiated with the old
-   * material and adopts the new dial material, and peers are re-dialled.
+   * new handshakes, the configuration adopts the rotated bundle (including the
+   * peer-verification options used for incoming connections), and the pool closes
+   * every connection negotiated with the old material, adopts the new dial
+   * material and re-dials the known peers.
    */
   reloadTls(tlsConfig: RaftTcpTransportTlsConfig): void {
     validateTlsMaterial(tlsConfig);
@@ -518,21 +541,9 @@ export class RaftTcpTransport extends EventEmitter {
       this.config.tls = { ...tlsConfig };
       return;
     }
-    this.server!.setSecureContext({
-      cert: tlsConfig.cert,
-      key: tlsConfig.key,
-      ca: tlsConfig.ca,
-      ...(tlsConfig.crl !== undefined ? { crl: tlsConfig.crl } : {}),
-      minVersion: 'TLSv1.3',
-      maxVersion: 'TLSv1.3',
-      ciphers: 'TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:ECDHE-RSA-AES256-GCM-SHA384',
-      ecdhCurve: 'prime256v1:secp384r1',
-    });
-    this.pool!.reloadTls(tlsConfig);
+    this.server!.setSecureContext(buildRaftSecureContextOptions(tlsConfig));
     this.config.tls = { ...tlsConfig };
-    for (const peer of this._getPeerList()) {
-      void this._initiateConnection(peer.id);
-    }
+    this.pool!.reloadTls(tlsConfig);
   }
 
   async stop(): Promise<void> {

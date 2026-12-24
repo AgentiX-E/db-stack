@@ -31,7 +31,7 @@ HTTP endpoints on `DBSTACK_METRICS_PORT`:
 helm upgrade --install db-stack deploy/helm/db-stack \
   --namespace db-stack --create-namespace \
   --set image.repository=registry.example.com/your-org/db-stack-node \
-  --set image.tag=3.1.0
+  --set image.tag=3.1.1
 ```
 
 The three voters are spread across `topology.kubernetes.io/zone` with `DoNotSchedule`, so

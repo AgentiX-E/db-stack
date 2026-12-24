@@ -526,8 +526,10 @@ export class ConnectionPool {
    * connection negotiated with the previous material.
    *
    * Validation happens before any state is touched, so a refused rotation leaves
-   * the previous material and its sockets serving. The caller (the transport)
-   * re-dials peers once this returns; each new dial uses the exported material.
+   * the previous material and its sockets serving. Once the new material is in
+   * place, every known peer is re-armed here — not left to the next send or the
+   * transport's health tick — so a rotation heals its own links and a pool used
+   * without `RaftTcpTransport` gets the same prompt re-dial.
    */
   reloadTls(tlsConfig: RaftTcpTransportTlsConfig): void {
     if (this._stopped) {
@@ -543,6 +545,9 @@ export class ConnectionPool {
     this.config.tls = tlsConfig;
     const peerIds = new Set<number>([...this._connections.keys(), ...this._incoming.keys()]);
     for (const peerId of peerIds) this.dropPeer(peerId);
+    for (const peerId of this._peerInfo.keys()) {
+      void this.getConnection(peerId).catch(() => undefined);
+    }
   }
 
   /**

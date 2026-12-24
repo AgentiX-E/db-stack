@@ -75,13 +75,13 @@ its public surface in [`cluster/docs/api-reference.md`](../packages/cluster/docs
 
 | Package                    | Version | Node    | Module format  |
 | -------------------------- | ------- | ------- | -------------- |
-| `@agentix-e/db-node`       | 3.1.0   | ≥ 20.11 | ESM (NodeNext) |
-| `@agentix-e/db-cluster`    | 3.1.0   | ≥ 20.11 | ESM (NodeNext) |
-| `@agentix-e/db-federation` | 3.1.0   | ≥ 20.11 | ESM (NodeNext) |
-| `@agentix-e/db-extension`  | 3.1.0   | ≥ 20.11 | ESM (NodeNext) |
+| `@agentix-e/db-node`       | 3.1.1   | ≥ 20.11 | ESM (NodeNext) |
+| `@agentix-e/db-cluster`    | 3.1.1   | ≥ 20.11 | ESM (NodeNext) |
+| `@agentix-e/db-federation` | 3.1.1   | ≥ 20.11 | ESM (NodeNext) |
+| `@agentix-e/db-extension`  | 3.1.1   | ≥ 20.11 | ESM (NodeNext) |
 
-All published packages share one version line, currently **3.1.0**, and are released
-together. All four 3.1.0 packages are published on npm with SLSA provenance attestations.
+All published packages share one version line, currently **3.1.1**, and are released
+together. All four 3.1.1 packages are published on npm with SLSA provenance attestations.
 `db-cluster` embeds the patched Raft core — a CommonJS fork of
 `@maboke123/raft-core` 0.2.1 — as `dist/raft-core` inside its own tarball, so it is
 installed with `db-cluster` rather than as a package of its own. `@agentix-e/db-specs` is the private

@@ -182,8 +182,9 @@ interface TcpSecureTransportTlsConfig {
 
 `reloadTls({ cert, key, ca, crl?, verify? })` rotates the material on a running
 transport through the underlying cluster transport: the listening port stays
-bound, existing sockets negotiated with the old material are closed, and peers
-reconnect with the new bundle. The same validation runs first, so a refused
+bound, existing sockets negotiated with the old material are closed, and the
+underlying pool re-dials the known peers with the new bundle (including the
+rotated `verify` options for incoming connections). The same validation runs first, so a refused
 rotation leaves the last-known-good material serving. A transport built around
 a non-cluster `IRaftTransport` that does not implement `reloadTls` rejects the
 call with a clear error.

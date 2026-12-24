@@ -1142,10 +1142,19 @@ swapped, so a refused rotation leaves the last-known-good context serving.
 
 `reloadTls(tlsConfig)` installs new `{ cert, key, ca, crl?, verify? }` on a running
 transport without rebinding the listening port: the TLS server's secure context is
-replaced with `setSecureContext`, the pool's dial material is replaced and its
-existing sockets are closed so peers renegotiate with the new material, then
-connections are re-initiated for every registered peer. Calling it before `start()`
-only records the material for the first listener.
+replaced with `setSecureContext` from the same options builder (`buildRaftSecureContextOptions`)
+used by `start()`, the transport adopts the rotated `verify` options for incoming
+connections, and the pool replaces its dial material, closes existing sockets and
+re-dials the registered peers. Calling it before `start()` only records the material
+for the first listener.
+
+The listener policy is pinned by `buildRaftSecureContextOptions(tlsConfig)` — exported
+from `consensus/transport/RaftTcpTransport` — and shared by `start()` and `reloadTls()`,
+so the first listener and a rotated listener cannot drift apart: TLS 1.3 as both
+`minVersion` and `maxVersion`, the cipher list
+`TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:ECDHE-RSA-AES256-GCM-SHA384`
+(which excludes `TLS_AES_128_GCM_SHA256`), ECDH curves `prime256v1:secp384r1`, and the
+`crl` key omitted rather than set to `undefined` when no revocation list is supplied.
 
 ```typescript
 interface RaftTcpTransportTlsConfig {
@@ -1384,9 +1393,10 @@ injected and lifted between two ticks.
 
 `reloadTls()` validates a `RaftTcpTransportTlsConfig` before touching the pool,
 then swaps the material used for new dials (including the optional `crl`, which
-is passed to `tls.connect` so the server certificate is checked against it) and
-closes every established and incoming socket so the next connection is negotiated
-with the new bundle. It refuses to run after `stop()` with
+is passed to `tls.connect` so the server certificate is checked against it),
+closes every established and incoming socket and re-dials every known peer itself,
+so the next connection is negotiated with the new bundle without waiting for a
+send or a health tick. It refuses to run after `stop()` with
 `ConnectionPool is stopped`, and a malformed bundle raises `TlsConfigurationError`
 while the previous material and sockets keep serving.
 

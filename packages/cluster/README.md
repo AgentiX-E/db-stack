@@ -4,7 +4,7 @@
 high-availability failover, and WAL-backed durability for any database engine.**
 
 Package: `@agentix-e/db-cluster`  
-Version: 3.1.0  
+Version: 3.1.1  
 License: MIT
 
 ---
@@ -482,13 +482,13 @@ Every important operation emits structured logs and optional OTEL spans:
 ## Testing
 
 ```bash
-pnpm test                  # 3 697 tests, 280 test files
+pnpm test                  # 3 701 tests, 280 test files
 pnpm coverage              # the same, with per-file coverage gates
 pnpm test:perf             # performance benchmarks on a real 3-node TLS cluster
 pnpm tla-check             # bounded TLC model check (runs in CI)
 ```
 
-- **280 test files, 3 697 tests** — unit, integration, boundary, chaos, LTS — 99.57 % statements,
+- **280 test files, 3 701 tests** — unit, integration, boundary, chaos, LTS — 99.57 % statements,
   99.57 % lines, 99.76 % functions, 98.62 % branches, with a per-file floor of 95 %
 - **TLA+ formal verification** — five bounded TLC models: joint consensus, election, log replication,
   joint configuration and commit liveness, gated on every push

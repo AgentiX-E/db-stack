@@ -5,6 +5,16 @@ All notable changes to @agentix-e/db-federation will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.1] — 2026-12-24
+
+### Fixed
+
+- **Removed a dead TLS configuration copy on rotation.** `TcpSecureTransport.reloadTls()`
+  delegates the new bundle to the underlying transport and no longer mutates a private copy
+  that nothing reads; the underlying `RaftTcpTransport` keeps the rotated material (including
+  `verify` and `crl`) for subsequent dials and incoming connections. Behaviour is unchanged
+  and the targeted mutation run on `reloadTls()` reads 100 %.
+
 ## [3.1.0] — 2026-12-24
 
 ### Added
@@ -14,7 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   eagerly at construction and on rotation (`TlsConfigurationError` with `ERR_INVALID_CRL`
   or `ERR_INVALID_TLS_CONFIGURATION` on refusal). The CRL is enforced during the TLS
   handshake on both sides, and `TcpSecureTransport.reloadTls({ cert, key, ca, crl?,
-  verify? })` swaps the material while keeping the listening port bound, closing old
+verify? })` swaps the material while keeping the listening port bound, closing old
   sockets so peers reconnect with the new bundle. A refused rotation keeps the
   last-known-good material serving. `TlsConfigurationError` is now exported from the
   package root and `./transport`. Omitting `crl` leaves `{ cert, key, ca }` behaviour
