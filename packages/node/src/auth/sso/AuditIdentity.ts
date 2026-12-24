@@ -140,7 +140,7 @@ export function validateAuditIdentityBlock(value: unknown): AuditIdentityBlock {
   if (!isNonEmptyString(verifiedWith['kid']) || !isNonEmptyString(verifiedWith['alg'])) {
     throw new AuditIdentityError('verifiedWith must name kid and alg');
   }
-  if (typeof value['verifiedAt'] !== 'number' || !Number.isFinite(value['verifiedAt'])) {
+  if (!Number.isFinite(value['verifiedAt'] as number)) {
     throw new AuditIdentityError('verifiedAt must be a finite epoch millisecond value');
   }
   const redacted = value['redactedClaims'];
@@ -158,7 +158,7 @@ export function validateAuditIdentityBlock(value: unknown): AuditIdentityBlock {
     claims: freezeDeep(JSON.parse(JSON.stringify(value['claims'])) as Record<string, unknown>),
     claimsDigest: value['claimsDigest'],
     verifiedWith: Object.freeze({ kid: verifiedWith['kid'], alg: verifiedWith['alg'] }),
-    verifiedAt: value['verifiedAt'],
+    verifiedAt: value['verifiedAt'] as number,
     ...(redacted === undefined ? {} : { redactedClaims: Object.freeze([...(redacted as string[])]) }),
   };
   return Object.freeze(copy);
@@ -168,7 +168,7 @@ export interface AuditIdentityOptions {
   /** Epoch milliseconds at which the token was verified. */
   verifiedAt: number;
   /** Claim names to omit from the stored `claims` block (digest still covers them). */
-  redactedClaims?: readonly string[];
+  redactedClaims?: readonly string[] | undefined;
 }
 
 /**
@@ -179,7 +179,7 @@ export interface AuditIdentityOptions {
  * change identity equivalence.
  */
 export function identityBlockFromPrincipal(principal: SsoPrincipal, options: AuditIdentityOptions): AuditIdentityBlock {
-  if (typeof options.verifiedAt !== 'number' || !Number.isFinite(options.verifiedAt)) {
+  if (!Number.isFinite(options.verifiedAt)) {
     throw new AuditIdentityError('verifiedAt must be a finite epoch millisecond value');
   }
   const claims: Record<string, unknown> = JSON.parse(JSON.stringify(principal.claims)) as Record<string, unknown>;
@@ -235,7 +235,7 @@ export interface IdentityVerifySuccessInput {
 export function identityVerifySuccessEvent(input: IdentityVerifySuccessInput): IdentityAuditEvent {
   const block = identityBlockFromPrincipal(input.principal, {
     verifiedAt: input.verifiedAt,
-    ...(input.redactedClaims === undefined ? {} : { redactedClaims: input.redactedClaims }),
+    redactedClaims: input.redactedClaims,
   });
   const event: IdentityAuditEvent = {
     operation: 'identity.verify.success',

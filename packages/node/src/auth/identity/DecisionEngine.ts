@@ -157,12 +157,7 @@ function resolveReference(reference: string, request: DecisionRequest): unknown 
 
 function isJsonLiteral(value: unknown): boolean {
   return (
-    value === null ||
-    typeof value === 'string' ||
-    typeof value === 'number' ||
-    typeof value === 'boolean' ||
-    Array.isArray(value) ||
-    (typeof value === 'object' && value !== null)
+    typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' || typeof value === 'object'
   );
 }
 
@@ -182,10 +177,7 @@ function validateConditionNode(condition: unknown, depth: number, counter: { nod
   if (depth > MAX_CONDITION_DEPTH) {
     refuseCondition('E_CONDITION_DEPTH', `subject condition exceeds the nesting depth of ${MAX_CONDITION_DEPTH}`);
   }
-  if (condition === null || condition === undefined) {
-    refuseCondition('E_CONDITION_SHAPE_INVALID', 'subject condition node must be an object');
-  }
-  if (typeof condition !== 'object' || Array.isArray(condition)) {
+  if (condition === null || typeof condition !== 'object' || Array.isArray(condition)) {
     refuseCondition('E_CONDITION_SHAPE_INVALID', 'subject condition node must be an object');
   }
   const entries = Object.entries(condition as Record<string, unknown>);
@@ -242,7 +234,7 @@ function validateConditionNode(condition: unknown, depth: number, counter: { nod
     return;
   }
   if (operator === 'lt' || operator === 'lte' || operator === 'gt' || operator === 'gte') {
-    if (typeof value !== 'number' || !Number.isFinite(value)) {
+    if (!Number.isFinite(value)) {
       refuseCondition('E_CONDITION_SHAPE_INVALID', `${operator} takes a finite number`);
     }
     return;
@@ -308,7 +300,9 @@ export class DecisionEngine {
   /** Evaluate a request against a compiled policy with deny-overrides. */
   evaluate(request: DecisionRequest, compiled: CompiledPolicySet): Decision {
     const conditions: string[] = [];
-    const matched: PolicyRule[] = [];
+    let hasDeny = false;
+    let hasIndeterminate = false;
+    let hasPermit = false;
     for (const rule of compiled.tree) {
       const conditionResult =
         rule.subjectCondition === undefined
@@ -317,13 +311,16 @@ export class DecisionEngine {
             ? 'true'
             : 'false';
       conditions.push(conditionResult);
-      if (conditionResult !== 'false' && ruleMatches(rule, request)) matched.push(rule);
+      if (conditionResult !== 'false' && ruleMatches(rule, request)) {
+        if (rule.effect === 'deny') hasDeny = true;
+        else if (rule.effect === 'indeterminate') hasIndeterminate = true;
+        else hasPermit = true;
+      }
     }
     let effect: Effect = 'deny'; // default-deny when no rule matches
-    if (matched.length > 0) {
-      if (matched.some((r) => r.effect === 'deny')) effect = 'deny';
-      else if (matched.some((r) => r.effect === 'indeterminate')) effect = 'indeterminate';
-      else if (matched.some((r) => r.effect === 'permit')) effect = 'permit';
+    if (!hasDeny) {
+      if (hasIndeterminate) effect = 'indeterminate';
+      else if (hasPermit) effect = 'permit';
     }
     return {
       decision: effect,

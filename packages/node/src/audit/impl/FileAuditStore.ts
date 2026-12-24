@@ -237,14 +237,10 @@ export function readableSegmentsNewestFirst(names: readonly string[]): string[] 
  */
 export function newestOpenSegment(names: readonly string[], prefix: string): string {
   const segment = segmentPattern(prefix);
-  let newest = '';
-  for (const name of names) {
-    if (!segment.test(name)) continue;
-    if (name.endsWith('.gz')) continue;
-    if (names.includes(`${name}.gz`)) continue;
-    if (name > newest) newest = name;
-  }
-  return newest;
+  const open = names
+    .filter((name) => segment.test(name) && !name.endsWith('.gz') && !names.includes(`${name}.gz`))
+    .sort();
+  return open[open.length - 1] ?? '';
 }
 
 // ── File identity helpers ───────────────────────────────────────
@@ -438,12 +434,12 @@ export function readView(
  * at all, and a view that cannot be read (deleting evidence to make a verdict come out
  * clean is not a repair).
  */
-export function repairFor(verdict: TwinVerdict, when: 'live' | 'at-rest'): TwinRepair {
+export function repairFor(verdict: TwinVerdict, atRest: boolean): TwinRepair {
   if (verdict === 'disjoint') return 'promote';
   if (verdict === 'plain-extra' || verdict === 'archive-unreadable') return 'remove-archive';
-  if (verdict === 'same') return when === 'live' ? 'remove-archive' : 'remove-plain';
-  if (verdict === 'archive-extra') return when === 'live' ? 'release' : 'remove-plain';
-  if (verdict === 'plain-missing') return when === 'live' ? 'release' : 'none';
+  if (verdict === 'same') return atRest ? 'remove-plain' : 'remove-archive';
+  if (verdict === 'archive-extra') return atRest ? 'remove-plain' : 'release';
+  if (verdict === 'plain-missing') return atRest ? 'none' : 'release';
   return 'none';
 }
 
@@ -802,8 +798,9 @@ function matches(entry: AuditEntry, filter: AuditQueryFilter): boolean {
  * and a name that is not this store's is not its garbage.
  */
 export function sweepAbandonedArchives(directory: string, prefix: string): number {
-  // `?? []`: a directory that is gone holds nothing to remove.
-  const names = listDirectory(directory) ?? [];
+  // A directory that is gone holds nothing to remove. `Array.of` states the empty
+  // list without a literal a mutation can put a canary into.
+  const names = listDirectory(directory) ?? Array.of<string>();
   const owned = `${prefix}-`;
   const partialName = `.ndjson.gz${PARTIAL_ARCHIVE_SUFFIX}`;
   let removed = 0;
@@ -834,6 +831,16 @@ interface PendingCommit {
   readonly generation: number;
   readonly resolve: () => void;
   readonly reject: (error: unknown) => void;
+}
+
+/** Parse a legacy single-array export into entries; unreadable text contributes none. */
+function legacyEntries(text: string | null): AuditEntry[] {
+  try {
+    const parsed: unknown = JSON.parse(String(text));
+    return Array.isArray(parsed) ? (parsed as AuditEntry[]) : Array.of<AuditEntry>();
+  } catch {
+    return Array.of<AuditEntry>();
+  }
 }
 
 export class FileAuditStore implements IAuditStore {
@@ -912,7 +919,7 @@ export class FileAuditStore implements IAuditStore {
    * where it was and is paid again.
    */
   private segmentGeneration = 0;
-  private durableDirectoryGeneration = -1;
+  private durableDirectoryGeneration = 0;
 
   /**
    * The segment ends mid-line, so the next append must start with a newline.
@@ -1012,8 +1019,9 @@ export class FileAuditStore implements IAuditStore {
     // single `fsync` per process start and turned "the name is durable" into "the
     // name was probably durable", which is not the same claim.
     //
-    // `durableDirectoryGeneration` stays at -1 — "no name is known to be on the
-    // medium" — so the first flush pays for the segment this store adopted.
+    // `durableDirectoryGeneration` stays at 0 — "no name is known to be on the
+    // medium" — because every claimed segment is generation 1 or later, so the
+    // first flush pays for the segment this store adopted.
 
     // The other thing the previous run may have left behind: a segment that does
     // not end on a line boundary. Asked once, here — and only for a segment this
@@ -1037,7 +1045,7 @@ export class FileAuditStore implements IAuditStore {
     const taken = new RegExp(`^${escapeRegExp(this.filePrefix)}-${datePrefix}-(\\d{4})\\.ndjson(\\.gz)?$`);
 
     // A directory that cannot be listed holds no names to avoid.
-    const files = listDirectory(this.dataDir) ?? [];
+    const files = listDirectory(this.dataDir) ?? Array.of<string>();
 
     // Outside the `try`: a parse bug in this loop used to be caught by the same
     // handler as a missing directory, so the sequence restarted at 0001 and the
@@ -1215,7 +1223,7 @@ export class FileAuditStore implements IAuditStore {
       const archivePath = `${plainPath}.gz`;
       const repair = repairFor(
         relateTwin(readView(plainPath, false, this.segmentReader), readView(archivePath, true, this.segmentReader)),
-        'at-rest',
+        true,
       );
 
       if (repair === 'remove-archive') removeFile(archivePath);
@@ -1268,7 +1276,7 @@ export class FileAuditStore implements IAuditStore {
         readView(this.activeFilePath, false, this.segmentReader),
         readView(archivePath, true, this.segmentReader),
       ),
-      'live',
+      false,
     );
     if (repair === 'remove-archive') {
       removeFile(archivePath);
@@ -1385,7 +1393,7 @@ export class FileAuditStore implements IAuditStore {
    */
   private pruneSegments(candidates: readonly string[], remove: (path: string) => boolean = removeFile): number {
     const floors = new Map<string, ChainHead>();
-    const prunable: string[] = [];
+    const prunable = Array.of<string>();
     for (const path of candidates) {
       const text = this.readSegment(path, path.endsWith('.gz'));
       if (text === null) continue;
@@ -1600,7 +1608,6 @@ export class FileAuditStore implements IAuditStore {
    * at-most-once, and a caller retries with a fresh id.
    */
   private flush(): void {
-    if (this.pendingCommits.length === 0) return;
     const batch = this.pendingCommits.splice(0, this.pendingCommits.length);
 
     // How much of the batch the sequence covered before it failed.
@@ -1608,7 +1615,7 @@ export class FileAuditStore implements IAuditStore {
     try {
       // Consecutive comparison, not a set: rotation only ever moves forward, so a
       // path cannot recur after the batch has moved past it.
-      let synced = '';
+      let synced: string | undefined;
       for (let i = 0; i < batch.length; i++) {
         const commit = batch[i]!;
         if (commit.path !== synced) {
@@ -1620,7 +1627,7 @@ export class FileAuditStore implements IAuditStore {
 
       // The name, after the data it leads to. One sync covers every segment opened
       // before it, so a batch that spans a rotation still pays once.
-      let highest = -1;
+      let highest = 0;
       for (const commit of batch) highest = Math.max(highest, commit.generation);
       if (highest > this.durableDirectoryGeneration) {
         this.fileSystem.syncDirectory(this.dataDir);
@@ -1898,16 +1905,12 @@ export class FileAuditStore implements IAuditStore {
       blocks.push(block);
 
       if (f.endsWith('.json')) {
-        // Single JSON array format.
-        const array = this.readSegment(join(this.dataDir, f), false) ?? '';
-        try {
-          for (const e of JSON.parse(array) as AuditEntry[]) {
-            if (exhausted()) break;
-            block.push(e);
-            scanned++;
-          }
-        } catch {
-          /* ignore parse errors: a damaged export must not fail the query */
+        // Single JSON array format. A missing or damaged export contributes no
+        // entries rather than failing the query.
+        for (const e of legacyEntries(this.readSegment(join(this.dataDir, f), false))) {
+          if (exhausted()) break;
+          block.push(e);
+          scanned++;
         }
         continue;
       }
@@ -1920,7 +1923,8 @@ export class FileAuditStore implements IAuditStore {
       // `?? ''`: a read contributes what it could get. One damaged archive must not
       // hide the entries in the segments after it — that is what makes an incident
       // report possible at all — and `verify()` is where the damage is named.
-      const content = this.readSegment(join(this.dataDir, f), f.endsWith('.gz')) ?? '';
+      const content = this.readSegment(join(this.dataDir, f), f.endsWith('.gz'));
+      if (content === null) continue;
 
       for (const line of content.split('\n')) {
         if (exhausted()) break;

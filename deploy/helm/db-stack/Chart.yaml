@@ -3,7 +3,7 @@ name: db-stack
 description: A three-zone Raft cluster of db-stack nodes with mutual TLS and rolling certificate rotation.
 type: application
 version: 0.1.0
-appVersion: "3.1.1"
+appVersion: "3.1.2"
 kubeVersion: ">=1.27.0-0"
 keywords:
   - database

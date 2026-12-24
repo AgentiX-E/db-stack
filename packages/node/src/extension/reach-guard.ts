@@ -253,14 +253,16 @@ function hookingResolve(
  * site, so the hook has one shape of question.
  */
 function fileOfUrl(url: string | undefined): string | undefined {
+  let file: string | undefined;
   try {
     // `fileURLToPath` rejects no URL, a non-file scheme and a malformed file URL by
     // throwing, so one catch is the single answer rather than a predicate beside a
     // conversion that validates the same questions again.
-    return fileURLToPath(url as string);
+    file = fileURLToPath(url as string);
   } catch {
-    return undefined;
+    // A non-file URL has no path; the fallthrough answers `undefined`.
   }
+  return file;
 }
 
 /**
@@ -332,13 +334,15 @@ function guardedBy(previous: ModuleResolver['_resolveFilename']): ModuleResolver
 }
 
 /**
- * Whether a module lives inside this package, which is allowed to name it.
+ * Whether a module belongs to this package, which is allowed to name it.
  *
- * A prefix with the separator, and no equality case: this is asked about the file a resolution
- * was made from, which is never the directory itself.
+ * The nearest manifest, not the directory prefix: a package installed under this package's
+ * tree — a test harness's `.tmp` extension, a bundled dependency — is a second package and
+ * calls through the same guard as any other. Reading the manifest also answers the package
+ * root without a second walk when the caller is nested inside `node_modules`.
  */
 function insideOwnPackage(file: string): boolean {
-  return file.startsWith(`${OWN_ROOT}${sep}`);
+  return nearestManifest(dirname(file))?.dir === OWN_ROOT;
 }
 
 /**
@@ -379,21 +383,31 @@ function packageNameOf(file: string): string | null {
  * exists is the package's manifest even when it is unreadable.
  */
 function readManifest(path: string): string | undefined {
+  let text: string | undefined;
   try {
-    return readFileSync(path).toString('utf8');
+    text = readFileSync(path).toString('utf8');
   } catch {
-    return undefined;
+    // An absent or unreadable manifest is the same `undefined` answer.
   }
+  return text;
 }
 
-/** The `name` a manifest declares, or `null` when it declares none this module can trust. */
-function nameIn(text: string): string | null {
+/**
+ * The `name` a manifest declares, or `null` when it declares none this module can trust.
+ *
+ * Exported for the suite that judges the four answers directly: a string name, a name of
+ * another type, a JSON document that is not an object, and text that is not JSON at all.
+ * The last two must not throw — an extension is refused or admitted, never crashed.
+ */
+export function nameIn(text: string): string | null {
+  let parsed: unknown = null;
   try {
-    const name = (JSON.parse(text) as { name?: unknown } | null)?.name;
-    return typeof name === 'string' ? name : null;
+    parsed = JSON.parse(text) as unknown;
   } catch {
-    return null;
+    // Unparseable JSON declares no readable name.
   }
+  const name = (parsed as { name?: unknown } | null)?.name;
+  return typeof name === 'string' ? name : null;
 }
 
 /**

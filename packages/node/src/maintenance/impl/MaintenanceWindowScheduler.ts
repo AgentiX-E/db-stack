@@ -694,7 +694,7 @@ export class MaintenanceWindowScheduler implements IMaintenanceScheduler {
       const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
 
       for (const day of targetDays) {
-        const clampedDay = day > lastDay ? lastDay : day;
+        const clampedDay = Math.min(day, lastDay);
         const candidate = new Date(Date.UTC(year, month, clampedDay, start.hour, start.minute, 0, 0));
         const candidateMs = candidate.getTime();
 

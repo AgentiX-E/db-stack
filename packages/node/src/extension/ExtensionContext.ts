@@ -254,6 +254,18 @@ export interface ModuleScan {
  * core package's name is a finding in either place, because the module holding it can
  * hand it to anything.
  */
+/**
+ * The identifier that starts at `index`, or `null` when no identifier does.
+ *
+ * Anchored on purpose: the call site has already established that the character is an
+ * identifier start, and the anchor is what makes that precondition load-bearing — a
+ * caller that hands it whitespace gets `null` rather than the next identifier along.
+ */
+export function identifierAt(source: string, index: number): string | null {
+  const match = /^[A-Za-z0-9_$]+/.exec(source.slice(index));
+  return match === null ? null : match[0];
+}
+
 export function scanModule(source: string): ModuleScan {
   const specifiers: string[] = [];
   const coreMentions: string[] = [];
@@ -324,10 +336,9 @@ export function scanModule(source: string): ModuleScan {
     }
 
     if (/[A-Za-z_$]/.test(char)) {
-      let cursor = index;
-      while (cursor < source.length && /[A-Za-z0-9_$]/.test(source[cursor]!)) cursor += 1;
-      push(source.slice(index, cursor));
-      index = cursor;
+      const token = identifierAt(source, index) as string;
+      push(token);
+      index += token.length;
       continue;
     }
 

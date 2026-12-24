@@ -208,4 +208,4 @@ pnpm exec vitest run src/logger   # Run the logger suite
 
 ## Dependencies
 
-- `@agentix-e/db-node/core` (`^3.1.1`) — Core type definitions
+- `@agentix-e/db-node/core` (`^3.1.2`) — Core type definitions

@@ -117,15 +117,13 @@ export class RotationAuditor {
     this.seqCounter++;
     const prevHash = this.entries.length > 0 ? this.entries[this.entries.length - 1]!.hash : GENESIS_HASH;
 
-    const entry: AuditEntry = {
+    const base = {
       seq: this.seqCounter,
       event: cloneEvent(event),
       prevHash,
-      hash: '', // Computed below
       recordedAt: Date.now(),
     };
-
-    entry.hash = this._hashEntry(entry);
+    const entry: AuditEntry = { ...base, hash: this._hashEntry(base) };
     this.entries.push(entry);
 
     return entry;
@@ -257,8 +255,8 @@ export class RotationAuditor {
     // placeholder — a `?? 0` here would have reported a 1970 key as the oldest.
     const completed = [...successful].sort((a, b) => a.completedAt! - b.completedAt!);
     const firstCompletedAt = completed.length > 0 ? completed[0]!.completedAt! : null;
-    const lastCompletedAt = completed.length > 0 ? completed[completed.length - 1]!.completedAt! : null;
-    const spanMs = firstCompletedAt !== null && lastCompletedAt !== null ? lastCompletedAt - firstCompletedAt : 0;
+    const spanMs =
+      completed.length >= 2 ? completed[completed.length - 1]!.completedAt! - completed[0]!.completedAt! : 0;
     const averageIntervalMs = completed.length >= 2 ? spanMs / (completed.length - 1) : 0;
 
     const findings: string[] = [];
@@ -401,13 +399,7 @@ export class RotationAuditor {
 
   private _hashEntry(entry: Omit<AuditEntry, 'hash'>): string {
     // Hash: seq + prevHash + JSON(event) + recordedAt
-    const content = [
-      entry.seq.toString(),
-      entry.prevHash,
-      JSON.stringify(entry.event),
-      entry.recordedAt.toString(),
-    ].join('|');
-
-    return crypto.createHash('sha256').update(content, 'utf-8').digest('hex');
+    const content = `${entry.seq}|${entry.prevHash}|${JSON.stringify(entry.event)}|${entry.recordedAt}`;
+    return crypto.createHash('sha256').update(content).digest('hex');
   }
 }

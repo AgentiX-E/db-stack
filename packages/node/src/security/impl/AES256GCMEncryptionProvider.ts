@@ -88,7 +88,6 @@ export class AES256GCMEncryptionProvider implements IEncryptionManager {
   zeroize(): void {
     for (const key of this.keyHistory.values()) key.fill(0);
     this.keyHistory.clear();
-    this.masterKey.fill(0);
     this.masterKey = Buffer.alloc(0);
     this.keyVersion = 0;
     this.enabled = false;

@@ -293,7 +293,7 @@ export class EngineBackedReplica implements IShardReplica {
     } catch {
       // An unparseable body is an ordinary opaque entry, not a malformed batch.
     }
-    if (parsed === null || typeof parsed !== 'object') return null;
+    if (Object.prototype.toString.call(parsed) !== '[object Object]') return null;
     const record = parsed as Record<string, unknown>;
     if (record['__batch'] !== true || !Array.isArray(record['entries'])) return null;
     const subEntries: DecodedBatchSub[] = [];
@@ -402,8 +402,8 @@ export class EngineBackedReplica implements IShardReplica {
     // snapshot stamped *below* its own boundary makes the first post-restore apply
     // look like a skipped entry.
     const index = boundaryIndex ?? this._appliedIndex;
-    if (boundaryIndex !== undefined && boundaryIndex > this._appliedIndex) {
-      this._appliedIndex = boundaryIndex;
+    if (boundaryIndex !== undefined) {
+      this._appliedIndex = Math.max(this._appliedIndex, boundaryIndex);
     }
     return encodeSnapshotEnvelope({
       shardId: this._shardId,

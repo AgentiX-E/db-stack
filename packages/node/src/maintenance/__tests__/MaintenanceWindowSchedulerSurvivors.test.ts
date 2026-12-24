@@ -10,7 +10,7 @@
  *   - projection loop boundaries (daily/weekly/monthly/cron step advancement)
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { MaintenanceWindowScheduler } from '../impl/MaintenanceWindowScheduler.js';
 import type { MaintenanceWindow } from '../interfaces/IMaintenanceScheduler.js';
 
@@ -807,5 +807,38 @@ describe('MWS-S: idempotent projection reuse', () => {
     expect(s.getWindowInstances('idem').length).toBe(before);
     // the returned occurrence references the same instance id
     expect(second[0]!.instanceId).toBe(first[0]!.instanceId);
+  });
+});
+
+describe('MWS-S: monthly projection stays bounded across years', () => {
+  it('projects every month of a range that crosses a year boundary without extra work', () => {
+    const s = new MaintenanceWindowScheduler();
+    s.registerWindow(
+      win({
+        id: 'monthly-year',
+        recurrence: 'monthly',
+        startTime: '03:00',
+        daysOfMonth: [15],
+      }),
+    );
+    const from = Date.UTC(2026, 10, 1, 0, 0, 0);
+    const to = Date.UTC(2027, 2, 1, 0, 0, 0);
+    const utc = vi.spyOn(Date, 'UTC');
+    try {
+      const occurrences = s.getUpcomingOccurrences(from, to);
+      expect(occurrences.map((occurrence) => new Date(occurrence.start).toISOString())).toEqual([
+        '2026-11-15T03:00:00.000Z',
+        '2026-12-15T03:00:00.000Z',
+        '2027-01-15T03:00:00.000Z',
+        '2027-02-15T03:00:00.000Z',
+      ]);
+      // Four months, one `Array.from` instant each and two `Date.UTC` calls per
+      // month, plus three validation instants. A month count that over-projects
+      // (monthsFollowed or its cap) would inflate the number of UTC instants
+      // built, even though the extra months fall outside the range.
+      expect(utc.mock.calls.length).toBeLessThanOrEqual(15);
+    } finally {
+      utc.mockRestore();
+    }
   });
 });

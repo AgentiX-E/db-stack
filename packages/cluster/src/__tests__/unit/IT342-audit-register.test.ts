@@ -8,7 +8,7 @@
  * audit entries away from the engine while carrying the register through snapshots.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { GENESIS_DIGEST, chainPreimage, sealEntry, verifyTrail } from '@agentix-e/db-node/audit';
 import type { AuditEntry } from '@agentix-e/db-node/core/types';
@@ -78,7 +78,13 @@ describe('audit wire form', () => {
     expect(decodeAudit('not json')).toBe('marker');
     expect(decodeAudit('null')).toBe('marker');
     expect(decodeAudit('["array"]')).toBe('marker');
+    expect(decodeAudit('"text"')).toBe('marker');
+    expect(decodeAudit('5')).toBe('marker');
+    expect(decodeAudit('true')).toBe('marker');
     expect(auditPayload('{"key":"value"}')).toBeNull();
+    expect(auditPayload('"text"')).toBeNull();
+    expect(auditPayload('5')).toBeNull();
+    expect(auditPayload('true')).toBeNull();
     expect(auditPayload('not json')).toBeNull();
     expect(auditPayload('null')).toBeNull();
     expect(auditPayload('{"command":"other","type":"other","data":"x"}')).toBeNull();
@@ -102,9 +108,12 @@ describe('audit wire form', () => {
       { ...raw, idempotencyKey: '' },
       { ...raw, causalParentHash: 'not-a-digest' },
       { ...raw, causalParentHash: 12 },
+      { ...raw, causalParentHash: {} },
+      { ...raw, causalParentHash: true },
       { ...raw, epoch: -1 },
       { ...raw, epoch: 1.5 },
       { ...raw, epoch: '1' },
+      { ...raw, epoch: null },
       { ...raw, entry: null },
       { ...raw, entry: { ...draft(), id: '' } },
       { ...raw, entry: { ...draft(), timestamp: '' } },
@@ -285,6 +294,46 @@ describe('audit register', () => {
     range[0]!.entry.id = 'mutated';
     expect(register.envelope(1)!.entry.id).toBe('entry-1');
     expect(register.head('platform')!.hash).toBe(stored.entry.chain!.hash);
+    // Optional keys that were absent stay absent on the copies handed out.
+    expect(Object.keys(register.envelope(1)!.entry)).not.toContain('traceId');
+    expect(Object.keys(register.envelope(1)!.entry)).toContain('chain');
+    expect(Object.keys(register.entries()[0]!)).not.toContain('traceId');
+  });
+
+  it('skips the register entirely for a proposed payload that is not an audit command', () => {
+    const register = new AuditRegister();
+    const absorbSpy = vi.spyOn(register, 'absorb');
+    expect(register.absorbProposed('{"key":"v"}', 1)).toBe(false);
+    expect(register.absorbProposed('{"command":"cluster-audit","type":"cluster-audit","data":7}', 2)).toBe(false);
+    expect(absorbSpy).not.toHaveBeenCalled();
+    expect(register.absorbProposed(proposed(command({ id: 'p1' })), 3)).toBe(true);
+    expect(absorbSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('unrefs the waiter timer so a pending expectation cannot hold a process open', () => {
+    const register = new AuditRegister();
+    const realSetTimeout = globalThis.setTimeout.bind(globalThis);
+    const unref = vi.fn();
+    const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
+      fn: (...args: any[]) => void,
+      ms?: number,
+      ...args: any[]
+    ) => {
+      const handle = realSetTimeout(fn, ms, ...args) as any;
+      const original = handle.unref.bind(handle);
+      handle.unref = () => {
+        unref();
+        return original();
+      };
+      return handle as unknown as ReturnType<typeof setTimeout>;
+    }) as typeof setTimeout);
+    try {
+      const pending = register.expect('waiter', 25);
+      expect(unref).toHaveBeenCalledTimes(1);
+      pending.abandon();
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('reads envelopes and ranges by LSN with boundary answers', () => {
@@ -301,6 +350,8 @@ describe('audit register', () => {
     expect(register.range(1, 99).map((envelope) => envelope.lsn)).toEqual([1, 2, 3]);
     expect(register.range(4)).toEqual([]);
     expect(register.range(3, 1)).toEqual([]);
+    expect(register.range(2, 1)).toEqual([]);
+    expect(register.range(1, -1)).toEqual([]);
   });
 
   it('fails a waiter that is never answered and drops an abandoned waiter', async () => {
@@ -542,15 +593,19 @@ describe('audit snapshot encoding', () => {
       (value) => (value.version = 2),
       (value) => (value.epoch = -1),
       (value) => (value.epoch = 'two' as unknown as number),
+      (value) => (value.epoch = 1.5),
       (value) => ((value as unknown as Record<string, unknown>)['envelopes'] = {}),
       (value) => (value.epoch = 1),
       (value) => (value.envelopes[0] = null as unknown as Record<string, unknown>),
       (value) => (value.envelopes[0]!['entry'] = null),
       (value) => (value.envelopes[1]!['lsn'] = 5),
       (value) => (value.envelopes[0]!['epoch'] = -1),
+      (value) => (value.envelopes[0]!['epoch'] = 1.5),
+      (value) => (value.envelopes[0]!['epoch'] = '0' as unknown as number),
       (value) => (value.envelopes[1]!['epoch'] = 1),
       (value) => (value.envelopes[1]!['idempotencyKey'] = ''),
       (value) => (value.envelopes[1]!['causalParentHash'] = 'bad'),
+      (value) => (value.envelopes[1]!['causalParentHash'] = 42 as unknown as string),
       (value) => (value.envelopes[1]!['causalParentHash'] = 'f'.repeat(64)),
       (value) => (value.envelopes[1]!['idempotencyKey'] = 'key-1'),
       (value) => ((value.envelopes[0]!['entry'] as Record<string, unknown>)['chain'] = 'broken'),
@@ -572,11 +627,27 @@ describe('audit snapshot encoding', () => {
       },
       (value) => {
         const link = (value.envelopes[0]!['entry'] as Record<string, unknown>)['chain'] as Record<string, unknown>;
+        link['seq'] = 1.5;
+      },
+      (value) => {
+        const link = (value.envelopes[0]!['entry'] as Record<string, unknown>)['chain'] as Record<string, unknown>;
+        link['seq'] = '1' as unknown as number;
+      },
+      (value) => {
+        const link = (value.envelopes[0]!['entry'] as Record<string, unknown>)['chain'] as Record<string, unknown>;
         link['prev'] = 'short';
       },
       (value) => {
         const link = (value.envelopes[0]!['entry'] as Record<string, unknown>)['chain'] as Record<string, unknown>;
+        link['prev'] = 7 as unknown as string;
+      },
+      (value) => {
+        const link = (value.envelopes[0]!['entry'] as Record<string, unknown>)['chain'] as Record<string, unknown>;
         link['hash'] = 'short';
+      },
+      (value) => {
+        const link = (value.envelopes[0]!['entry'] as Record<string, unknown>)['chain'] as Record<string, unknown>;
+        link['hash'] = 7 as unknown as string;
       },
       (value) => {
         const link = (value.envelopes[0]!['entry'] as Record<string, unknown>)['chain'] as Record<string, unknown>;

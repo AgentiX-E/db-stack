@@ -18,9 +18,16 @@
  * should have come from the context.
  */
 
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 
-import { createExtensionContext, findCoreImport, loadExtension, scanModule } from '../ExtensionContext.js';
+import {
+  createExtensionContext,
+  findCoreImport,
+  identifierAt,
+  loadExtension,
+  scanModule,
+} from '../ExtensionContext.js';
+import { CoreReachError, releaseReachGuard } from '../reach-guard.js';
 
 const host = { name: 'db-node-host', version: '2.0.0' };
 const CORE = '@agentix-e/db-node/core';
@@ -182,3 +189,57 @@ describe('AC 3.3 — an import is refused before evaluation, and a value is admi
     expect(loaded.activation).toBe('activated');
   });
 });
+
+describe('AC 3.1a — scanner and refusal boundaries', () => {
+  it('scans an identifier that runs to the end of the source', () => {
+    expect(scanModule('require').coreMentions).toEqual([]);
+    expect(scanModule(`load('${CORE}')`).coreMentions).toEqual([CORE]);
+  });
+
+  it('rejects a relative specifier that resolves to the package root itself', async () => {
+    const reader = readerOf({
+      '/pkg/package.json': '{"name":"@acme/ext"}',
+      '/pkg/index.js': "import './';\nexport const activate = () => undefined;\n",
+      '/pkg.js': `import '${CORE}';\n`,
+    });
+    await expect(findCoreImport('/pkg/index.js', reader)).resolves.toBeNull();
+  });
+
+  it('prints the runtime sentence once for a path request and names both repair shapes', async () => {
+    const entry = '/ext/index.js';
+    const cause = new CoreReachError(entry, entry, entry);
+    const expected =
+      `E_EXTENSION_IMPORTS_CORE: ${entry} resolved '${entry}' at run time, which is how a renamed \`require\`, an aliased ` +
+      'binding, `createRequire`, `require.resolve`, a name assembled from parts, a path and a second installation ' +
+      'all reach it — an extension takes its registries ' +
+      'and its shared store from the context it is given; constructing its own gives it a second registry that ' +
+      "shares nothing with the host's, and nothing reports the difference";
+
+    const error = await loadExtension(entry, createExtensionContext({ host }), {
+      readSource: async (file: string) => (file === entry ? 'exports.activate = () => 1;\n' : null),
+      importModule: async () => {
+        throw cause;
+      },
+    }).then(
+      () => null,
+      (caught: unknown) => caught as { code?: string; message?: string },
+    );
+    expect(error?.code).toBe('E_EXTENSION_IMPORTS_CORE');
+    expect(error?.message).toBe(expected);
+  });
+});
+
+describe('AC 3.1b — identifier scanning is anchored at the requested index', () => {
+  it('reads every identifier character and refuses a position that is not an identifier start', () => {
+    expect(identifierAt('abc123', 0)).toBe('abc123');
+    expect(identifierAt('$a_0Z9', 0)).toBe('$a_0Z9');
+    expect(identifierAt('A', 0)).toBe('A');
+    expect(identifierAt('z', 0)).toBe('z');
+    expect(identifierAt('9abc', 0)).toBe('9abc');
+    expect(identifierAt(' abc', 0)).toBeNull();
+    expect(identifierAt('-x', 0)).toBeNull();
+    expect(identifierAt('', 0)).toBeNull();
+  });
+});
+
+afterAll(() => releaseReachGuard());

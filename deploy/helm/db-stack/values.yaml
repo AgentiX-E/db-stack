@@ -9,7 +9,7 @@ replicaCount: 3
 image:
   # Replace with the image that embeds your application and @agentix-e/db-cluster.
   repository: ghcr.io/agentix-e/db-stack-node
-  tag: "3.1.1"
+  tag: "3.1.2"
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []

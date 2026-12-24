@@ -358,7 +358,7 @@ export function clusterControlPort(options: ClusterControlOptions): ClusterPort 
       // term and the byte count would be whichever group the map happened to
       // yield last — and two nodes answering the same request would disagree
       // about a number neither of them can explain.
-      if (held < boundary || (held === boundary && id < reported)) {
+      if (held < boundary || (held === boundary && Math.sign(id.localeCompare(reported)) === -1)) {
         boundary = held;
         // The term at the boundary, not the group's current one: a checkpoint's
         // index and term are a pair, and mixing them would report a position the

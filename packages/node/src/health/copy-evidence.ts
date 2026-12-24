@@ -20,8 +20,7 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, resolve as resolvePath } from 'node:path';
+import { dirname, isAbsolute, join, resolve as resolvePath, sep } from 'node:path';
 
 import type { CopyDiagnosis, CopyEvidence, DiagnoseCopiesOptions, SharedDeclaration } from './diagnose-copies.js';
 import { assertSingleCopies, diagnoseCopies } from './diagnose-copies.js';
@@ -139,8 +138,12 @@ async function readManifest(path: string): Promise<Manifest | null> {
  * package under test, and nothing above it is an extension root. `paths` then puts the subject
  * back in charge of *where* the answer comes from, which is the only thing the diagnosis
  * wanted in the first place.
+ *
+ * The filesystem root rather than `tmpdir()`: a test harness may route `TMPDIR` into the
+ * repository (this package ships one), and Node's self-reference answers from the nearest
+ * manifest before `paths` is consulted. The root has no manifest above it in any layout.
  */
-const probeRequire = createRequire(join(tmpdir(), '__stack_copy_probe__.cjs'));
+const probeRequire = createRequire(join(sep, '__stack_copy_probe__.cjs'));
 
 /**
  * The nearest `package.json` at or above `dir`, choosing by name when given.
@@ -155,15 +158,16 @@ async function nearestManifest(dir: string, name?: string): Promise<{ path: stri
     const path = join(current, 'package.json');
     const manifest = await readManifest(path);
     if (manifest !== null && (name === undefined || manifest.name === name)) return { path, manifest };
-    const parent = dirname(current);
-    if (parent === current) return null;
-    current = parent;
+    current = dirname(current);
   }
   return null;
 }
 
-const versionOf = (manifest: Manifest | null): string =>
-  typeof manifest?.version === 'string' ? manifest.version : '';
+/** A manifest's declared version when it is a string; anything else reads as none. */
+export function versionOf(manifest: { readonly version?: unknown } | null): string {
+  const version = manifest?.version;
+  return typeof version === 'string' ? version : '';
+}
 
 /**
  * The two resolver codes that mean "there is no package here".
@@ -197,9 +201,7 @@ function locateCopy(packageName: string, from: string): string {
   for (let depth = 0; depth < MAX_MANIFEST_DEPTH; depth += 1) {
     const candidate = join(current, 'node_modules', ...segments);
     if (existsSync(join(candidate, 'package.json'))) return candidate;
-    const parent = dirname(current);
-    if (parent === current) return '';
-    current = parent;
+    current = dirname(current);
   }
   return '';
 }
@@ -312,7 +314,7 @@ export async function collectCopyEvidence(options: CollectCopyEvidenceOptions): 
       const unreadable = isUnreadableCopy(answer);
       // The key names the kind as well as the path: an unreadable answer may carry no path,
       // and two subjects that failed over the same directory are two pieces of evidence.
-      const key = `${subject.declaredBy}\u0000${packageName}\u0000${unreadable ? 'unreadable' : 'present'}\u0000${answer.path}`;
+      const key = `${subject.declaredBy}\u0000${packageName}\u0000${unreadable}\u0000${answer.path}`;
       if (seen.has(key)) continue;
       seen.add(key);
       evidence.push({
@@ -365,8 +367,6 @@ export interface CopyDeclarations {
 export async function readCopyDeclarations(evidence: readonly CopyEvidence[]): Promise<CopyDeclarations> {
   const merged = new Map<string, { singleton: boolean; state: Set<string> }>();
   const unknown = new Set<string>();
-  /** A copy's declaration, once read: `null` when the manifest names none. */
-  const read = new Map<string, SharedDeclaration | null>();
 
   for (const copy of evidence) {
     // A copy the resolver could not read is unknown by definition. Reading
@@ -377,17 +377,16 @@ export async function readCopyDeclarations(evidence: readonly CopyEvidence[]): P
       unknown.add(copy.packageName);
       continue;
     }
-    if (!read.has(copy.path)) {
-      const manifest = await readManifest(join(copy.path, 'package.json'));
-      if (manifest === null) unknown.add(copy.packageName);
-      const declaration = manifest?.stack ?? manifest?.novadb;
-      read.set(copy.path, isDeclaration(declaration) ? declaration : null);
+    const manifest = await readManifest(join(copy.path, 'package.json'));
+    if (manifest === null) {
+      unknown.add(copy.packageName);
+      continue;
     }
-    const declared = read.get(copy.path) ?? null;
-    if (declared === null) continue;
+    const declaration = manifest.stack ?? manifest.novadb;
+    if (!isDeclaration(declaration)) continue;
     const entry = merged.get(copy.packageName) ?? { singleton: false, state: new Set<string>() };
-    if (declared.singleton === true) entry.singleton = true;
-    for (const name of declared.moduleScopeState ?? []) entry.state.add(name);
+    if (declaration.singleton === true) entry.singleton = true;
+    for (const name of declaration.moduleScopeState ?? []) entry.state.add(name);
     merged.set(copy.packageName, entry);
   }
 

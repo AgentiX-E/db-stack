@@ -65,7 +65,7 @@ export function dependentsOf(inventory: readonly BackupMetadata[], snapshotId: s
   for (const _round of inventory) {
     for (const snapshot of inventory) {
       const parentId = snapshot.parentSnapshotId;
-      const hasReachedParent = parentId !== undefined && reached.has(parentId);
+      const hasReachedParent = reached.has(parentId as string);
       // `reached` starts with the target's own id, so a snapshot that names itself
       // as its parent finds itself reached here and is skipped: the cascade never
       // deletes its target twice. An explicit "is this the target" test would be a

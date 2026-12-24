@@ -19,6 +19,7 @@ import type { CopyEvidence } from '../../health/diagnose-copies.js';
 import { readCopyDeclarations } from '../../health/copy-evidence.js';
 import type { ExtensionContext, HostContractOffer } from '../ExtensionContext.js';
 import { ExtensionLoadError, createExtensionContext, loadExtension } from '../ExtensionContext.js';
+import { releaseReachGuard } from '../reach-guard.js';
 
 const HOST_CONTRACT = 'db-node.host';
 const EXT = '/app/node_modules/@acme/ext';
@@ -193,3 +194,5 @@ describe('IT-374 — the copy declaration reader reads stack first and falls bac
     expect(read.unknown).toEqual([]);
   });
 });
+
+afterAll(() => releaseReachGuard());

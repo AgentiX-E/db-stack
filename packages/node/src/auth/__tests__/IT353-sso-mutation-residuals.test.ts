@@ -8,12 +8,13 @@
  * detail and each boundary explicitly so the mutants are killed by behaviour
  * rather than by threshold.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { constants, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
 
 import { SSO_CONFORMANCE_FIXTURE, SSO_CONFORMANCE_VECTORS, SSO_ALGORITHMS } from '../sso/index.js';
 import {
   AuditIdentityError,
+  HttpJwksSource,
   JwksCache,
   SsoVerificationError,
   SsoVerifier,
@@ -178,6 +179,40 @@ describe('SsoVerifier refusal details are pinned', () => {
     );
   });
 
+  it('refuses every non-compact or non-object segment before signature work', async () => {
+    const verifier = new SsoVerifier({ jwks: ownJwks });
+    const valid = makeToken(BASE_CLAIMS);
+    const header = b64url(JSON.stringify({ alg: 'RS256', kid: 'rk1' }));
+    const payload = b64url(JSON.stringify(BASE_CLAIMS));
+    await expectRefusal(
+      verifier,
+      request(`${b64url('{not json')}.${payload}.c2ln`),
+      'E_MALFORMED_TOKEN',
+      'token is not a compact JWS',
+    );
+    await expectRefusal(
+      verifier,
+      request(`${header}.${b64url('[1]')}.c2ln`),
+      'E_MALFORMED_TOKEN',
+      'token is not a compact JWS',
+    );
+    await expectRefusal(verifier, request(`${valid}.extra`), 'E_MALFORMED_TOKEN', 'token is not a compact JWS');
+    await expectRefusal(
+      verifier,
+      request(`${valid.slice(0, valid.lastIndexOf('.'))}.!!!`),
+      'E_MALFORMED_TOKEN',
+      'token is not a compact JWS',
+    );
+  });
+
+  it('verifies a token whose claims contain null values', async () => {
+    const verifier = new SsoVerifier({ jwks: ownJwks });
+    const result = await verifier.verify(request(makeToken({ ...BASE_CLAIMS, extra: null })));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.principal.claims['extra']).toBeNull();
+  });
+
   it('names key and signature refusals', async () => {
     const verifier = new SsoVerifier({ jwks: ownJwks });
     await expectRefusal(
@@ -206,6 +241,16 @@ describe('SsoVerifier refusal details are pinned', () => {
       'E_BAD_SIGNATURE',
       'key rk1 cannot verify ES256',
     );
+    // A key that carries the P-256 curve name but not the EC key type is still refused.
+    const misleadingCurve = new SsoVerifier({
+      jwks: new StaticJwksSource([{ ...(rsaKey.jwk as SsoJwk), crv: 'P-256' }]),
+    });
+    await expectRefusal(
+      misleadingCurve,
+      request(rawToken({ alg: 'ES256', kid: 'rk1' }, BASE_CLAIMS)),
+      'E_BAD_SIGNATURE',
+      'key rk1 cannot verify ES256',
+    );
   });
 
   it('names the revocation refusals', async () => {
@@ -219,6 +264,13 @@ describe('SsoVerifier refusal details are pinned', () => {
     });
     await expectRefusal(
       unavailable,
+      request(makeToken(BASE_CLAIMS)),
+      'E_REVOCATION_UNAVAILABLE',
+      'revocation check is unavailable',
+    );
+    const unknown = new SsoVerifier({ jwks: ownJwks, revocation: () => 'unavailable' });
+    await expectRefusal(
+      unknown,
       request(makeToken(BASE_CLAIMS)),
       'E_REVOCATION_UNAVAILABLE',
       'revocation check is unavailable',
@@ -292,6 +344,73 @@ describe('JwksCache boundaries', () => {
       detail: 'key id k1 is not in the JWKS',
     });
   });
+
+  it('keeps the grace window anchored on the original retirement instant', async () => {
+    let clock = 20_000;
+    let keys: SsoJwk[] = [{ kty: 'RSA', n: 'n-one', e: 'AQAB', kid: 'k1', use: 'sig' } as SsoJwk];
+    const source: JwksSource = {
+      async fetchJwks(): Promise<SsoJwksDocument> {
+        return { keys };
+      },
+    };
+    const cache = new JwksCache({ source, ttlMs: 100, rotationGraceMs: 1_000, now: () => clock });
+    expect((await cache.resolve('k1')).kid).toBe('k1');
+
+    // The key leaves the document and is re-seen absent during a later refresh
+    // inside the grace window; that refresh must not restart the grace clock.
+    keys = [];
+    clock = 20_200;
+    expect((await cache.resolve('k1')).kid).toBe('k1');
+    clock = 20_600;
+    expect((await cache.resolve('k1')).kid).toBe('k1');
+
+    // One millisecond past the original retirement instant plus grace the key
+    // is refused even though a restarted clock (20 600 + 1 000) would admit it.
+    clock = 21_201;
+    await expect(cache.resolve('k1')).rejects.toMatchObject({ code: 'E_UNKNOWN_KID' });
+  });
+});
+
+describe('HttpJwksSource timer cleanup', () => {
+  it('clears the request timeout on success and on failure', async () => {
+    vi.useFakeTimers();
+    try {
+      const signals: AbortSignal[] = [];
+      const source = new HttpJwksSource({
+        url: 'https://idp.example/jwks',
+        timeoutMs: 50,
+        fetch: async (_input, init) => {
+          signals.push(init.signal);
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ keys: [{ kty: 'RSA', kid: 'k1' }] }),
+          };
+        },
+      });
+      const document = await source.fetchJwks();
+      expect(document.keys[0]!.kid).toBe('k1');
+      await vi.advanceTimersByTimeAsync(100);
+      expect(signals[0]!.aborted).toBe(false);
+
+      const failing = new HttpJwksSource({
+        url: 'https://idp.example/jwks',
+        timeoutMs: 50,
+        fetch: async (_input, init) => {
+          signals.push(init.signal);
+          throw new Error('network down');
+        },
+      });
+      await expect(failing.fetchJwks()).rejects.toMatchObject({
+        code: 'E_JWKS_UNAVAILABLE',
+        detail: 'JWKS endpoint could not be reached',
+      });
+      await vi.advanceTimersByTimeAsync(100);
+      expect(signals[1]!.aborted).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('AuditIdentity refusal details are pinned', () => {
@@ -329,6 +448,10 @@ describe('AuditIdentity refusal details are pinned', () => {
     expectDetail(validBlock({ audience: [] }), 'audience must be a non-empty string or string array');
     expectDetail(validBlock({ claims: [] }), 'claims must be an object');
     expectDetail(validBlock({ claimsDigest: 'ABC' }), 'claimsDigest must be a lowercase sha-256 hex digest');
+    expectDetail(
+      validBlock({ claimsDigest: { toString: () => 'a'.repeat(64) } }),
+      'claimsDigest must be a lowercase sha-256 hex digest',
+    );
     expectDetail(validBlock({ verifiedWith: 'k1' }), 'verifiedWith must be an object');
     expectDetail(validBlock({ verifiedWith: { kid: 'k1' } }), 'verifiedWith must name kid and alg');
     expectDetail(validBlock({ verifiedAt: Number.NaN }), 'verifiedAt must be a finite epoch millisecond value');
@@ -349,6 +472,9 @@ describe('AuditIdentity refusal details are pinned', () => {
     const principal: SsoPrincipal = result.principal;
 
     expect(() => identityBlockFromPrincipal(principal, { verifiedAt: Number.NaN })).toThrowError(
+      'verifiedAt must be a finite epoch millisecond value',
+    );
+    expect(() => identityBlockFromPrincipal(principal, { verifiedAt: Number.NaN, redactedClaims: [''] })).toThrowError(
       'verifiedAt must be a finite epoch millisecond value',
     );
     expect(() => identityBlockFromPrincipal(principal, { verifiedAt: NOW_MS, redactedClaims: [''] })).toThrowError(
@@ -376,5 +502,13 @@ describe('AuditIdentity refusal details are pinned', () => {
     expect(() => identityKeyRotatedEvent({ actor: '', added: [], retired: [] })).toThrowError(
       'actor must be a non-empty string',
     );
+  });
+
+  it('freezes nested claims and admits null claim values', () => {
+    const block = validateAuditIdentityBlock(validBlock({ claims: { nested: { level: 1 }, list: [1], nil: null } }));
+    expect(Object.isFrozen(block)).toBe(true);
+    expect(Object.isFrozen(block.claims)).toBe(true);
+    expect(Object.isFrozen(block.claims['nested'])).toBe(true);
+    expect(block.claims['nil']).toBeNull();
   });
 });

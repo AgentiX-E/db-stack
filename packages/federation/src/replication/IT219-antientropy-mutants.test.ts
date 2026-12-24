@@ -707,3 +707,57 @@ describe('AntiEntropy — the ranges findDiffRanges lists', () => {
     expect(await ae.findDiffRanges(await ae.buildMerkleTree())).toEqual([{ start: '', end: '\uffff' }]);
   });
 });
+
+describe('IT-392 anti-entropy hash, tie-break and timer boundaries', () => {
+  it('breaks a locale tie between canonically equal keys at both range ends', async () => {
+    const leftKey = '\u00c4';
+    const rightKey = 'A\u0308';
+    expect(leftKey.localeCompare(rightKey)).toBe(0);
+    expect(leftKey).not.toBe(rightKey);
+    expect(prefixOf(leftKey, 1)).toBe('0');
+    expect(prefixOf(rightKey, 1)).toBe('1');
+
+    const store = new Store();
+    store.put(entry(leftKey, 'left'));
+    store.put(entry(rightKey, 'right'));
+    const tree = await antiEntropy(store, 1).buildMerkleTree();
+
+    expect(tree.left?.rangeStart).toBe(leftKey);
+    expect(tree.right?.rangeStart).toBe(rightKey);
+    expect(tree.rangeStart).toBe(leftKey);
+    expect(tree.rangeEnd).toBe(leftKey);
+  });
+
+  it('feeds the bucket prefix into the leaf hash', async () => {
+    const key = bucketOf('hash-prefix', 2, '10')[0]!;
+    const store = new Store();
+    store.put(entry(key, 'value'));
+    const digest = await antiEntropy(store, 2).buildDigest();
+    const leaf = digest.leaves.find((item) => item.prefix === '10')!;
+    const expected = createHash('sha256').update('10').update(key).update('value').digest('hex');
+    expect(leaf.hash).toBe(expected);
+  });
+
+  it('records a sweep rejected by the timer callback instead of dropping it', async () => {
+    const ae = antiEntropy(new Store(), 1);
+    const timer = { unref: vi.fn() } as unknown as ReturnType<typeof setInterval>;
+    const setSpy = vi
+      .spyOn(globalThis, 'setInterval')
+      .mockImplementation((() => timer) as unknown as typeof setInterval);
+    const clearSpy = vi.spyOn(globalThis, 'clearInterval').mockImplementation(() => undefined);
+    try {
+      const sync = vi.spyOn(ae, 'syncAll').mockRejectedValue(new Error('sweep failed'));
+      await ae.start();
+      expect(timer.unref).toHaveBeenCalled();
+      const callback = setSpy.mock.calls[0]![0] as () => void;
+      callback();
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(sync).toHaveBeenCalled();
+      expect(ae.getLastError()).toContain('sweep failed');
+      await ae.stop();
+    } finally {
+      setSpy.mockRestore();
+      clearSpy.mockRestore();
+    }
+  });
+});

@@ -5,6 +5,30 @@ All notable changes to @agentix-e/db-federation will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.2] — 2026-12-24
+
+### Fixed
+
+- **Closed the remaining mutation survivors across federation carriage, split-brain and
+  snapshot bootstrap.** Targeted mutation on every federation source file reads 100 %
+  (2 723 killed, 24 recorded timeouts, 0 survived, 0 no-coverage) and the `IT-392` boundary
+  suites pin the exact wire, fence, mirror, relay, split-brain and anti-entropy sentences.
+- **Carriage wire and mirror.** `CarriedRecord` validates the marker/version/kind and every
+  audit envelope, artifact digest and size field with one guard per shape; `CarriageInbox`
+  preserves the per-home LSN continuity and duplicate counters, rejects a wrong digest/size
+  with the named mismatch, and sorts mirrored audits and artifacts deterministically by
+  LSN/digest; `CarriageFence` reports the exact promotion, home, epoch and lease refusals.
+- **Carriage relay and delivery.** `CarriageRelay` sends artifacts under the artifact kind
+  with the relay home/epoch, clears the ack timer on stop, unrefs its pump, refuses
+  non-object transport errors with the delivery sentence and accounts pending/refused
+  stats; `DCSplitBrainDetector` and `SnapshotBootstrap` enforce their pair, queue, cursor
+  and timer boundaries; anti-entropy comparison uses deterministic hash/tie-break ordering.
+
+### Changed
+
+- **Synchronized version line release.** Ships at 3.1.2 with `db-extension`, `db-node` and
+  `db-cluster` so the stack keeps one version line.
+
 ## [3.1.1] — 2026-12-24
 
 ### Fixed

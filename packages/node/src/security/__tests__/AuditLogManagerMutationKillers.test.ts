@@ -125,6 +125,27 @@ describe('AUD-MK: retention / autoStart / query / flush', () => {
     expect(cats).toEqual(['compliance', 'connection', 'security']);
   });
 
+  it('sorts by sequence in both directions and treats limit one as one row', async () => {
+    for (let index = 0; index < 4; index += 1) {
+      await logger.log(makePartial({ action: `SEQ_${index}` }));
+    }
+    // Stored out of sequence order: a comparator that adds the operands instead of
+    // subtracting them is always positive, and leaves an already-ordered array in place.
+    const stored = Reflect.get(logger, 'events') as unknown[];
+    stored.reverse();
+    const ascending = await logger.query({ sortBy: 'seq', sortDir: 'asc' });
+    expect(ascending.map((event) => event.seq)).toEqual([1, 2, 3, 4]);
+    const descending = await logger.query({ sortBy: 'seq', sortDir: 'desc' });
+    expect(descending.map((event) => event.seq)).toEqual([4, 3, 2, 1]);
+    stored.reverse();
+
+    const one = await logger.query({ limit: 1 });
+    expect(one).toHaveLength(1);
+    expect(one[0]!.seq).toBe(1);
+    const none = await logger.query({ limit: 0 });
+    expect(none).toEqual([]);
+  });
+
   it('L249: flush creates the parent directory recursively', async () => {
     const deep = path.join(os.tmpdir(), `audit-deep-${Date.now()}`, 'nested', 'sub', 'log.jsonl');
     const mgr = new AuditLogManager({ logFilePath: deep, autoStart: false });

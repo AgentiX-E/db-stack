@@ -79,14 +79,10 @@ export interface ClusterRolloutPlan {
 export class ClusterRolloutPlanner {
   plan(input: RolloutPlanningInput): ClusterRolloutPlan {
     const byId = new Map(input.members.map((member) => [member.id, member]));
-    const unplanned: SkippedItem[] = [];
-    const candidates: ClusterMember[] = [];
-
-    for (const id of input.nodes) {
-      const member = byId.get(id);
-      if (member) candidates.push(member);
-      else unplanned.push({ id, reason: 'not a member of this group' });
-    }
+    const candidates = input.nodes.filter((id) => byId.has(id)).map((id) => byId.get(id) as ClusterMember);
+    const unplanned: SkippedItem[] = input.nodes
+      .filter((id) => !byId.has(id))
+      .map((id) => ({ id, reason: 'not a member of this group' }));
 
     const voters = votersOf(input.members).length;
     const budget = tolerableFailures(voters);
@@ -198,8 +194,10 @@ export class ClusterRolloutPlanner {
         const percent = typeof input.batchSize === 'number' && input.batchSize > 0 ? input.batchSize : 20;
         return Math.max(1, Math.ceil((remaining * percent) / 100));
       }
-      case 'fixed_size':
-        return typeof input.batchSize === 'number' && input.batchSize >= 1 ? Math.floor(input.batchSize) : 1;
+      case 'fixed_size': {
+        const size = typeof input.batchSize === 'number' ? Math.floor(input.batchSize) : 1;
+        return Number.isNaN(size) ? 1 : Math.max(1, size);
+      }
       default:
         // A strategy string this version does not know. Answering one node at a
         // time would be a silent, plausible plan for a strategy that may have

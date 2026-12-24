@@ -32,7 +32,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { BackupManager, compareLsn } from '../impl/BackupManager.js';
+import { BackupManager, compareLsn, completedOldestFirst } from '../impl/BackupManager.js';
 import { DirectoryBackupSource } from '../impl/DirectoryBackupSource.js';
 import { InMemoryStorageBackend } from '../impl/InMemoryStorageBackend.js';
 import { inventoryKey, serializeRecord } from '../impl/inventory.js';
@@ -173,6 +173,40 @@ describe('IT-324: compareLsn decides when a position is decimal and when it is n
   });
 });
 
+describe('IT-324: the completed order is decided by time and then by id', () => {
+  const snapshot = (id: string, createdAt: string, state: BackupMetadata['state'] = 'completed'): BackupMetadata => ({
+    snapshotId: id,
+    type: 'full',
+    state,
+    createdAt,
+    sizeBytes: 1,
+    fileCount: 1,
+    location: `backups/full/${id}.artifact`,
+  });
+
+  it('sorts completed snapshots oldest first, breaking the tie by id, in either input order', () => {
+    const snapshots = [
+      snapshot('snap-a-newest', '2026-01-03T00:00:00.000Z'),
+      snapshot('snap-z-oldest', '2026-01-01T00:00:00.000Z'),
+      snapshot('tie-z', '2026-01-02T00:00:00.000Z'),
+      snapshot('tie-a', '2026-01-02T00:00:00.000Z'),
+      snapshot('snap-m', '2026-01-02T12:00:00.000Z'),
+      snapshot('draft', '2025-12-31T00:00:00.000Z', 'in-progress'),
+    ];
+    const expected = ['snap-z-oldest', 'tie-a', 'tie-z', 'snap-m', 'snap-a-newest'];
+    expect(completedOldestFirst(snapshots).map((item) => item.snapshotId)).toEqual(expected);
+    expect(completedOldestFirst([...snapshots].reverse()).map((item) => item.snapshotId)).toEqual(expected);
+    expect(completedOldestFirst([snapshots[2]!, snapshots[3]!]).map((item) => item.snapshotId)).toEqual([
+      'tie-a',
+      'tie-z',
+    ]);
+    expect(completedOldestFirst([snapshots[3]!, snapshots[2]!]).map((item) => item.snapshotId)).toEqual([
+      'tie-a',
+      'tie-z',
+    ]);
+  });
+});
+
 // ── verifyLogHorizon: which snapshot is chosen ──────────────────────────
 
 describe('IT-324: verifyLogHorizon chooses the oldest completed snapshot', () => {
@@ -204,6 +238,24 @@ describe('IT-324: verifyLogHorizon chooses the oldest completed snapshot', () =>
   it('breaks a timestamp tie by snapshot id, not by listing order', async () => {
     await seed('snap-z', { createdAt: '2026-01-01T00:00:00.000Z', content: 'z' });
     await seed('snap-a', { createdAt: '2026-01-01T00:00:00.000Z', content: 'a' });
+    const rehearsed: string[] = [];
+    await manager(
+      source({
+        declaredMs: 10,
+        drill: async (artifactPath) => {
+          const bytes = readFileSync(artifactPath, 'utf8');
+          rehearsed.push(bytes);
+          return { actualHorizonMs: 10 };
+        },
+      }),
+    ).verifyLogHorizon();
+
+    expect(rehearsed).toEqual(['a']);
+  });
+
+  it('breaks a timestamp tie when the listing order matches the id order', async () => {
+    await seed('snap-a', { createdAt: '2026-01-01T00:00:00.000Z', content: 'a' });
+    await seed('snap-z', { createdAt: '2026-01-01T00:00:00.000Z', content: 'z' });
     const rehearsed: string[] = [];
     await manager(
       source({

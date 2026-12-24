@@ -214,16 +214,21 @@ export class CarriageInbox {
   verify(): CarriageMirrorVerification {
     const homes: CarriageHomeSummary[] = [];
     for (const home of [...this.#lastLsn.keys()].sort()) {
+      // LSNs arrive in order per home, so insertion order is the sequence order and
+      // the continuity claim is a count: a contiguous run covers exactly as many
+      // positions as its distance from first to last.
       const lsns = [...this.#audits.keys()]
         .filter((key) => key.startsWith(`${home}:`))
-        .map((key) => this.#audits.get(key)!.lsn)
-        .sort((left, right) => left - right);
+        .map((key) => this.#audits.get(key)!.lsn);
+      const entries = lsns.length;
+      const firstLsn = lsns[0]!;
+      const lastLsn = lsns[entries - 1]!;
       homes.push({
         home,
-        entries: lsns.length,
-        firstLsn: lsns[0]!,
-        lastLsn: lsns[lsns.length - 1]!,
-        contiguous: lsns.every((lsn, index) => lsn === index + 1),
+        entries,
+        firstLsn,
+        lastLsn,
+        contiguous: entries === lastLsn - firstLsn + 1,
       });
     }
     return {

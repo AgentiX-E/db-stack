@@ -56,7 +56,7 @@ const SEVERITIES: ReadonlySet<string> = new Set(['info', 'warning', 'error', 'cr
 const HEX_DIGEST = /^[0-9a-f]{64}$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  return Object.prototype.toString.call(value) === '[object Object]';
 }
 
 function isNonEmptyString(value: unknown): value is string {
@@ -95,15 +95,13 @@ export function encodeAudit(command: AuditCommand): string {
  * the payload consensus proposed rather than an `ApplyEntry`.
  */
 export function auditPayload(proposed: string): string | null {
-  let parsed: unknown;
   try {
-    parsed = JSON.parse(proposed);
+    const parsed = JSON.parse(proposed) as Record<string, unknown>;
+    if (parsed['command'] !== AUDIT_ENTRY_TYPE && parsed['type'] !== AUDIT_ENTRY_TYPE) return null;
+    return typeof parsed['data'] === 'string' ? parsed['data'] : null;
   } catch {
     return null;
   }
-  if (!isRecord(parsed)) return null;
-  if (parsed['command'] !== AUDIT_ENTRY_TYPE && parsed['type'] !== AUDIT_ENTRY_TYPE) return null;
-  return typeof parsed['data'] === 'string' ? parsed['data'] : null;
 }
 
 /**
@@ -113,31 +111,29 @@ export function auditPayload(proposed: string): string | null {
  * unreadable shape is consumed and counted as discarded rather than handed to the engine.
  */
 export function decodeAudit(data: string): AuditCommand | AuditDecodeFailure {
-  let parsed: unknown;
   try {
-    parsed = JSON.parse(data);
+    const parsed = JSON.parse(data) as Record<string, unknown>;
+    const marker = parsed[AUDIT_MARKER];
+    if (marker === undefined) return 'marker';
+    if (marker !== AUDIT_VERSION) return 'version';
+    const { id, op, writer, idempotencyKey, causalParentHash, epoch, entry } = parsed;
+    if (!isNonEmptyString(id) || op !== 'append') return 'shape';
+    if (!isNonEmptyString(writer) || !isNonEmptyString(idempotencyKey)) return 'shape';
+    if (causalParentHash !== null && !HEX_DIGEST.test(causalParentHash as string)) {
+      return 'shape';
+    }
+    if (!Number.isInteger(epoch) || (epoch as number) < 0) return 'shape';
+    if (!isDraft(entry)) return 'shape';
+    return {
+      id,
+      op,
+      writer,
+      idempotencyKey,
+      causalParentHash: causalParentHash as string | null,
+      epoch: epoch as number,
+      entry: entry as AuditEntryDraft,
+    };
   } catch {
     return 'marker';
   }
-  if (!isRecord(parsed)) return 'marker';
-  const marker = parsed[AUDIT_MARKER];
-  if (marker === undefined) return 'marker';
-  if (marker !== AUDIT_VERSION) return 'version';
-  const { id, op, writer, idempotencyKey, causalParentHash, epoch, entry } = parsed;
-  if (!isNonEmptyString(id) || op !== 'append') return 'shape';
-  if (!isNonEmptyString(writer) || !isNonEmptyString(idempotencyKey)) return 'shape';
-  if (causalParentHash !== null && (typeof causalParentHash !== 'string' || !HEX_DIGEST.test(causalParentHash))) {
-    return 'shape';
-  }
-  if (typeof epoch !== 'number' || !Number.isInteger(epoch) || epoch < 0) return 'shape';
-  if (!isDraft(entry)) return 'shape';
-  return {
-    id,
-    op,
-    writer,
-    idempotencyKey,
-    causalParentHash,
-    epoch,
-    entry: entry as AuditEntryDraft,
-  };
 }

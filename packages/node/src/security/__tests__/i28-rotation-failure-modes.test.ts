@@ -242,6 +242,14 @@ describe('KeyRotationManager — schedule trigger', () => {
 
     expect(await manager.checkPolicies()).toEqual([]);
     expect((await manager.getState('unrecognised'))!.nextRotationDue).toBeNull();
+
+    // The evaluator itself answers the boolean `false`; a missing default arm returned
+    // `undefined`, which the scheduler's `if` could not tell apart from `false`.
+    const internals = manager as unknown as {
+      _isDue(policy: KeyRotationPolicy, state: unknown, now: number, monotonicNow: number): boolean;
+    };
+    const state = await manager.getState('unrecognised');
+    expect(internals._isDue(policy, state, Date.now(), Date.now())).toBe(false);
   });
 
   it('is not due before its next slot and due one hour later', async () => {

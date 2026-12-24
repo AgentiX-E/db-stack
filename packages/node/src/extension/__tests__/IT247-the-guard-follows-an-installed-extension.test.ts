@@ -19,10 +19,11 @@
  * @module @agentix-e/db-node/extension/__tests__/IT247-the-guard-follows-an-installed-extension
  */
 
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 
 import type { ExtensionContext } from '../ExtensionContext.js';
 import { ExtensionLoadError, createExtensionContext, loadExtension } from '../ExtensionContext.js';
+import { releaseReachGuard } from '../reach-guard.js';
 
 const context = (): ExtensionContext => createExtensionContext({ host: { name: 'it247-host', version: '1.0.0' } });
 
@@ -96,6 +97,16 @@ describe('IT-247 — an extension that is installed is still an extension', () =
     await expect(loadExtension('/app/node_modules/@acme/ext/index.js', context(), io)).resolves.toBeDefined();
   });
 
+  it('does not follow a parent specifier whose relative answer is exactly the parent directory', async () => {
+    const io = virtualIo({
+      '/app/node_modules/@acme/ext/package.json': manifest(),
+      '/app/node_modules/@acme/ext/index.js': "require('..');\nexports.activate = () => ({});\n",
+      '/app/node_modules/@acme.js': coreRequire(),
+    });
+
+    await expect(loadExtension('/app/node_modules/@acme/ext/index.js', context(), io)).resolves.toBeDefined();
+  });
+
   it('keeps the package root when the entry sits two levels down and no manifest is readable', async () => {
     // No `package.json` anywhere: the root falls back to the entry's own directory, so a
     // sibling is followed and a `../` is not.
@@ -109,3 +120,5 @@ describe('IT-247 — an extension that is installed is still an extension', () =
     await expect(attempt).rejects.toMatchObject({ code: 'E_EXTENSION_IMPORTS_CORE' });
   });
 });
+
+afterAll(() => releaseReachGuard());

@@ -443,6 +443,40 @@ describe('named identity audit events', () => {
     expect(() => identityKeyRotatedEvent({ actor: '', added: [], retired: [] })).toThrowError(AuditIdentityError);
   });
 
+  it('omits traceId entirely when none is supplied and keeps it when supplied', async () => {
+    const principal = await verifiedPrincipal();
+    const error = new SsoVerificationError('E_BAD_SIGNATURE', 'bad', {
+      segments: 3,
+      alg: 'RS256',
+      kid: 'k1',
+      bytes: 9,
+    });
+    const events = [
+      identityVerifySuccessEvent({ principal, verifiedAt: FIXTURE.nowMs }),
+      identityVerifyFailureEvent({ error }),
+      identityAuthorizeEvent({
+        actor: 'actor',
+        resource: 'novadb.table:orders',
+        decision: 'permit',
+        policyIds: ['policy-1'],
+        claimsDigest: principal.claimsDigest,
+      }),
+      identityAttributeChangedEvent({
+        subject: 'user-1',
+        source: 'idp',
+        priorDigest: 'a'.repeat(64),
+        nextDigest: 'b'.repeat(64),
+      }),
+      identityKeyRotatedEvent({ actor: 'admin', added: [], retired: [] }),
+    ];
+    for (const event of events) {
+      expect(Object.hasOwn(event, 'traceId')).toBe(false);
+    }
+    expect(
+      Object.hasOwn(identityKeyRotatedEvent({ actor: 'admin', added: [], retired: [], traceId: 't-1' }), 'traceId'),
+    ).toBe(true);
+  });
+
   it('every event conforms to WriteAuditEntryOptions', () => {
     const error = new SsoVerificationError('E_BAD_SIGNATURE', 'bad', {
       segments: 3,

@@ -25,6 +25,7 @@ import { createPublicKey, verify } from 'node:crypto';
 import { canonicalJson, chainDigest } from '../../audit/impl/auditChain.js';
 import { SsoVerificationError, type SsoFailureCode, type SsoTokenShape } from './SsoErrors.js';
 import { JwksCache, type JwksSource, type SsoJwk } from './SsoJwks.js';
+import { deepFreeze } from '../freeze.js';
 
 /** Algorithms the product verifier can check (RFC 8725 asymmetric family). */
 export const SSO_ALGORITHMS = ['RS256', 'ES256', 'PS256'] as const;
@@ -105,7 +106,7 @@ export interface SsoVerifierOptions {
 }
 
 interface ParsedJws {
-  header: { alg: string; kid?: string };
+  header: { alg: string; kid: string | undefined };
   payload: Record<string, unknown>;
   signature: string;
   signingInput: string;
@@ -114,14 +115,13 @@ interface ParsedJws {
 /** Decode one base64url JSON object segment, or null for any other shape. */
 function decodeRecordSegment(segment: string): Record<string, unknown> | null {
   if (!BASE64URL_SEGMENT.test(segment)) return null;
-  let parsed: unknown;
   try {
-    parsed = JSON.parse(Buffer.from(segment, 'base64url').toString('utf8')) as unknown;
+    const parsed: unknown = JSON.parse(Buffer.from(segment, 'base64url').toString('utf8')) as unknown;
+    if (typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return parsed as Record<string, unknown>;
   } catch {
     return null;
   }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-  return parsed as Record<string, unknown>;
 }
 
 /** What a token looks like on the wire, without any of its content. */
@@ -140,9 +140,10 @@ function parseJws(token: string): ParsedJws | null {
   const parts = token.split('.');
   if (parts.length !== 3) return null;
   const [headerPart, payloadPart, signaturePart] = parts as [string, string, string];
-  if (!BASE64URL_SEGMENT.test(headerPart) || !BASE64URL_SEGMENT.test(payloadPart) || !BASE64URL.test(signaturePart)) {
-    return null;
-  }
+  if (!BASE64URL.test(signaturePart)) return null;
+  // Both segments are decoded as JSON objects below; `decodeRecordSegment` refuses
+  // any segment that is not a non-empty base64url JSON object, so a separate
+  // segment-shape test here would only restate it.
   const header = decodeRecordSegment(headerPart);
   const payload = decodeRecordSegment(payloadPart);
   if (header === null || payload === null) return null;
@@ -151,21 +152,11 @@ function parseJws(token: string): ParsedJws | null {
   const kid = header['kid'];
   if (kid !== undefined && typeof kid !== 'string') return null;
   return {
-    header: { alg, kid: typeof kid === 'string' ? kid : undefined },
+    header: { alg, kid },
     payload,
     signature: signaturePart,
     signingInput: `${headerPart}.${payloadPart}`,
   };
-}
-
-function deepFreeze<T>(value: T): T {
-  if (value !== null && typeof value === 'object') {
-    for (const key of Object.keys(value as Record<string, unknown>)) {
-      deepFreeze((value as Record<string, unknown>)[key]);
-    }
-    Object.freeze(value);
-  }
-  return value;
 }
 
 /** Key type fit before any cryptographic operation. */
@@ -237,8 +228,12 @@ export class SsoVerifier {
     const parsed = parseJws(request.token);
     if (parsed === null) return fail('E_MALFORMED_TOKEN', 'token is not a compact JWS', shape);
 
-    const allowed = request.algorithms ?? [];
-    if (!allowed.includes(parsed.header.alg) || !(SSO_ALGORITHMS as readonly string[]).includes(parsed.header.alg)) {
+    const allowed: readonly string[] | undefined = request.algorithms;
+    if (
+      allowed === undefined ||
+      !allowed.includes(parsed.header.alg) ||
+      !(SSO_ALGORITHMS as readonly string[]).includes(parsed.header.alg)
+    ) {
       return fail('E_ALGORITHM_NOT_ALLOWED', `algorithm ${parsed.header.alg} is not in the allow-list`, shape);
     }
     const kid = parsed.header.kid;
@@ -270,10 +265,8 @@ export class SsoVerifier {
       return fail('E_MALFORMED_TOKEN', 'token has no numeric exp', shape);
     }
     const expSeconds = exp as number;
-    const skew =
-      Number.isFinite(request.clockSkewSeconds) && (request.clockSkewSeconds as number) > 0
-        ? (request.clockSkewSeconds as number)
-        : 0;
+    const requestedSkew = Number.isFinite(request.clockSkewSeconds) ? (request.clockSkewSeconds as number) : 0;
+    const skew = Math.max(0, requestedSkew);
     const nowSeconds = request.nowMs / 1000;
     if (nowSeconds >= expSeconds + skew) return fail('E_TOKEN_EXPIRED', 'token has expired', shape);
     const nbf = claims['nbf'];
@@ -311,14 +304,13 @@ export class SsoVerifier {
       expiresAt: expSeconds * 1000,
     });
     if (this.revocation !== undefined) {
-      let verdict: SsoRevocationVerdict;
       try {
-        verdict = await this.revocation({ principal, token: request.token });
+        const verdict = await this.revocation({ principal, token: request.token });
+        if (verdict === 'revoked') return fail('E_TOKEN_REVOKED', 'token has been revoked', shape);
+        if (verdict !== 'active') {
+          return fail('E_REVOCATION_UNAVAILABLE', 'revocation check is unavailable', shape);
+        }
       } catch {
-        return fail('E_REVOCATION_UNAVAILABLE', 'revocation check is unavailable', shape);
-      }
-      if (verdict === 'revoked') return fail('E_TOKEN_REVOKED', 'token has been revoked', shape);
-      if (verdict !== 'active') {
         return fail('E_REVOCATION_UNAVAILABLE', 'revocation check is unavailable', shape);
       }
     }

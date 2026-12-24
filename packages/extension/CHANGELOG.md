@@ -5,6 +5,14 @@ All notable changes to `@agentix-e/db-extension` are recorded here. The format f
 semantic versioning: this is a contract, so a type that changes shape is a major
 release even when nothing runs.
 
+## [3.1.2] — 2026-12-24
+
+### Changed
+
+- **Synchronized version line release.** No API or behavioural change in this package; it
+  ships at 3.1.2 with `db-node`, `db-cluster` and `db-federation` so the stack keeps one
+  version line.
+
 ## [3.1.1] — 2026-12-24
 
 ### Changed

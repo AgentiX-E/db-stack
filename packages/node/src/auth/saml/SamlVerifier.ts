@@ -21,6 +21,7 @@
 
 import { SignedXml } from 'xml-crypto';
 
+import { deepFreeze } from '../freeze.js';
 import { ssoClaimsDigest } from '../sso/SsoVerifier.js';
 import type { SsoPrincipal } from '../sso/SsoVerifier.js';
 import { SamlVerificationError, type SamlFailureCode, type SamlResponseShape } from './SamlErrors.js';
@@ -31,6 +32,8 @@ import {
   type SamlSigningCertificate,
 } from './SamlMetadata.js';
 import {
+  SamlXmlError,
+  attributeOf,
   childrenNamed,
   decodeStrictBase64,
   descendantsNamed,
@@ -39,7 +42,6 @@ import {
   onlyChildNamed,
   parseSamlInstant,
   parseSamlXml,
-  SamlXmlError,
 } from './SamlXml.js';
 import { TextDecoder } from 'node:util';
 
@@ -164,16 +166,6 @@ function snapshotShape(shape: ShapeDraft): SamlResponseShape {
   });
 }
 
-function deepFreeze<T>(value: T): T {
-  if (value !== null && typeof value === 'object') {
-    for (const key of Object.keys(value as Record<string, unknown>)) {
-      deepFreeze((value as Record<string, unknown>)[key]);
-    }
-    Object.freeze(value);
-  }
-  return value;
-}
-
 function mergeAttributeValues(
   existing: string | readonly string[] | undefined,
   values: string[],
@@ -189,8 +181,7 @@ function findDuplicateId(root: Element): string | null {
   const ids = new Map<string, Element>();
   const visit = (element: Element): string | null => {
     for (const name of ['ID', 'Id', 'id']) {
-      if (!element.hasAttribute(name)) continue;
-      const value = element.getAttribute(name) as string;
+      const value = attributeOf(element, name);
       if (value.length === 0) continue;
       const prior = ids.get(value);
       if (prior !== undefined && prior !== element) return value;
@@ -206,7 +197,7 @@ function findDuplicateId(root: Element): string | null {
 }
 
 function attributeText(element: Element, name: string): string {
-  return element.getAttribute(name) as string;
+  return attributeOf(element, name);
 }
 
 interface SignatureVerdict {
@@ -247,7 +238,7 @@ export class SamlVerifier {
   async verify(request: SamlVerifyRequest): Promise<SamlVerifyResult> {
     const raw = request.samlResponse;
     const shape: ShapeDraft = {
-      bytes: typeof raw === 'string' ? Buffer.byteLength(raw, 'utf8') : 0,
+      bytes: typeof raw === 'string' ? Buffer.byteLength(raw) : 0,
       root: null,
       assertions: 0,
       signatures: 0,
@@ -280,6 +271,9 @@ export class SamlVerifier {
       return refuse(refusal.problem === 'unsafe' ? 'E_SAML_UNSAFE_XML' : 'E_SAML_MALFORMED', refusal.detail);
     }
     const root = document.documentElement;
+    if (root === null) {
+      return refuse('E_SAML_MALFORMED', 'SAML Response carries no document element');
+    }
     shape.root = root.localName;
     if (root.localName !== 'Response' || root.namespaceURI !== PROTOCOL_NS) {
       return refuse('E_SAML_MALFORMED', 'root element is not samlp:Response');
@@ -304,12 +298,12 @@ export class SamlVerifier {
     if (assertion.getAttribute('Version') !== '2.0') {
       return refuse('E_SAML_MALFORMED', 'Assertion Version is not 2.0');
     }
-    const responseId = root.getAttribute('ID');
-    const assertionId = assertion.getAttribute('ID');
-    if (responseId === null || responseId.length === 0) {
+    const responseId = attributeOf(root, 'ID');
+    const assertionId = attributeOf(assertion, 'ID');
+    if (responseId.length === 0) {
       return refuse('E_SAML_MALFORMED', 'Response carries no ID');
     }
-    if (assertionId === null || assertionId.length === 0) {
+    if (assertionId.length === 0) {
       return refuse('E_SAML_MALFORMED', 'Assertion carries no ID');
     }
 
@@ -340,7 +334,9 @@ export class SamlVerifier {
       return refuse('E_SAML_METADATA_UNAVAILABLE', failure.detail);
     }
 
-    const verifiedSignatures: Array<SignatureVerdict & { readonly parent: 'response' | 'assertion' }> = [];
+    // Both signature slots are checked. When an Assertion signature is present it is the
+    // primary signer reported on the principal; otherwise the Response signature is.
+    let primary: SignatureVerdict | undefined;
     for (const signature of responseSignatures) {
       const verdict = this.verifyOneSignature(
         signature,
@@ -350,7 +346,7 @@ export class SamlVerifier {
         xml,
       );
       if (!verdict.ok) return refuse(verdict.code, verdict.detail);
-      verifiedSignatures.push({ ...verdict, parent: 'response' });
+      primary = verdict;
     }
     for (const signature of assertionSignatures) {
       const verdict = this.verifyOneSignature(
@@ -361,16 +357,16 @@ export class SamlVerifier {
         xml,
       );
       if (!verdict.ok) return refuse(verdict.code, verdict.detail);
-      verifiedSignatures.push({ ...verdict, parent: 'assertion' });
+      primary = verdict;
     }
-    const primary = verifiedSignatures.find((entry) => entry.parent === 'assertion') ?? verifiedSignatures[0]!;
+    const signer = primary!;
 
     const statusElements = childrenNamed(root, 'Status', PROTOCOL_NS);
     if (statusElements.length !== 1) return refuse('E_SAML_MALFORMED', 'Response carries no single Status');
     const statusCodes = childrenNamed(statusElements[0]!, 'StatusCode', PROTOCOL_NS);
     if (statusCodes.length !== 1) return refuse('E_SAML_MALFORMED', 'Status carries no single StatusCode');
-    const statusValue = statusCodes[0]!.getAttribute('Value');
-    if (statusValue === null || statusValue.length === 0) {
+    const statusValue = attributeOf(statusCodes[0]!, 'Value');
+    if (statusValue.length === 0) {
       return refuse('E_SAML_MALFORMED', 'StatusCode carries no Value');
     }
     if (statusValue !== STATUS_SUCCESS) {
@@ -393,38 +389,30 @@ export class SamlVerifier {
       return refuse('E_SAML_DESTINATION_MISMATCH', 'Response destination does not match');
     }
     if (request.expectedInResponseTo !== undefined) {
-      const responseInResponseTo = root.getAttribute('InResponseTo');
-      if (
-        responseInResponseTo !== null &&
-        responseInResponseTo.length > 0 &&
-        responseInResponseTo !== request.expectedInResponseTo
-      ) {
+      const responseInResponseTo = attributeOf(root, 'InResponseTo');
+      if (responseInResponseTo.length > 0 && responseInResponseTo !== request.expectedInResponseTo) {
         return refuse('E_SAML_IN_RESPONSE_TO_MISMATCH', 'Response InResponseTo does not match');
       }
     }
 
-    const responseIssueInstantRaw = root.getAttribute('IssueInstant');
-    if (
-      responseIssueInstantRaw !== null &&
-      responseIssueInstantRaw.length > 0 &&
-      parseSamlInstant(responseIssueInstantRaw) === null
-    ) {
+    const responseIssueInstantRaw = attributeOf(root, 'IssueInstant');
+    if (responseIssueInstantRaw.length > 0 && parseSamlInstant(responseIssueInstantRaw) === null) {
       return refuse('E_SAML_MALFORMED', 'Response IssueInstant is not a valid SAML instant');
     }
 
-    const issueInstantRaw = assertion.getAttribute('IssueInstant');
+    const issueInstantRaw = attributeOf(assertion, 'IssueInstant');
     let issueInstantMs: number | null = null;
-    if (issueInstantRaw !== null && issueInstantRaw.length > 0) {
+    if (issueInstantRaw.length > 0) {
       issueInstantMs = parseSamlInstant(issueInstantRaw);
       if (issueInstantMs === null) {
         return refuse('E_SAML_MALFORMED', 'Assertion IssueInstant is not a valid SAML instant');
       }
     }
 
-    const skewSeconds =
-      Number.isFinite(request.clockSkewSeconds) && (request.clockSkewSeconds as number) > 0
-        ? (request.clockSkewSeconds as number)
-        : 0;
+    const skewSeconds = Math.max(
+      0,
+      Number.isFinite(request.clockSkewSeconds) ? (request.clockSkewSeconds as number) : 0,
+    );
     const skewMs = skewSeconds * 1000;
 
     const conditionsElements = childrenNamed(assertion, 'Conditions', ASSERTION_NS);
@@ -494,8 +482,8 @@ export class SamlVerifier {
     if (confirmationExpiryMs === null) {
       return refuse('E_SAML_MALFORMED', 'SubjectConfirmationData must carry NotOnOrAfter');
     }
-    const confirmationNotBeforeRaw = confirmationData.getAttribute('NotBefore');
-    if (confirmationNotBeforeRaw !== null && confirmationNotBeforeRaw.length > 0) {
+    const confirmationNotBeforeRaw = attributeOf(confirmationData, 'NotBefore');
+    if (confirmationNotBeforeRaw.length > 0) {
       const confirmationNotBeforeMs = parseSamlInstant(confirmationNotBeforeRaw);
       if (confirmationNotBeforeMs === null) {
         return refuse('E_SAML_MALFORMED', 'SubjectConfirmationData NotBefore is not a valid instant');
@@ -516,8 +504,8 @@ export class SamlVerifier {
     const attributes: Record<string, string | readonly string[]> = {};
     for (const statement of childrenNamed(assertion, 'AttributeStatement', ASSERTION_NS)) {
       for (const attribute of childrenNamed(statement, 'Attribute', ASSERTION_NS)) {
-        const name = attribute.getAttribute('Name');
-        if (name === null || name.length === 0) {
+        const name = attributeOf(attribute, 'Name');
+        if (name.length === 0) {
           return refuse('E_SAML_MALFORMED', 'Attribute carries no Name');
         }
         const values: string[] = [];
@@ -553,9 +541,8 @@ export class SamlVerifier {
     if (nameIdFormat.length > 0) claims['nameIdFormat'] = nameIdFormat;
 
     const frozenClaims = deepFreeze(JSON.parse(JSON.stringify(claims)) as Record<string, unknown>);
-    const frozenAudience: string | readonly string[] = Array.isArray(frozenClaims['aud'])
-      ? Object.freeze([...(frozenClaims['aud'] as string[])])
-      : (frozenClaims['aud'] as string);
+    // `deepFreeze` already froze the cloned audience array; the copied claim is safe to hand out.
+    const frozenAudience = frozenClaims['aud'] as string | readonly string[];
     const principal: SsoPrincipal = deepFreeze({
       principalId: `${request.expectedIssuer}|${subjectValue}`,
       issuer: request.expectedIssuer,
@@ -563,21 +550,20 @@ export class SamlVerifier {
       audience: frozenAudience,
       claims: frozenClaims,
       claimsDigest: ssoClaimsDigest(frozenClaims),
-      verifiedWith: { kid: primary.certificate.thumbprint, alg: primary.alg },
+      verifiedWith: { kid: signer.certificate.thumbprint, alg: signer.alg },
       expiresAt,
     });
 
     if (this.replay !== undefined) {
-      let verdict: SamlReplayVerdict;
       try {
-        verdict = await this.replay({ principal, assertionId, responseId });
+        const verdict = await this.replay({ principal, assertionId, responseId });
+        if (verdict === 'replay') {
+          return refuse('E_SAML_ASSERTION_REPLAYED', 'assertion has already been consumed');
+        }
+        if (verdict !== 'fresh') {
+          return refuse('E_SAML_REPLAY_UNAVAILABLE', 'replay check is unavailable');
+        }
       } catch {
-        return refuse('E_SAML_REPLAY_UNAVAILABLE', 'replay check is unavailable');
-      }
-      if (verdict === 'replay') {
-        return refuse('E_SAML_ASSERTION_REPLAYED', 'assertion has already been consumed');
-      }
-      if (verdict !== 'fresh') {
         return refuse('E_SAML_REPLAY_UNAVAILABLE', 'replay check is unavailable');
       }
     }
@@ -618,8 +604,9 @@ export class SamlVerifier {
       return invalid('SignedInfo carries no single SignatureMethod');
     }
     const signatureAlgorithm = attributeText(signatureMethods[0]!, 'Algorithm');
-    const allowed = Array.isArray(algorithms) ? algorithms : [];
+    const allowed: readonly string[] | undefined = algorithms;
     if (
+      allowed === undefined ||
       !allowed.includes(signatureAlgorithm) ||
       !(SAML_SIGNATURE_ALGORITHMS as readonly string[]).includes(signatureAlgorithm)
     ) {

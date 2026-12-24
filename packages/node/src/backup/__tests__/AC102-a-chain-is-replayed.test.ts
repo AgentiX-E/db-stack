@@ -537,6 +537,21 @@ describe('AC 102 — resolveChain, the walk the check and the replay share', () 
       reason: 'incremental snapshot rootless has no full snapshot at the root of its chain',
     });
   });
+
+  it('CR.14b: a walk that exhausts its steps before reaching a base is refused by name', () => {
+    // A lookup table that answers `get` but lists no values is malformed input, yet the
+    // bounded walk has to end in a refusal rather than falling off the loop.
+    const base = snapshot('base', undefined, 'full');
+    const delta = snapshot('delta', 'base', 'incremental');
+    const silent = {
+      values: () => [][Symbol.iterator](),
+      get: (id: string) => (id === 'base' ? base : undefined),
+    } as unknown as ReadonlyMap<string, BackupMetadata>;
+    expect(resolveChain(silent, delta)).toEqual({
+      chain: [],
+      reason: 'parent chain of snapshot delta is longer than the inventory that holds it',
+    });
+  });
 });
 
 describe('AC 102 — a real delta engine', () => {

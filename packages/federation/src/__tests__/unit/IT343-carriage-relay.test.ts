@@ -10,7 +10,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { computeDigest } from '@agentix-e/db-cluster';
 import type { AuditEnvelope } from '@agentix-e/db-cluster';
 
@@ -21,6 +21,7 @@ import {
   CARRIAGE_WIRE,
   CarriageInbox,
   CarriageRelay,
+  decodeCarriedRecord,
   type CarriedArtifact,
 } from '../../carriage/index';
 import { HLC } from '../../hlc/HLC';
@@ -366,8 +367,11 @@ describe('carriage relay over the outbox and a transport', () => {
     relays.push(relay);
     relay.start();
     const verdict = await relay.publish({ kind: 'audit', envelope: envelope(1) });
-    expect((verdict.verdicts.west as { error: string }).error).toContain(CARRIAGE_DELIVERY_REFUSED);
-    expect(relay.status()).toMatchObject({ refused: 1, delivered: 0 });
+    expect(verdict.verdicts.west).toEqual({
+      ok: false,
+      error: `${CARRIAGE_DELIVERY_REFUSED}: transport refused carriage frame to west`,
+    });
+    expect(relay.status()).toMatchObject({ refused: 1, delivered: 0, pending: 0 });
     expect(outbox.getDeadLetterEntries()).toHaveLength(1);
 
     const throwing = fakeTransport({
@@ -390,8 +394,41 @@ describe('carriage relay over the outbox and a transport', () => {
     relays.push(thrown);
     thrown.start();
     const threw = await thrown.publish({ kind: 'audit', envelope: envelope(2) });
-    expect((threw.verdicts.west as { error: string }).error).toContain(CARRIAGE_DELIVERY_REFUSED);
+    expect(threw.verdicts.west).toEqual({
+      ok: false,
+      error: `${CARRIAGE_DELIVERY_REFUSED}: transport refused carriage frame to west: socket gone`,
+    });
+    expect(thrown.status()).toMatchObject({ refused: 1, pending: 0 });
     expect(throwing.sent).toHaveLength(1);
+
+    const raw = fakeTransport({
+      send: () => {
+        // The transport contract says `Error`, and a real transport may still throw a
+        // primitive; the relay has to name that refusal instead of dereferencing it.
+        const rawRefusal: unknown = 'raw refusal';
+        throw rawRefusal;
+      },
+    });
+    const rawRelay = new CarriageRelay({
+      transport: raw.transport,
+      outbox: makeStore(),
+      nodeId: 'east',
+      targets: ['west'],
+      inbox: new CarriageInbox({ home: 'east', epoch: 0 }),
+      hlc: new HLC('east'),
+      home: 'east',
+      epoch: 0,
+      tickMs: 10,
+      ackTimeoutMs: 2_000,
+    });
+    relays.push(rawRelay);
+    rawRelay.start();
+    const rawVerdict = await rawRelay.publish({ kind: 'audit', envelope: envelope(4) });
+    expect(rawVerdict.verdicts.west).toEqual({
+      ok: false,
+      error: `${CARRIAGE_DELIVERY_REFUSED}: transport refused carriage frame to west`,
+    });
+    expect(rawRelay.status()).toMatchObject({ refused: 1, pending: 0 });
 
     const silent = fakeTransport({ send: () => true });
     const timed = new CarriageRelay({
@@ -409,8 +446,15 @@ describe('carriage relay over the outbox and a transport', () => {
     relays.push(timed);
     timed.start();
     const timeout = await timed.publish({ kind: 'audit', envelope: envelope(3) });
-    expect((timeout.verdicts.west as { error: string }).error).toContain(CARRIAGE_ACK_TIMEOUT);
-    expect(timed.status()).toMatchObject({ refused: 1, lastError: expect.stringContaining(CARRIAGE_ACK_TIMEOUT) });
+    expect(timeout.verdicts.west).toEqual({
+      ok: false,
+      error: expect.stringMatching(new RegExp(`^${CARRIAGE_ACK_TIMEOUT}: peer did not acknowledge .* within 25ms$`)),
+    });
+    expect(timed.status()).toMatchObject({
+      refused: 1,
+      pending: 0,
+      lastError: expect.stringContaining(CARRIAGE_ACK_TIMEOUT),
+    });
   });
 
   it('skips unrelated outbox entries and addresses entries without a msgId by their id', async () => {
@@ -479,6 +523,8 @@ describe('carriage relay over the outbox and a transport', () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]!.messageId).toBe(entry.id);
     expect(relay.status().connectedPeers).toEqual(['west']);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(relay.status().lastError).toBeNull();
   });
 
   it('cancels a publish when the outbox refuses the entry and does not double-pump', async () => {
@@ -619,5 +665,237 @@ describe('carriage relay over the outbox and a transport', () => {
     await waitFor(() => relay.status().delivered === 1, 'the due entry');
     await new Promise((resolve) => setTimeout(resolve, 40));
     expect(transport.sent.map((message) => message.messageId)).toEqual(['due']);
+  });
+});
+
+describe('IT-392 carriage relay timers, kinds and delivery boundaries', () => {
+  it('publishes artifacts under the artifact kind, with the relay home and epoch on the wire', async () => {
+    const transport = fakeTransport({
+      send: (message, emit) => {
+        setTimeout(() => {
+          emit({
+            ...message,
+            type: CDC_ACK_TYPE,
+            payload: new TextEncoder().encode(JSON.stringify({ ok: true })),
+            receivedAt: Date.now(),
+          });
+        }, 0);
+        return true;
+      },
+    });
+    const relay = new CarriageRelay({
+      transport: transport.transport,
+      outbox: makeStore(),
+      nodeId: 'east',
+      targets: ['west'],
+      inbox: new CarriageInbox({ home: 'east', epoch: 0 }),
+      hlc: new HLC('east'),
+      home: 'east',
+      epoch: 4,
+      tickMs: 10,
+      ackTimeoutMs: 500,
+    });
+    relays.push(relay);
+    relay.start();
+    const artifact = artifactOf('artifact-kind');
+    const result = await relay.publish({ kind: 'artifact', artifact });
+    expect(result.verdicts.west).toEqual({ ok: true });
+    expect(relay.status()).toMatchObject({ published: 1, delivered: 1, refused: 0, pending: 0 });
+    expect(decodeCarriedRecord(new TextDecoder().decode(transport.sent[0]!.payload))).toEqual({
+      kind: 'artifact',
+      home: 'east',
+      epoch: 4,
+      artifact,
+    });
+  });
+
+  it('uses the documented tick and batch defaults, unrefs the pump and clears one timer on stop', async () => {
+    const handles: Array<{ unref: ReturnType<typeof vi.fn> }> = [];
+    const delays: number[] = [];
+    let tick: (() => void) | undefined;
+    const setSpy = vi.spyOn(globalThis, 'setInterval').mockImplementation(((fn: () => void, ms: number) => {
+      tick = fn;
+      delays.push(ms);
+      const handle = { unref: vi.fn() };
+      handles.push(handle);
+      return handle as unknown as ReturnType<typeof setInterval>;
+    }) as unknown as typeof setInterval);
+    const clearSpy = vi.spyOn(globalThis, 'clearInterval').mockImplementation(() => undefined);
+    let batch: number | undefined;
+    const fetch = vi.fn(async (size: number) => {
+      batch = size;
+      return [];
+    });
+    const relay = new CarriageRelay({
+      transport: fakeTransport({}).transport,
+      outbox: { fetchOldestPending: fetch } as unknown as IOutboxStore,
+      nodeId: 'east',
+      targets: [],
+      inbox: new CarriageInbox({ home: 'east', epoch: 0 }),
+      hlc: new HLC('east'),
+      home: 'east',
+      epoch: 0,
+    });
+    try {
+      relay.start();
+      expect(delays).toEqual([20]);
+      expect(handles[0]!.unref).toHaveBeenCalledTimes(1);
+      tick!();
+      await waitFor(() => fetch.mock.calls.length === 1, 'the stub tick to pump');
+      expect(batch).toBe(50);
+      relay.stop();
+      expect(clearSpy).toHaveBeenCalledTimes(1);
+      expect(clearSpy).toHaveBeenCalledWith(handles[0]);
+      relay.stop();
+      expect(clearSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      relay.stop();
+      setSpy.mockRestore();
+      clearSpy.mockRestore();
+    }
+  });
+
+  it('counts both waiting sides in flight and unrefs then clears the acknowledgement deadline', async () => {
+    const transport = fakeTransport({
+      send: () => true,
+    });
+    const relay = new CarriageRelay({
+      transport: transport.transport,
+      outbox: makeStore(),
+      nodeId: 'east',
+      targets: ['west'],
+      inbox: new CarriageInbox({ home: 'east', epoch: 0 }),
+      hlc: new HLC('east'),
+      home: 'east',
+      epoch: 0,
+      tickMs: 60_000,
+      ackTimeoutMs: 5_000,
+    });
+    relays.push(relay);
+    const deadlines: Array<ReturnType<typeof vi.spyOn>> = [];
+    const realSetTimeout = globalThis.setTimeout;
+    const setSpy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
+      fn: (...args: unknown[]) => void,
+      ms?: number,
+      ...rest: unknown[]
+    ) => {
+      const handle = (realSetTimeout as (...args: unknown[]) => ReturnType<typeof setTimeout>)(fn, ms, ...rest);
+      deadlines.push(vi.spyOn(handle, 'unref'));
+      return handle;
+    }) as unknown as typeof setTimeout);
+    const clearSpy = vi.spyOn(globalThis, 'clearTimeout');
+    try {
+      relay.start();
+      const published = relay.publish({ kind: 'audit', envelope: envelope(1) });
+      await waitFor(() => transport.sent.length === 1, 'the frame to reach the transport');
+      expect(relay.status().pending).toBe(2);
+      expect(deadlines.some((spy) => spy.mock.calls.length === 1)).toBe(true);
+      const frame = transport.sent[0]!;
+      transport.emit({
+        ...frame,
+        type: CDC_ACK_TYPE,
+        payload: new TextEncoder().encode(JSON.stringify({ ok: true })),
+        receivedAt: Date.now(),
+      });
+      await expect(published).resolves.toMatchObject({ verdicts: { west: { ok: true } } });
+      expect(relay.status().pending).toBe(0);
+      expect(clearSpy).toHaveBeenCalled();
+    } finally {
+      setSpy.mockRestore();
+      clearSpy.mockRestore();
+    }
+  });
+
+  it('records a pump failure as the last error instead of dropping it', async () => {
+    const relay = new CarriageRelay({
+      transport: fakeTransport({}).transport,
+      outbox: {
+        fetchOldestPending: async () => {
+          throw new Error('outbox fetch failed');
+        },
+      } as unknown as IOutboxStore,
+      nodeId: 'east',
+      targets: [],
+      inbox: new CarriageInbox({ home: 'east', epoch: 0 }),
+      hlc: new HLC('east'),
+      home: 'east',
+      epoch: 0,
+      tickMs: 60_000,
+    });
+    relays.push(relay);
+    relay.start();
+    await relay.publish({ kind: 'audit', envelope: envelope(1) }, { targets: [] });
+    await waitFor(() => relay.status().lastError !== null, 'the pump failure', 500);
+    expect(relay.status().lastError).toBe('outbox fetch failed');
+  });
+
+  it('sends expired and exactly-due backoff entries while parking only the future', async () => {
+    const now = 1_000_000;
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(now);
+    const hlc = new HLC('east');
+    const entry = (id: string, nextAttemptAt: unknown) => ({
+      id,
+      msgId: id,
+      targetPeerIds: ['west'],
+      payload: new Uint8Array(0),
+      timestamp: hlc.now(),
+      createdAt: now,
+      type: CARRIAGE_ENTRY_TYPE,
+      nextAttemptAt,
+    });
+    const entries = [
+      entry('past', now - 5),
+      entry('equal', now),
+      entry('string', String(now + 60_000)),
+      entry('future', now + 60_000),
+    ];
+    let served = false;
+    const outbox = {
+      fetchOldestPending: async () => {
+        if (served) return [];
+        served = true;
+        return entries;
+      },
+      markDelivered: vi.fn(async () => undefined),
+      markFailed: vi.fn(() => false),
+    } as unknown as IOutboxStore;
+    const transport = fakeTransport({
+      send: (message, emit) => {
+        setTimeout(() => {
+          emit({
+            ...message,
+            type: CDC_ACK_TYPE,
+            payload: new TextEncoder().encode(JSON.stringify({ ok: true })),
+            receivedAt: now,
+          });
+        }, 0);
+        return true;
+      },
+    });
+    const relay = new CarriageRelay({
+      transport: transport.transport,
+      outbox,
+      nodeId: 'east',
+      targets: ['west'],
+      inbox: new CarriageInbox({ home: 'east', epoch: 0 }),
+      hlc,
+      home: 'east',
+      epoch: 0,
+      tickMs: 60_000,
+      ackTimeoutMs: 500,
+    });
+    relays.push(relay);
+    try {
+      relay.start();
+      await relay.publish({ kind: 'audit', envelope: envelope(1) }, { targets: [] });
+      for (let attempt = 0; attempt < 100 && relay.status().delivered < 3; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      expect(relay.status()).toMatchObject({ delivered: 3, refused: 0, pending: 0 });
+      expect(transport.sent.map((message) => message.messageId)).toEqual(['past', 'equal', 'string']);
+      expect(relay.status().lastError).toBeNull();
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });

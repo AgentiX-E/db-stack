@@ -155,11 +155,9 @@ export class RBACEngine implements IRBACEngine {
     }
 
     // 5. Evaluate ABAC attributes
-    if (identity.attributes) {
-      const abacResult = this._evaluateABAC(identity, permission, context);
-      if (!abacResult.allowed) {
-        return abacResult;
-      }
+    const abacResult = this._evaluateABAC(identity, permission, context);
+    if (!abacResult.allowed) {
+      return abacResult;
     }
 
     // 6. Allowed
@@ -266,8 +264,7 @@ export class RBACEngine implements IRBACEngine {
 
     let maxDepth = 0;
     for (const [roleName] of this.roles) {
-      const ancestors = this.getRoleAncestors(roleName);
-      if (ancestors.length > maxDepth) maxDepth = ancestors.length;
+      maxDepth = Math.max(maxDepth, this.getRoleAncestors(roleName).length);
     }
 
     return {
@@ -350,11 +347,9 @@ export class RBACEngine implements IRBACEngine {
 
     // Cache with LRU eviction
     if (this.resolutionCache.size >= CACHE_MAX_SIZE) {
-      const firstKey = this.resolutionCache.keys().next().value;
-      if (firstKey) {
-        this.resolutionCache.delete(firstKey);
-        this._dropIndexEntry(firstKey);
-      }
+      const firstKey = this.resolutionCache.keys().next().value as string;
+      this.resolutionCache.delete(firstKey);
+      this._dropIndexEntry(firstKey);
     }
     this.resolutionCache.set(cacheKey, result);
     this.cacheKeyOwner.set(cacheKey, identity.id);
@@ -367,9 +362,8 @@ export class RBACEngine implements IRBACEngine {
 
   /** Remove an evicted cache key from the per-identity reverse index. */
   private _dropIndexEntry(cacheKey: string): void {
-    const owner = this.cacheKeyOwner.get(cacheKey);
+    const owner = this.cacheKeyOwner.get(cacheKey) as string;
     this.cacheKeyOwner.delete(cacheKey);
-    if (owner === undefined) return;
     const keys = this.cacheKeysByIdentity.get(owner);
     if (!keys) return;
     keys.delete(cacheKey);
@@ -419,10 +413,9 @@ export class RBACEngine implements IRBACEngine {
           }
           break;
         }
-        case 'rate_limit':
-        case 'audit':
-          // Audit and rate-limit constraints are non-blocking (pass-through)
-          break;
+        // Rate-limit and audit constraints, and any type this version does not
+        // know how to enforce, are non-blocking pass-throughs: no case matches
+        // and the switch leaves the constraint satisfied.
       }
     }
 
@@ -540,14 +533,11 @@ export class RBACEngine implements IRBACEngine {
   // ── Internal: Cycle Detection ─────────────────────────────
 
   private _hasCycle(roleName: string): boolean {
-    const visited = new Set<string>();
     const stack = new Set<string>();
 
     const dfs = (name: string): boolean => {
       if (stack.has(name)) return true; // Back edge = cycle
-      if (visited.has(name)) return false;
 
-      visited.add(name);
       stack.add(name);
 
       const role = this.roles.get(name);
@@ -601,9 +591,6 @@ export class RBACEngine implements IRBACEngine {
    * Supports: "192.168.1.0/24", "10.0.0.1", "172.16.0.0/16", "0.0.0.0/0" (any)
    */
   private _ipInRange(ip: string, range: string): boolean {
-    // "0.0.0.0/0" matches any
-    if (range === '0.0.0.0/0') return true;
-
     // Exact match
     if (!range.includes('/')) {
       return ip === range;
@@ -619,7 +606,6 @@ export class RBACEngine implements IRBACEngine {
     const ipNum = this._ipToNumber(ip);
     const netNum = this._ipToNumber(network);
 
-    if (bits === 0) return true;
     const mask = ~(2 ** (32 - bits) - 1);
 
     // Use unsigned 32-bit via >>> 0

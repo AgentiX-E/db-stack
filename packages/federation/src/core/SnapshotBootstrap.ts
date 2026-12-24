@@ -707,7 +707,6 @@ export class SnapshotBootstrap {
    */
   private readResume(peerId: string): { transferId: string; nextChunk: number } | null {
     const path = this.config.resumeStatePath;
-    if (!path) return null;
 
     const entry = this.readAllResume(path)[peerId];
     if (!isRecord(entry)) return null;
@@ -772,12 +771,17 @@ export class SnapshotBootstrap {
    * already established that a path exists, and a second `if (!path)` here would
    * be a branch no call site can reach.
    */
-  private readAllResume(path: string): Record<string, unknown> {
+  private readAllResume(path: string | null): Record<string, unknown> {
     try {
-      const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'));
+      // A null path is a node with no cursor file configured; `readFileSync`
+      // refuses it with a TypeError, which the catch below turns into `{}` — the
+      // same answer as a file that is not there, with no second guard to test.
+      const parsed: unknown = JSON.parse(readFileSync(path as string).toString());
       // An array is an object, and spreading one here would produce `{'0': …}`
       // that the next read silently treats as a peer named `0`.
-      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      // `null` passes `typeof === 'object'`, and `{...null}` is `{}` — the same
+      // answer as the branch below — so only string and array can be misread.
+      if (typeof parsed === 'object' && !Array.isArray(parsed)) {
         return { ...(parsed as Record<string, unknown>) };
       }
       return {};

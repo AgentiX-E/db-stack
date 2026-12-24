@@ -27,6 +27,7 @@ import {
   scanModule,
 } from '../ExtensionContext.js';
 import { SHARED_STORE_KEY, SharedStore, sharedStore } from '../shared-store.js';
+import { releaseReachGuard } from '../reach-guard.js';
 
 const host = { name: 'db-node-host', version: '2.0.0' };
 
@@ -378,3 +379,5 @@ describe('the loader as a host uses it, with a filesystem and a real import', ()
     await expect(loadExtension(entry, createExtensionContext({ host }))).rejects.toThrow('evaluated and unhappy');
   });
 });
+
+afterAll(() => releaseReachGuard());

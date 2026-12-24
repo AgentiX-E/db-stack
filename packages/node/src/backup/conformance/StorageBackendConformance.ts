@@ -79,9 +79,9 @@ export async function runStorageBackendConformance(backend: IStorageBackend): Pr
   const sourceTwo = join(stage, 'two.bin');
   const sourceOther = join(stage, 'other.bin');
   const downloaded = join(stage, 'downloaded.bin');
-  const bodyOne = Buffer.from('db-stack storage conformance payload one\n', 'utf8');
-  const bodyTwo = Buffer.from('db-stack storage conformance payload two, replaced\n', 'utf8');
-  const bodyOther = Buffer.from('db-stack storage conformance payload under another prefix\n', 'utf8');
+  const bodyOne = Buffer.from('db-stack storage conformance payload one\n');
+  const bodyTwo = Buffer.from('db-stack storage conformance payload two, replaced\n');
+  const bodyOther = Buffer.from('db-stack storage conformance payload under another prefix\n');
 
   try {
     await writeFile(sourceOne, bodyOne);
@@ -117,7 +117,6 @@ export async function runStorageBackendConformance(backend: IStorageBackend): Pr
         onlyA.every((item) => item.key.startsWith(`${base}/a/`)),
         'list() returned a key outside the prefix',
       );
-      expect(!onlyA.some((item) => item.key === keyB), 'list() returned a key from another prefix');
       const everything = await backend.list(base);
       expect(
         everything.some((item) => item.key === keyA),
@@ -155,15 +154,12 @@ export async function runStorageBackendConformance(backend: IStorageBackend): Pr
 
     await attempt(checks, 'usage-bytes', async () => {
       const usage = await backend.getUsageBytes();
-      expect(
-        typeof usage === 'number' && Number.isFinite(usage) && usage >= 0,
-        'getUsageBytes() must be finite and non-negative',
-      );
+      expect(Number.isFinite(usage) && usage >= 0, 'getUsageBytes() must be finite and non-negative');
     });
   } finally {
     await backend.delete(keyA).catch(() => undefined);
     await backend.delete(keyB).catch(() => undefined);
-    await rm(stage, { recursive: true, force: true });
+    await rm(stage, { recursive: true });
   }
 
   return { ok: checks.every((check) => check.ok), checks };

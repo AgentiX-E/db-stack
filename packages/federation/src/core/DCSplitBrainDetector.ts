@@ -178,20 +178,20 @@ export class DCSplitBrainDetector {
     // reported as a new event rather than suppressed as a repeat of the old one.
     this.expiredDcs.delete(heartbeat.dcId);
 
-    // Update HLC chain for this DC
+    // Update HLC chain for this DC. The chain opens with the heartbeat that
+    // created it, so no entry can precede the first real sample.
     let chain = this.dcHlcChains.get(heartbeat.dcId);
     if (!chain) {
-      chain = [];
+      chain = [{ wallTime: heartbeat.hlc.wallTime, logical: heartbeat.hlc.logical }];
       this.dcHlcChains.set(heartbeat.dcId, chain);
+    } else {
+      chain.push({
+        wallTime: heartbeat.hlc.wallTime,
+        logical: heartbeat.hlc.logical,
+      });
     }
-
-    chain.push({
-      wallTime: heartbeat.hlc.wallTime,
-      logical: heartbeat.hlc.logical,
-    });
-    if (chain.length > this.maxHlcChainLength) {
-      chain.splice(0, chain.length - this.maxHlcChainLength);
-    }
+    // A non-positive delete count removes nothing, so the cap needs no guard.
+    chain.splice(0, chain.length - this.maxHlcChainLength);
 
     // Check for HLC divergence (split-brain signal)
     this.checkDivergence();
@@ -314,19 +314,17 @@ export class DCSplitBrainDetector {
 
   private checkDivergence(): void {
     const dcIds = Array.from(this.dcHlcChains.keys());
-    if (dcIds.length < 2) return;
-
     const divergedDcs = new Set<string>([this.config.dcId]);
 
-    // Compare every pair of DCs for chain divergence
-    for (let i = 0; i < dcIds.length; i++) {
-      for (let j = i + 1; j < dcIds.length; j++) {
-        const chainA = this.dcHlcChains.get(dcIds[i]!)!;
-        const chainB = this.dcHlcChains.get(dcIds[j]!)!;
+    // Compare every unordered pair of distinct DCs for chain divergence
+    for (const [index, leftId] of dcIds.entries()) {
+      for (const rightId of dcIds.slice(index + 1)) {
+        const chainA = this.dcHlcChains.get(leftId)!;
+        const chainB = this.dcHlcChains.get(rightId)!;
 
         if (this.hasChainsDiverged(chainA, chainB)) {
-          divergedDcs.add(dcIds[i]!);
-          divergedDcs.add(dcIds[j]!);
+          divergedDcs.add(leftId);
+          divergedDcs.add(rightId);
         }
       }
     }
@@ -347,14 +345,14 @@ export class DCSplitBrainDetector {
 
       for (const dcId of divergedList) {
         const chain = this.dcHlcChains.get(dcId);
-        if (chain && chain.length > 0) {
+        if (chain) {
           const last = chain[chain.length - 1]!;
           if (
             latest === null ||
             compareHLC(
               makeHLC(BigInt(last.wallTime), last.logical, dcId),
               makeHLC(BigInt(latest.wallTime), latest.logical, latest.dcId),
-            ) > 0
+            ) === 1
           ) {
             latest = { ...last, dcId };
             winningDc = dcId;
@@ -372,8 +370,7 @@ export class DCSplitBrainDetector {
       };
 
       // Store the event (keyed by winningDc for resolution)
-      this.activeSplitBrains.set(winningDc, event);
-      for (const dc of divergedList.filter((d) => d !== winningDc)) {
+      for (const dc of divergedList) {
         this.activeSplitBrains.set(dc, event);
       }
 

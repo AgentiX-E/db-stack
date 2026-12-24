@@ -89,11 +89,11 @@ export class ArtifactReplica implements IShardReplica {
   async apply(entry: ApplyEntry): Promise<void> {
     if (this.#register.absorb(entry)) {
       // Consumed: the engine is not told, and the index still counts as applied here.
-      if (entry.index > this.#lastApplied) this.#lastApplied = entry.index;
+      this.#lastApplied = Math.max(this.#lastApplied, entry.index);
       return;
     }
     await this.#inner.apply(entry);
-    if (entry.index > this.#lastApplied) this.#lastApplied = entry.index;
+    this.#lastApplied = Math.max(this.#lastApplied, entry.index);
   }
 
   async getAppliedIndex(): Promise<number> {

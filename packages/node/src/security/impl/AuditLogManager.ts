@@ -127,8 +127,7 @@ export class AuditLogManager implements IAuditLogger {
     }
 
     // Sort
-    const sortBy = q.sortBy ?? 'timestamp';
-    const sortDir = q.sortDir ?? 'asc';
+    const sortBy = q.sortBy;
     results.sort((a, b) => {
       let cmp: number;
       if (sortBy === 'seq') cmp = a.seq - b.seq;
@@ -136,7 +135,7 @@ export class AuditLogManager implements IAuditLogger {
       else if (sortBy === 'category') cmp = a.category.localeCompare(b.category);
       else cmp = a.timestamp - b.timestamp;
 
-      return sortDir === 'desc' ? -cmp : cmp;
+      return q.sortDir === 'desc' ? -cmp : cmp;
     });
 
     // Pagination. A negative limit cannot mean "everything" — it means the caller
@@ -145,7 +144,7 @@ export class AuditLogManager implements IAuditLogger {
     // "no results". A negative offset is clamped to the start of the result.
     const offset = Math.max(0, q.offset ?? 0);
     const limit = q.limit ?? results.length;
-    if (limit <= 0) return [];
+    if (limit < 1) return [];
     return results.slice(offset, offset + limit);
   }
 
@@ -232,13 +231,9 @@ export class AuditLogManager implements IAuditLogger {
   async flush(): Promise<void> {
     if (this.buffer.length === 0) return;
 
-    const dir = path.dirname(this.logFilePath);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
-
+    fs.mkdirSync(path.dirname(this.logFilePath), { recursive: true });
     const lines = this.buffer.map((e) => JSON.stringify(e)).join('\n') + '\n';
-    fs.appendFileSync(this.logFilePath, lines, 'utf-8');
+    fs.appendFileSync(this.logFilePath, lines);
     this.buffer = [];
 
     // Retention is applied after the write, never before it: an event that is too
@@ -289,8 +284,8 @@ export class AuditLogManager implements IAuditLogger {
     // The count ceiling can force a bigger prefix than the age rule did, but it can
     // never remove events the age rule would have kept inside the window: the
     // surplus is by definition at the head.
-    if (maxEvents > 0 && this.events.length - drop > maxEvents) {
-      drop = this.events.length - maxEvents;
+    if (maxEvents > 0) {
+      drop = Math.max(drop, this.events.length - maxEvents);
     }
 
     this._dropLeading(drop);
@@ -329,10 +324,8 @@ export class AuditLogManager implements IAuditLogger {
    * Stop the auto-flush timer.
    */
   destroy(): void {
-    if (this.flushTimer) {
-      clearInterval(this.flushTimer);
-      this.flushTimer = null;
-    }
+    clearInterval(this.flushTimer as NodeJS.Timeout);
+    this.flushTimer = null;
     // Final flush
     void this.flush();
   }
@@ -390,7 +383,7 @@ export class AuditLogManager implements IAuditLogger {
       metadata: event.metadata,
       prevHash: event.prevHash,
     });
-    return crypto.createHash('sha256').update(content, 'utf-8').digest('hex');
+    return crypto.createHash('sha256').update(content).digest('hex');
   }
 
   private _startAutoFlush(): void {

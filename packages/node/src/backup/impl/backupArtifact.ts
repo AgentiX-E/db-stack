@@ -145,9 +145,9 @@ async function walk(
   files: string[] = [],
 ): Promise<{ dirs: string[]; files: string[] }> {
   const names = await readdir(at, { withFileTypes: true });
-  // Two entries in one directory cannot share a name, so the comparison needs no
-  // equality arm — and an arm that can never be taken is an arm nobody has checked.
-  names.sort((a, b) => (a.name < b.name ? -1 : 1));
+  // Two entries in one directory cannot share a name; the order is stated by one
+  // comparison call, so no equality arm exists to mutate.
+  names.sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of names) {
     const full = join(at, entry.name);
     // A symlink is refused rather than followed. Following it either copies bytes

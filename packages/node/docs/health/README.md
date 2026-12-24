@@ -205,4 +205,4 @@ pnpm exec vitest run src/health   # Run the health suite
 
 ## Dependencies
 
-- `@agentix-e/db-node/core` (`^3.1.1`) — Provides `ProbeResult`, `ComponentHealth`, `HealthStatus`, `ComponentRegistrationOptions` types
+- `@agentix-e/db-node/core` (`^3.1.2`) — Provides `ProbeResult`, `ComponentHealth`, `HealthStatus`, `ComponentRegistrationOptions` types

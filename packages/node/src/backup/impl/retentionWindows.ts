@@ -29,9 +29,9 @@ export interface RetentionWindowInput {
   /** How long a backup must survive, in milliseconds. */
   keepRecentMs: number;
   /** How often a snapshot is taken, in milliseconds, when the caller said. */
-  snapshotIntervalMs?: number;
+  snapshotIntervalMs?: number | undefined;
   /** How far back the engine's log can replay, in milliseconds, when it keeps one. */
-  logHorizonMs?: number;
+  logHorizonMs?: number | undefined;
 }
 
 /** The derivation, with the two consequences a caller needs. */

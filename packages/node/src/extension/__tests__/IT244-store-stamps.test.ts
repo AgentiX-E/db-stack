@@ -621,8 +621,11 @@ describe('over a real directory', () => {
     one.close();
     two.close();
     one.set('row:9', 'one');
-    two.set('row:9', 'two');
+    // `set` starts the queued write eagerly, so two sets issued before either flush can
+    // rename in either order. Finishing one write before queueing the other names the
+    // value the shared cell must hold when the reads below start.
     await one.flush();
+    two.set('row:9', 'two');
     await two.flush();
 
     // A directory holds one cell per key, so the shared row is whichever rename landed
@@ -631,11 +634,15 @@ describe('over a real directory', () => {
     // stamp keeps it and writes it back, and the other one is still looking at its own
     // row. That repair is a write, so it has to be flushed before it can be read.
     await one.hydrate();
+    one.close();
     await two.hydrate();
+    two.close();
     await one.flush();
     await two.flush();
     await one.hydrate();
+    one.close();
     await two.hydrate();
+    two.close();
 
     expect(one.get('row:9')).toBe('two');
     expect(two.get('row:9')).toBe('two');
@@ -679,12 +686,18 @@ describe('over a real directory', () => {
     // The cell now holds `one`, which is the lesser stamp. `one` reads its own row and
     // has nothing to learn; `two` reads a row it has superseded and writes its own back.
     await one.hydrate();
+    one.close();
     await two.hydrate();
+    two.close();
     expect(one.get('row:9')).toBe('one');
     expect(two.get('row:9')).toBe('two');
 
+    // `hydrate` re-queues this store's own written row, so `one`'s boot value is still
+    // in flight; let it land before `two`'s repair writes the winning row.
+    await one.flush();
     await two.flush();
     await one.hydrate();
+    one.close();
 
     expect(one.get('row:9')).toBe('two');
     expect(two.get('row:9')).toBe('two');

@@ -79,11 +79,12 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
 import { BackupManager, compareLsn, expandDeletions } from '../impl/BackupManager.js';
+import { inventoryKey } from '../impl/inventory.js';
 import { DirectoryBackupSource } from '../impl/DirectoryBackupSource.js';
 import { InMemoryStorageBackend } from '../impl/InMemoryStorageBackend.js';
 import { RetentionPolicyEvaluator } from '../impl/RetentionPolicyEvaluator.js';
@@ -455,5 +456,82 @@ describe('SV — skipVerification skips the digest, and only the digest', () => 
     const wrongSize = await mgr.restoreFromSnapshot(created.snapshot!.snapshotId, { skipVerification: true });
     expect(wrongSize.success).toBe(false);
     expect(wrongSize.error).toMatch(/the artefact of \S+ is 5 bytes/);
+  });
+});
+
+describe('SM — internal bookkeeping and boundary observations', () => {
+  it('SM.1: expandDeletions does not follow a ghost parent into an orphan child', () => {
+    const inventory: BackupMetadata[] = [
+      {
+        snapshotId: 'ghost-child',
+        type: 'incremental',
+        state: 'completed',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        sizeBytes: 1,
+        fileCount: 1,
+        location: 'backups/full/ghost-child.artifact',
+        parentSnapshotId: 'ghost',
+      },
+    ];
+    expect(expandDeletions(inventory, ['ghost'])).toEqual([]);
+  });
+
+  it('SM.2: a manager without a configured workDir names one scratch directory once', () => {
+    const mgr = new BackupManager(
+      new DirectoryBackupSource(dataDir),
+      storage,
+      new RetentionPolicyEvaluator({ maxFullSnapshots: 100, maxTotalBytes: 0 }),
+    );
+    const internals = mgr as unknown as { workDirPath(): string };
+    let first = '';
+    let second = '';
+    try {
+      first = internals.workDirPath();
+      second = internals.workDirPath();
+      expect(second).toBe(first);
+    } finally {
+      for (const path of [first, second]) if (path !== '') rmSync(path, { recursive: true, force: true });
+    }
+  });
+
+  it('SM.3: a listing with nothing stale does not create the work directory', async () => {
+    const mgr = manager();
+    expect(existsSync(workDir)).toBe(false);
+    await mgr.listBackups();
+    expect(existsSync(workDir)).toBe(false);
+  });
+
+  it('SM.4: a removed record drops its stamp and a deleted snapshot leaves the maps', async () => {
+    const mgr = manager();
+    const created = await mgr.createBackup({ type: 'full' });
+    const id = created.snapshot!.snapshotId;
+    await storage.delete(inventoryKey('backups', id));
+    await mgr.listBackups();
+    const stamps = Reflect.get(mgr, 'stamps') as Map<string, string>;
+    expect(stamps.has(id)).toBe(false);
+
+    const second = await mgr.createBackup({ type: 'full' });
+    const secondId = second.snapshot!.snapshotId;
+    expect(await mgr.deleteBackup(secondId)).toBe(true);
+    const snapshots = Reflect.get(mgr, 'snapshots') as Map<string, unknown>;
+    expect(snapshots.has(secondId)).toBe(false);
+    expect(stamps.has(secondId)).toBe(false);
+  });
+
+  it('SM.5: a zero-millisecond budget is a budget, not the absence of one', async () => {
+    let now = Date.UTC(2026, 0, 1);
+    const source: IBackupSource = {
+      name: 'slow-capture',
+      async capture(destination: string): Promise<SnapshotCapture> {
+        writeFileSync(destination, Buffer.from('artifact'));
+        now += 5;
+        return { bytes: 8, files: 1 };
+      },
+      async restore(): Promise<void> {},
+    };
+    const mgr = manager({ source, clock: () => new Date(now) });
+    const result = await mgr.createBackup({ type: 'full', timeoutMs: 0 });
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/took longer than 0 ms/);
   });
 });

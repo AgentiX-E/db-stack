@@ -13,7 +13,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { InProcessTransport } from '../transport/InProcessTransport';
@@ -1538,5 +1538,102 @@ describe('SnapshotBootstrap — what each side counted', () => {
     }
 
     rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe('IT-392 snapshot-bootstrap queue and cursor boundaries', () => {
+  let key: string;
+  const open: Peer[] = [];
+
+  beforeEach(() => {
+    key = `bs-392-${Math.random().toString(36).slice(2)}`;
+  });
+
+  afterEach(() => {
+    for (const p of open.splice(0)) p.unsubscribe();
+  });
+
+  it('keeps a queued frame chained behind the transfer-frame in front of it', async () => {
+    const receiver = peer('dc-b', key, new MemoryLog(), { chunkSize: 2 });
+    open.push(receiver);
+    new InProcessTransport({ nodeId: 'dc-a', registryKey: key });
+    const transferId = await receiver.bootstrap.begin('dc-a');
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let blocked = false;
+    const originalApply = receiver.provider.apply.bind(receiver.provider);
+    receiver.provider.apply = async (storeKey, value, origin) => {
+      if (storeKey === 'k1') {
+        blocked = true;
+        await gate;
+      }
+      await originalApply(storeKey, value, origin);
+    };
+    const chunk = (chunkIndex: number, entryKey: string) =>
+      frame(BOOTSTRAP_CHUNK_TYPE, 'dc-a', 'dc-b', {
+        transferId,
+        shardId: 'default',
+        chunkIndex,
+        totalChunks: 2,
+        snapshotLsn: 2,
+        entries: [{ key: entryKey, value: 'v', hlc: { wallTime: 1, logical: 0, nodeId: 'seed' }, nodeId: 'seed' }],
+      });
+
+    const first = receiver.bootstrap.handle(chunk(0, 'k0'));
+    const second = receiver.bootstrap.handle(chunk(1, 'k1'));
+    await Promise.all([first, second]);
+    await waitFor(() => blocked, 3_000, 'the second chunk to enter the store');
+
+    expect(receiver.bootstrap.getStatus().pendingChains).toBe(1);
+    release();
+    await waitFor(() => receiver.bootstrap.getStatus().chunksReceived === 2, 3_000, 'the second chunk to finish');
+    await waitFor(() => receiver.bootstrap.getStatus().pendingChains === 0, 3_000, 'the chain to settle');
+  });
+
+  it('does not create a cursor file when a completed transfer never persisted one', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dbstack-bootstrap-392-'));
+    try {
+      const resumePath = join(dir, 'absent.json');
+      const receiver = peer('dc-b', key, new MemoryLog(), { resumeStatePath: resumePath });
+      open.push(receiver);
+      new InProcessTransport({ nodeId: 'dc-a', registryKey: key });
+      const transferId = await receiver.bootstrap.begin('dc-a');
+      await receiver.bootstrap.handle(
+        frame(HANDOFF_END_TYPE, 'dc-a', 'dc-b', { transferId, shardId: 'default', lastLsn: 0, complete: true }),
+      );
+      await waitFor(() => receiver.bootstrap.getStatus().completed.length === 1, 3_000, 'the handoff to finish');
+      expect(existsSync(resumePath)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not read a non-empty array cursor as a peer table', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dbstack-bootstrap-392-array-'));
+    try {
+      const resumePath = join(dir, 'array.json');
+      writeFileSync(resumePath, JSON.stringify([{ transferId: 'array-cursor', nextChunk: 1, instanceId: 'someone' }]));
+      const source = peer('0', key, new MemoryLog(), { chunkSize: 1 });
+      open.push(source);
+      source.provider.put('k0', 'v0');
+      source.provider.put('k1', 'v1');
+      const receiver = peer('dc-b', key, new MemoryLog(), {
+        chunkSize: 1,
+        resumeStatePath: resumePath,
+        resumeAcrossRestarts: true,
+      });
+      open.push(receiver);
+
+      const transferId = await receiver.bootstrap.begin('0');
+      await waitFor(() => receiver.bootstrap.getStatus().completed.length === 1, 3_000, 'the transfer over the array');
+      expect(transferId).not.toBe('array-cursor');
+      expect(receiver.bootstrap.getStatus().chunksReceived).toBe(2);
+      expect(receiver.provider.data.size).toBe(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

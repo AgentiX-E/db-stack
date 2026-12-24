@@ -156,40 +156,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-/** Deep copy of optional details, JSON-normalised the way a sealed pre-image reads it. */
-function copyDetails(details: Record<string, unknown>): Record<string, unknown> {
-  return JSON.parse(JSON.stringify(details)) as Record<string, unknown>;
+/** Deep copy of a JSON-shaped draft or entry, dropping keys that were undefined. */
+function copyJson<T extends AuditEntryDraft>(entry: T): T {
+  return JSON.parse(JSON.stringify(entry)) as T;
 }
 
 function copyDraft(entry: AuditEntryDraft): AuditEntryDraft {
-  const copy: AuditEntryDraft = {
-    id: entry.id,
-    timestamp: entry.timestamp,
-    operation: entry.operation,
-    actor: entry.actor,
-    resource: entry.resource,
-    result: entry.result,
-    severity: entry.severity,
-  };
-  if (entry.details !== undefined) copy.details = copyDetails(entry.details);
-  if (entry.traceId !== undefined) copy.traceId = entry.traceId;
-  return copy;
+  return copyJson(entry);
 }
 
 function copyEntry(entry: AuditEntry): AuditEntry {
-  const copy: AuditEntry = {
-    id: entry.id,
-    timestamp: entry.timestamp,
-    operation: entry.operation,
-    actor: entry.actor,
-    resource: entry.resource,
-    result: entry.result,
-    severity: entry.severity,
-  };
-  if (entry.details !== undefined) copy.details = copyDetails(entry.details);
-  if (entry.traceId !== undefined) copy.traceId = entry.traceId;
-  if (entry.chain !== undefined) copy.chain = { ...entry.chain };
-  return copy;
+  return copyJson(entry);
 }
 
 function copyEnvelope(envelope: AuditEnvelope): AuditEnvelope {
@@ -226,10 +203,10 @@ function validEntry(entry: unknown): entry is AuditEntry {
   const link = entry['chain'];
   if (!isRecord(link)) return false;
   const { writer, seq, prev, hash } = link;
-  if (typeof writer !== 'string' || writer.length === 0) return false;
-  if (typeof seq !== 'number' || !Number.isInteger(seq) || seq < 1) return false;
-  if (typeof prev !== 'string' || !HEX_DIGEST.test(prev)) return false;
-  if (typeof hash !== 'string' || !HEX_DIGEST.test(hash)) return false;
+  // The writer check lives in the decoder the probe below calls; the other three
+  // link fields are outside the draft, so they are checked here.
+  if (!Number.isInteger(seq) || (seq as number) < 1) return false;
+  if (!HEX_DIGEST.test(prev as string)) return false;
   const { chain: _chain, ...draft } = entry;
   // The entry's fields are validated by the same decoder the wire form uses, so a
   // snapshot and a log entry cannot disagree about what a valid entry is.
@@ -290,7 +267,7 @@ export function verifyAuditEnvelopes(
     bySeq.set(link.seq, link.hash);
   }
 
-  const trail = verifyTrail(entries, options.anchor === undefined ? {} : { anchor: options.anchor });
+  const trail = verifyTrail(entries, { anchor: options.anchor });
   const chains = trail.heads;
   const anchorFloor =
     options.anchor === undefined
@@ -449,8 +426,7 @@ export class AuditRegister {
   /** Committed envelopes in LSN order, from `fromLsn` through `toLsn` inclusive. */
   range(fromLsn: number, toLsn?: number): AuditEnvelope[] {
     const start = Math.max(0, fromLsn - 1);
-    const end = toLsn === undefined ? this.#envelopes.length : Math.min(this.#envelopes.length, toLsn);
-    if (start >= end) return [];
+    const end = toLsn === undefined ? this.#envelopes.length : Math.max(0, Math.min(this.#envelopes.length, toLsn));
     return this.#envelopes.slice(start, end).map(copyEnvelope);
   }
 
@@ -513,7 +489,7 @@ export class AuditRegister {
     if (!isRecord(parsed)) throw new Error('audit snapshot: not an object');
     if (parsed['version'] !== 1) throw new Error(`audit snapshot: unsupported version ${String(parsed['version'])}`);
     const rawEpoch = parsed['epoch'];
-    if (typeof rawEpoch !== 'number' || !Number.isInteger(rawEpoch) || rawEpoch < 0) {
+    if (!Number.isInteger(rawEpoch) || (rawEpoch as number) < 0) {
       throw new Error('audit snapshot: epoch is not a non-negative integer');
     }
     if (!Array.isArray(parsed['envelopes'])) throw new Error('audit snapshot: envelopes is not an array');
@@ -529,14 +505,14 @@ export class AuditRegister {
       if (!isRecord(item)) throw new Error('audit snapshot: envelope is not an object');
       const { lsn, epoch, idempotencyKey, causalParentHash, entry } = item;
       if (lsn !== i + 1) throw new Error(`audit snapshot: envelope ${String(lsn)} is out of LSN order`);
-      if (typeof epoch !== 'number' || !Number.isInteger(epoch) || epoch < 0 || epoch < previousEpoch) {
+      if (!Number.isInteger(epoch) || (epoch as number) < previousEpoch) {
         throw new Error(`audit snapshot: envelope at LSN ${i + 1} carries an invalid epoch`);
       }
-      previousEpoch = epoch;
+      previousEpoch = epoch as number;
       if (typeof idempotencyKey !== 'string' || idempotencyKey.length === 0) {
         throw new Error(`audit snapshot: envelope at LSN ${i + 1} carries no idempotency key`);
       }
-      if (causalParentHash !== null && (typeof causalParentHash !== 'string' || !HEX_DIGEST.test(causalParentHash))) {
+      if (causalParentHash !== null && !HEX_DIGEST.test(causalParentHash as string)) {
         throw new Error(`audit snapshot: envelope at LSN ${i + 1} carries a malformed causal parent`);
       }
       if (!validEntry(entry)) {
@@ -551,31 +527,35 @@ export class AuditRegister {
       } else if (link.seq !== previousHead.seq + 1 || link.prev !== previousHead.hash) {
         throw new Error(`audit snapshot: chain for writer ${link.writer} breaks at seq ${link.seq}`);
       }
-      if (causalParentHash !== null && !hashes.has(causalParentHash)) {
+      if (causalParentHash !== null && !hashes.has(causalParentHash as string)) {
         throw new Error(`audit snapshot: envelope at LSN ${i + 1} names a causal parent that is not earlier`);
       }
       if (keys.has(idempotencyKey)) {
         throw new Error(`audit snapshot: idempotency key '${idempotencyKey}' appears twice`);
       }
       const draft = copyDraft(entry);
-      keys.set(idempotencyKey, { lsn: i + 1, fingerprint: draftFingerprint(link.writer, causalParentHash, draft) });
+      keys.set(idempotencyKey, {
+        lsn: i + 1,
+        fingerprint: draftFingerprint(link.writer, causalParentHash as string | null, draft),
+      });
       hashes.add(link.hash);
       heads.set(link.writer, { seq: link.seq, hash: link.hash });
       envelopes.push({
         lsn: i + 1,
-        epoch,
+        epoch: epoch as number,
         idempotencyKey,
-        causalParentHash,
+        causalParentHash: causalParentHash as string | null,
         entry: copyEntry(entry),
       });
     }
-    if (rawEpoch < previousEpoch) throw new Error('audit snapshot: epoch watermark is behind its envelopes');
+    if ((rawEpoch as number) < previousEpoch)
+      throw new Error('audit snapshot: epoch watermark is behind its envelopes');
 
     this.#envelopes = envelopes;
     this.#keys = keys;
     this.#hashes = hashes;
     this.#heads = heads;
-    this.#epoch = rawEpoch;
+    this.#epoch = rawEpoch as number;
     this.#appliedThrough = 0;
     this.#discarded = 0;
     this.#waiters = new Map();

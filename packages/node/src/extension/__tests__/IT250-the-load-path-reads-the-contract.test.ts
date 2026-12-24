@@ -22,7 +22,7 @@
  * @module @agentix-e/db-node/extension/__tests__/IT250-the-load-path-reads-the-contract
  */
 
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 
 import type { ContractId } from '@agentix-e/db-specs';
 
@@ -30,6 +30,7 @@ import { compatibilityOf } from '../../contract/adjudicator.js';
 import type { ContractOffer } from '../../contract/adjudicator.js';
 import type { ExtensionContext, HostContractOffer } from '../ExtensionContext.js';
 import { ExtensionLoadError, createExtensionContext, loadExtension } from '../ExtensionContext.js';
+import { releaseReachGuard } from '../reach-guard.js';
 
 const HOST_CONTRACT = 'db-node.host';
 
@@ -730,3 +731,5 @@ describe('IT-250 — the ordering a declaration is judged by', () => {
     });
   });
 });
+
+afterAll(() => releaseReachGuard());

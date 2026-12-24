@@ -282,3 +282,73 @@ describe('AC 71 — a failure leaves nothing behind', () => {
     expect(km.hasKeyVersion(1.5)).toBe(false);
   });
 });
+
+describe('AC 71 — zeroization wipes every owned buffer in place', () => {
+  it('71.25 zeroize overwrites the key history and the cached KEKs', async () => {
+    const km = manager();
+    await km.generateKey();
+    await km.generateKey();
+    const internals = km as unknown as {
+      keyHistory: Map<number, { key: Buffer }>;
+      kekCache: Map<string, Buffer>;
+    };
+    const keys = [...internals.keyHistory.values()].map((pair) => pair.key);
+    const keks = [...internals.kekCache.values()];
+    expect(keys.some((buffer) => buffer.some((byte) => byte !== 0))).toBe(true);
+    expect(keks.some((buffer) => buffer.some((byte) => byte !== 0))).toBe(true);
+
+    km.zeroize();
+
+    for (const buffer of [...keys, ...keks]) {
+      expect(buffer.every((byte) => byte === 0)).toBe(true);
+    }
+  });
+
+  it('71.26 loading the same version wipes the temporary unwrapped copy', async () => {
+    const km = manager();
+    const wrapped = await km.generateKey();
+    const originalUnwrap = km.unwrapKey.bind(km);
+    let unwrapped: Buffer | null = null;
+    km.unwrapKey = async (value) => {
+      const buffer = await originalUnwrap(value);
+      unwrapped = buffer;
+      return buffer;
+    };
+
+    await expect(km.loadKey(wrapped)).resolves.toBe(1);
+
+    expect(unwrapped).not.toBeNull();
+    expect(unwrapped!.every((byte) => byte === 0)).toBe(true);
+  });
+
+  it('71.27 evicts the oldest cached KEK by wiping it', async () => {
+    const km = manager();
+    const internals = km as unknown as { kekCache: Map<string, Buffer> };
+    const base = {
+      version: 99,
+      iv: Buffer.alloc(12),
+      encryptedKey: Buffer.alloc(16),
+      authTag: Buffer.alloc(16),
+      iterations: 1,
+      createdAt: Date.now(),
+    };
+    await expect(km.unwrapKey({ ...base, salt: Buffer.alloc(16, 1) })).rejects.toThrow();
+    const oldest = [...internals.kekCache.values()][0]!;
+    expect(oldest.some((byte) => byte !== 0)).toBe(true);
+
+    for (let index = 1; index < 65; index += 1) {
+      const salt = Buffer.alloc(16);
+      salt.writeUInt32BE(index, 0);
+      await expect(km.unwrapKey({ ...base, salt })).rejects.toThrow();
+    }
+
+    expect(internals.kekCache.size).toBe(64);
+    expect(oldest.every((byte) => byte === 0)).toBe(true);
+  });
+
+  it('71.28 reports an invalid PBKDF2 digest as a rejected derivation', async () => {
+    const km = manager({ hashAlgorithm: 'not-a-digest' });
+
+    await expect(km.generateKey()).rejects.toThrow(/digest/i);
+  });
+});

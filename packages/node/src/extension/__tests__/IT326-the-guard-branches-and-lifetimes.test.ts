@@ -301,3 +301,59 @@ describe('IT-326 · the hook is installed from inside a test body, not only a ho
     }
   });
 });
+
+describe('IT-326 · a package nested under this package is not this package', () => {
+  it('IT-326.12 refuses a reach from a nested package whose nearest manifest is another one', () => {
+    // The directory prefix alone would admit any fixture a harness places under this
+    // package's root; the manifest says which package the caller actually belongs to.
+    const nested = mkdtempSync(join(PACKAGE_ROOT, '.tmp-nested-'));
+    roots.push(nested);
+    write(join(nested, 'package.json'), JSON.stringify({ name: 'it326-nested-package', version: '1.0.0' }));
+    const installed = join(nested, 'node_modules', '@agentix-e', 'db-node');
+    write(join(installed, 'package.json'), JSON.stringify({ name: '@agentix-e/db-node', version: '2.0.0' }));
+    write(join(installed, 'core', 'index.js'), 'exports.x = 1;\n');
+    const entry = write(join(nested, 'index.cjs'), '');
+
+    const release = guard.guardReach(entry);
+    try {
+      let thrown: unknown;
+      try {
+        createRequire(entry).resolve('@agentix-e/db-node/core');
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toMatchObject({ code: 'E_EXTENSION_REACH', specifier: '@agentix-e/db-node/core' });
+    } finally {
+      release();
+    }
+  });
+});
+
+describe('IT-326 · a manifest that is valid JSON but not an object names no package', () => {
+  it('IT-326.10 ignores a manifest holding JSON null while resolving from an extension', () => {
+    const ext = workspace();
+    const entry = write(join(ext, 'index.cjs'), '');
+    const other = workspace();
+    write(join(other, 'package.json'), 'null');
+    const target = write(join(other, 'index.js'), 'exports.x = 1;\n');
+    const release = guard.guardReach(entry);
+    try {
+      const requireFrom = createRequire(entry);
+      expect(requireFrom.resolve(target)).toBe(realpathSync(target));
+    } finally {
+      release();
+    }
+  });
+});
+
+describe('IT-326 · the manifest name is read only when it is a string', () => {
+  it('IT-326.11 accepts a string name and refuses every other JSON shape', () => {
+    expect(guard.nameIn('{"name":"@acme/ext"}')).toBe('@acme/ext');
+    expect(guard.nameIn('{"name":123}')).toBeNull();
+    expect(guard.nameIn('{"name":null}')).toBeNull();
+    expect(guard.nameIn('{"version":"1.0.0"}')).toBeNull();
+    expect(guard.nameIn('null')).toBeNull();
+    expect(guard.nameIn('[]')).toBeNull();
+    expect(guard.nameIn('not json')).toBeNull();
+  });
+});

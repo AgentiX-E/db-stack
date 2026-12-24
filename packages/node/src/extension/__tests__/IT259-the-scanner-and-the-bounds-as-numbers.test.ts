@@ -15,11 +15,12 @@
  * depth refusal names the file it stopped at in a sentence an operator can act on.
  */
 
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 
 import type { ContractId } from '@agentix-e/db-specs';
 
 import type { ExtensionContext, IExtensionIo } from '../ExtensionContext.js';
+import { releaseReachGuard } from '../reach-guard.js';
 import {
   ExtensionLoadError,
   createExtensionContext,
@@ -311,3 +312,5 @@ describe('a context without a contract has no contract key at all', () => {
     expect(context.contract).toBeUndefined();
   });
 });
+
+afterAll(() => releaseReachGuard());

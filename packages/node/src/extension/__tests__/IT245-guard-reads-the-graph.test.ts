@@ -31,10 +31,11 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 
 import type { ExtensionContext } from '../ExtensionContext.js';
 import { CORE_PACKAGE, ExtensionLoadError, createExtensionContext, loadExtension } from '../ExtensionContext.js';
+import { releaseReachGuard } from '../reach-guard.js';
 
 const context = (): ExtensionContext => createExtensionContext({ host: { name: 'it245-host', version: '1.0.0' } });
 
@@ -247,3 +248,5 @@ describe('against real files', () => {
     expect(failure.message).toContain('helper.js');
   });
 });
+
+afterAll(() => releaseReachGuard());

@@ -138,7 +138,7 @@ export class CarriageRelay {
   /** Subscribe to the transport and start the delivery pump. */
   start(): void {
     this.#unsubscribe = this.#transport.onMessage((message) => this.#handleMessage(message));
-    this.#timer = setInterval(() => void this.#pump(), this.#tickMs);
+    this.#timer = setInterval(() => this.#pumpInBackground(), this.#tickMs);
     this.#timer.unref();
   }
 
@@ -174,7 +174,7 @@ export class CarriageRelay {
     const targets = options?.targets ?? [...this.#targets];
     const msgId = `carriage:${randomUUID()}`;
     const verdicts: Record<string, CarriageVerdict> = {};
-    const waits: Array<Promise<void>> = [];
+    const deliveries = new Map<string, Promise<void>>();
 
     for (const target of targets) {
       const wireId = `${msgId}@${target}`;
@@ -188,19 +188,20 @@ export class CarriageRelay {
           type: CARRIAGE_ENTRY_TYPE,
         });
       } catch (error) {
-        delivery.cancel();
+        this.#deliveries.delete(wireId);
         throw error;
       }
       this.#published += 1;
-      waits.push(
-        delivery.promise.then((verdict) => {
+      deliveries.set(
+        target,
+        delivery.then((verdict) => {
           verdicts[target] = verdict;
         }),
       );
     }
 
-    void this.#pump();
-    await Promise.all(waits);
+    this.#pumpInBackground();
+    await Promise.all(deliveries.values());
     return { msgId, verdicts };
   }
 
@@ -222,24 +223,23 @@ export class CarriageRelay {
   }
 
   /** Register a publish waiter that the pump settles once the frame is delivered or refused. */
-  #waitDelivery(messageId: string): { readonly promise: Promise<CarriageVerdict>; cancel(): void } {
+  #waitDelivery(messageId: string): Promise<CarriageVerdict> {
     let resolve!: (verdict: CarriageVerdict) => void;
     const promise = new Promise<CarriageVerdict>((settled) => {
       resolve = settled;
     });
-    const settle = (verdict: CarriageVerdict): void => {
+    this.#deliveries.set(messageId, (verdict) => {
       this.#deliveries.delete(messageId);
       resolve(verdict);
-    };
-    this.#deliveries.set(messageId, settle);
-    return {
-      promise,
-      cancel: () =>
-        settle({
-          ok: false,
-          error: `${CARRIAGE_DELIVERY_REFUSED}: publish aborted before the outbox accepted the entry`,
-        }),
-    };
+    });
+    return promise;
+  }
+
+  /** Pump without letting a failure disappear as an unhandled rejection. */
+  #pumpInBackground(): void {
+    void this.#pump().catch((error: unknown) => {
+      this.#lastError = describeRefusal(error);
+    });
   }
 
   /** Settle the publish waiter for a frame, when one is waiting. */
@@ -318,14 +318,14 @@ export class CarriageRelay {
           createdAt: entry.createdAt,
           type: entry.type,
         };
-        let sent = false;
-        try {
-          sent = await this.#transport.send(message);
-        } catch {
-          sent = false;
-        }
+        let transportError: unknown;
+        const sent = await this.#transport.send(message).catch((error: unknown) => {
+          transportError = error;
+          return false;
+        });
         if (!sent) {
-          const error = `${CARRIAGE_DELIVERY_REFUSED}: transport refused carriage frame to ${target}`;
+          const cause = transportError instanceof Error ? `: ${transportError.message}` : '';
+          const error = `${CARRIAGE_DELIVERY_REFUSED}: transport refused carriage frame to ${target}${cause}`;
           this.#outbox.markFailed(entry.id, error);
           this.#refused += 1;
           this.#lastError = error;

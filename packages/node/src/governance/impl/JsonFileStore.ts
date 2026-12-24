@@ -45,7 +45,7 @@ export class JsonFileStore<T> implements GovernanceStore<T> {
   async load(): Promise<readonly T[] | null> {
     let text: string;
     try {
-      text = await readFile(this.path, 'utf8');
+      text = (await readFile(this.path)).toString();
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
       throw error;
@@ -68,7 +68,7 @@ export class JsonFileStore<T> implements GovernanceStore<T> {
     const temporary = `${this.path}.${process.pid}.tmp`;
     const handle = await open(temporary, 'w');
     try {
-      await handle.writeFile(`${JSON.stringify(rows, null, 2)}\n`, 'utf8');
+      await handle.writeFile(`${JSON.stringify(rows, null, 2)}\n`);
       await handle.sync();
     } catch (error) {
       await handle.close();
@@ -93,5 +93,5 @@ export class JsonFileStore<T> implements GovernanceStore<T> {
  * would hide the reason the save did not happen.
  */
 async function discard(path: string): Promise<void> {
-  await rm(path, { force: true }).catch(() => undefined);
+  await rm(path).catch(() => undefined);
 }

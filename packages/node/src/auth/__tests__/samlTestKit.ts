@@ -178,6 +178,8 @@ export interface BuildResponseOptions {
   signAssertion?: boolean;
   signResponse?: boolean;
   signer?: 'A' | 'B';
+  /** Signing key for the Response signature; defaults to `signer`. */
+  responseSigner?: 'A' | 'B';
   signatureAlgorithm?: string;
   digestAlgorithm?: string;
   transforms?: string[];
@@ -362,17 +364,16 @@ export function buildResponse(options: BuildResponseOptions = {}): BuiltResponse
   }${statusXml}${assertion}${options.responseExtra ?? ''}</samlp:Response>`;
 
   const signer = options.signer ?? 'A';
-  const keyPem = signer === 'A' ? TEST_KEY_A : TEST_KEY_B;
-  const certPem = signer === 'A' ? TEST_CERT_A : TEST_CERT_B;
+  const responseSigner = options.responseSigner ?? signer;
   const signatureAlgorithm = options.signatureAlgorithm ?? RSA_SHA256;
   const digestAlgorithm = options.digestAlgorithm ?? SHA256_DIGEST;
   const transforms = options.transforms ?? [ENVELOPED_TRANSFORM, EXCLUSIVE_C14N];
   const c14n = options.c14n ?? EXCLUSIVE_C14N;
 
-  const sign = (xml: string, xpath: string, uri: string): string => {
+  const sign = (xml: string, xpath: string, uri: string, which: 'A' | 'B'): string => {
     const signedXml = new SignedXml({
-      privateKey: keyPem,
-      publicCert: certPem,
+      privateKey: which === 'A' ? TEST_KEY_A : TEST_KEY_B,
+      publicCert: which === 'A' ? TEST_CERT_A : TEST_CERT_B,
       signatureAlgorithm,
       canonicalizationAlgorithm: c14n,
     });
@@ -387,6 +388,7 @@ export function buildResponse(options: BuildResponseOptions = {}): BuiltResponse
       xml,
       "//*[local-name(.)='Assertion' and namespace-uri(.)='urn:oasis:names:tc:SAML:2.0:assertion']",
       `#${assertionId}`,
+      signer,
     );
   }
   if (options.signResponse !== false) {
@@ -394,6 +396,7 @@ export function buildResponse(options: BuildResponseOptions = {}): BuiltResponse
       xml,
       "//*[local-name(.)='Response' and namespace-uri(.)='urn:oasis:names:tc:SAML:2.0:protocol']",
       `#${responseId}`,
+      responseSigner,
     );
   }
   return { xml, base64: Buffer.from(xml, 'utf8').toString('base64'), responseId, assertionId };

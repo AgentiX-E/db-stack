@@ -1320,28 +1320,24 @@ export class RaftTcpTransport extends EventEmitter {
 /**
  * The whole frames at the head of `buffer`, and the bytes that are not one yet.
  *
- * The walk is bounded by the bytes rather than by a cursor: a frame carries at
- * least its four-byte header, so a buffer of `n` bytes holds at most `n / 4` of
- * them, and that count is arithmetic — it is known before the first frame is
- * read and cannot be moved by anything the walk does. What this replaces was
- * `while (true) { … accumulated = accumulated.subarray(frameLen); }`, where the
- * two halves of that step are each other's only check: `4 - payloadLen` makes
- * `subarray` clamp to zero for any payload longer than three bytes, so the buffer
- * never shrinks and the loop never ends — a synchronous spin inside a socket
- * handler, which is a silence in the report rather than a failed test (P3-75).
- *
- * Past the point where the work is done the slots are no-ops, so a buffer holding
- * one 64 kB frame pays sixteen thousand empty calls, not sixteen thousand slices.
+ * The walk advances by the length each frame declares, and every frame carries at
+ * least its four-byte header, so `offset` strictly increases and the loop cannot
+ * spin: a short buffer ends the `while` guard, and a frame whose declared payload
+ * runs past the end ends the `break`. What this replaces was
+ * `while (true) { … accumulated = accumulated.subarray(frameLen); }`, where
+ * `4 - payloadLen` makes `subarray` clamp to zero for any payload longer than
+ * three bytes, so the buffer never shrinks and the loop never ends — a
+ * synchronous spin inside a socket handler, which is a silence in the report
+ * rather than a failed test (P3-75).
  */
 function splitFrames(buffer: Buffer): { frames: Buffer[]; rest: Buffer } {
   const frames: Buffer[] = [];
   let offset = 0;
-  Array.from({ length: Math.floor(buffer.length / FRAME_HEADER_BYTES) }, () => {
-    if (offset + FRAME_HEADER_BYTES > buffer.length) return;
+  while (offset + FRAME_HEADER_BYTES <= buffer.length) {
     const frameLen = FRAME_HEADER_BYTES + buffer.readUInt32BE(offset);
-    if (offset + frameLen > buffer.length) return;
+    if (offset + frameLen > buffer.length) break;
     frames.push(buffer.subarray(offset, offset + frameLen));
     offset += frameLen;
-  });
+  }
   return { frames, rest: buffer.subarray(offset) };
 }

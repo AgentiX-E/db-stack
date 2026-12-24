@@ -5,6 +5,35 @@ All notable changes to @agentix-e/db-cluster will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.2] — 2026-12-24
+
+### Fixed
+
+- **Closed the remaining mutation survivors across the cluster audit, rollout and
+  transport surface.** Targeted mutation on every touched source file reads 100 % with no
+  survivor and no error; the new `IT-392` boundary suites pin the exact refusal sentences,
+  equal-deadline waits, equal-watermark comparisons, unplanned lists and silent log paths.
+- **Audit trail boundaries.** `AuditCommand` validates decoded envelopes and payloads with
+  one shape check per field; `AuditRegister` copied drafts/entries through one JSON clone
+  and rejects non-integer LSN/epoch values, malformed causal parents and duplicate ids;
+  `AuditAnchors` and `AuditProjection` enforce positive sequences, monotonic anchors and
+  finite numeric summaries; `AuditReplica` and the control port break boundary ties by
+  deterministic id order.
+- **Rollout and replica boundaries.** `ClusterRolloutPlanner` filters unknown member ids
+  without phantom candidates, clamps fractional or sub-one `fixed_size` batches to one node
+  and keeps the "nothing to upgrade" note; `EngineBackedReplica` enforces the exact snapshot
+  watermark boundary; `ArtifactReplica` and `DecisionReplica` follow the same validation
+  rules.
+- **Transport logging and waits.** `RaftTcpTransport` logs only real peer unregister and
+  partition changes, names the peer and error on health-check reconnects, settles
+  `waitForConnections` without a pool or with a refused dial, and keeps its reconnect and
+  shutdown timers unreferenced and bounded.
+
+### Changed
+
+- **Synchronized version line release.** Ships at 3.1.2 with `db-extension`, `db-node` and
+  `db-federation` so the stack keeps one version line.
+
 ## [3.1.1] — 2026-12-24
 
 ### Fixed

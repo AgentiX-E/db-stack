@@ -57,11 +57,11 @@ export type ConditionReferenceResolver = (reference: string) => unknown;
 
 function sameJsonValue(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true;
-  if (Array.isArray(left) || Array.isArray(right)) {
-    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
-    return left.every((item, index) => sameJsonValue(item, right[index]));
-  }
-  if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object') return false;
+  // JSON arrays and objects with the same index keys would otherwise compare equal:
+  // the array/object distinction is part of the value's type.
+  if (Array.isArray(left) !== Array.isArray(right)) return false;
+  if (left === null || right === null) return false;
+  if (typeof left !== 'object' || typeof right !== 'object') return false;
   const leftKeys = Object.keys(left as Record<string, unknown>);
   const rightKeys = Object.keys(right as Record<string, unknown>);
   if (leftKeys.length !== rightKeys.length) return false;
@@ -70,6 +70,14 @@ function sameJsonValue(left: unknown, right: unknown): boolean {
       Object.prototype.hasOwnProperty.call(right, key) &&
       sameJsonValue((left as Record<string, unknown>)[key], (right as Record<string, unknown>)[key]),
   );
+}
+
+type BinaryPair = [string, unknown];
+
+/** A binary operator's `[reference, operand]` pair, or null when the shape is not a pair. */
+function pairOf(argument: unknown): BinaryPair | null {
+  if (!Array.isArray(argument) || argument.length !== 2) return null;
+  return argument as BinaryPair;
 }
 
 /**
@@ -87,7 +95,7 @@ export function evaluateConditionTree(
 ): boolean {
   if (condition === null || condition === undefined) return true;
   if (typeof condition !== 'object' || Array.isArray(condition)) return false;
-  const operator = Object.keys(condition)[0] ?? '';
+  const operator = Object.keys(condition)[0] as string;
   const argument = condition[operator];
   const scalar = (operand: unknown): unknown =>
     typeof operand === 'string' && isReference(operand) ? readReference(operand) : operand;
@@ -105,23 +113,27 @@ export function evaluateConditionTree(
     case 'exists':
       return typeof argument === 'string' && isReference(argument) && readReference(argument) !== undefined;
     case 'eq': {
-      if (!Array.isArray(argument) || argument.length !== 2) return false;
-      const [ref, value] = argument as [string, unknown];
+      const pair = pairOf(argument);
+      if (pair === null) return false;
+      const [ref, value] = pair;
       const actual = readReference(ref);
-      const expected = scalar(value);
-      return actual !== undefined && expected !== undefined && sameJsonValue(actual, expected);
+      if (actual === undefined) return false;
+      return sameJsonValue(actual, scalar(value));
     }
     case 'ne': {
-      if (!Array.isArray(argument) || argument.length !== 2) return false;
-      const [ref, value] = argument as [string, unknown];
+      const pair = pairOf(argument);
+      if (pair === null) return false;
+      const [ref, value] = pair;
       const actual = readReference(ref);
+      if (actual === undefined) return false;
       const expected = scalar(value);
-      return actual !== undefined && expected !== undefined && !sameJsonValue(actual, expected);
+      return expected !== undefined && !sameJsonValue(actual, expected);
     }
     case 'in':
     case 'nin': {
-      if (!Array.isArray(argument) || argument.length !== 2) return false;
-      const [ref, list] = argument as [string, unknown];
+      const pair = pairOf(argument);
+      if (pair === null) return false;
+      const [ref, list] = pair;
       const actual = readReference(ref);
       if (actual === undefined || !Array.isArray(list)) return false;
       const member = Array.isArray(actual)
@@ -130,8 +142,9 @@ export function evaluateConditionTree(
       return operator === 'in' ? member : !member;
     }
     case 'prefix': {
-      if (!Array.isArray(argument) || argument.length !== 2) return false;
-      const [ref, rawPrefix] = argument as [string, unknown];
+      const pair = pairOf(argument);
+      if (pair === null) return false;
+      const [ref, rawPrefix] = pair;
       const actual = readReference(ref);
       const prefix = scalar(rawPrefix);
       return typeof actual === 'string' && typeof prefix === 'string' && actual.startsWith(prefix);
@@ -140,8 +153,9 @@ export function evaluateConditionTree(
     case 'lte':
     case 'gt':
     case 'gte': {
-      if (!Array.isArray(argument) || argument.length !== 2) return false;
-      const [ref, rawRight] = argument as [string, unknown];
+      const pair = pairOf(argument);
+      if (pair === null) return false;
+      const [ref, rawRight] = pair;
       const left = readReference(ref);
       const right = scalar(rawRight);
       if (typeof left !== 'number' || typeof right !== 'number') return false;

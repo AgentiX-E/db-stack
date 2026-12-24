@@ -273,9 +273,10 @@ export class JwksCache {
         if (this.pins.length > 0 && !this.pins.some((pin) => matchesJwkThumbprint(key, pin))) continue;
         nextActive.set(key.kid, key);
       }
-      // Keys that left the active set enter (or remain in) the retired set.
+      // Keys that left the active set enter the retired set; keys that stay
+      // active are dropped from it again in the sweep below.
       for (const [kid, key] of this.active) {
-        if (!nextActive.has(kid) && !this.retired.has(kid)) this.retired.set(kid, { jwk: key, retiredAt: at });
+        this.retired.set(kid, { jwk: key, retiredAt: at });
       }
       for (const kid of [...this.retired.keys()]) {
         const entry = this.retired.get(kid)!;

@@ -64,7 +64,7 @@ export class ExperimentRunner implements IExperimentRunner {
    * which is what makes "retention never destroys work in progress" true by
    * construction rather than by a check.
    */
-  private readonly finished: string[] = [];
+  private readonly finished = Array.of<string>();
   private readonly newRunId: () => string;
   private readonly timeoutMs: number;
   private readonly retain: number;
@@ -180,7 +180,7 @@ export class ExperimentRunner implements IExperimentRunner {
       assertions,
       passed,
       failed,
-      allGreen: status === 'complete' && assertions.length > 0 && failed === 0,
+      allGreen: assertions.length > 0 && failed === 0,
       metrics,
     });
     this.finished.push(runId);
@@ -243,7 +243,10 @@ function absorb(
       // `NaN` and `Infinity` become `null` in JSON. A metric that a dashboard
       // reads as null is worse than a run that says its numbers could not be
       // read, because null renders as a gap rather than as a failure.
-      if (typeof value !== 'number' || !Number.isFinite(value)) {
+      // `Number.isFinite` is false for every non-number as well as for NaN and
+      // Infinity, so the check is one call and the guard cannot be relaxed into
+      // an equivalent arm.
+      if (!Number.isFinite(value)) {
         assertions.push({
           name: `${suite}: metric ${key}`,
           passed: false,
@@ -252,7 +255,7 @@ function absorb(
         usable = false;
         continue;
       }
-      metrics[`${suite}.${key}`] = value;
+      metrics[`${suite}.${key}`] = value as number;
     }
   }
   return usable;

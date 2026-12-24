@@ -5,6 +5,50 @@ All notable changes to @agentix-e/db-node will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.2] — 2026-12-24
+
+### Fixed
+
+- **Closed the remaining mutation survivors across the node surface.** The audit store,
+  backup manager and storage conformance suite, SAML/OIDC identity layer, subject-condition
+  evaluator, extension context and reach guard, health copy evidence, maintenance scheduler,
+  security/key management and experiment runner now reject every surviving mutant:
+  targeted mutation on all touched files reads 100 % with no survivor and no error.
+- **Audit and backup edge cases.** `FileAuditStore` reads a legacy JSON export only when it
+  is an array, skips an unreadable segment instead of feeding an empty string to the line
+  scanner, honours the `maxAgeMs` boundary at equality, and passes an explicit boolean
+  repair context to `repairFor`. `BackupManager` orders completed snapshots by timestamp and
+  snapshot id (`completedOldestFirst`), tracks damaged records without stale map entries, and
+  treats a zero-millisecond timeout as an immediate budget instead of "no budget".
+- **SAML, SSO and identity boundaries.** Absent attributes normalise through one
+  `attributeOf` helper; a metadata root with the wrong namespace or a comment-only response
+  refuses with named details; metadata keeps only retired certificates and tracks
+  re-addition/expiry bookkeeping; assertion signatures are reported as the primary signer
+  when Response and Assertion use different trusted keys; `SsoVerifier` validates JWS
+  segments without redundant checks; condition depth, `in`/`nin` list shapes and decision
+  effect ordering are pinned; `DecisionEngine` and `ConditionLanguage` rely on single-call
+  numeric guards.
+- **Extension, health, maintenance and security hardening.** `reach-guard` exports typed
+  `nameIn`, keeps manifest read failures as `undefined`, and the scanner anchors identifier
+  reads; relative paths that climb out of a package are refused; copy-evidence `versionOf`
+  is null-safe and reads each declaration once; `KeyManager` uses a promisified PBKDF2
+  derivation, `AuditLogManager` normalises unknown severities and flush timers, and the
+  RBAC engine passes unknown constraint types through without an unreachable default arm.
+- **Guard and copy-probe boundaries.** `insideOwnPackage` now admits only a caller whose
+  nearest manifest is this package's own root, so a package nested under the host tree
+  cannot bypass the reach guard as if it were the host; the copy-evidence probe is anchored
+  at the filesystem root rather than `TMPDIR`, so a routed temporary directory inside this
+  package no longer triggers Node self-reference and hides a second copy. The local copies
+  are still read from their manifests and both subjects keep reporting the split.
+- **Experiment runner validation.** Metrics must be finite numbers, finished run ids are
+  retained without array-literal mutants, and `allGreen` reflects the assertion outcomes
+  directly.
+
+### Changed
+
+- **Synchronized version line release.** Ships at 3.1.2 with `db-extension`, `db-cluster`
+  and `db-federation` so the stack keeps one version line.
+
 ## [3.1.1] — 2026-12-24
 
 ### Changed

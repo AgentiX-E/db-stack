@@ -136,14 +136,14 @@ function buildBackupSets(snapshots: BackupMetadata[]): BackupSet[] {
     // the walk keeps the original's rule that a snapshot visited for an earlier set
     // is not walked again — and the inventory bounds the rounds.
     for (const _round of snapshots) {
-      const discovered: BackupMetadata[] = [];
+      const next: BackupMetadata[] = [];
       for (const current of frontier) {
         if (visited.has(current.snapshotId)) continue;
         visited.add(current.snapshotId);
         members.push(current);
-        discovered.push(current);
+        next.push(...(children.get(current.snapshotId) ?? []));
       }
-      frontier = discovered.flatMap((current) => children.get(current.snapshotId) ?? []);
+      frontier = next;
     }
     return { base, members };
   };
@@ -221,7 +221,7 @@ export class RetentionPolicyEvaluator implements IBackupRetentionPolicy {
       ? null
       : deriveRetentionWindows({
           keepRecentMs,
-          ...(this.snapshotIntervalMs === undefined ? {} : { snapshotIntervalMs: this.snapshotIntervalMs }),
+          snapshotIntervalMs: this.snapshotIntervalMs,
         });
   }
 

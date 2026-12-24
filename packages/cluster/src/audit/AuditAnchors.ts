@@ -117,7 +117,7 @@ function assertHead(value: unknown): asserts value is ChainHead {
   if (typeof writer !== 'string' || writer.length === 0) {
     throw new AnchorRecordError('anchor record has no writer');
   }
-  if (typeof seq !== 'number' || !Number.isInteger(seq) || seq < 1) {
+  if (!Number.isInteger(seq) || (seq as number) < 1) {
     throw new AnchorRecordError('anchor record has no positive integer sequence');
   }
   if (typeof hash !== 'string' || !HEX_DIGEST.test(hash)) {
@@ -186,9 +186,11 @@ export class AnchorWitness implements IAnchorWitness {
         if (existing.hash === record.hash) return false;
         throw new AnchorConflictError(record.writer, record.seq, record.hash, existing.hash);
       }
-      if (existing.seq > anchoredSeq) anchoredSeq = existing.seq;
+      anchoredSeq = Math.max(anchoredSeq, existing.seq);
     }
-    if (record.seq < anchoredSeq) {
+    // A duplicate sequence returned or threw above, so equality with the
+    // maximum is unreachable here; sign keeps the boundary out of the compare.
+    if (Math.sign(record.seq - anchoredSeq) === -1) {
       throw new AnchorRollbackError(record.writer, record.seq, anchoredSeq);
     }
     return true;

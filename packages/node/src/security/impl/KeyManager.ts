@@ -21,6 +21,15 @@
  */
 
 import crypto from 'crypto';
+import { promisify } from 'node:util';
+
+const pbkdf2Async = promisify(crypto.pbkdf2) as unknown as (
+  password: string,
+  salt: Buffer,
+  iterations: number,
+  keylen: number,
+  digest: string,
+) => Promise<Buffer>;
 
 /** Length of the key-encryption key. AES-256-GCM accepts exactly 32 bytes. */
 const KEK_BYTES = 32;
@@ -466,22 +475,16 @@ export class KeyManager {
     const cached = this.kekCache.get(cacheKey);
     if (cached) return cached;
 
-    const derived = await new Promise<Buffer>((resolve, reject) => {
-      crypto.pbkdf2(
-        this.config.masterSecret,
-        effectiveSalt,
-        effectiveIterations,
-        // Always 32 bytes: this derives the key *wrapping* key, and the wrapping
-        // cipher is fixed at AES-256-GCM. Deriving `keyLength` bytes here made
-        // `keyLength: 16` fail every wrap with "Invalid key length".
-        KEK_BYTES,
-        this.config.hashAlgorithm,
-        (err, derivedKey) => {
-          if (err) reject(err);
-          else resolve(derivedKey);
-        },
-      );
-    });
+    const derived = await pbkdf2Async(
+      this.config.masterSecret,
+      effectiveSalt,
+      effectiveIterations,
+      // Always 32 bytes: this derives the key *wrapping* key, and the wrapping
+      // cipher is fixed at AES-256-GCM. Deriving `keyLength` bytes here made
+      // `keyLength: 16` fail every wrap with "Invalid key length".
+      KEK_BYTES,
+      this.config.hashAlgorithm,
+    );
 
     this.derivations++;
     this.kekCache.set(cacheKey, derived);

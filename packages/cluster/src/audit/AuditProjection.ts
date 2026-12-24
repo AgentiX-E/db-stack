@@ -350,7 +350,6 @@ export function projectAudit(
       link === undefined ||
       typeof link.writer !== 'string' ||
       link.writer.length === 0 ||
-      typeof link.seq !== 'number' ||
       !Number.isInteger(link.seq) ||
       link.seq < 1 ||
       typeof link.hash !== 'string' ||
@@ -373,9 +372,10 @@ export function projectAudit(
     }
     for (let index = 0; index < paths.length; index += 1) {
       const value = readNumericField(details, paths[index]!.segments);
-      if (typeof value === 'number' && Number.isFinite(value)) {
+      if (Number.isFinite(value)) {
         const map = numericMaps[index]!;
-        map.set(value, (map.get(value) ?? 0) + 1);
+        const numeric = value as number;
+        map.set(numeric, (map.get(numeric) ?? 0) + 1);
       }
     }
     heads.set(link.writer, { seq: link.seq, hash: link.hash });

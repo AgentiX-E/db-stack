@@ -567,8 +567,8 @@ describe('AC 90 — a segment name and its archive', () => {
     ];
 
     for (const [verdict, atRest, live] of table) {
-      expect(repairFor(verdict, 'at-rest'), `${verdict} at rest`).toBe(atRest);
-      expect(repairFor(verdict, 'live'), `${verdict} live`).toBe(live);
+      expect(repairFor(verdict, true), `${verdict} at rest`).toBe(atRest);
+      expect(repairFor(verdict, false), `${verdict} live`).toBe(live);
     }
   });
 });

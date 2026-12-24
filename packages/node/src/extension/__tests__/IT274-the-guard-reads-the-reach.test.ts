@@ -33,7 +33,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { createExtensionContext, loadExtension } from '../ExtensionContext.js';
-import { CoreReachError, guardReach, guardedRoots, reachGuardInstalled } from '../reach-guard.js';
+import { CoreReachError, guardReach, guardedRoots, reachGuardInstalled, releaseReachGuard } from '../reach-guard.js';
 
 const host = { name: 'db-node-host', version: '2.0.0' };
 const CORE = '@agentix-e/db-node/core';
@@ -53,6 +53,9 @@ const roots: string[] = [];
 const workspace = (): string => {
   const dir = mkdtempSync(join(tmpdir(), 'IT274-'));
   roots.push(dir);
+  // The temp root can sit inside this package when the harness routes `TMPDIR` into the
+  // repository, and a workspace without a manifest would adopt this package as its root.
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'it274-workspace' }));
   const installed = join(dir, 'node_modules', '@agentix-e', 'db-node');
   mkdirSync(join(installed, 'core'), { recursive: true });
   writeFileSync(join(installed, 'package.json'), JSON.stringify({ name: CORE_PACKAGE_ROOT, version: '2.0.0' }));
@@ -69,6 +72,7 @@ const write = (dir: string, name: string, source: string): string => {
 };
 
 afterAll(() => {
+  releaseReachGuard();
   for (const dir of roots) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -189,18 +193,27 @@ describe('AC 1 — the guard is installed for the process, and asks who is calli
 
   it('releases one root of two without disarming the guard for the other', () => {
     const dir = workspace();
-    const first = guardReach(write(join(dir, 'one'), 'index.cjs', AS_DATA));
-    const second = guardReach(write(join(dir, 'two'), 'index.cjs', AS_DATA));
+    // Each extension carries its own manifest: the test temp root can sit inside the
+    // repository, and a root without a manifest would adopt the checkout's `package.json`
+    // as the package it belongs to.
+    const one = join(dir, 'one');
+    const two = join(dir, 'two');
+    mkdirSync(one, { recursive: true });
+    mkdirSync(two, { recursive: true });
+    writeFileSync(join(one, 'package.json'), JSON.stringify({ name: 'ext-one' }));
+    writeFileSync(join(two, 'package.json'), JSON.stringify({ name: 'ext-two' }));
+    const first = guardReach(write(one, 'index.cjs', AS_DATA));
+    const second = guardReach(write(two, 'index.cjs', AS_DATA));
 
     first();
     // The other root still held: a guard released by the first load to finish would be a
     // window for the second one, which is the defect this counting replaced.
-    expect(guardedRoots()).not.toContain(realpathSync(join(dir, 'one')));
-    expect(guardedRoots()).toContain(realpathSync(join(dir, 'two')));
+    expect(guardedRoots()).not.toContain(realpathSync(one));
+    expect(guardedRoots()).toContain(realpathSync(two));
     expect(reachGuardInstalled()).toBe(true);
 
     second();
-    expect(guardedRoots()).not.toContain(realpathSync(join(dir, 'two')));
+    expect(guardedRoots()).not.toContain(realpathSync(two));
 
     // Releasing twice is the same as releasing once: a caller that unwinds twice must not
     // restore the resolver under a load that is still running.

@@ -948,3 +948,31 @@ describe('AntiEntropyProtocol — the bookkeeping behind a settled wait', () => 
     expect(a.protocol.getStatus().timeouts).toBe(0);
   });
 });
+
+describe('IT-392 abandoned exchange settlement', () => {
+  it('ignores a transport refusal that resolves after its summary wait timed out', async () => {
+    vi.useFakeTimers();
+    let resolveSend: ((sent: boolean) => void) | undefined;
+    const transport = {
+      send: () =>
+        new Promise<boolean>((resolve) => {
+          resolveSend = resolve;
+        }),
+      onMessage: () => () => undefined,
+    } as unknown as ITransport;
+    const protocol = protocolOver(transport, new Store(), {
+      nodeId: 'dc-a',
+      targets: ['dc-b'],
+      exchangeTimeoutMs: 10,
+    });
+    protocol.start();
+    const sweep = protocol.sweep();
+    await vi.advanceTimersByTimeAsync(10);
+    await sweep;
+    expect(protocol.getStatus().lastError).toBe('no digest answer from dc-b within 10ms');
+    resolveSend!(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(protocol.getStatus().lastError).toBe('the transport refused a digest request for dc-b');
+    expect(protocol.getStatus().timeouts).toBe(1);
+  });
+});

@@ -60,9 +60,9 @@
  *   `if (!fileIdentity(oldPath)) return` in `rotate` → `false` — the compression it would
  *   then schedule reads an identity that is gone and refuses, its rejection is caught, and
  *   the sweep in its `finally` is by age. The only difference is a wasted job.
- *   `'at-rest'` → `''` in the sweep's call to `repairFor` — the function asks
- *   `when === 'live'`, so every value that is not the word `live` takes the at-rest path;
- *   the parameter is two names for the reader, not a discriminant at runtime.
+ *   `repairFor`'s context argument is a boolean (`atRest`) rather than a pair of strings:
+ *   `SH.21` judges both cells of every verdict, and the sweep and the live append each
+ *   pass the boolean that selects their row, so flipping either call is a real change.
  *
  * Iteration 66 added `pruneSegments` — the prune that reads a segment and records its
  * floor before unlinking it — and read its survivors the same way. Nine of that method's
@@ -157,7 +157,7 @@ describe('AC 95 — the survivors, and why no case exists', () => {
     ]);
     // The pair the sweep does see, with the plain file present, is exactly the pair whose
     // verdict it can act on.
-    expect(repairFor('plain-missing', 'at-rest')).toBe('none');
+    expect(repairFor('plain-missing', true)).toBe('none');
   });
 
   it('SA.5: in the live path the only verdict that reaches `promote` as `none` is an unreadable one', () => {
@@ -178,7 +178,7 @@ describe('AC 95 — the survivors, and why no case exists', () => {
         'archive-extra',
         'disjoint',
       ] as TwinVerdict[]
-    ).map((verdict) => [verdict, repairFor(verdict, 'live')] as const);
+    ).map((verdict) => [verdict, repairFor(verdict, false)] as const);
     // `no-twin` and an unreadable plain file are the two; the first cannot reach the
     // call, because the guard above it asks whether the archive is there at all — and
     // `SR.3` asserts that guard is a read the store does not make.

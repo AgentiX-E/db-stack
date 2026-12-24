@@ -206,7 +206,6 @@ export class KeyRotationManager implements IKeyRotationManager {
 
       event.toVersion = newVersion;
       event.completedAt = Date.now();
-      event.success = true;
 
       // Retire oldest key if maxKeyVersions exceeded
       if (policy.maxKeyVersions > 0) {
@@ -223,17 +222,15 @@ export class KeyRotationManager implements IKeyRotationManager {
         }
       }
 
-      // Last, and outside the failure path above: a re-encryption that cannot run
-      // does not un-rotate the key.
+      // Last: a re-encryption that cannot run does not un-rotate the key, but a
+      // rotation is only recorded as a success after every post-rotation step has
+      // answered. `success` starts false and is set here, so no failure path can
+      // leave a success behind with an error attached.
       event.reEncryption = await this._reEncryptAfterRotation(policy, newVersion, event);
+      event.success = true;
     } catch (error) {
       event.error = String(error);
       event.completedAt = Date.now();
-      // `success` is not left as it was: it is set before the post-rotation steps,
-      // so a failure there — a key manager that could not be consulted, a
-      // re-encryption source that threw — used to be recorded as a success with an
-      // error string attached. An event that carries an error did not succeed.
-      event.success = false;
     } finally {
       state.rotationInProgress = false;
     }

@@ -228,3 +228,13 @@ describe('RBAC-MK: IP constraint / CIDR', () => {
     expect(any.allowed).toBe(true);
   });
 });
+
+describe('RBAC-MK: address parsing and wildcard ranges', () => {
+  it('treats an address with a non-numeric octet as no address at all', () => {
+    const engine = new RBACEngine();
+    const internals = engine as unknown as { _ipToNumber(ip: string): number };
+    expect(internals._ipToNumber('10.0.0.1')).toBe(167772161);
+    expect(internals._ipToNumber('10.0.x.1')).toBe(0);
+    expect(internals._ipToNumber('10.0.0')).toBe(0);
+  });
+});

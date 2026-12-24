@@ -388,3 +388,258 @@ describe('carriage inbox mirror', () => {
     });
   });
 });
+
+describe('IT-392 carriage wire, fence and mirror boundaries', () => {
+  const wireText = (fields: Record<string, unknown>): string =>
+    JSON.stringify({ [CARRIAGE_MARKER]: 1, home: 'east', epoch: 0, ...fields });
+  const envelopeBody = (value: unknown): string => wireText({ kind: 'audit', envelope: value });
+  const artifactBody = (value: unknown): string => wireText({ kind: 'artifact', artifact: value });
+
+  it('names the wire refusal and keeps each refusal sentence', () => {
+    const nonJson = wireError('not json');
+    expect(nonJson).toMatchObject({ code: CARRIAGE_WIRE, name: 'CarriageWireError' });
+    expect(nonJson.message).toBe(`${CARRIAGE_WIRE}: shape: payload is not JSON`);
+    expect(wireError('null').message).toBe(`${CARRIAGE_WIRE}: marker: payload does not carry the carriage marker`);
+    expect(wireError('[]').message).toBe(`${CARRIAGE_WIRE}: marker: payload does not carry the carriage marker`);
+    expect(wireError(wireText({ [CARRIAGE_MARKER]: 2, kind: 'audit' })).message).toBe(
+      `${CARRIAGE_WIRE}: version: unsupported carriage layout 2`,
+    );
+  });
+
+  it('keeps the record-level refusal sentences for home, epoch and kind', () => {
+    expect(wireError(wireText({ kind: 'audit' }).replace('"home":"east",', '')).message).toBe(
+      `${CARRIAGE_WIRE}: shape: record has no home`,
+    );
+    expect(wireError(wireText({ home: '', kind: 'audit' })).message).toBe(
+      `${CARRIAGE_WIRE}: shape: record has no home`,
+    );
+    expect(wireError(wireText({ home: 5, kind: 'audit' })).message).toBe(`${CARRIAGE_WIRE}: shape: record has no home`);
+    expect(wireError(wireText({ kind: 'audit' }).replace('"epoch":0,', '')).message).toBe(
+      `${CARRIAGE_WIRE}: shape: record has no non-negative integer epoch`,
+    );
+    expect(wireError(wireText({ epoch: -1, kind: 'audit' })).message).toBe(
+      `${CARRIAGE_WIRE}: shape: record has no non-negative integer epoch`,
+    );
+    expect(wireError(wireText({ epoch: 1.5, kind: 'audit' })).message).toBe(
+      `${CARRIAGE_WIRE}: shape: record has no non-negative integer epoch`,
+    );
+    expect(wireError(wireText({ epoch: '0', kind: 'audit' })).message).toBe(
+      `${CARRIAGE_WIRE}: shape: record has no non-negative integer epoch`,
+    );
+    expect(wireError(wireText({ kind: 'blob' })).message).toBe(`${CARRIAGE_WIRE}: shape: unknown carriage kind "blob"`);
+  });
+
+  it('keeps every audit envelope refusal sentence and accepts the null causal parent', () => {
+    const base = envelope(1);
+    expect(wireError(envelopeBody('text')).message).toBe(`${CARRIAGE_WIRE}: shape: audit envelope is not an object`);
+    expect(wireError(envelopeBody([])).message).toBe(`${CARRIAGE_WIRE}: shape: audit envelope is not an object`);
+    expect(wireError(envelopeBody(null)).message).toBe(`${CARRIAGE_WIRE}: shape: audit envelope is not an object`);
+    for (const lsn of [0, -1, 1.5, '1', undefined, null]) {
+      expect(wireError(envelopeBody({ ...base, lsn })).message).toBe(
+        `${CARRIAGE_WIRE}: shape: audit envelope has no positive integer lsn`,
+      );
+    }
+    for (const epoch of [-1, 0.5, '0', undefined, null]) {
+      expect(wireError(envelopeBody({ ...base, epoch })).message).toBe(
+        `${CARRIAGE_WIRE}: shape: audit envelope has no non-negative integer epoch`,
+      );
+    }
+    for (const idempotencyKey of ['', 5, null, undefined]) {
+      expect(wireError(envelopeBody({ ...base, idempotencyKey })).message).toBe(
+        `${CARRIAGE_WIRE}: shape: audit envelope has no idempotency key`,
+      );
+    }
+    for (const causalParentHash of [7, {}, []]) {
+      expect(wireError(envelopeBody({ ...base, causalParentHash })).message).toBe(
+        `${CARRIAGE_WIRE}: shape: audit envelope causal parent is neither a string nor null`,
+      );
+    }
+    expect(decodeCarriedRecord(envelopeBody({ ...base, causalParentHash: null }))).toMatchObject({ kind: 'audit' });
+    for (const entry of [null, [], {}, { id: 5 }, { id: null }]) {
+      expect(wireError(envelopeBody({ ...base, entry })).message).toBe(
+        `${CARRIAGE_WIRE}: shape: audit envelope entry has no id`,
+      );
+    }
+  });
+
+  it('keeps every artifact refusal sentence, including the anchors of the digest pattern', () => {
+    const good = artifactOf('payload');
+    for (const artifact of ['text', [], null, 5]) {
+      expect(wireError(artifactBody(artifact)).message).toBe(
+        `${CARRIAGE_WIRE}: shape: artifact record is not an object`,
+      );
+    }
+    for (const digest of ['ABC', '', 5, null, [good.digest], `${'a'.repeat(64)}z`, `z${'a'.repeat(64)}`]) {
+      expect(wireError(artifactBody({ ...good, digest })).message).toBe(
+        `${CARRIAGE_WIRE}: shape: artifact digest is not a lowercase sha-256 hex string`,
+      );
+    }
+    for (const sizeBytes of [-1, 1.5, '0', null]) {
+      expect(wireError(artifactBody({ ...good, sizeBytes })).message).toBe(
+        `${CARRIAGE_WIRE}: shape: artifact sizeBytes is not a non-negative integer`,
+      );
+    }
+    for (const content of [4, null, undefined]) {
+      expect(wireError(artifactBody({ ...good, content })).message).toBe(
+        `${CARRIAGE_WIRE}: shape: artifact content is not a string`,
+      );
+    }
+    expect(wireError(artifactBody({ ...good, content: 'AB==' })).message).toBe(
+      `${CARRIAGE_WIRE}: shape: artifact content is not canonical base64`,
+    );
+  });
+
+  it('refuses to encode a record whose kind is neither audit nor artifact', () => {
+    const forged = { kind: 'blob', home: 'east', epoch: 0, envelope: envelope(1) } as unknown as CarriedRecord;
+    let message = '';
+    try {
+      encodeCarriedRecord(forged);
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toBe(`${CARRIAGE_WIRE}: shape: unknown carriage kind "blob"`);
+  });
+
+  it('names every fence refusal with the exact promotion sentence', () => {
+    const promotion = (home: string, epoch: number, currentHome: string, currentEpoch: number): string =>
+      `carriage promotion to home '${home}' at epoch ${epoch} is refused; ` +
+      `current home is '${currentHome}' at epoch ${currentEpoch} and the epoch must strictly increase`;
+    expect(
+      (() => {
+        try {
+          new CarriageFence('', 0);
+        } catch (error) {
+          return (error as Error).message;
+        }
+        return '';
+      })(),
+    ).toBe(promotion('', 0, '', 0));
+    expect(
+      (() => {
+        try {
+          new CarriageFence('east', -1);
+        } catch (error) {
+          return (error as Error).message;
+        }
+        return '';
+      })(),
+    ).toBe(promotion('east', -1, 'east', -1));
+
+    const fence = new CarriageFence('east', 2);
+    const thrown = (act: () => void): Error => {
+      try {
+        act();
+      } catch (error) {
+        return error as Error;
+      }
+      throw new Error('expected a refusal');
+    };
+    expect(thrown(() => fence.admits({ home: 'west', epoch: 2 })).name).toBe('CarriageNotHomeError');
+    expect(thrown(() => fence.admits({ home: 'west', epoch: 2 })).message).toBe(
+      "carriage record is from home 'west', but the current home is 'east'",
+    );
+    expect(thrown(() => fence.admits({ home: 'east', epoch: 1 })).name).toBe('CarriageEpochStaleError');
+    expect(thrown(() => fence.admits({ home: 'east', epoch: 1 })).message).toBe(
+      'carriage record epoch 1 is stale; the current epoch is 2',
+    );
+    expect(thrown(() => fence.admits({ home: 'east', epoch: 3 })).name).toBe('CarriageEpochUnleasedError');
+    expect(thrown(() => fence.admits({ home: 'east', epoch: 3 })).message).toBe(
+      'carriage record epoch 3 is not leased here; the current epoch is 2',
+    );
+    expect(thrown(() => fence.promote('', 3)).name).toBe('CarriagePromotionError');
+    expect(thrown(() => fence.promote('', 3)).message).toBe(promotion('', 3, 'east', 2));
+    expect(thrown(() => fence.promote('west', 2)).message).toBe(promotion('west', 2, 'east', 2));
+    expect(thrown(() => fence.promote('west', 1)).message).toBe(promotion('west', 1, 'east', 2));
+  });
+
+  it('names every mirror refusal and counts the duplicate that was not applied', async () => {
+    const ledger = new CarriageInbox({ home: 'east', epoch: 0 });
+    const order = await ledger
+      .receive({ kind: 'audit', home: 'east', epoch: 0, envelope: envelope(2) })
+      .catch((error: Error) => error);
+    expect((order as CarriageAuditOrderError).name).toBe('CarriageAuditOrderError');
+    expect((order as CarriageAuditOrderError).message).toBe(
+      "carriage audit envelope from 'east' has lsn 2; the next position is 1",
+    );
+    await ledger.receive({ kind: 'audit', home: 'east', epoch: 0, envelope: envelope(1, 0, 'first') });
+    const conflict = await ledger
+      .receive({ kind: 'audit', home: 'east', epoch: 0, envelope: envelope(1, 0, 'other') })
+      .catch((error: Error) => error);
+    expect((conflict as CarriageConflictError).name).toBe('CarriageConflictError');
+    expect((conflict as CarriageConflictError).message).toBe("carriage key 'east:1' already holds a different record");
+
+    const good = artifactOf('mirror-message');
+    const wrongSize = await ledger
+      .receive({ kind: 'artifact', home: 'east', epoch: 0, artifact: { ...good, sizeBytes: good.sizeBytes + 1 } })
+      .catch((error: Error) => error);
+    expect((wrongSize as CarriageArtifactMismatchError).name).toBe('CarriageArtifactMismatchError');
+    expect((wrongSize as CarriageArtifactMismatchError).message).toBe(
+      `carried artifact ${good.digest} failed its size check`,
+    );
+    await ledger.receive({ kind: 'artifact', home: 'east', epoch: 0, artifact: artifactOf('mirror-dup') });
+    const dup = artifactOf('mirror-dup');
+    expect(await ledger.receive({ kind: 'artifact', home: 'east', epoch: 0, artifact: dup })).toEqual({
+      status: 'duplicate',
+      kind: 'artifact',
+      key: `east:${dup.digest}`,
+    });
+    expect(ledger.state()).toMatchObject({ duplicates: 1, applied: 2, refused: 3 });
+    const wrongDigest = await ledger
+      .receive({ kind: 'artifact', home: 'east', epoch: 0, artifact: { ...good, digest: '0'.repeat(64) } })
+      .catch((error: Error) => error);
+    expect((wrongDigest as CarriageArtifactMismatchError).message).toBe(
+      `carried artifact ${'0'.repeat(64)} failed its digest check`,
+    );
+  });
+
+  it('sorts audit entries across homes by lsn and keeps per-home continuity honest', async () => {
+    const inbox = new CarriageInbox({ home: 'east', epoch: 0 });
+    await inbox.receive({ kind: 'audit', home: 'east', epoch: 0, envelope: envelope(1, 0, 'e1') });
+    await inbox.receive({ kind: 'audit', home: 'east', epoch: 0, envelope: envelope(2, 0, 'e2') });
+    inbox.promote('west', 1);
+    await inbox.receive({ kind: 'audit', home: 'west', epoch: 1, envelope: envelope(1, 1, 'w1') });
+    expect(inbox.auditEntries().map((entry) => entry.idempotencyKey)).toEqual(['e1', 'w1', 'e2']);
+    expect(inbox.auditEntries('eas')).toEqual([]);
+    expect(inbox.auditEntries('west').map((entry) => entry.idempotencyKey)).toEqual(['w1']);
+    expect(inbox.verify()).toEqual({
+      ok: true,
+      homes: [
+        { home: 'east', entries: 2, firstLsn: 1, lastLsn: 2, contiguous: true },
+        { home: 'west', entries: 1, firstLsn: 1, lastLsn: 1, contiguous: true },
+      ],
+      artifacts: 0,
+      applied: 3,
+      duplicates: 0,
+      refused: 0,
+    });
+
+    const reversed = new CarriageInbox({ home: 'west', epoch: 0 });
+    await reversed.receive({ kind: 'audit', home: 'west', epoch: 0, envelope: envelope(1, 0, 'w1') });
+    reversed.promote('east', 1);
+    await reversed.receive({ kind: 'audit', home: 'east', epoch: 1, envelope: envelope(1, 1, 'e1') });
+    expect(reversed.verify().homes.map((home) => home.home)).toEqual(['east', 'west']);
+  });
+
+  it('reports an unhealthy home when one home name prefixes another through the colon separator', async () => {
+    const inbox = new CarriageInbox({ home: 'e', epoch: 0 });
+    await inbox.receive({ kind: 'audit', home: 'e', epoch: 0, envelope: envelope(1) });
+    inbox.promote('e:1', 1);
+    await inbox.receive({ kind: 'audit', home: 'e:1', epoch: 1, envelope: envelope(1) });
+    const report = inbox.verify();
+    expect(report.ok).toBe(false);
+    expect(report.homes).toEqual([
+      { home: 'e', entries: 2, firstLsn: 1, lastLsn: 1, contiguous: false },
+      { home: 'e:1', entries: 1, firstLsn: 1, lastLsn: 1, contiguous: true },
+    ]);
+  });
+
+  it('sorts mirrored artifacts by digest regardless of arrival order', async () => {
+    const inbox = new CarriageInbox({ home: 'east', epoch: 0 });
+    const left = artifactOf('artifact-arrival-left');
+    const right = artifactOf('artifact-arrival-right');
+    const ordered = [left, right].sort((a, b) => a.digest.localeCompare(b.digest));
+    await inbox.receive({ kind: 'artifact', home: 'east', epoch: 0, artifact: ordered[1]! });
+    await inbox.receive({ kind: 'artifact', home: 'east', epoch: 0, artifact: ordered[0]! });
+    expect(inbox.artifacts().map((artifact) => artifact.digest)).toEqual(ordered.map((artifact) => artifact.digest));
+  });
+});

@@ -120,6 +120,22 @@ describe('AC77.7–77.12: zeroize retires the key and its name', () => {
     expect(provider.hasKeyVersion(1)).toBe(false);
   });
 
+  it('77.7a zeroize overwrites every key buffer in place before clearing the history', async () => {
+    const provider = new AES256GCMEncryptionProvider();
+    await provider.initialize(AES);
+    await provider.rotateKey();
+    const internals = provider as unknown as { masterKey: Buffer; keyHistory: Map<number, Buffer> };
+    const buffers = [...internals.keyHistory.values()];
+    const current = internals.masterKey;
+    expect(buffers.some((buffer) => buffer.some((byte) => byte !== 0))).toBe(true);
+
+    provider.zeroize();
+
+    for (const buffer of [...buffers, current]) {
+      expect(buffer.every((byte) => byte === 0)).toBe(true);
+    }
+  });
+
   it('77.8 a zeroized provider refuses to seal or open', async () => {
     const provider = new AES256GCMEncryptionProvider();
     await provider.initialize(AES);

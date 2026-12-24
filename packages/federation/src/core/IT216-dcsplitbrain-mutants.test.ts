@@ -552,3 +552,19 @@ function speakSelfAndPeer(detector: DCSplitBrainDetector, count: number): void {
   speak(detector, 'dc-1', count);
   speak(detector, 'dc-2', count);
 }
+
+describe('IT-392 pair comparison boundaries', () => {
+  it('does not count a progressing chain as a divergence against itself', () => {
+    vi.useFakeTimers();
+    const { detector } = detectorOf();
+    const events: unknown[] = [];
+    detector.onSplitBrainDetected((event) => events.push(event));
+    detector.start();
+
+    for (let index = 0; index < 3; index++) detector.receiveHeartbeat(beat('dc-1', 5));
+    speak(detector, 'dc-2', 3);
+
+    expect(events).toEqual([]);
+    expect(detector.hasSplitBrain()).toBe(false);
+  });
+});

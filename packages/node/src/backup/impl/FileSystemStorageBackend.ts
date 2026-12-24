@@ -62,7 +62,7 @@ export const PARTIAL_SUFFIX = '.partial';
  *     specified, so no input can distinguish the two.
  */
 export function orderedByKey<T extends { key: string }>(objects: T[]): T[] {
-  return objects.sort((a, b) => (a.key === b.key ? 0 : a.key < b.key ? -1 : 1));
+  return objects.sort((a, b) => a.key.localeCompare(b.key));
 }
 
 /** Configuration for `FileSystemStorageBackend`. */

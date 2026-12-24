@@ -56,7 +56,8 @@ afterEach(() => {
 describe('a suite being registered', () => {
   it('AC-G137: refuses a value that is not an object with a non-empty name', () => {
     const target = runner();
-    for (const value of [null, 'suite', 7, {}, { name: '' }, { name: 5 }]) {
+    const callable = Object.assign(function probe() {}, { run: () => Promise.resolve({ assertions: [] }) });
+    for (const value of [null, 'suite', 7, {}, { name: '' }, { name: 5 }, callable]) {
       expect(() => target.define(value as unknown as ExperimentSuite)).toThrow(
         'an experiment suite needs a non-empty name',
       );
@@ -139,8 +140,13 @@ describe('an outcome the runner cannot read', () => {
   });
 
   it('AC-G146: each malformed assertion is reported with its index, and the run fails', async () => {
+    const callable = Object.assign(function aCheck() {}, {
+      passed: true,
+      detail: 'it held',
+    });
     const malformed: unknown[] = [
       null,
+      callable,
       'passed',
       { passed: true, detail: 'no name' },
       { name: '', passed: true, detail: '' },
@@ -195,6 +201,27 @@ describe('an outcome the runner cannot read', () => {
     });
     // The finite one was still recorded, under the suite's namespace.
     expect(report.metrics).toEqual({ 'probe.p99Ms': 12 });
+  });
+
+  it('AC-G148a: a callable outcome and a non-numeric metric both fail the run', async () => {
+    const callable = Object.assign(function outcome() {}, { assertions: [passing()] });
+    const callableTarget = runner();
+    callableTarget.define(returns(callable));
+    const callableReport = await settle(callableTarget, (await callableTarget.start({})).runId);
+    expect(callableReport.status).toBe('failed');
+    expect(callableReport.assertions).toEqual([
+      { name: 'probe: outcome', passed: false, detail: 'the suite returned no assertions array' },
+    ]);
+
+    const metricTarget = runner();
+    metricTarget.define(returns({ assertions: [passing()], metrics: { label: 'fast' } }));
+    const metricReport = await settle(metricTarget, (await metricTarget.start({})).runId);
+    expect(metricReport.status).toBe('failed');
+    expect(metricReport.assertions.at(-1)).toEqual({
+      name: 'probe: metric label',
+      passed: false,
+      detail: 'the suite measured fast, which is not a finite number',
+    });
   });
 
   it('AC-G149: namespaces a metric by suite, so two suites cannot overwrite one another', async () => {

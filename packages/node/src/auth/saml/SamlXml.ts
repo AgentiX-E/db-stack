@@ -28,8 +28,16 @@ export class SamlXmlError extends Error {
 }
 
 const DTD_MARKUP = /<!DOCTYPE|<!ENTITY/i;
-const STANDARD_BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 const SAML_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
+
+/**
+ * An element's attribute text. A DOM whose `getAttribute` reports an absent
+ * attribute as null and one that reports it as the empty string answer the same
+ * question; the profile treats both as "not stated".
+ */
+export function attributeOf(element: Element, name: string): string {
+  return element.getAttribute(name) ?? '';
+}
 
 /** All direct element children of a node. */
 export function elementChildren(parent: Element): Element[] {
@@ -37,7 +45,7 @@ export function elementChildren(parent: Element): Element[] {
   const nodes = parent.childNodes;
   for (let index = 0; index < nodes.length; index += 1) {
     const node = nodes.item(index);
-    if (node !== null && node.nodeType === 1) found.push(node as Element);
+    if (node.nodeType === 1) found.push(node as Element);
   }
   return found;
 }
@@ -82,9 +90,10 @@ export function elementText(element: Element): string {
  */
 export function decodeStrictBase64(value: unknown): Buffer | null {
   if (typeof value !== 'string') return null;
-  const normalized = value.replace(/[\t\n\r ]+/g, '');
-  if (normalized.length === 0 || normalized.length % 4 !== 0) return null;
-  if (!STANDARD_BASE64.test(normalized)) return null;
+  const normalized = value.replace(/[\t\n\r ]/g, '');
+  if (normalized.length === 0) return null;
+  // Re-encoding is the canonicality gate: non-alphabet bytes, bad padding and
+  // non-canonical trailing bits all decode to something that re-encodes differently.
   const decoded = Buffer.from(normalized, 'base64');
   if (decoded.toString('base64') !== normalized) return null;
   return decoded;
@@ -122,8 +131,8 @@ export function parseSamlXml(xml: string): Document {
       fatalError: record,
     },
   });
-  const document = parser.parseFromString(xml, 'text/xml');
-  if (problems.length > 0 || document === null || document.documentElement === null) {
+  const document = parser.parseFromString(xml);
+  if (problems.length > 0) {
     throw new SamlXmlError('malformed', 'XML is not well formed');
   }
   return document;

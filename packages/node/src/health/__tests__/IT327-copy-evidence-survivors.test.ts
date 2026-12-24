@@ -23,7 +23,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 
-import { isUnreadableCopy, nodeCopyProbe, readCopyDeclarations } from '../copy-evidence.js';
+import {
+  collectCopyEvidence,
+  isUnreadableCopy,
+  nodeCopyProbe,
+  readCopyDeclarations,
+  versionOf,
+} from '../copy-evidence.js';
 
 const root = mkdtempSync(join(tmpdir(), 'IT327-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -164,5 +170,44 @@ describe('IT-327 · the locator walks up, but only inside its bound', () => {
     expect(isUnreadableCopy(answer)).toBe(true);
     if (!isUnreadableCopy(answer)) throw new Error('unreachable');
     expect(answer.path).toBe('');
+  });
+});
+
+describe('IT-327 · evidence rows keep the kind in their identity', () => {
+  it('keeps a readable and an unreadable answer for one path as two rows', async () => {
+    const sharedPath = join(root, 'shared-copy');
+    const probe = {
+      async resolve(_packageName: string, dir: string) {
+        if (dir === 'present-subject') return { path: sharedPath, version: '1.0.0' };
+        return { unreadable: true as const, path: sharedPath, reason: 'ERR_INVALID_PACKAGE_CONFIG: broken' };
+      },
+      async declaredRange() {
+        return '^1.0.0';
+      },
+    };
+
+    const evidence = await collectCopyEvidence({
+      subjects: [
+        { declaredBy: '@acme/host', dir: 'present-subject' },
+        { declaredBy: '@acme/host', dir: 'unreadable-subject' },
+      ],
+      packages: ['@acme/copy'],
+      probe,
+    });
+
+    expect(evidence).toHaveLength(2);
+    expect(evidence.filter((row) => row.path === sharedPath)).toHaveLength(2);
+    expect(evidence.filter((row) => row.manifestError === undefined)).toHaveLength(1);
+    expect(evidence.filter((row) => row.manifestError !== undefined)).toHaveLength(1);
+  });
+});
+
+describe('IT-327 · a manifest version is a string or it is absent', () => {
+  it('IT-327.17 reads only a string version and treats a missing manifest as none', () => {
+    expect(versionOf({ version: '2.4.1' })).toBe('2.4.1');
+    expect(versionOf({ version: 241 })).toBe('');
+    expect(versionOf({ version: null })).toBe('');
+    expect(versionOf({})).toBe('');
+    expect(versionOf(null)).toBe('');
   });
 });

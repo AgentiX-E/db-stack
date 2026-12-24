@@ -139,8 +139,21 @@ export function compareLsn(a: string, b: string): number {
     }
     return a < b ? -1 : a > b ? 1 : 0;
   }
-  if (left[0] !== right[0]) return left[0] < right[0] ? -1 : 1;
+  if (left[0] !== right[0]) return Math.sign(left[0] - right[0]);
   return left[1] < right[1] ? -1 : left[1] > right[1] ? 1 : 0;
+}
+
+/** Completed snapshots ordered oldest first, with snapshot id breaking timestamp ties. */
+export function completedOldestFirst(snapshots: readonly BackupMetadata[]): BackupMetadata[] {
+  return snapshots
+    .filter((snapshot) => snapshot.state === 'completed')
+    .sort((a, b) => {
+      const aAt = new Date(a.createdAt).getTime();
+      const bAt = new Date(b.createdAt).getTime();
+      if (aAt < bAt) return -1;
+      if (aAt > bAt) return 1;
+      return a.snapshotId.localeCompare(b.snapshotId);
+    });
 }
 
 /** One sentence for a rejection, with the cause kept when it has one. */
@@ -159,7 +172,7 @@ export function reason(error: unknown): string {
  */
 export async function removeQuietly(path: string): Promise<void> {
   try {
-    await rm(path, { recursive: true, force: true });
+    await rm(path);
   } catch {
     // A staging directory that cannot be removed is a disk to look at, not a backup
     // to report as failed for a second reason.
@@ -434,10 +447,10 @@ export class BackupManager implements IBackupManager {
       }
     }
     // A problem about a record that is no longer in the bucket is a problem that has
-    // been dealt with by whoever deleted it.
-    for (const key of [...this.damaged.keys()]) {
-      if (!present.has(key)) this.damaged.delete(key);
-    }
+    // been dealt with by whoever deleted it. Every record still present that had a
+    // problem is re-read below (a failed read removes it from `snapshots`), so the map
+    // is rebuilt from this read rather than patched entry by entry.
+    this.damaged.clear();
 
     const stale = records.filter((entry) => {
       const id = inventoryIdOf(prefix, entry.key) as string;
@@ -451,8 +464,7 @@ export class BackupManager implements IBackupManager {
       this.stamps.set(id, stampOf(entry));
       try {
         await this.storage.download(entry.key, local);
-        this.snapshots.set(id, parseRecord(id, await readFile(local, 'utf8')));
-        this.damaged.delete(entry.key);
+        this.snapshots.set(id, parseRecord(id, (await readFile(local)).toString()));
       } catch (error) {
         // A record that cannot be read is a snapshot that cannot be restored, and a
         // manager that threw here would let one damaged kilobyte stop every backup in
@@ -575,11 +587,9 @@ export class BackupManager implements IBackupManager {
     // not parse.
     const namedLocations = new Set<string>();
     for (const snapshot of this.snapshots.values()) namedLocations.add(snapshot.location);
-    const namedIds = new Set<string>();
-    for (const entry of listed) {
-      const id = inventoryIdOf(this.prefix, entry.key);
-      if (id !== null) namedIds.add(id);
-    }
+    const namedIds = new Set(
+      listed.map((entry) => inventoryIdOf(this.prefix, entry.key)).filter((id): id is string => id !== null),
+    );
 
     const graceMs = options.graceMs ?? RECONCILE_GRACE_MS;
     // The manager's own clock, not `Date.now()`. `createBackup` stamps `createdAt` with
@@ -594,7 +604,7 @@ export class BackupManager implements IBackupManager {
       if (inventoryIdOf(this.prefix, entry.key) !== null) continue;
       const snapshotId = artifactIdOf(entry.key);
       if (namedLocations.has(entry.key)) continue;
-      if (snapshotId !== null && namedIds.has(snapshotId)) continue;
+      if (namedIds.has(snapshotId as string)) continue;
       unnamed.set(entry.key, { key: entry.key, size: entry.size, lastModified: entry.lastModified, snapshotId });
       // An object whose age cannot be read is not one to reclaim: `Date.parse` answering
       // `NaN` is the bucket saying something this code does not understand, and a failed
@@ -654,12 +664,14 @@ export class BackupManager implements IBackupManager {
     // `Date.now()` is a budget a test cannot spend: the capture and the upload are timed by
     // wall-clock reads this class does not own, so "the upload overran" was a claim about
     // how loaded the runner was. With the clock injected, the test moves it.
-    const deadline = options.timeoutMs === undefined ? null : this.clock().getTime() + options.timeoutMs;
+    const deadline = this.clock().getTime() + (options.timeoutMs ?? Number.POSITIVE_INFINITY);
 
+    // The draft is local until every check has passed; the state it carries from
+    // construction is the state it is stored with.
     const snapshot: BackupMetadata = {
       snapshotId: id,
       type: options.type,
-      state: 'in-progress',
+      state: 'completed',
       createdAt: this.clock().toISOString(),
       sizeBytes: 0,
       fileCount: 0,
@@ -679,7 +691,7 @@ export class BackupManager implements IBackupManager {
 
       await mkdir(this.workDirPath(), { recursive: true });
       const capture = await this.source.capture(staging);
-      if (deadline !== null && this.clock().getTime() > deadline) {
+      if (this.clock().getTime() > deadline) {
         throw new Error(`the capture took longer than ${options.timeoutMs} ms`);
       }
 
@@ -693,7 +705,7 @@ export class BackupManager implements IBackupManager {
       const { sha256 } = await hashFile(staging);
 
       await this.storage.upload(staging, key);
-      if (deadline !== null && this.clock().getTime() > deadline) {
+      if (this.clock().getTime() > deadline) {
         // The bucket kept the bytes; a `success: false` must not leave an
         // artefact a later reconcile would call orphaned. Take it back first.
         await this.abandon([key]);
@@ -720,7 +732,6 @@ export class BackupManager implements IBackupManager {
       snapshot.sizeBytes = size;
       snapshot.fileCount = capture.files;
       snapshot.checksum = sha256;
-      snapshot.state = 'completed';
       snapshot.completedAt = this.clock().toISOString();
       if (capture.facts !== undefined && Object.keys(capture.facts).length > 0) snapshot.facts = capture.facts;
 
@@ -1034,12 +1045,7 @@ export class BackupManager implements IBackupManager {
       };
     }
     await this.sync();
-    const completed = Array.from(this.snapshots.values())
-      .filter((snapshot) => snapshot.state === 'completed')
-      .sort((a, b) => {
-        const byAge = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
-        return byAge !== 0 ? byAge : a.snapshotId.localeCompare(b.snapshotId);
-      });
+    const completed = completedOldestFirst(Array.from(this.snapshots.values()));
     const oldest = completed[0];
     if (oldest === undefined) {
       return {
@@ -1098,7 +1104,7 @@ export class BackupManager implements IBackupManager {
     const horizon = await this.logHorizon();
     return deriveRetentionWindows({
       keepRecentMs: declared.keepRecentMs,
-      ...(declared.snapshotIntervalMs === undefined ? {} : { snapshotIntervalMs: declared.snapshotIntervalMs }),
+      snapshotIntervalMs: declared.snapshotIntervalMs,
       ...(horizon === null ? {} : { logHorizonMs: horizon }),
     });
   }

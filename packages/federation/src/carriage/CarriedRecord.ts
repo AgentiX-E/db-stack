@@ -116,23 +116,25 @@ function readArtifact(value: unknown): CarriedArtifact {
 
 /** Encode one record into its JSON wire text. */
 export function encodeCarriedRecord(record: CarriedRecord): string {
-  const body =
-    record.kind === 'audit'
-      ? {
-          [CARRIAGE_MARKER]: CARRIAGE_VERSION,
-          kind: 'audit',
-          home: record.home,
-          epoch: record.epoch,
-          envelope: record.envelope,
-        }
-      : {
-          [CARRIAGE_MARKER]: CARRIAGE_VERSION,
-          kind: 'artifact',
-          home: record.home,
-          epoch: record.epoch,
-          artifact: record.artifact,
-        };
-  return JSON.stringify(body);
+  if (record.kind === 'audit') {
+    return JSON.stringify({
+      [CARRIAGE_MARKER]: CARRIAGE_VERSION,
+      kind: 'audit',
+      home: record.home,
+      epoch: record.epoch,
+      envelope: record.envelope,
+    });
+  }
+  if (record.kind === 'artifact') {
+    return JSON.stringify({
+      [CARRIAGE_MARKER]: CARRIAGE_VERSION,
+      kind: 'artifact',
+      home: record.home,
+      epoch: record.epoch,
+      artifact: record.artifact,
+    });
+  }
+  throw new CarriageWireError('shape', `unknown carriage kind ${JSON.stringify((record as { kind?: unknown }).kind)}`);
 }
 
 /** Decode and validate one record, refusing unknown markers, layouts and shapes by name. */

@@ -71,3 +71,32 @@ describe('ENC-MK: envelope mutation killers', () => {
     await expect(p.decrypt(truncated)).rejects.toThrow(/data too short for AES-GCM/i);
   });
 });
+
+describe('ENC-MK: the unwrapped DEK is wiped on every path', () => {
+  it('zeroizes the unwrapped DEK after a successful and a failed decrypt', async () => {
+    const p = makeProvider(true);
+    await p.initialize({ algorithm: 'aes-256-gcm', keyDerivation: 'pbkdf2' });
+    const sealed = await p.encrypt(Buffer.from('secret payload'));
+
+    const internals = p as unknown as {
+      _encryptWithDEK(dek: Buffer, data: Buffer, context?: string, decrypt?: boolean): Promise<Buffer>;
+    };
+    const original = internals._encryptWithDEK.bind(p);
+    const captured: Buffer[] = [];
+    internals._encryptWithDEK = async (dek, data, context, decrypt) => {
+      captured.push(dek);
+      return original(dek, data, context, decrypt);
+    };
+
+    expect((await p.decrypt(sealed)).toString()).toBe('secret payload');
+    expect(captured).toHaveLength(1);
+    expect(captured[0]!.every((byte) => byte === 0)).toBe(true);
+
+    const corrupted = Buffer.from(sealed);
+    const last = corrupted.length - 1;
+    corrupted[last] = (corrupted[last] ?? 0) ^ 0xff;
+    await expect(p.decrypt(corrupted)).rejects.toThrow(/AES-GCM decryption failed/i);
+    expect(captured).toHaveLength(2);
+    expect(captured[1]!.every((byte) => byte === 0)).toBe(true);
+  });
+});

@@ -501,6 +501,23 @@ describe('AC 59 — the store keeps chains intact', () => {
     ).toEqual(['cycle-a', 'cycle-b']);
   });
 
+  it('AC 59.24a: a cycle still lists each member once when the inventory is longer than the cycle', () => {
+    // A third snapshot makes the round bound longer than the cycle itself, so
+    // the visited guard has to be what stops a cycle member from being listed a
+    // second time.
+    const evaluator = new RetentionPolicyEvaluator({ maxFullSnapshots: 0, maxTotalBytes: 0 });
+    const inventory = [
+      snapshot({ id: 'cycle-a', type: 'incremental', parent: 'cycle-b', ageMs: 2 * DAY_MS }),
+      snapshot({ id: 'cycle-b', type: 'incremental', parent: 'cycle-a', ageMs: 3 * DAY_MS }),
+      snapshot({ id: 'plain-full', ageMs: DAY_MS }),
+    ];
+
+    const deleted = evaluator.evaluate(inventory).map((s) => s.snapshotId);
+    expect(deleted.filter((id) => id === 'cycle-a')).toHaveLength(1);
+    expect(deleted.filter((id) => id === 'cycle-b')).toHaveLength(1);
+    expect(deleted).toContain('plain-full');
+  });
+
   it('AC 59.23: a removed set is listed oldest member first', () => {
     const evaluator = new RetentionPolicyEvaluator({ maxFullSnapshots: 0, maxTotalBytes: 0 });
     // Deliberately handed over out of order: the delete list has to be a

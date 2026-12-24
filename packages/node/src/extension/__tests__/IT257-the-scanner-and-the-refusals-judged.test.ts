@@ -20,11 +20,12 @@
  * token pushed after a literal cannot change which token is compared next.
  */
 
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 
 import type { ContractId } from '@agentix-e/db-specs';
 
 import type { ExtensionContext, IExtensionIo } from '../ExtensionContext.js';
+import { releaseReachGuard } from '../reach-guard.js';
 import {
   ExtensionLoadError,
   createExtensionContext,
@@ -286,3 +287,5 @@ describe('a refusal from the load path names what is wrong with the manifest', (
     expect(reads.get(entry)).toBe(1);
   });
 });
+
+afterAll(() => releaseReachGuard());

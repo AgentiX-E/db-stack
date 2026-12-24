@@ -17,12 +17,13 @@ import { X509Certificate, createHash, timingSafeEqual } from 'node:crypto';
 
 import { SamlVerificationError } from './SamlErrors.js';
 import {
+  SamlXmlError,
+  attributeOf,
   childrenNamed,
   decodeStrictBase64,
   descendantsNamed,
   elementText,
   parseSamlXml,
-  SamlXmlError,
 } from './SamlXml.js';
 
 const METADATA_NS = 'urn:oasis:names:tc:SAML:2.0:metadata';
@@ -122,22 +123,24 @@ export function validateSamlMetadataDocument(value: unknown): SamlMetadataDocume
     if (!thumbprintMatches(thumbprint, cert['thumbprint'])) {
       throw unavailable('metadata certificate thumbprint does not match its PEM');
     }
+    // `freezeMetadata` drops an absent `keyName`, so validation does not need to
+    // assemble the optional property conditionally twice.
     normalized.push({
-      ...(cert['keyName'] === undefined ? {} : { keyName: cert['keyName'] }),
+      keyName: cert['keyName'],
       pem: parsed.toString(),
       thumbprint,
     });
   }
   return freezeMetadata({
     entityId: record['entityId'],
-    ...(record['singleSignOnUrl'] === undefined ? {} : { singleSignOnUrl: record['singleSignOnUrl'] }),
+    singleSignOnUrl: record['singleSignOnUrl'],
     signingCertificates: normalized,
   });
 }
 
 function thumbprintMatches(computed: string, expected: string): boolean {
-  const left = Buffer.from(computed, 'utf8');
-  const right = Buffer.from(expected.toLowerCase(), 'utf8');
+  const left = Buffer.from(computed);
+  const right = Buffer.from(expected.toLowerCase());
   if (left.length !== right.length) return false;
   return timingSafeEqual(left, right);
 }
@@ -162,8 +165,8 @@ export function parseSamlMetadataXml(xml: string): SamlMetadataDocument {
   if (root === null || root.localName !== 'EntityDescriptor' || root.namespaceURI !== METADATA_NS) {
     throw unavailable('metadata root is not EntityDescriptor');
   }
-  const entityId = root.getAttribute('entityID');
-  if (entityId === null || entityId.length === 0) {
+  const entityId = attributeOf(root, 'entityID');
+  if (entityId.length === 0) {
     throw unavailable('metadata EntityDescriptor has no entityID');
   }
   const idpDescriptors = descendantsNamed(root, 'IDPSSODescriptor', METADATA_NS);
@@ -178,12 +181,8 @@ export function parseSamlMetadataXml(xml: string): SamlMetadataDocument {
   let singleSignOnUrl: string | undefined;
   for (const service of childrenNamed(idp, 'SingleSignOnService', METADATA_NS)) {
     const binding = service.getAttribute('Binding');
-    const location = service.getAttribute('Location');
-    if (
-      location !== null &&
-      location.length > 0 &&
-      (binding === HTTP_REDIRECT_BINDING || binding === HTTP_POST_BINDING)
-    ) {
+    const location = attributeOf(service, 'Location');
+    if (location.length > 0 && (binding === HTTP_REDIRECT_BINDING || binding === HTTP_POST_BINDING)) {
       singleSignOnUrl = location;
       if (binding === HTTP_REDIRECT_BINDING) break;
     }
@@ -192,8 +191,8 @@ export function parseSamlMetadataXml(xml: string): SamlMetadataDocument {
   const certificates: SamlSigningCertificate[] = [];
   const seenThumbprints = new Set<string>();
   for (const keyDescriptor of childrenNamed(idp, 'KeyDescriptor', METADATA_NS)) {
-    const use = keyDescriptor.getAttribute('use');
-    if (use !== null && use.length > 0 && use !== 'signing') continue;
+    const use = attributeOf(keyDescriptor, 'use');
+    if (use.length > 0 && use !== 'signing') continue;
     for (const keyInfo of childrenNamed(keyDescriptor, 'KeyInfo', DS_NS)) {
       const keyNames = childrenNamed(keyInfo, 'KeyName', DS_NS);
       const keyName = keyNames.length > 0 ? elementText(keyNames[0]!) : '';
@@ -226,7 +225,7 @@ export function parseSamlMetadataXml(xml: string): SamlMetadataDocument {
   }
   return freezeMetadata({
     entityId,
-    ...(singleSignOnUrl === undefined ? {} : { singleSignOnUrl }),
+    singleSignOnUrl,
     signingCertificates: certificates,
   });
 }
@@ -287,11 +286,11 @@ export class HttpSamlMetadataSource implements SamlMetadataSource {
       if (!response.ok) throw unavailable(`metadata endpoint answered HTTP ${response.status}`);
       responseText = await response.text();
     } catch (error) {
-      clearTimeout(timer);
       if (error instanceof SamlVerificationError) throw error;
       throw unavailable('metadata endpoint could not be reached');
+    } finally {
+      clearTimeout(timer);
     }
-    clearTimeout(timer);
     return parseSamlMetadataXml(responseText);
   }
 }
@@ -369,13 +368,13 @@ export class SamlMetadataCache {
     const previous = this.cached?.metadata;
     if (previous !== undefined) {
       const nextThumbprints = new Set(fetched.signingCertificates.map((cert) => cert.thumbprint));
-      for (const certificate of previous.signingCertificates) {
-        if (!nextThumbprints.has(certificate.thumbprint) && !this.retired.has(certificate.thumbprint)) {
-          this.retired.set(certificate.thumbprint, { certificate, retiredAt: now });
-        }
-      }
       for (const thumbprint of [...this.retired.keys()]) {
         if (nextThumbprints.has(thumbprint)) this.retired.delete(thumbprint);
+      }
+      for (const certificate of previous.signingCertificates) {
+        if (!nextThumbprints.has(certificate.thumbprint)) {
+          this.retired.set(certificate.thumbprint, { certificate, retiredAt: now });
+        }
       }
     }
     this.cached = { metadata: fetched, fetchedAt: now };
@@ -385,14 +384,15 @@ export class SamlMetadataCache {
   private view(metadata: SamlMetadataDocument, now: number): SamlMetadataDocument {
     const active = metadata.signingCertificates;
     let certificates: SamlSigningCertificate[] = [...active];
+    // `refresh` removes a thumbprint from `retired` whenever the IdP publishes it
+    // again, so the retired entries below never name an active certificate and can
+    // be appended directly.
     for (const [thumbprint, entry] of [...this.retired.entries()]) {
       if (now - entry.retiredAt >= this.rotationGraceMs) {
         this.retired.delete(thumbprint);
         continue;
       }
-      if (!certificates.some((certificate) => certificate.thumbprint === thumbprint)) {
-        certificates.push(entry.certificate);
-      }
+      certificates.push(entry.certificate);
     }
     if (this.pinned !== undefined) {
       const pinnedSet = new Set(this.pinned);
