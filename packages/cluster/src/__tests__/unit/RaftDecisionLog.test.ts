@@ -247,21 +247,33 @@ describe('the ports', () => {
   });
 
   it('a zero budget buys no second round trip, because the deadline is inclusive', async () => {
-    const read = vi.fn(async () => 0);
-    const adapter = {
-      propose: vi.fn(async () => ({ index: '1', term: '1' })),
-      getAppliedIndex: read,
-      isLeader: vi.fn(async () => true),
-      getLeader: vi.fn(async () => 1),
-    };
-    const port = raftAdapterPort(adapter as unknown as RaftAdapter, { appliedTimeoutMs: 0 });
+    // The check is an equality on purpose: with a zero budget the deadline is the
+    // instant the first look finishes, and a `>` comparison would spend a 2 ms
+    // sleep and a second read on a replica that was given no time at all. A
+    // frozen clock pins that instant so neither comparison can pass by accident
+    // when the runner's clock ticks between the two reads.
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    try {
+      const read = vi.fn(async () => 0);
+      const adapter = {
+        propose: vi.fn(async () => ({ index: '1', term: '1' })),
+        getAppliedIndex: read,
+        isLeader: vi.fn(async () => true),
+        getLeader: vi.fn(async () => 1),
+      };
+      const port = raftAdapterPort(adapter as unknown as RaftAdapter, { appliedTimeoutMs: 0 });
 
-    // A budget of zero has to refuse on the first look. A deadline that only fired *past*
-    // its instant (`>` rather than `>=`) would spend another 2ms sleep and another read on
-    // a replica that has already been given no time at all — which is the difference
-    // between a timeout that means "I asked once and gave up" and one that means nothing.
-    await expect(port.waitForApplied(9)).rejects.toThrow(/stopped applying short of it/);
-    expect(read).toHaveBeenCalledTimes(1);
+      const waiting = port.waitForApplied(9);
+      const refusal = expect(waiting).rejects.toThrow(/stopped applying short of it/);
+      // A strict deadline comparison would schedule the 2 ms retry and then read
+      // again at t=1010; advancing the frozen clock exposes that second look.
+      await vi.advanceTimersByTimeAsync(10);
+      await refusal;
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

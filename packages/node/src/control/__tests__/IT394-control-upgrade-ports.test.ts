@@ -8,7 +8,7 @@
  * while one runs is a `409`, and the wire shape carries only the promised fields.
  */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { extensionUpgradesPort, rollingUpgradesPort } from '../adapters.js';
 import { ControlServer } from '../server/ControlServer.js';
@@ -65,7 +65,7 @@ describe('IT-394 · extensionUpgradesPort', () => {
   it('upgrades a configured slot that has no in-process lease as a first registration', async () => {
     const { port, loaded } = build({ configured: '1.0.0' });
     const outcome = await port.upgrade!('billing', { version: '2.0.0' });
-    expect(outcome).toEqual({
+    expect(outcome).toStrictEqual({
       slotId: 'billing',
       fromVersion: '1.0.0',
       toVersion: '2.0.0',
@@ -87,7 +87,7 @@ describe('IT-394 · extensionUpgradesPort', () => {
     const outcome = await extensionUpgradesPort({ registry, orchestrator }).upgrade!('billing', {
       version: '2.0.0',
     });
-    expect(outcome).toEqual({
+    expect(outcome).toStrictEqual({
       slotId: 'billing',
       toVersion: '2.0.0',
       loaded: true,
@@ -99,7 +99,7 @@ describe('IT-394 · extensionUpgradesPort', () => {
   it('reports a completed handover with the previous version retired', async () => {
     const { port } = build({ configured: '1.0.0', live: true });
     const outcome = await port.upgrade!('billing', { version: '2.0.0', retireTimeoutMs: 1 });
-    expect(outcome).toEqual({
+    expect(outcome).toStrictEqual({
       slotId: 'billing',
       fromVersion: '1.0.0',
       toVersion: '2.0.0',
@@ -112,7 +112,7 @@ describe('IT-394 · extensionUpgradesPort', () => {
   it('reports a retiring handover when the old version does not drain, and rolls back with fields', async () => {
     const { port } = build({ configured: '1.0.0', live: true, inUse: true });
     const outcome = await port.upgrade!('billing', { version: '2.0.0', retireTimeoutMs: 0 });
-    expect(outcome).toEqual({
+    expect(outcome).toStrictEqual({
       slotId: 'billing',
       fromVersion: '1.0.0',
       toVersion: '2.0.0',
@@ -124,7 +124,7 @@ describe('IT-394 · extensionUpgradesPort', () => {
     });
 
     const rolledBack = port.rollback!('billing');
-    expect(rolledBack).toEqual({
+    expect(rolledBack).toStrictEqual({
       slotId: 'billing',
       rolledBack: true,
       fromVersion: '2.0.0',
@@ -132,9 +132,44 @@ describe('IT-394 · extensionUpgradesPort', () => {
     });
   });
 
+  it('accepts a slot known only through a live lease, with no configured version', async () => {
+    const { port } = build({ live: true });
+    await expect(port.upgrade!('billing', { version: '2.0.0' })).resolves.toStrictEqual({
+      slotId: 'billing',
+      fromVersion: '1.0.0',
+      toVersion: '2.0.0',
+      loaded: true,
+      retired: true,
+      phase: 'completed',
+    });
+  });
+
+  it('forwards retireTimeoutMs only when the request supplied one', async () => {
+    const upgrade = vi.fn(async () => ({
+      slotId: 'billing',
+      toVersion: '2.0.0',
+      loaded: true,
+      retired: true,
+      phase: 'completed' as const,
+    }));
+    const registry = new ExtensionRegistry({ version: () => '1.0.0' });
+    const port = extensionUpgradesPort({
+      registry,
+      orchestrator: { upgrade } as unknown as ExtensionUpgradeOrchestrator,
+    });
+
+    await port.upgrade!('billing', { version: '2.0.0' });
+    await port.upgrade!('billing', { version: '2.0.0', retireTimeoutMs: 7 });
+
+    expect(upgrade.mock.calls).toStrictEqual([
+      [{ slotId: 'billing', version: '2.0.0' }, undefined],
+      [{ slotId: 'billing', version: '2.0.0' }, { retireTimeoutMs: 7 }],
+    ]);
+  });
+
   it('reports a rollback with no retiring version as rolledBack with the reason only', async () => {
     const { port } = build({ configured: '1.0.0', live: true });
-    expect(port.rollback!('billing')).toEqual({
+    expect(port.rollback!('billing')).toStrictEqual({
       slotId: 'billing',
       rolledBack: false,
       reason: 'no-retiring-version',
