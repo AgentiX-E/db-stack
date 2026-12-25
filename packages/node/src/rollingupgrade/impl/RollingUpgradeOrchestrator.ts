@@ -244,13 +244,20 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
   // ── Execute ──────────────────────────────────────────────
 
   async execute(plan: RollingUpgradePlan): Promise<RollingUpgradeStats> {
-    // Validate
+    // A plan owns every observation of its run from the first line: clear the
+    // previous run before validating, so a refused plan cannot surface the
+    // batches, events or completion stats of the run before it. Validation runs
+    // against an idle orchestrator and leaves it there when it refuses.
+    this.plan = null;
+    this.batches = [];
+    this.events = [];
+    this.stats = null;
+    this.paused = false;
+    this.phaseBeforePause = null;
+    this.phase = 'idle';
     this._validatePlan(plan);
     this.plan = plan;
     this.startTime = this._clock.now();
-    this.events = [];
-    this.paused = false;
-    this.phaseBeforePause = null;
     this.phase = 'validating';
     this.batches = await this._buildBatches();
 

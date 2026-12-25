@@ -955,7 +955,25 @@ returns a live `RollingUpgradeStatus`, `get(planId)` reads it, and `pause`/`resu
 act on it. `rollingUpgradesPort(controller)` wires it to `C-49`–`C-53`; starting a second
 plan while one runs is `409 E_CONFLICT`. The constructor takes a bake time, an optional
 sleep function, the probe, the planner and the hooks; the plan is the argument to `execute`,
-because a long-lived orchestrator runs more than one upgrade.
+because a long-lived orchestrator runs more than one upgrade. Each `execute` call clears the
+previous run's batches, events and stats before validating, so a plan that fails validation
+leaves the orchestrator idle and its controller snapshot reports `phase: 'failed'`, the
+validation error, no batches and no events.
+
+**Process-level verification.** `e2e/tests/cluster-rolling-upgrade-process.test.ts`
+(`pnpm --filter @agentix-e/db-e2e run test:cluster-rolling-upgrade`) runs four real
+`manager-node` processes over mTLS with one Raft group and the leader hosting the
+controller. The test host owns process replacement: on `requestUpgrade` it stops the old
+process, starts the target build on the same peer port and data directory, and reports the
+version the old process ran; `reportedVersion` is answered from the version the live
+process printed in its `ready` message. CRU.1 `planFor` and `planBatches` over live
+membership; CRU.2 a full three-worker one-by-one plan with per-batch version confirmation,
+`cluster-quorum` and promotion; CRU.3 pause/resume and one plan per node; CRU.4 `C-53`
+manual rollback to the previous reported version; CRU.5 a build that dies at startup fails
+its batch and `on_first_failure` rolls the completed batch back; CRU.6 `manual_only` keeps
+the completed batch and `C-53` then rolls it back; CRU.7 an unregistered health check fails
+validation with no batches and no process touched, and `maxDurationMs` aborts between
+batches; CRU.8 a single-voter group's plan is refused as infeasible before any request.
 
 An extension slot is upgraded with `ExtensionUpgradeOrchestrator` from
 `@agentix-e/db-node/extension`: one `upgrade({ slotId, version })` call registers, loads
@@ -976,7 +994,9 @@ behind a `SuperAdminGate`; the routes, bodies and refusal codes are listed in th
 `POST /control/extensions/{slotId}/rollback` (`C-48`) expose the orchestrator via
 `extensionUpgradesPort({ registry, orchestrator })`. The step-by-step host walkthrough,
 the drain/restart requirements and the remaining limits are in the
-[extension upgrade guide](extension-upgrade.md).
+[extension upgrade guide](extension-upgrade.md); its process-level verification section
+lists EXT.1..EXT.7 (`test:extension-lifecycle`), which drive every lifecycle route across
+three real processes behind mutual TLS, a local npm registry and a shared rollout ledger.
 
 #### Cutting a link on purpose
 

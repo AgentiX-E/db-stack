@@ -1,6 +1,6 @@
 # @agentix-e/db-node
 
-**Everything a single database node needs — 25 modules, 5 451 test cases in 323 files, every
+**Everything a single database node needs — 25 modules, 5 452 test cases in 323 files, every
 coverage dimension at or above 95 %.**
 
 Twenty-five modules that operate on **one node**, in one package. A probe probes its own
@@ -46,12 +46,12 @@ node.health.HealthOrchestrator;
 | [`monitor`](./src/monitor/)               | Slow-query, connection-pool and deadlock detection.                                                                                                                                                                                                                                                                                                                                                    | 161   |
 | [`observability`](./src/observability/)   | W3C trace context and spans.                                                                                                                                                                                                                                                                                                                                                                           | 56    |
 | [`otel`](./src/otel/)                     | The OpenTelemetry bridge.                                                                                                                                                                                                                                                                                                                                                                              | 22    |
-| [`rollingupgrade`](./src/rollingupgrade/) | Upgrade plans, batch planning, drain and rollback callbacks, hook execution, single-plan control and health gating.                                                                                                                                                                                                                                                                                    | 224   |
+| [`rollingupgrade`](./src/rollingupgrade/) | Upgrade plans, batch planning, drain and rollback callbacks, hook execution, single-plan control and health gating.                                                                                                                                                                                                                                                                                    | 225   |
 | [`security`](./src/security/)             | TLS, RBAC and encryption at rest — the implementation of `auth`.                                                                                                                                                                                                                                                                                                                                       | 721   |
 | [`slacollector`](./src/slacollector/)     | SLA event collection.                                                                                                                                                                                                                                                                                                                                                                                  | 19    |
 
-**Total: `pnpm coverage` reports 323 files and 5 451 tests, 0 failures** (`test:unit`: 304 files /
-5 119; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
+**Total: `pnpm coverage` reports 323 files and 5 452 tests, 0 failures** (`test:unit`: 304 files /
+5 120; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
 column adds up to the total. `pnpm check:test-counts` reads the runner's JSON report and fails when
 any of these numbers disagrees with it — a number in prose has no compiler, so this gate is that
 compiler.
@@ -113,7 +113,7 @@ the one to read first: it states what the module decides and what it deliberatel
 does not.
 
 ```bash
-npm test              # 323 files, 5 451 tests
+npm test              # 323 files, 5 452 tests
 npm run coverage      # writes coverage/test-report.json, the file check:test-counts reads
 ```
 

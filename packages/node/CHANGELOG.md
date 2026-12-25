@@ -62,6 +62,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   downloader, rollout coordination and SuperAdmin control surface across the extension
   guide and package reference, control reference, operations guide and production runbook.
 
+### Fixed
+
+- **A refused plan no longer reports the previous run's observations (IT-397).**
+  `RollingUpgradeOrchestrator.execute` clears its plan, batches, events, stats, pause state
+  and phase before validating. A plan that fails validation (an unregistered health check,
+  for example) now leaves the orchestrator `idle` with `getBatches()` and `getEvents()`
+  empty and `getStats()` `null`, instead of exposing the previous run's batches and
+  completion times; `RollingUpgradeController` snapshots report `phase: 'failed'` with the
+  validation error and no batches, events or completion timestamps.
+
 ## [3.2.0] — 2026-12-24
 
 ### Added

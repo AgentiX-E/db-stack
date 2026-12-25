@@ -179,6 +179,15 @@ confirmed by every node — use `ExtensionLifecycleManager` and the SuperAdmin-o
 `C-54` … `C-66` surface; confirmation is `403 E_SUPERADMIN_REQUIRED` unless a
 `SuperAdminGate` and an authenticated principal are configured.
 
+**Orchestrated upgrade verification.** CRU.1..CRU.8 (`test:cluster-rolling-upgrade`) run
+`C-49`–`C-53` over HTTP on four real `manager-node` processes: the hosting leader replaces a
+worker by stopping the old process and starting the new build on the same peer port and
+data directory, the plan continues only after the restarted process reports the target
+version and `cluster-quorum` passes, and the suite covers pause/resume, a build that fails
+at startup with `on_first_failure` rollback and with `manual_only`, `C-53` manual rollback,
+an unregistered health check failing validation before any node is touched, the duration
+budget aborting between batches and a single-voter plan refused as infeasible.
+
 **Cross-version upgrade.** UPG.1..UPG.6 exercise two on-disk generations over three real mTLS
 processes. The N-1 shape (four-column `raft_log`, unframed `DBSE` snapshot) and the N-2 shape
 (three-column `raft_log` without `type` or `checksum`, same unframed snapshot) are each migrated

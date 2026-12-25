@@ -672,6 +672,13 @@ jobs:
       # plus the documented rollback copy drill.
       - name: Rolling upgrade from N-1 and N-2 on-disk shapes (UPG.1..UPG.6)
         run: pnpm --filter @agentix-e/db-e2e run test:cluster-upgrade
+      # CRU.1..CRU.8: C-49..C53 on four real processes, each one replaced by stopping
+      # the old build and starting the new one on the same peer port and data
+      # directory. The claim is the reported version the cluster observes after the
+      # replacement — not a callback the test chose to believe — so the nodes run a
+      # live Raft group whose rolling-upgrade profile answers through that group.
+      - name: Cluster rolling upgrade over HTTP on real processes (CRU.1..CRU.8)
+        run: pnpm --filter @agentix-e/db-e2e run test:cluster-rolling-upgrade
       # C-06 … C-10 driven over a real HTTP socket by a real client, against a face
       # the control plane ends and replaces. A face running inside the control
       # plane's own process could not be restarted by it, so C-09 has no meaning
@@ -1409,6 +1416,12 @@ jobs:
       # imports it untransformed and exercises every export; the dump measures the real file.
       - name: The fixture module, from a spawned process (IT-335)
         run: pnpm --filter @agentix-e/db-e2e run test:extension-fixtures
+      # C-54..C66: three extension nodes over mutual TLS, each with its own root
+      # directory and a shared rollout ledger, installing real tarballs from a local
+      # npm registry and driving every lifecycle hook, resource release and
+      # multi-node rolling update through the SuperAdmin control surface.
+      - name: Extension lifecycle across real processes (C-54..C66)
+        run: pnpm --filter @agentix-e/db-e2e run test:extension-lifecycle
 
   # ── E2E — the store across a datacenter boundary (issue #2, S13) ────
   #

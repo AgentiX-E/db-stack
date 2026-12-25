@@ -203,6 +203,26 @@ their own `rollingUpdate` call loads locally and confirms). The ledger lives in 
 - `ExtensionRolloutError` names invalid targets, duplicate ledgers, unknown ledgers or nodes, closed ledgers and
   promotion before `ready`.
 
+### Process-level verification
+
+`e2e/tests/extension-lifecycle-real-process.test.ts` (`pnpm --filter @agentix-e/db-e2e run test:extension-lifecycle`)
+drives `C-54` … `C-66` over HTTPS against three `extension-lifecycle-node.mjs` processes. Each process owns its own
+root directory and manager, the nodes share a file-backed rollout ledger (`e2e/harness/rollout-ledger.mjs`, a
+same-contract `IExtensionRolloutCoordinator`), and a local HTTP npm registry serves real gzipped tarballs:
+
+| Case  | What the processes prove                                                                                                                                                                                                                                                                                     |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| EXT.1 | Every write route requires a SuperAdmin principal taken from the client certificate's subject (CN). A peer node's certificate answers `403 E_SUPERADMIN_REQUIRED`; a caller with no certificate, or one signed by another CA, never completes the handshake. Reads accept any trusted node certificate.    |
+| EXT.2 | `install` sends the configured bearer token on the packument and the same-origin tarball, verifies `sha512` integrity, unpacks under the slot directory and refuses an unknown registry with `400`; a registry `401` stays `500` and the answer does not echo the token; a repeated install does not download a second time. |
+| EXT.3 | Install, load, start, restart (active and standby), stop, unload and uninstall run the full hook order and release exactly the standby and serving resources each version registered; state conflicts answer `409`, unknown versions `400`.                                                                    |
+| EXT.4 | Unknown slots answer `404` and malformed bodies `400`.                                                                                                                                                                                                                                                      |
+| EXT.5 | A three-node `policy: 'all'` rolling update opens one shared ledger across the processes, promotes only after every process confirmed, switches the previous version out inside the promoting call, and each later node re-entering `rolling-update` installs, loads and promotes its own copy.                  |
+| EXT.6 | A `policy: 'quorum'` rollout advances on a majority, including confirmations reported through `C-66`; an unknown node or malformed report is `400`, an unknown slot `404`, and a report or promotion on an already promoted rollout is `409`.                                                                  |
+| EXT.7 | A version whose `load` fails stops the rollout at the failure threshold, releases its standby scope and leaves the previous version serving; a version whose `activate` fails marks the rollout failed, releases its serving scope and stays in standby.                                                          |
+
+A deployment whose nodes live on different hosts backs `IExtensionRolloutCoordinator` with its own shared transport;
+the suite's ledger establishes the protocol, not a transport choice.
+
 ## Following a shared release manifest
 
 When deployment writes a manifest beside the extension packages, `ExtensionReleaseWatcher` removes
@@ -300,10 +320,12 @@ The mutating routes are governed by `SuperAdminGate`, never by `authorize`: the 
 `superAdmin` gate (for example `new SuperAdminGate({ isSuperAdmin: (id) => id === subject })`) and a way to
 resolve the caller's principal (`principal: (peer) => peer.subject` over mTLS). Without a gate, without a
 principal, or for a principal the gate does not recognize, every one of them refuses with
-`403 E_SUPERADMIN_REQUIRED`. State conflicts and in-flight slots are `409 E_CONFLICT`; an unknown version and
-caller-side download refusals are `400 E_PROTOCOL`; a hook failure or a failed download integrity check stays
-`500 E_HANDLER_FAILED`. An action on a slot the manager has never seen is `404`, except `install` and
-`rolling-update`, which are how a slot comes to exist.
+`403 E_SUPERADMIN_REQUIRED`. State conflicts, in-flight slots and a failed rollout
+(`E_LIFECYCLE_ROLLOUT_FAILED`) are `409 E_CONFLICT`; an unknown version, an unknown node or an invalid rollout
+target (`E_ROLLOUT_NODE_UNKNOWN` / `E_ROLLOUT_INVALID_TARGET`) and caller-side download refusals are `400
+E_PROTOCOL`; a hook failure or a failed download integrity check stays `500 E_HANDLER_FAILED`. Other rollout ledger
+refusals — a duplicate or closed ledger, a report after promotion — are `409 E_CONFLICT`. An action on a slot the
+manager has never seen is `404`, except `install` and `rolling-update`, which are how a slot comes to exist.
 
 ## Downtime and operational requirements
 

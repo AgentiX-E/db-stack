@@ -701,6 +701,33 @@ describe('IT-394 · RollingUpgradeController', () => {
     expect(next.planId).toBe('next');
   });
 
+  it('clears the previous run before validating, so a refused plan reports nothing of the run before it', async () => {
+    const { controller, orchestrator } = controllerWith({ reportedVersion: async () => '2.0.0' });
+    controller.start(plan());
+    for (let i = 0; i < 50; i++) {
+      if (controller.get('it-394')?.phase === 'completed') break;
+      await settle();
+    }
+    expect(orchestrator.getBatches().length).toBeGreaterThan(0);
+
+    controller.start(plan({ id: 'refused', nodes: [] }));
+    for (let i = 0; i < 20; i++) {
+      if (controller.get('refused')?.phase === 'failed') break;
+      await settle();
+    }
+    const refused = controller.get('refused')!;
+    expect(refused.phase).toBe('failed');
+    expect(refused.totalBatches).toBe(0);
+    expect(refused.upgradedNodes).toBe(0);
+    expect(refused.batches).toEqual([]);
+    expect(refused.events).toEqual([]);
+    expect(refused.completedAt).toBeUndefined();
+    expect(orchestrator.getBatches()).toEqual([]);
+    expect(orchestrator.getEvents()).toEqual([]);
+    expect(orchestrator.getStats()).toBeNull();
+    expect(orchestrator.getPhase()).toBe('idle');
+  });
+
   it('projects partial failure counts without rolling back under manual_only', async () => {
     const { controller, orchestrator } = controllerWith({ reportedVersion: async () => '2.0.0' });
     orchestrator.registerHealthCheck('failsOnN2', async (nodeId) => ({

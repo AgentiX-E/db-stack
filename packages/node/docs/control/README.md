@@ -499,7 +499,9 @@ starts it in the background. The response and C-50 … C-53 all return the live
 `RollingUpgradeStatus`: phase, node and batch counts, timestamps, the batches and the
 event trail. C-50 is the read endpoint; C-51, C-52 and C-53 pause, resume and roll back
 by plan id. A plan that fails validation is still readable through C-50 with
-`phase: 'failed'` and the validation error, rather than disappearing.
+`phase: 'failed'` and the validation error, rather than disappearing; its snapshot has
+`batches: []`, `events: []`, `totalBatches: 0` and no completion timestamps, because the
+orchestrator clears the previous run before validating.
 
 ```typescript
 import { ControlServer, extensionUpgradesPort, rollingUpgradesPort } from '@agentix-e/db-node/control';

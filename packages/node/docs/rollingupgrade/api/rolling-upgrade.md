@@ -59,7 +59,7 @@ void live;
 | Member                          | Contract                                                                                                                                                                                                                                                    |
 | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `constructor(opts?)`            | `{ minBakeMs?, sleep?, probe?, clock?, planner?, hooks? }`. `sleep` is injectable so a test does not wait out a bake time; `probe` is what makes an upgrade observable                                                                                      |
-| `execute(plan)`                 | Runs the plan and returns `RollingUpgradeStats`. Throws when the plan is invalid, before anything is touched                                                                                                                                                |
+| `execute(plan)`                 | Runs the plan and returns `RollingUpgradeStats`. Clears the previous run's batches, events and stats first; throws when the plan is invalid, before anything is touched, and leaves the orchestrator `idle` with no batches, events or stats |
 | `registerHealthCheck(name, fn)` | A named check. `plan.healthCheckNames` selects which ones gate a batch                                                                                                                                                                                      |
 | `getPhase()`                    | Where it is: `idle`, `validating`, `canary`, `rolling`, `health_checking`, `completing`, `rolling_back`, `completed`, `failed`, `aborted` or `paused`                                                                                                       |
 | `getBatches()`                  | Batch and per-node state: `pending`, `draining`, `upgrading`, `health_check`, `completed`, `failed`, `rolled_back`                                                                                                                                          |
@@ -172,7 +172,9 @@ plane (`C-49`–`C-53`):
 | `rollback(planId)`                 | Run the rollback pass and return the snapshot; `null` for an unknown id                                                                                                          |
 
 A plan that fails validation is still readable through `get(planId)`: the snapshot reports
-`phase: 'failed'` and the validation error instead of losing the run.
+`phase: 'failed'` and the validation error instead of losing the run, with `batches: []`,
+`events: []`, `totalBatches: 0` and no `completedAt`/`durationMs` — the observations of the
+run before it are cleared when the plan starts, not after validation passes.
 
 Wire it with `rollingUpgradesPort(controller)` from `@agentix-e/db-node/control`; a
 concurrent `start` reaches an HTTP caller as `409 E_CONFLICT`.

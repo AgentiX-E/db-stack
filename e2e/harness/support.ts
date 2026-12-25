@@ -72,6 +72,10 @@ export interface NodeMessage {
     | 'membership'
     | 'written'
     | 'done'
+    // The rolling-upgrade controller's plan, planned from the node's live Raft group.
+    | 'planned'
+    // The batches the topology-aware planner orders for a plan input.
+    | 'batchPlan'
     // A carriage command's answer: publish verdicts, mirror state, or a named refusal.
     | 'carriage'
     // The CDC relay's answer to `release`, which lifts the receiver's `applyLimit`.
@@ -1018,6 +1022,20 @@ export interface ManagerNodeSpec {
    * past" an accident of load rather than a state the case arranged.
    */
   readonly snapshotInterval?: number;
+  /** The build version this process reports to the rolling-upgrade probe. */
+  readonly version?: string;
+  /**
+   * Exit before opening a socket, the way a build that cannot boot does.
+   *
+   * A replacement process started with this set dies during startup, so a suite
+   * can watch an upgrade fail verification and roll back without editing a data
+   * directory or depending on a corrupted build.
+   */
+  readonly failStartup?: boolean;
+  /** Mount the live rolling-upgrade profile and its control endpoints (C-49 … C-53). */
+  readonly rollingUpgrade?: boolean;
+  /** Override the canary bake floor for the harness profile. */
+  readonly minBakeMs?: number;
 }
 
 /**

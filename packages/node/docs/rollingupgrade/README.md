@@ -74,7 +74,7 @@ const stats = await upgrade.execute({
 | Member                          | Return                         | Description                                                                                                                        |
 | ------------------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `constructor(opts?)`            | —                              | `{ minBakeMs?, sleep?, probe?, clock?, planner?, hooks? }`                                                                         |
-| `execute(plan)`                 | `Promise<RollingUpgradeStats>` | Runs the plan; throws on an invalid plan before touching anything                                                                  |
+| `execute(plan)`                 | `Promise<RollingUpgradeStats>` | Clears the previous run's batches, events and stats, then runs the plan; throws on an invalid plan before touching anything and leaves the orchestrator `idle` with empty observations                   |
 | `registerHealthCheck(name, fn)` | `void`                         | A named check that gates promotion                                                                                                 |
 | `getPhase()`                    | `UpgradePhase`                 | `idle` … `rolling` … `completed` / `failed` / `aborted` / `paused`                                                                 |
 | `getBatches()`                  | `UpgradeBatch[]`               | Batch and per-node state                                                                                                           |
@@ -90,7 +90,7 @@ const stats = await upgrade.execute({
 | Member                                                  | Return                                  | Description                                                                                                                                       |
 | ------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `start(plan)`                                           | `RollingUpgradeStatus`                  | Starts the plan in the background and returns its first snapshot; a second concurrent plan throws `UpgradeControlError` (`E_UPGRADE_IN_PROGRESS`) |
-| `get(planId)`                                           | `RollingUpgradeStatus \| null`          | Live snapshot, including batches and events                                                                                                       |
+| `get(planId)`                                           | `RollingUpgradeStatus \| null`          | Live snapshot, including batches and events; a plan that fails validation reports `phase: 'failed'` with the error and no batches or events                                                                      |
 | `pause(planId)` / `resume(planId)` / `rollback(planId)` | `Promise<RollingUpgradeStatus \| null>` | Act on a live plan; `null` when the id is unknown                                                                                                 |
 
 ### `RollingUpgradePlan`

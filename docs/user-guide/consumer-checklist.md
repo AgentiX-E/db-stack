@@ -97,6 +97,15 @@ Checklist:
       committed key survives and both missing columns are migrated. Covered end-to-end by
       UPG.1..UPG.6 (`test:cluster-upgrade`); this fails if a release changes the on-disk framing
       without reading the old one.
+- [ ] **Orchestrated rolling upgrade:** one plan upgrades a worker at a time, confirms the
+      replacement process reports the target version, gates each batch on `cluster-quorum`,
+      and supports pause, resume and rollback. Covered end-to-end by CRU.1..CRU.8
+      (`test:cluster-rolling-upgrade`) over four real processes behind the `C-49`–`C-53`
+      control surface, including a build that fails to start and an infeasible plan.
+- [ ] **Extension lifecycle over the control surface:** install from a registry, load, start,
+      stop, unload, restart and uninstall, and a multi-node rolling update that promotes only
+      after the configured confirmations — all behind a SuperAdmin gate. Covered by
+      EXT.1..EXT.7 (`test:extension-lifecycle`) on three real processes.
 - [ ] Rollback plan: keep the previous release's binary and a pre-upgrade copy of each node's
       data directory; never roll two voters at once, and restore the copy rather than pointing an
       older binary at a database whose snapshot uses the newer frame. UPG.6 restores an N-2 copy

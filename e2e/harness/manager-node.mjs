@@ -22,7 +22,8 @@
  *   parent → node : { cmd: 'propose', data } | { cmd: 'proposeRead', sql, params }
  *                   { cmd: 'read:bounded', sql, params, maxStaleMs, nowMs? }
  *                   { cmd: 'readPath' } | { cmd: 'restore' } | { cmd: 'walFloor' }
- *                   { cmd: 'outbox' } | { cmd: 'stop' }
+ *                   { cmd: 'outbox' } | { cmd: 'planUpgrade', request } | { cmd: 'planBatches', input }
+ *                   { cmd: 'stop' }
  *   node → parent : { type: 'ready', data: { controlPort, peerPort, pid } }
  *                   { type: 'proposed', data: { index, term } }
  *                   { type: 'read', data: { rows, proof, barrierCalls, progress } }
@@ -40,8 +41,8 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { RaftGroupManager, NodeTransport, EngineBackedReplica, MemoryStorageEngine } from '@agentix-e/db-cluster';
-import { clusterControlPort, statusControlPort } from '@agentix-e/db-cluster/assemblers';
-import { ControlServer, auditStorePort, errorCataloguePort } from '@agentix-e/db-node/control';
+import { clusterControlPort, createClusterRollingUpgrade, statusControlPort } from '@agentix-e/db-cluster/assemblers';
+import { ControlServer, auditStorePort, errorCataloguePort, rollingUpgradesPort } from '@agentix-e/db-node/control';
 import { MetricsRegistry } from '@agentix-e/db-node/metrics';
 import { FileAuditStore } from '@agentix-e/db-node/audit';
 
@@ -53,6 +54,18 @@ if (!RAW) {
   process.exit(2);
 }
 const cfg = JSON.parse(RAW);
+
+/** The build version this process reports to the upgrade orchestrator. */
+const VERSION = typeof cfg.version === 'string' && cfg.version.length > 0 ? cfg.version : '1.0.0';
+
+// A replacement that cannot boot is a real rollout failure: the process starts, dies
+// before opening a socket, and the host that asked for the replacement observes the
+// exit instead of a version. It exists so a suite can exercise the failed-batch and
+// rollback branches without editing a data directory.
+if (cfg.failStartup === true) {
+  process.stderr.write('[manager-node] the requested build failed during startup\n');
+  process.exit(3);
+}
 
 // A clock that runs ahead, on purpose, before any timer or group exists. A constant offset and
 // not a drifting clock: every duration this process measures is unchanged, so the group's own
@@ -176,6 +189,27 @@ let booted = false;
  * the node actually reached.
  */
 let snapshotBytes = null;
+
+/**
+ * Requests this process sends to the parent that owns the process lifecycle.
+ *
+ * The upgrade orchestration runs inside the node, so its probe and replacement
+ * callbacks cross the same IPC channel the commands use. A request id pairs the
+ * reply with the caller; without it two overlapping probes would answer each other.
+ */
+const parentRequests = new Map();
+let nextParentRequestId = 1;
+
+function askParent(command, payload) {
+  const id = nextParentRequestId++;
+  return new Promise((resolve, reject) => {
+    parentRequests.set(id, { resolve, reject });
+    send({ type: 'rollout-request', data: { id, command, ...payload } });
+  });
+}
+
+/** The rolling-upgrade profile when this node hosts the controller. */
+let upgradeProfile = null;
 
 /** Re-read the engine's own envelope, keeping the previous one if it refuses. */
 async function refreshSnapshot() {
@@ -375,6 +409,29 @@ async function main() {
    */
   const status = statusControlPort({ groups: () => cluster.groups() });
 
+  if (cfg.rollingUpgrade === true) {
+    const group = servedGroup();
+    upgradeProfile = createClusterRollingUpgrade({
+      group: {
+        getRaftAdapter: () => group.getRaftAdapter(),
+        getLeader: () => group.getLeader(),
+        majorityEvidence: () => group.majorityEvidence(),
+      },
+      ...(typeof cfg.minBakeMs === 'number' ? { minBakeMs: cfg.minBakeMs } : {}),
+      probe: {
+        reportedVersion: async (nodeId) => askParent('reportedVersion', { nodeId }),
+        requestUpgrade: async (nodeId, version) => {
+          const result = await askParent('requestUpgrade', { nodeId, version });
+          return result?.fromVersion === undefined ? undefined : { fromVersion: result.fromVersion };
+        },
+        rollback: async (nodeId, version) => {
+          await askParent('rollback', { nodeId, version: version ?? null });
+        },
+      },
+      drain: { timeoutMs: 3_000, waitForInflight: true, connectionDrainMs: 5 },
+    });
+  }
+
   server = new ControlServer({
     port: 0,
     host: '127.0.0.1',
@@ -390,6 +447,7 @@ async function main() {
         },
       ]),
       audit: auditStorePort(audit),
+      ...(upgradeProfile === null ? {} : { upgrades: rollingUpgradesPort(upgradeProfile.controller) }),
     },
     metrics: () => metrics.snapshot(),
     identity: {
@@ -402,7 +460,15 @@ async function main() {
 
   send({
     type: 'ready',
-    data: { controlPort, peerPort: cfg.port, pid: process.pid, nodeId: cfg.id, restoreState, restoredIndex },
+    data: {
+      controlPort,
+      peerPort: cfg.port,
+      pid: process.pid,
+      nodeId: cfg.id,
+      version: VERSION,
+      restoreState,
+      restoredIndex,
+    },
   });
 }
 
@@ -417,6 +483,14 @@ main().catch((error) => {
 });
 
 process.on('message', async (message) => {
+  if (message?.type === 'rollout-reply') {
+    const pending = parentRequests.get(message.data?.id);
+    if (pending === undefined) return;
+    parentRequests.delete(message.data.id);
+    if (message.data.ok === true) pending.resolve(message.data.value);
+    else pending.reject(new Error(String(message.data.error ?? 'the lifecycle host refused the request')));
+    return;
+  }
   if (!message || !message.cmd) return;
   try {
     if (message.cmd === 'propose') {
@@ -605,6 +679,16 @@ process.on('message', async (message) => {
         type: 'outbox',
         data: { records: outbox.records, lastIndex: outbox.lastIndex, distinct: outbox.msgIds.size },
       });
+    } else if (message.cmd === 'planUpgrade') {
+      if (upgradeProfile === null) throw new Error('this node was not started with a rolling-upgrade profile');
+      const plan = await upgradeProfile.planFor(message.request);
+      send({ type: 'planned', data: plan });
+    } else if (message.cmd === 'planBatches') {
+      // The plan's batches, ordered by the topology-aware planner against the live
+      // membership: what the orchestrator will execute, before anything runs.
+      if (upgradeProfile === null) throw new Error('this node was not started with a rolling-upgrade profile');
+      const batches = await upgradeProfile.planner.plan(message.input);
+      send({ type: 'batchPlan', data: batches });
     } else if (message.cmd === 'stop') {
       const failures = (await Promise.all([server, manager, transport].map(stopQuietly))).filter(
         (reason) => reason !== null,

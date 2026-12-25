@@ -10760,3 +10760,57 @@ way to install, load, start, roll, stop, unload or uninstall one slot.
 | static gates | `pnpm preflight` 22/22 on the clean commit (receipt recorded); `check:docs-api` (node 27 entry points / 939 exports / 81 documents, extension 1 / 13 / 1), `check:doc-examples` (85 pages), `check:gates`, `check:esm-require` (575 ESM source files), `check:e2e-inventory` (76 files / 73 scripts / 73 chain), `check:test-counts`, `test:scripts` (823 cases) and `check:script-coverage` (28 scripts) green |
 | CI change | `ci.yml` names 66 endpoints and labels the control-plane job `Control plane (66 endpoints, mTLS)`; no CI run exists yet for this commit at the time of writing |
 | publication | none — 3.3.0 remains prepared and unpublished; 3.2.0 remains `latest` for all four publishable packages |
+
+## IT-397 — Process-level acceptance for the extension lifecycle and the cluster rolling-upgrade controller (3.3.0)
+
+IT-396 shipped the lifecycle manager, npm downloader, rollout ledger and the 66-endpoint
+control surface, and IT-394 shipped the rolling-upgrade controller, but neither had a suite
+in which a separate process served the endpoint or a real OS process was replaced.
+`cluster-upgrade.test.ts` moved on-disk schema generations by hand, and the lifecycle routes
+ran only in-process. This iteration closes both claims with process-level suites and fixes
+the one product defect those suites exposed.
+
+### Decisions and trade-offs
+
+- **Three extension processes and a shared file ledger.** `extension-lifecycle-node.mjs`
+  is a real node with its own install root, manager, `extensionLifecyclePort`,
+  `SuperAdminGate` and mTLS `ControlServer`; the principal comes from the client
+  certificate's subject (CN). The suite drives `C-54` … `C-66` over HTTPS. Install downloads
+  a real gzipped ustar tarball from a local HTTP npm registry stub that checks the bearer
+  token and serves the packument and `dist.integrity`; the rollouts ledger is a JSON file
+  every process opens through the same `IExtensionRolloutCoordinator` contract
+  (`rollout-ledger.mjs`, raising the product's `ExtensionRolloutError` so the control surface
+  maps codes identically). A host whose nodes live on different machines backs the port with
+  its own transport; the file establishes the protocol, not a transport choice.
+- **Four cluster processes, the leader hosting the controller.** `cluster-rolling-upgrade-process.test.ts`
+  starts four `manager-node` processes in one Raft group and hosts `C-49` … `C-53` on the
+  process that currently leads. The test host owns process replacement: on `requestUpgrade`
+  it stops the old process, starts the target build on the same peer port and data directory,
+  and answers with the version the old process ran; `reportedVersion` is answered from the
+  version the replacement printed in its `ready` message, and `failStartup` makes a build
+  exit with status 3 before opening a socket. `cluster-quorum` is evaluated by the
+  controller's own live group.
+- **A refused plan exposes nothing of the run before it.** The four-process suite found
+  `RollingUpgradeOrchestrator.execute()` validated the plan before clearing `batches`,
+  `events` and `stats`, so a plan refused for an unregistered health check reported the
+  previous plan's batches and completion stats through `C-50`. `execute()` now clears the
+  plan, batches, events, stats, pause state and phase before validating; validation runs
+  against an idle orchestrator and leaves it idle when it refuses (`getPhase() === 'idle'`,
+  `getEvents()` empty, `getStats()` null, `getBatches()` empty), matching the `i85` contract.
+  `RollingUpgradeController` still reports `phase: 'failed'` with the validation error, and
+  its snapshot has `batches: []`, `events: []`, no `completedAt`/`durationMs`.
+- **Scope.** Process replacement, face drain, binary/data rollback and the SuperAdmin gate
+  stay host concerns; the suites supply exactly those callbacks and no engine capability was
+  added to make them pass.
+
+### Verification
+
+| Criterion | Result |
+| --- | --- |
+| process-level suites | `cluster-rolling-upgrade-process` CRU.1..CRU.8 **8/8** over four mTLS `manager-node` processes; `extension-lifecycle-real-process` EXT.1..EXT.7 **7/7** over three mTLS extension processes, a local npm registry and a file-backed ledger |
+| node suite and coverage | 323 files / 5 452 cases green; 99.88 % statements, 99.88 % lines, 100 % functions, 99.33 % branches; 126 measured files, every file ≥ 95 % in every dimension; `RollingUpgradeOrchestrator.ts` and `RollingUpgradeController.ts` at 100 % |
+| new test | `IT394-rolling-upgrade-extensions` gains one case (39 in the file, 225 in `rollingupgrade`): a refused plan after a completed run leaves no batches, events, stats or completion timestamps |
+| targeted mutation | `RollingUpgradeOrchestrator` **100.00 %** over 724 mutants: 703 killed, 19 timeout (recorded in `mutation/timeouts.json`), 2 ignored static mutants, 0 survived, 0 no-coverage |
+| static gates | `pnpm preflight` 22/22 on the clean commit (receipt recorded); `check:e2e-inventory` (78 files / 75 scripts / 75 chain), `check:gates`, `check:docs-api`, `check:doc-examples` (85 pages), `check:test-counts` green |
+| CI change | `e2e-cluster` runs `test:cluster-rolling-upgrade`; `e2e-extension` runs `test:extension-lifecycle`; no CI run exists yet for this commit |
+| publication | none — 3.3.0 remains prepared and unpublished; 3.2.0 remains `latest` for all four publishable packages |
