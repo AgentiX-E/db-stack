@@ -156,21 +156,6 @@ jobs:
       - name: Bounded TLC over JointConsensus, JointConsensusElection, LogReplication, JointConfig and CommitLiveness
         run: bash packages/cluster/tla/tla-check.sh
 
-  # The reference Helm chart is executable configuration: lint and render it with
-  # five configurations and assert the invariants (three zones, quorum-safe PDB,
-  # mTLS secret, rotation checksum, read-only root filesystem).
-  helm-chart:
-    name: Helm chart (lint, render, rotation)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - uses: azure/setup-helm@v4
-        with:
-          version: v3.16.4
-      - name: Helm chart contract (CH-1..CH-5)
-        run: node scripts/check-helm.mjs
-
   # ── Storage-engine conformance fixture (real PostgreSQL, MySQL and MongoDB) ──
   #
   # The private e2e fixture implements `IStorageEngine` for three real databases
@@ -1555,7 +1540,6 @@ jobs:
         typecheck,
         quality,
         tla-model-check,
-        helm-chart,
         adapters,
         unit,
         control-plane,
@@ -1594,7 +1578,6 @@ jobs:
           echo "| typecheck | ${{ needs.typecheck.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| quality | ${{ needs.quality.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| tla-model-check | ${{ needs.tla-model-check.result }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| helm-chart | ${{ needs.helm-chart.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| adapters | ${{ needs.adapters.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| unit | ${{ needs.unit.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| control-plane | ${{ needs.control-plane.result }} |" >> $GITHUB_STEP_SUMMARY
@@ -1623,7 +1606,7 @@ jobs:
           echo "| mutation | ${{ needs.mutation.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| security | ${{ needs.security.result }} |" >> $GITHUB_STEP_SUMMARY
           for r in "${{ needs.typecheck.result }}" "${{ needs.quality.result }}" \
-                   "${{ needs.tla-model-check.result }}" "${{ needs.helm-chart.result }}" \
+                   "${{ needs.tla-model-check.result }}" \
                    "${{ needs.adapters.result }}" \
                    "${{ needs.unit.result }}" \
                    "${{ needs.control-plane.result }}" "${{ needs.projection-contract.result }}" \

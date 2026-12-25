@@ -11,7 +11,8 @@
  *   CC-4  every published package declares ESM, a Node floor (>=20.11), MIT and
  *         ships its README, CHANGELOG and docs tree in its files list
  *   CC-5  the checklist keeps the upgrade, tenancy and sign-off sections a consumer
- *         is expected to sign
+ *         is expected to sign, and carries no bundled deployment packaging
+ *   CC-6  the repository ships no Dockerfile, container image, chart or deployment manifest
  *
  * CC-1 is deliberately not a unit test: it runs in the E2E job after `pnpm build`,
  * and imports each specifier from the `e2e` package by name — the same path a
@@ -168,13 +169,24 @@ describe('external consumer checklist', () => {
       '## 4. Federation contract',
       '## 5. Multi-tenant observability',
       '## 6. Packaging and supply chain',
-      '## 7. Deployment (Helm)',
-      '## 8. Sign-off record',
+      '## 7. Sign-off record',
     ]) {
       expect(text).toContain(heading);
     }
     expect(text).toContain('UPG.1..UPG.6');
     expect(text).toContain('No published export names a database engine');
     expect(text).toMatch(/\|\s*Item\s*\|\s*Evidence\s*\|\s*Owner\s*\|\s*Date\s*\|/);
+    expect(text).not.toMatch(/deployment \(helm\)|helm (lint|template|upgrade|rollback)/i);
+  });
+
+  it('CC-6: the repository ships no Dockerfile, container image, chart or deployment manifest', () => {
+    expect(existsSync(join(ROOT, 'deploy'))).toBe(false);
+    for (const file of ['Dockerfile', 'docker-compose.yml', 'docker-compose.yaml', 'Chart.yaml']) {
+      expect(existsSync(join(ROOT, file)), `${file} must not be shipped`).toBe(false);
+    }
+    const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
+      scripts?: Record<string, string>;
+    };
+    expect(Object.keys(manifest.scripts ?? {}).filter((name) => /helm|docker/i.test(name))).toEqual([]);
   });
 });

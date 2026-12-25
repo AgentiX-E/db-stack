@@ -1,8 +1,8 @@
 # @agentix-e/db-node/rollingupgrade
 
-**Replace a version across a fleet without dropping queries — batches, canary, health gates, automatic rollback.**
+**Coordinate a version replacement across a host-supplied fleet — batches, canary, version verification, health gates and rollback policies.**
 
-The orchestration is the feature; the restart itself is a callback you supply. It decides *when* and *whether to continue*, which is the part with the failure modes.
+The orchestration is the feature; the drain, restart and health evidence are callbacks you supply. It decides *when* and *whether to continue*, and it has no knowledge of cluster membership or quorum — the host orders voters one at a time.
 
 ---
 
@@ -10,8 +10,8 @@ The orchestration is the feature; the restart itself is a callback you supply. I
 
 - **Four batch strategies** — fixed size, percentage, one by one, all at once
 - **Canary phase** — configurable fraction, bake time (floor of 10 s), required checks, automatic promotion
-- **Five rollback triggers** — first failure, batch threshold, canary failure, SLO degradation, manual only
-- **Graceful drain** — wait for in-flight requests, then a connection drain, then a force-kill
+- **Five rollback policies** — first failure, batch threshold, canary failure, SLO degradation, manual only; a policy marks nodes `rolled_back` and the host performs the version restore
+- **Drain window** — wait `connectionDrainMs`, then request replacement; an optional `forceStop` handles timeout
 - **Pause at batch boundaries** — never mid-batch
 - **Injectable clock** — `sleep` is a parameter, so a test does not wait out a bake time
 
@@ -30,7 +30,12 @@ npm install @agentix-e/db-node
 ```typescript
 import { RollingUpgradeOrchestrator } from '@agentix-e/db-node/rollingupgrade';
 
-const upgrade = new RollingUpgradeOrchestrator();
+const upgrade = new RollingUpgradeOrchestrator({
+  probe: {
+    reportedVersion: async (nodeId) => readRunningVersion(nodeId),
+    requestUpgrade: async (nodeId, version) => requestHostReplace(nodeId, version),
+  },
+});
 upgrade.registerHealthCheck('availability', async (nodeId) => checkNode(nodeId));
 
 const stats = await upgrade.execute({
@@ -61,7 +66,7 @@ const stats = await upgrade.execute({
 | `getEvents()` | `RollingUpgradeEvent[]` | The audit trail |
 | `getStats()` | `RollingUpgradeStats \| null` | Aggregate counts |
 | `pause()` / `resume()` | `Promise<void>` | Takes effect at a batch boundary |
-| `rollback()` | `Promise<RollingUpgradeStats>` | Return upgraded nodes to the previous version |
+| `rollback()` | `Promise<RollingUpgradeStats>` | Mark upgraded nodes `rolled_back` and emit the rollback events; host restores the previous versions |
 
 ### `RollingUpgradePlan`
 

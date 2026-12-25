@@ -166,26 +166,14 @@ Automated equivalents: the published-artefact probes for `node/core`, `node/heal
 `pnpm check:package` runs `npm pack` over every published package and checks the tarball, not
 only the manifest.
 
----
-
-## 7. Deployment (Helm)
-
-The repository ships a reference chart in `deploy/helm/db-stack` for a three-zone cluster with
-mTLS secret wiring and a certificate-rotation job.
-
-Checklist:
-
-- [ ] `helm lint deploy/helm/db-stack` passes with your values file.
-- [ ] `helm template` renders three voters with anti-affinity across zones, a PodDisruptionBudget
-      that never drops below quorum, and read-only root filesystems.
-- [ ] Certificates are mounted from a Secret; the chart never generates long-lived keys in
-      plaintext.
-- [ ] A `helm upgrade` changes one voter at a time and waits for readiness before continuing.
-- [ ] Rollback is `helm rollback` to the previous revision plus the pre-upgrade snapshot.
+The stack is middleware embedded in a host application: the repository ships no Dockerfile,
+container image, chart or cluster deployment manifest. Process launch, restart and scheduling
+belong to the host application's own deployment tooling; `RollingUpgradeOrchestrator` and the
+upgrade runbook coordinate node replacements through the ports you supply.
 
 ---
 
-## 8. Sign-off record
+## 7. Sign-off record
 
 Record for your integration:
 
@@ -197,4 +185,3 @@ Record for your integration:
 | Federation TLS sync (section 4)    | E2E run id                                    |       |      |
 | Tenant observability (section 5)   | Dashboard / probe output                      |       |      |
 | Supply chain (section 6)           | `npm pack` contents + dependency audit        |       |      |
-| Helm deployment (section 7)        | `helm lint` / rendered manifest diff          |       |      |

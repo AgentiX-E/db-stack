@@ -152,7 +152,13 @@ prefix, the leader streams a snapshot (`InstallSnapshotHandler`). No manual step
    binary at a database whose snapshot has already been rewritten in the newer frame; restore
    the pre-upgrade copy instead, then let the node replay and catch up from the leader.
 
-`RollingUpgradeOrchestrator` implements 2–3 with an abort on the first unhealthy node.
+`RollingUpgradeOrchestrator` can gate each batch on health checks, wait for a node to report the
+target version, and record a failure or rollback state according to the plan's rollback trigger;
+the host performs the actual version restore. It does not know
+cluster membership or quorum: the host supplies the node list and must keep it to one voter per
+batch, verify quorum after every batch, and transfer leadership or drain the host face before
+replacing the leader. The orchestrator's drain is a fixed `connectionDrainMs` wait; perform the
+real graceful drain through the control plane (`C-08`) or an equivalent host callback first.
 
 **Cross-version upgrade.** UPG.1..UPG.6 exercise two on-disk generations over three real mTLS
 processes. The N-1 shape (four-column `raft_log`, unframed `DBSE` snapshot) and the N-2 shape
@@ -160,10 +166,10 @@ processes. The N-1 shape (four-column `raft_log`, unframed `DBSE` snapshot) and 
 on first open — missing columns are added before any statement selects them — while the remaining
 majority keeps committing. UPG.6 also drives the rollback procedure above: restoring a node's
 pre-upgrade N-2 copy under the current build re-applies both migrations and catches up every key
-committed after the copy was taken. For Kubernetes, the reference chart in
-`deploy/helm/db-stack` renders a three-zone StatefulSet with anti-affinity, a `PodDisruptionBudget`
-that drains one voter at a time, and certificate rotation through `tls.generation` (same CA, new
-leaf certificates, ordered rolling restart). Run `node scripts/check-helm.mjs` after chart changes.
+committed after the copy was taken. The stack is middleware embedded in a host application, so
+the repository ships no Dockerfile, container image, chart or deployment manifest; process
+launch, restart and scheduling stay with the host application's own deployment tooling. The
+upgrade procedure above is the contract that tooling must preserve.
 
 **Benchmark corpus.** The nightly YCSB run consumes `e2e/bench/corpus.json`; `--gate` fails when
 any workload misses its failure-rate, p95 or throughput threshold or drops its degradation marker.

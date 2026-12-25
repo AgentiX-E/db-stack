@@ -1,7 +1,7 @@
 # Rolling upgrade
 
-Replacing a version across a fleet without dropping queries. The orchestration is
-the feature; the actual restart is a callback you supply.
+Coordinating a version replacement across a host-supplied fleet. The orchestration is
+the feature; drain, restart and health evidence are callbacks the host supplies.
 
 ```ts
 import { RollingUpgradeOrchestrator } from '@agentix-e/db-node/rollingupgrade';
@@ -41,7 +41,7 @@ const stats = await upgrade.execute({
 | `getEvents()`                   | The audit trail, in order                                                                                                                             |
 | `getStats()`                    | Aggregate counts, or `null` before a run                                                                                                              |
 | `pause()` / `resume()`          | Pause takes effect at a **batch boundary**, never mid-batch — a half-drained batch is the one state this cannot leave behind                          |
-| `rollback()`                    | Return every upgraded node to the previous version and report what it did                                                                             |
+| `rollback()`                    | Mark upgraded nodes `rolled_back` and emit rollback events; the host restores the previous version through its own tooling                           |
 
 ## The plan
 
@@ -77,16 +77,23 @@ The `upgrade` step is a **wait**, not a sleep. The orchestrator asks the probe f
 the target version and reads `reportedVersion` until the node answers with it, up
 to `upgradeTimeoutMs`. A node that answers `null` — restarting, not yet serving —
 is waited for; a node that answers the old version until the budget runs out is
-**failed**, and the plan's rollback policy decides what happens next. The evidence
+**failed**, and the plan's rollback policy decides what happens next. A rollback policy only
+records the `rolled_back` state and events — it does not call the probe or restore a binary;
+the host performs the actual version rollback. The evidence
 is recorded twice: `node_version_confirmed` in the event trail with the number of
 polls it took, and `NodeUpgradeState.reportedVersion` on the node itself.
 
-`drain` waits for in-flight requests before `connectionDrainMs` elapses, so a
-restart is not a dropped query. A drain that times out does not abandon the node:
-it force-kills and upgrades, because a node that will not drain is a node that will
-never come back.
+`drain` waits `connectionDrainMs` before requesting replacement. It does not inspect
+in-flight requests itself: the host performs the graceful drain (for example through the
+control plane's `C-08` endpoint) before or inside `requestUpgrade`. A drain window longer
+than `timeoutMs` is a timeout: with a `forceStop` callback the orchestrator calls it and
+continues; without one it aborts the run naming the node and the budget.
 
 ## What it does not do
+
+The orchestrator has no cluster membership or quorum view. It batches the node list it is
+given; the host must keep voters to at most one per batch, transfer leadership or drain the
+host face when the leader is replaced, and gate each batch on a health check that proves quorum.
 
 It does not restart anything itself. `probe.requestUpgrade` is the request and
 `probe.reportedVersion` is the answer; both belong to whatever owns the process —

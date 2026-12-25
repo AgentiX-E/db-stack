@@ -31,7 +31,6 @@
     "check:package": "node scripts/check-package.mjs",
     "check:artifact-types": "node scripts/check-artifact-types.mjs",
     "check:gates": "node scripts/check-gates.mjs",
-    "check:helm": "node scripts/check-helm.mjs",
     "check:e2e-inventory": "node scripts/check-e2e-inventory.mjs",
     "check:hooks": "node scripts/check-hooks.mjs",
     "check:push-receipt": "node scripts/check-push-receipt.mjs",

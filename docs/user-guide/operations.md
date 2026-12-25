@@ -897,7 +897,15 @@ const report = auditor.generateReport("PCI-DSS");
 ```ts
 import { RollingUpgradeOrchestrator } from "@agentix-e/db-node/rollingupgrade";
 
-const upgrade = new RollingUpgradeOrchestrator({ minBakeMs: 30_000 });
+const upgrade = new RollingUpgradeOrchestrator({
+  minBakeMs: 30_000,
+  probe: {
+    reportedVersion: async (nodeId) => readRunningVersion(nodeId),
+    requestUpgrade: async (nodeId, version) => requestHostReplace(nodeId, version),
+  },
+});
+upgrade.registerHealthCheck("storage", async (nodeId) => readNodeHealth(nodeId));
+
 const stats = await upgrade.execute({
   id: "upgrade-2026-11-19",
   name: "1.1.3 → 1.2.0",
@@ -906,17 +914,21 @@ const stats = await upgrade.execute({
   batchStrategy: "fixed_size",
   batchSize: 1,
   rollbackTrigger: "on_first_failure",
-  healthCheckNames: ["storage", "replication"],
+  healthCheckNames: ["storage"],
 });
 
 upgrade.getBatches(); // what ran, in order
 upgrade.getEvents(); // and why each step did
 ```
 
-The orchestrator refuses to proceed if it would lose quorum, gates each step on health, and
-aborts (rather than continuing) on the first unhealthy node. The constructor takes only the
-canary bake time and a sleep function — the plan is the argument to `execute`, because a
-long-lived orchestrator runs more than one upgrade.
+A version probe is mandatory: a plan without one is refused before any node is touched,
+because a batch that never verified the reported version would be `completed` on faith.
+The orchestrator knows only the node ids and callbacks in the plan — it has no cluster
+membership or quorum knowledge. Order the plan so at most one voter is replaced at a time,
+verify quorum after each batch with your health check, and drain or transfer leadership
+through the host's control plane before replacing a voter. The constructor takes a bake
+time, an optional sleep function and the probe; the plan is the argument to `execute`,
+because a long-lived orchestrator runs more than one upgrade.
 
 #### Cutting a link on purpose
 
@@ -1169,7 +1181,7 @@ callback the host did not supply answers `501 E_CAPABILITY_GAP` naming the membe
 | Is it correct?          | Backup verification, audit chain          | `backup`, `audit`    |
 | Is it secure?           | Certificate expiry, key age, RBAC denials | `security`           |
 | Is it within budget?    | SLO burn rate                             | `slacollector`       |
-| Can I upgrade it?       | Quorum-safe sequencing                    | `rollingupgrade`     |
+| Can I upgrade it?       | Host-supplied sequencing and health gates | `rollingupgrade`     |
 | Who holds what?         | Tenant status, attributes, metrics        | `control` C-43…C-46  |
 
 ---
