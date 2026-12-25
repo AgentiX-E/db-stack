@@ -10,6 +10,12 @@
       "@agentix-e/db-cluster/*": ["./src/*"],
       "@agentix-e/db-node/chaosengine": ["../node/src/chaosengine/index.ts"],
       "@agentix-e/db-node/audit": ["../node/src/audit/index.ts"],
+      "@agentix-e/db-node/autoscaler": ["../node/src/autoscaler/index.ts"],
+      "@agentix-e/db-node/backup": ["../node/src/backup/index.ts"],
+      "@agentix-e/db-node/control": ["../node/src/control/index.ts"],
+      "@agentix-e/db-node/extension": ["../node/src/extension/index.ts"],
+      "@agentix-e/db-node/observability": ["../node/src/observability/index.ts"],
+      "@agentix-e/db-node/rollingupgrade": ["../node/src/rollingupgrade/index.ts"],
       "@agentix-e/db-node/core/types": ["../node/src/core/types.ts"]
     }
   },

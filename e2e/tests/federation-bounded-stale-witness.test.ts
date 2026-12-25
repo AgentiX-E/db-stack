@@ -137,6 +137,7 @@ async function startDatacenter(name: string): Promise<Datacenter> {
   const started: Datacenter = { name, nodes, addresses, dirs };
   datacenters.push(started);
   await leaderOf(started);
+  await waitForFollowerFact(started);
   return started;
 }
 
@@ -185,6 +186,21 @@ async function leaderOf(datacenter: Datacenter): Promise<number> {
 /** Index of any node that is not the leader — the role that can only answer from messages. */
 async function followerOf(datacenter: Datacenter): Promise<number> {
   return ((await leaderOf(datacenter)) + 1) % NODE_COUNT;
+}
+
+/** Wait until a follower's own page carries the closed timestamp the suite reads from it. */
+async function waitForFollowerFact(datacenter: Datacenter): Promise<void> {
+  const deadline = Date.now() + 120_000;
+  while (Date.now() < deadline) {
+    try {
+      const page = await groupPage(datacenter, await followerOf(datacenter));
+      if (page.closedTimestamp !== undefined) return;
+    } catch {
+      // A control plane still settling after startup answers again on the next poll.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`${datacenter.name} published no follower closed timestamp within the deadline`);
 }
 
 /**
