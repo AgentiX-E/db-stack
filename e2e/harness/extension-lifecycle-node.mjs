@@ -32,6 +32,11 @@ if (!RAW) {
 const cfg = JSON.parse(RAW);
 const send = (message) => process.send?.(message);
 
+/** SIGTERM and SIGINT stop the node the same clean way as the `stop` command. */
+const shutdown = () => process.exit(0);
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
+
 process.env.EXTENSION_NODE_ID = cfg.nodeId;
 process.env.EXTENSION_LIFECYCLE_TRACE = cfg.traceFile;
 
@@ -70,11 +75,6 @@ try {
   send({ type: 'error', data: { message: error instanceof Error ? error.message : String(error) } });
   process.exit(1);
 }
-
-/** SIGTERM and SIGINT stop the node the same clean way as the `stop` command. */
-const shutdown = () => process.exit(0);
-process.on('SIGTERM', shutdown);
-process.on('SIGINT', shutdown);
 
 process.on('message', async (message) => {
   if (message?.cmd !== 'stop') return;
