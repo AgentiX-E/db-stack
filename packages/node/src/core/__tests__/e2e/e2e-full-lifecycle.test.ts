@@ -192,8 +192,6 @@ describe('E2E: Full Operational Lifecycle', () => {
       batchSize: 2,
       rollbackTrigger: 'manual_only',
       healthCheckNames: [],
-      preScript: 'lock-connections.sh',
-      postScript: 'unlock-connections.sh',
     };
 
     const stats = await upgrade.execute(plan);
@@ -389,8 +387,6 @@ describe('E2E: Full Operational Lifecycle', () => {
       batchSize: 1,
       rollbackTrigger: 'manual_only',
       healthCheckNames: [],
-      preScript: 'pre.sh',
-      postScript: 'post.sh',
     };
     const upgradeStats = await upgrade.execute(plan);
     expect(upgradeStats.phase).toBe('completed');

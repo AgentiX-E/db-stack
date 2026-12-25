@@ -21,12 +21,14 @@ import { ControlServer } from '../server/ControlServer.js';
 import type { ControlHandler, ControlRequestContext } from '../server/ControlServer.js';
 import { CONTROL_CAPABILITIES, buildControlHandlers } from '../surface.js';
 import { auditStorePort, configWatcherPort, errorCataloguePort } from '../adapters.js';
+import type { RollingUpgradePlan, RollingUpgradeStatus } from '../../rollingupgrade/interfaces/index.js';
 import { ConfigWatcher } from '../../configwatcher/impl/ConfigWatcher.js';
 import { InMemoryAuditStore } from '../../audit/impl/InMemoryAuditStore.js';
 import type {
   BurstOptions,
   ControlHostPorts,
   ExperimentRequest,
+  ExtensionUpgradeRequest,
   JsonRecord,
   PartitionRequest,
   PersistenceOptions,
@@ -104,6 +106,8 @@ const PARAMS: Readonly<Record<string, string>> = {
   runId: 'run-1',
   tenantId: 'acme',
   resourceId: 'table.orders',
+  slotId: 'billing',
+  planId: 'plan-1',
 };
 
 /** Substitute the template parameters of a route path. */
@@ -124,6 +128,27 @@ interface Observed {
   quota?: readonly [string, QuotaLimits];
   experiment?: ExperimentRequest;
   decisionQuery?: { readonly limit?: number; readonly since?: number };
+  extensionUpgrade?: { readonly slotId: string; readonly request: ExtensionUpgradeRequest };
+  extensionRollback?: string;
+  plan?: RollingUpgradePlan;
+  upgradeAction?: string;
+}
+
+/** The rollout status every upgrade endpoint reports for `plan-1`. */
+function upgradeStatusOf(planId: string): RollingUpgradeStatus {
+  return {
+    planId,
+    phase: 'rolling',
+    totalNodes: 2,
+    upgradedNodes: 0,
+    failedNodes: 0,
+    rolledBackNodes: 0,
+    totalBatches: 1,
+    completedBatches: 0,
+    startedAt: 1_700_000_000_000,
+    batches: [],
+    events: [],
+  };
 }
 
 /** A host that answers everything, with one entry of real state per family. */
@@ -497,6 +522,46 @@ function fullHost(observed: Observed): ControlHostPorts {
       ],
       warnings: () => [{ code: 'E_CONTRACT_DECLARATION_CONFLICT', subject: 'db-node.host', detail: 'two versions' }],
     },
+    extensions: {
+      upgrade: (slotId, request) => {
+        observed.extensionUpgrade = { slotId, request };
+        return slotId === 'billing'
+          ? {
+              slotId,
+              fromVersion: '1.0.0',
+              toVersion: request.version,
+              loaded: true,
+              retired: false,
+              phase: 'retiring',
+              pendingVersion: '1.0.0',
+              reason: 'E_EXTENSION_RETIRE_TIMEOUT',
+            }
+          : null;
+      },
+      rollback: (slotId) => {
+        observed.extensionRollback = slotId;
+        return slotId === 'billing' ? { slotId, rolledBack: true, fromVersion: '2.0.0', toVersion: '1.0.0' } : null;
+      },
+    },
+    upgrades: {
+      start: (plan) => {
+        observed.plan = plan;
+        return upgradeStatusOf(plan.id);
+      },
+      status: (planId) => (planId === 'plan-1' ? upgradeStatusOf(planId) : null),
+      pause: (planId) => {
+        observed.upgradeAction = 'pause';
+        return planId === 'plan-1' ? upgradeStatusOf(planId) : null;
+      },
+      resume: (planId) => {
+        observed.upgradeAction = 'resume';
+        return planId === 'plan-1' ? upgradeStatusOf(planId) : null;
+      },
+      rollback: (planId) => {
+        observed.upgradeAction = 'rollback';
+        return planId === 'plan-1' ? upgradeStatusOf(planId) : null;
+      },
+    },
   };
 }
 
@@ -686,6 +751,22 @@ const EXPECTED: Readonly<Record<string, unknown>> = {
     attributes: { pii: true, owner: 'ops' },
     metrics: { rows: 10, bytes: 100 },
   },
+  'C-47': {
+    slotId: 'billing',
+    fromVersion: '1.0.0',
+    toVersion: '2.0.0',
+    loaded: true,
+    retired: false,
+    phase: 'retiring',
+    pendingVersion: '1.0.0',
+    reason: 'E_EXTENSION_RETIRE_TIMEOUT',
+  },
+  'C-48': { slotId: 'billing', rolledBack: true, fromVersion: '2.0.0', toVersion: '1.0.0' },
+  'C-49': upgradeStatusOf('plan-1'),
+  'C-50': upgradeStatusOf('plan-1'),
+  'C-51': upgradeStatusOf('plan-1'),
+  'C-52': upgradeStatusOf('plan-1'),
+  'C-53': upgradeStatusOf('plan-1'),
 };
 
 /** The request body each endpoint needs to reach its answer. */
@@ -701,18 +782,28 @@ const BODIES: Readonly<Record<string, unknown>> = {
   'C-31': { columns: ['id', 'total'], policy: { rowFilter: 'tenant = current' } },
   'C-33': { concurrency: 4, rows: 500, bytes: 5_000 },
   'C-34': { suite: 'linearizability', seed: 7 },
+  'C-47': { version: '2.0.0', retireTimeoutMs: 0 },
+  'C-49': {
+    id: 'plan-1',
+    name: 'rollout',
+    targetVersion: '2.0.0',
+    nodes: ['n1', 'n2'],
+    batchStrategy: 'one_by_one',
+    rollbackTrigger: 'on_first_failure',
+    healthCheckNames: ['node_health'],
+  },
 };
 
 describe('every endpoint, answered through the listener', () => {
-  it('covers the contract exactly: three listener built-ins and forty-three host ports', () => {
+  it('covers the contract exactly: three listener built-ins and fifty host ports', () => {
     const ids = CONTROL_ROUTES.map((route) => route.id);
     expect(Object.keys(CONTROL_CAPABILITIES).sort()).toEqual(
       ids.filter((id) => !['C-01', 'C-28', 'C-36'].includes(id)).sort(),
     );
-    expect(ids).toHaveLength(46);
+    expect(ids).toHaveLength(53);
   });
 
-  it('answers all forty-six with the fields the contract promises', async () => {
+  it('answers all fifty-three with the fields the contract promises', async () => {
     const observed: Observed = {};
     const server = await listening({
       port: 0,
@@ -833,6 +924,50 @@ describe('every endpoint, answered through the listener', () => {
     // decoded rather than dropped.
     const spaced = await call(server.port!, { path: '/control/audit/events?tenant=a%20b&&flag' });
     expect(spaced.status).toBe(200);
+
+    await call(server.port!, {
+      method: 'POST',
+      path: '/control/extensions/billing/upgrade',
+      body: '{"version":"2.0.0","retireTimeoutMs":250}',
+    });
+    expect(observed.extensionUpgrade).toEqual({
+      slotId: 'billing',
+      request: { version: '2.0.0', retireTimeoutMs: 250 },
+    });
+
+    await call(server.port!, { method: 'POST', path: '/control/extensions/billing/rollback' });
+    expect(observed.extensionRollback).toBe('billing');
+
+    await call(server.port!, {
+      method: 'POST',
+      path: '/control/upgrades',
+      body: JSON.stringify({
+        id: 'plan-1',
+        name: 'rollout',
+        targetVersion: '2.0.0',
+        nodes: ['n1', 'n2'],
+        batchStrategy: 'one_by_one',
+        rollbackTrigger: 'on_first_failure',
+        healthCheckNames: ['node_health'],
+        batchSize: 1,
+        maxDurationMs: 5_000,
+        allowInfeasible: true,
+      }),
+    });
+    expect(observed.plan).toMatchObject({
+      id: 'plan-1',
+      nodes: ['n1', 'n2'],
+      batchSize: 1,
+      maxDurationMs: 5_000,
+      allowInfeasible: true,
+    });
+
+    await call(server.port!, { method: 'POST', path: '/control/upgrades/plan-1/pause' });
+    expect(observed.upgradeAction).toBe('pause');
+    await call(server.port!, { method: 'POST', path: '/control/upgrades/plan-1/resume' });
+    expect(observed.upgradeAction).toBe('resume');
+    await call(server.port!, { method: 'POST', path: '/control/upgrades/plan-1/rollback' });
+    expect(observed.upgradeAction).toBe('rollback');
   });
 });
 
@@ -903,6 +1038,24 @@ describe('what the surface does when a capability is absent', () => {
 
     const run = await call(server.port!, { path: '/control/verify/experiments/nope' });
     expect(run.status).toBe(404);
+
+    const extension = await call(server.port!, {
+      method: 'POST',
+      path: '/control/extensions/nope/upgrade',
+      body: '{"version":"2.0.0"}',
+    });
+    expect(extension.status).toBe(404);
+    expect(extension.json).toMatchObject({ detail: expect.stringContaining('nope') });
+
+    const extensionRollback = await call(server.port!, {
+      method: 'POST',
+      path: '/control/extensions/nope/rollback',
+    });
+    expect(extensionRollback.status).toBe(404);
+
+    const plan = await call(server.port!, { path: '/control/upgrades/nope' });
+    expect(plan.status).toBe(404);
+    expect(plan.json).toMatchObject({ detail: expect.stringContaining('nope') });
   });
 });
 
@@ -1056,6 +1209,38 @@ describe('what the surface does with a malformed request', () => {
       path: '/control/verify/experiments',
       body: '{"seed":1.5}',
     },
+    { name: 'an extension upgrade without a body', method: 'POST', path: '/control/extensions/billing/upgrade' },
+    {
+      name: 'an extension upgrade without a version',
+      method: 'POST',
+      path: '/control/extensions/billing/upgrade',
+      body: '{}',
+    },
+    {
+      name: 'an extension upgrade timeout that is negative',
+      method: 'POST',
+      path: '/control/extensions/billing/upgrade',
+      body: '{"version":"2.0.0","retireTimeoutMs":-1}',
+    },
+    { name: 'an upgrade plan without a body', method: 'POST', path: '/control/upgrades' },
+    {
+      name: 'an upgrade plan without an id',
+      method: 'POST',
+      path: '/control/upgrades',
+      body: '{"name":"r","targetVersion":"2.0.0","nodes":["n1"],"batchStrategy":"one_by_one","rollbackTrigger":"manual_only","healthCheckNames":["node_health"]}',
+    },
+    {
+      name: 'an upgrade plan with no nodes',
+      method: 'POST',
+      path: '/control/upgrades',
+      body: '{"id":"p","name":"r","targetVersion":"2.0.0","nodes":[],"batchStrategy":"one_by_one","rollbackTrigger":"manual_only","healthCheckNames":["node_health"]}',
+    },
+    {
+      name: 'an upgrade plan with a non-boolean allowInfeasible',
+      method: 'POST',
+      path: '/control/upgrades',
+      body: '{"id":"p","name":"r","targetVersion":"2.0.0","nodes":["n1"],"batchStrategy":"one_by_one","rollbackTrigger":"manual_only","healthCheckNames":["node_health"],"allowInfeasible":"yes"}',
+    },
     { name: 'an audit limit that is not a number', method: 'GET', path: '/control/audit/events?limit=lots' },
     { name: 'an audit cursor that is empty', method: 'GET', path: '/control/audit/events?cursor=' },
     { name: 'an audit tenant that is empty', method: 'GET', path: '/control/audit/events?tenant=' },
@@ -1085,10 +1270,41 @@ describe('what the surface does with a malformed request', () => {
 
 describe('the surface when it is called without the listener', () => {
   /** The endpoints whose handler reads a path parameter. */
-  const WITH_PARAMETER = new Set(['C-07', 'C-08', 'C-09', 'C-10', 'C-12', 'C-13', 'C-18', 'C-31', 'C-33', 'C-35']);
+  const WITH_PARAMETER = new Set([
+    'C-07',
+    'C-08',
+    'C-09',
+    'C-10',
+    'C-12',
+    'C-13',
+    'C-18',
+    'C-31',
+    'C-33',
+    'C-35',
+    'C-47',
+    'C-48',
+    'C-50',
+    'C-51',
+    'C-52',
+    'C-53',
+  ]);
 
   /** The endpoints whose handler reads a request body. */
-  const WITH_BODY = new Set(['C-04', 'C-08', 'C-15', 'C-17', 'C-19', 'C-21', 'C-22', 'C-26', 'C-31', 'C-33', 'C-34']);
+  const WITH_BODY = new Set([
+    'C-04',
+    'C-08',
+    'C-15',
+    'C-17',
+    'C-19',
+    'C-21',
+    'C-22',
+    'C-26',
+    'C-31',
+    'C-33',
+    'C-34',
+    'C-47',
+    'C-49',
+  ]);
 
   const handlers = buildControlHandlers(fullHost({}));
 

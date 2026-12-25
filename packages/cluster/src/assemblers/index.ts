@@ -40,6 +40,10 @@ export type { ClusterScalingOptions, ScaleOutcome, ClampReason } from './scaling
 
 export { ClusterRolloutPlanner } from './rollout/ClusterRolloutPlanner.js';
 export type { RolloutPlanningInput, RolloutBatch, ClusterRolloutPlan } from './rollout/ClusterRolloutPlanner.js';
+export { ClusterBatchPlanner } from './rollout/ClusterBatchPlanner.js';
+export type { ClusterMemberSource } from './rollout/ClusterBatchPlanner.js';
+export { quorumHealthCheck } from './rollout/QuorumHealthCheck.js';
+export type { QuorumHealthOptions } from './rollout/QuorumHealthCheck.js';
 
 export { RaftFaultTranslator, inverseOf, applyInstructions } from './chaos/RaftFaultTranslator.js';
 export type { TransportOperation, TransportInstruction, FaultTranslation } from './chaos/RaftFaultTranslator.js';

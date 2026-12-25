@@ -49,3 +49,19 @@ export class PortRejectionError extends Error {
     this.name = 'PortRejectionError';
   }
 }
+
+/**
+ * Raised by a port when the request is well formed but conflicts with state the
+ * node already holds — a second upgrade plan while one is in flight.
+ *
+ * A separate class from `PortRejectionError` because the status differs: replaying
+ * the request unchanged cannot succeed, so `400` would invite the caller to fix
+ * the body instead of waiting for the current operation to finish. The listener
+ * answers `409 E_CONFLICT` and the message says what is in the way.
+ */
+export class PortConflictError extends Error {
+  constructor(detail: string) {
+    super(detail);
+    this.name = 'PortConflictError';
+  }
+}

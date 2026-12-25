@@ -40,6 +40,7 @@ export type JsonRecord = Readonly<Record<string, unknown>>;
 // second subpath to name the argument it is passing.
 import type { QuotaLimits, ViewPolicy } from '../governance/interfaces/index.js';
 import type { ExperimentAssertion, ExperimentReport, ExperimentRequest } from '../experiment/interfaces/index.js';
+import type { RollingUpgradePlan, RollingUpgradeStatus } from '../rollingupgrade/interfaces/index.js';
 import type { TenancyPort } from './tenancy.js';
 
 export type { QuotaLimits, ViewPolicy };
@@ -849,6 +850,66 @@ export interface ContractsPort {
   readonly warnings?: () => Awaitable<readonly ContractWarningSummary[]>;
 }
 
+// ── Extension and rolling upgrades ─────────────────────────
+
+/** The body C-47 accepts for one slot upgrade. */
+export interface ExtensionUpgradeRequest {
+  /** The version to register, load and promote. */
+  readonly version: string;
+  /** How long to wait for the retiring version's references to drain (ms). */
+  readonly retireTimeoutMs?: number;
+}
+
+/** The outcome of one slot upgrade, as C-47 reports it. */
+export interface ExtensionUpgradeOutcome {
+  readonly slotId: string;
+  readonly fromVersion?: string;
+  readonly toVersion: string;
+  readonly loaded: boolean;
+  readonly retired: boolean;
+  /** `retiring` means the new version is active and the old one is still draining. */
+  readonly phase: 'completed' | 'retiring';
+  readonly pendingVersion?: string;
+  readonly reason?: string;
+}
+
+/** The outcome of one slot rollback, as C-48 reports it. */
+export interface ExtensionRollbackOutcome {
+  readonly slotId: string;
+  readonly rolledBack: boolean;
+  readonly fromVersion?: string;
+  readonly toVersion?: string;
+  readonly reason?: string;
+}
+
+/**
+ * Extension upgrades on the control surface.
+ *
+ * `null` means the node does not know a slot by that name, which C-47 and C-48
+ * answer as `404` rather than creating a slot from a typo. A load that fails is
+ * an exception rather than a null: the slot still exists, the previous version
+ * was restored, and the listener reports the failure as one.
+ */
+export interface ExtensionsPort {
+  readonly upgrade?: (slotId: string, request: ExtensionUpgradeRequest) => Awaitable<ExtensionUpgradeOutcome | null>;
+  readonly rollback?: (slotId: string) => Awaitable<ExtensionRollbackOutcome | null>;
+}
+
+/**
+ * Rolling-upgrade plans on the control surface.
+ *
+ * One controller owns at most one live plan per node. `start` refuses a second
+ * plan while the first is still running; `null` from the other members means the
+ * plan id is unknown to this controller, which the endpoints answer as `404`.
+ */
+export interface UpgradesPort {
+  readonly start?: (plan: RollingUpgradePlan) => Awaitable<RollingUpgradeStatus>;
+  readonly status?: (planId: string) => Awaitable<RollingUpgradeStatus | null>;
+  readonly pause?: (planId: string) => Awaitable<RollingUpgradeStatus | null>;
+  readonly resume?: (planId: string) => Awaitable<RollingUpgradeStatus | null>;
+  readonly rollback?: (planId: string) => Awaitable<RollingUpgradeStatus | null>;
+}
+
 export interface ControlHostPorts {
   readonly status?: StatusPort;
   readonly config?: ConfigPort;
@@ -862,4 +923,6 @@ export interface ControlHostPorts {
   readonly experiments?: ExperimentsPort;
   readonly contracts?: ContractsPort;
   readonly tenants?: TenancyPort;
+  readonly extensions?: ExtensionsPort;
+  readonly upgrades?: UpgradesPort;
 }

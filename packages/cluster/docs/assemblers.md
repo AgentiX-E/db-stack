@@ -185,6 +185,51 @@ time would be a plausible plan for a strategy that may have meant something else
 Nodes in `nodes` that the topology does not have are returned in `unplanned` rather
 than dropped.
 
+## `ClusterBatchPlanner`
+
+```ts
+class ClusterBatchPlanner implements IBatchPlanner {
+  constructor(source: ClusterMemberSource);
+  plan(input: BatchPlanInput): Promise<ClusterRolloutPlan>;
+}
+```
+
+The bridge between a rolling-upgrade plan and `ClusterRolloutPlanner`. `source` is
+either a member array or a function returning one (or a promise of one); the planner
+reads it on each call so a membership change between two rollouts is seen without
+reconstructing the planner. It returns the rollout plan as `{ batches, feasible, note?,
+unplanned? }`, which `RollingUpgradeOrchestrator` consumes through its `planner` option:
+learners first, followers next, the leader last, zones spread, and every batch within
+the quorum budget. A plan the group cannot afford comes back `feasible: false` with the
+batches still visible, and the orchestrator refuses it unless `allowInfeasible: true`.
+
+## `quorumHealthCheck`
+
+```ts
+function quorumHealthCheck(options: {
+  members: readonly ClusterMember[] | (() => Promise<readonly ClusterMember[]>);
+  isAlive?: (nodeId: string) => boolean | Promise<boolean>;
+}): (nodeId: string) => Promise<BatchHealth>;
+```
+
+A health check for `RollingUpgradeOrchestrator.registerHealthCheck` that proves the
+rollout is still safe after a batch. The verdict is `healthy: true` only when a strict
+majority of voters is alive **and** the leader is alive:
+
+- **learners do not count toward quorum** — they receive state but do not vote, so
+  adding three learners to a group of three voters does not make two dead voters
+  tolerable;
+- **a missing leader is unhealthy** even with a voter majority — the group cannot
+  commit, and promoting the next batch would replace another node behind a stalled
+  leader;
+- **the leader is checked explicitly** — `isAlive(leader.id)` must be true as well as
+  the majority count, so a leader that is counted alive without being reachable fails.
+
+`isAlive` defaults to `true` for every voter when the host has no probe, which is
+useful only for planning tests; a production host supplies its real per-node probe.
+The returned report carries per-node `details` with `alive` and `role`, so the event
+trail says which node changed the verdict.
+
 ## `RaftFaultTranslator`
 
 ```ts

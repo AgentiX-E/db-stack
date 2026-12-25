@@ -1,9 +1,9 @@
 /**
  * The handlers behind the contract.
  *
- * `controlApi.ts` says forty-six endpoints exist and what each promises.
+ * `controlApi.ts` says fifty-three endpoints exist and what each promises.
  * `ControlServer` serves them over a socket. This module is the third piece: for
- * each of the forty-three endpoints that is not a listener built-in, one
+ * each of the fifty endpoints that is not a listener built-in, one
  * function that turns a request into an answer through a host port.
  *
  * The rules every handler follows, without exception:
@@ -40,6 +40,7 @@ import type {
   ViewPolicy,
 } from './ports.js';
 import { selectTenantResources } from './tenancy.js';
+import type { RollingUpgradePlan } from '../rollingupgrade/interfaces/index.js';
 
 /** Either the value the port produced or the reply to send instead. */
 type Outcome<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly reply: ControlReply };
@@ -214,7 +215,7 @@ interface EndpointHandler {
 }
 
 /**
- * The forty-three handlers, in identifier order.
+ * The fifty handlers, in identifier order.
  *
  * The capability sits next to the code that uses it, so an endpoint whose port
  * is renamed fails to compile in the same place its refusal text would have
@@ -844,6 +845,143 @@ const ENDPOINTS: readonly EndpointHandler[] = [
       return { body: resource };
     },
   },
+  {
+    id: 'C-47',
+    capability: 'extensions.upgrade',
+    handle: async (context, ports) => {
+      const upgrade = requireMember(ports.extensions?.upgrade, 'extensions.upgrade', instanceOf(context));
+      if (!upgrade.ok) return upgrade.reply;
+      const slotId = pathParameter(context, 'slotId');
+      if (!slotId.ok) return slotId.reply;
+      const body = objectBody(context, true);
+      if (!body.ok) return body.reply;
+      const instance = instanceOf(context);
+      const version = stringField(body.value, 'version', instance);
+      if (!version.ok) return version.reply;
+      const timeout = limitField(body.value, 'retireTimeoutMs', instance);
+      if (!timeout.ok) return timeout.reply;
+      const outcome = await upgrade.value(slotId.value, {
+        version: version.value,
+        ...(timeout.value === undefined ? {} : { retireTimeoutMs: timeout.value }),
+      });
+      if (outcome === null) return absent('extension slot', slotId.value, instance);
+      return { body: outcome };
+    },
+  },
+  {
+    id: 'C-48',
+    capability: 'extensions.rollback',
+    handle: async (context, ports) => {
+      const rollback = requireMember(ports.extensions?.rollback, 'extensions.rollback', instanceOf(context));
+      if (!rollback.ok) return rollback.reply;
+      const slotId = pathParameter(context, 'slotId');
+      if (!slotId.ok) return slotId.reply;
+      const outcome = await rollback.value(slotId.value);
+      if (outcome === null) return absent('extension slot', slotId.value, instanceOf(context));
+      return { body: outcome };
+    },
+  },
+  {
+    id: 'C-49',
+    capability: 'upgrades.start',
+    handle: async (context, ports) => {
+      const start = requireMember(ports.upgrades?.start, 'upgrades.start', instanceOf(context));
+      if (!start.ok) return start.reply;
+      const body = objectBody(context, true);
+      if (!body.ok) return body.reply;
+      const instance = instanceOf(context);
+      const id = stringField(body.value, 'id', instance);
+      if (!id.ok) return id.reply;
+      const name = stringField(body.value, 'name', instance);
+      if (!name.ok) return name.reply;
+      const targetVersion = stringField(body.value, 'targetVersion', instance);
+      if (!targetVersion.ok) return targetVersion.reply;
+      const nodes = stringArrayField(body.value, 'nodes', instance);
+      if (!nodes.ok) return nodes.reply;
+      const batchStrategy = stringField(body.value, 'batchStrategy', instance);
+      if (!batchStrategy.ok) return batchStrategy.reply;
+      const rollbackTrigger = stringField(body.value, 'rollbackTrigger', instance);
+      if (!rollbackTrigger.ok) return rollbackTrigger.reply;
+      const healthCheckNames = stringArrayField(body.value, 'healthCheckNames', instance);
+      if (!healthCheckNames.ok) return healthCheckNames.reply;
+      // Zero is the absent sentinel: `countField` refuses zero in the body, so a
+      // successful parse can only carry a positive size or the fallback.
+      const batchSize = countField(body.value, 'batchSize', 0, instance);
+      if (!batchSize.ok) return batchSize.reply;
+      const maxDuration = limitField(body.value, 'maxDurationMs', instance);
+      if (!maxDuration.ok) return maxDuration.reply;
+      const allowInfeasible = body.value['allowInfeasible'];
+      if (allowInfeasible !== undefined && typeof allowInfeasible !== 'boolean') {
+        return malformed('"allowInfeasible" must be a boolean', instance);
+      }
+      const plan: RollingUpgradePlan = {
+        ...(body.value as unknown as RollingUpgradePlan),
+        id: id.value,
+        name: name.value,
+        targetVersion: targetVersion.value,
+        nodes: [...nodes.value],
+        batchStrategy: batchStrategy.value as RollingUpgradePlan['batchStrategy'],
+        rollbackTrigger: rollbackTrigger.value as RollingUpgradePlan['rollbackTrigger'],
+        healthCheckNames: [...healthCheckNames.value],
+        ...(batchSize.value === 0 ? {} : { batchSize: batchSize.value }),
+        ...(maxDuration.value === undefined ? {} : { maxDurationMs: maxDuration.value }),
+        ...(allowInfeasible === undefined ? {} : { allowInfeasible }),
+      };
+      return { body: await start.value(plan) };
+    },
+  },
+  {
+    id: 'C-50',
+    capability: 'upgrades.status',
+    handle: async (context, ports) => {
+      const status = requireMember(ports.upgrades?.status, 'upgrades.status', instanceOf(context));
+      if (!status.ok) return status.reply;
+      const planId = pathParameter(context, 'planId');
+      if (!planId.ok) return planId.reply;
+      const snapshot = await status.value(planId.value);
+      if (snapshot === null) return absent('rolling upgrade', planId.value, instanceOf(context));
+      return { body: snapshot };
+    },
+  },
+  {
+    id: 'C-51',
+    capability: 'upgrades.pause',
+    handle: async (context, ports) => {
+      const pause = requireMember(ports.upgrades?.pause, 'upgrades.pause', instanceOf(context));
+      if (!pause.ok) return pause.reply;
+      const planId = pathParameter(context, 'planId');
+      if (!planId.ok) return planId.reply;
+      const snapshot = await pause.value(planId.value);
+      if (snapshot === null) return absent('rolling upgrade', planId.value, instanceOf(context));
+      return { body: snapshot };
+    },
+  },
+  {
+    id: 'C-52',
+    capability: 'upgrades.resume',
+    handle: async (context, ports) => {
+      const resume = requireMember(ports.upgrades?.resume, 'upgrades.resume', instanceOf(context));
+      if (!resume.ok) return resume.reply;
+      const planId = pathParameter(context, 'planId');
+      if (!planId.ok) return planId.reply;
+      const snapshot = await resume.value(planId.value);
+      if (snapshot === null) return absent('rolling upgrade', planId.value, instanceOf(context));
+      return { body: snapshot };
+    },
+  },
+  {
+    id: 'C-53',
+    capability: 'upgrades.rollback',
+    handle: async (context, ports) => {
+      const rollback = requireMember(ports.upgrades?.rollback, 'upgrades.rollback', instanceOf(context));
+      if (!rollback.ok) return rollback.reply;
+      const planId = pathParameter(context, 'planId');
+      if (!planId.ok) return planId.reply;
+      const snapshot = await rollback.value(planId.value);
+      if (snapshot === null) return absent('rolling upgrade', planId.value, instanceOf(context));
+      return { body: snapshot };
+    },
+  },
 ];
 
 /**
@@ -860,7 +998,7 @@ export const CONTROL_CAPABILITIES: Readonly<Record<string, string>> = Object.fre
  * Build the handler map for a host.
  *
  * The result is keyed by route id and is installed by `ControlServer` when the
- * host supplies ports. A host that supplies `{}` gets forty-three handlers
+ * host supplies ports. A host that supplies `{}` gets fifty handlers
  * that all refuse by name, which is the honest answer: the endpoints exist, the
  * capabilities do not.
  */

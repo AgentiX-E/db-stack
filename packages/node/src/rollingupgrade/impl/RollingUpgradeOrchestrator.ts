@@ -27,6 +27,8 @@ import type {
   DrainConfig,
   IVersionProbe,
   RollingUpgradeOrchestratorOptions,
+  IBatchPlanner,
+  UpgradeHook,
 } from '../interfaces/index.js';
 import { createMonotonicClock, type MonotonicClock } from '../../core/index.js';
 
@@ -82,6 +84,19 @@ class DrainTimeoutError extends Error {
   }
 }
 
+/**
+ * A topology-aware planner marked the rollout infeasible.
+ *
+ * Refused before any node is touched unless `allowInfeasible` was set: an
+ * outage window is a decision an operator has to make, not a default.
+ */
+export class InfeasibleUpgradeError extends Error {
+  constructor(readonly note: string) {
+    super(`rollout plan is infeasible: ${note}`);
+    this.name = 'InfeasibleUpgradeError';
+  }
+}
+
 // ── Orchestrator ─────────────────────────────────────────────
 
 export class RollingUpgradeOrchestrator implements IRollingUpgrade {
@@ -102,6 +117,10 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
   private _minBakeMs: number;
   /** The node's own account of what it is running. Absent means no upgrade can be verified. */
   private _probe: IVersionProbe | undefined;
+  /** Topology-aware sequence; absent means the strategy chunks the list as given. */
+  private _planner: IBatchPlanner | undefined;
+  /** Named pre/post hooks a plan can reference. */
+  private _hooks: Readonly<Record<string, UpgradeHook>>;
   /** One clamped domain for the duration that decides the time-bound abort. */
   private readonly _clock: MonotonicClock;
 
@@ -109,6 +128,8 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
     this._sleepFn = opts?.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, Math.max(0, ms))));
     this._minBakeMs = opts?.minBakeMs ?? MIN_CANARY_BAKE_MS;
     this._probe = opts?.probe;
+    this._planner = opts?.planner;
+    this._hooks = opts?.hooks ?? {};
     // Even an injected source is wrapped: a caller cannot opt out of the clamp
     // by supplying a clock of its own. The default source stays the host clock.
     this._clock = createMonotonicClock(() => (opts?.clock ?? { now: Date.now }).now());
@@ -161,7 +182,7 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
     let rolledBack = 0;
     for (const batch of this.batches) {
       for (const node of batch.nodes) {
-        if (this._rollbackNode(node)) rolledBack++;
+        if (await this._rollbackNode(node)) rolledBack++;
       }
       if (batch.nodes.some((n) => n.status === 'rolled_back')) {
         batch.status = 'rolled_back';
@@ -181,18 +202,39 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
    * back. `failed` nodes are left as-is — they never reached a healthy state,
    * so there is nothing to roll back.
    */
-  private _rollbackNode(node: NodeUpgradeState): boolean {
+  private async _rollbackNode(node: NodeUpgradeState): Promise<boolean> {
     const inFlightOrCompleted =
       node.status === 'completed' ||
       node.status === 'draining' ||
       node.status === 'upgrading' ||
       node.status === 'health_check';
-    if (inFlightOrCompleted) {
-      node.status = 'rolled_back';
-      node.completedAt = Date.now();
-      return true;
+    if (!inFlightOrCompleted) return false;
+
+    // A plan only reaches `_rollbackNode` after validation required a probe, so
+    // `_probe` is present whenever a batch exists to roll back.
+    const rollback = this._probe!.rollback;
+    if (rollback !== undefined) {
+      const version = node.fromVersion;
+      this._emit('node_rollback_started', { nodeId: node.nodeId, version: version ?? null }, undefined, node.nodeId);
+      try {
+        await rollback(node.nodeId, version);
+        this._emit(
+          'node_rollback_completed',
+          { nodeId: node.nodeId, version: version ?? null },
+          undefined,
+          node.nodeId,
+        );
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        node.status = 'failed';
+        node.error = `rollback failed: ${reason}`;
+        this._emit('node_rollback_failed', { nodeId: node.nodeId, reason }, undefined, node.nodeId);
+        return false;
+      }
     }
-    return false;
+    node.status = 'rolled_back';
+    node.completedAt = Date.now();
+    return true;
   }
 
   registerHealthCheck(name: string, fn: (nodeId: string) => Promise<BatchHealth>): void {
@@ -206,17 +248,21 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
     this._validatePlan(plan);
     this.plan = plan;
     this.startTime = this._clock.now();
-    this.batches = this._buildBatches();
     this.events = [];
     this.paused = false;
     this.phaseBeforePause = null;
     this.phase = 'validating';
+    this.batches = await this._buildBatches();
 
     this._emit('plan_validated', {
       totalNodes: plan.nodes.length,
       totalBatches: this.batches.length,
       hasCanary: !!plan.canary,
     });
+
+    if (plan.preScript !== undefined) {
+      if (!(await this._runHook(plan.preScript))) return this._buildStats();
+    }
 
     // ── Canary phase ──────────────────────────────────────
     if (plan.canary) {
@@ -234,7 +280,7 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
         // Canary failed — rollback trigger. The reason is the actual one: a
         // canary that never reported the target version and a canary that
         // reported it and then failed its health check are different incidents.
-        this._handleFailure('canary', canaryBatch, err instanceof Error ? err.message : 'Canary failed');
+        await this._handleFailure('canary', canaryBatch, err instanceof Error ? err.message : 'Canary failed');
         return this._buildStats();
       }
     }
@@ -269,6 +315,9 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
     // or `failed` after handling a failure, so the rolling phase is the only
     // one that reaches here on a run with no failures.
     if (this.phase === 'rolling') {
+      if (plan.postScript !== undefined) {
+        if (!(await this._runHook(plan.postScript))) return this._buildStats();
+      }
       // No failures — complete
       this.phase = 'completing';
       this._emit('upgrade_completed', {
@@ -279,6 +328,23 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
     }
 
     return this._buildStats();
+  }
+
+  /** Run a named pre/post hook; a failure aborts the run and is reported as one. */
+  private async _runHook(name: string): Promise<boolean> {
+    const hook = this._hooks[name]!;
+    const plan = this.plan!;
+    this._emit('hook_started', { hook: name });
+    try {
+      await hook({ planId: plan.id, targetVersion: plan.targetVersion });
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      this._emit('upgrade_aborted', { reason: `hook ${name} failed: ${reason}`, hook: name });
+      this.phase = 'aborted';
+      return false;
+    }
+    this._emit('hook_completed', { hook: name });
+    return true;
   }
 
   // ── Internal: Validation ─────────────────────────────────
@@ -325,6 +391,13 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
         throw new Error(`required check "${name}" is not registered`);
       }
     }
+    // A hook named by the plan is executed; a name nobody registered is a typo
+    // that would otherwise be skipped at the exact moment it was supposed to run.
+    for (const name of [plan.preScript, plan.postScript]) {
+      if (name !== undefined && this._hooks[name] === undefined) {
+        throw new Error(`Hook "${name}" is not registered`);
+      }
+    }
     // A plan without a probe is a plan whose outcome nobody can check. Refusing
     // here costs a millisecond; the alternative is a `completed` batch of nodes
     // that are still on the old version, which is the failure mode this
@@ -340,18 +413,45 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
 
   // ── Internal: Batch Construction ─────────────────────────
 
-  private _buildBatches(): UpgradeBatch[] {
+  private async _buildBatches(): Promise<UpgradeBatch[]> {
     const plan = this.plan!;
+    if (this._planner !== undefined) {
+      const result = await this._planner.plan({
+        nodes: [...plan.nodes],
+        batchStrategy: plan.batchStrategy,
+        ...(plan.batchSize === undefined ? {} : { batchSize: plan.batchSize }),
+      });
+      if (result.feasible === false && plan.allowInfeasible !== true) {
+        throw new InfeasibleUpgradeError(result.note ?? 'the rollout planner marked the topology infeasible');
+      }
+      let planned = result.batches.map((batch) => [...batch.nodes]).filter((nodes) => nodes.length > 0);
+      if (planned.length === 0) {
+        throw new Error('rollout planner returned no batches for the plan');
+      }
+      const batches: UpgradeBatch[] = [];
+      if (plan.canary) {
+        const count = this._canaryCount(plan.nodes.length, plan.canary);
+        const canaryNodes: string[] = [];
+        let remaining = count;
+        planned = planned.map((nodes) => {
+          const take = Math.min(remaining, nodes.length);
+          canaryNodes.push(...nodes.slice(0, take));
+          remaining -= take;
+          return nodes.slice(take);
+        });
+        batches.push(this._makeBatch(canaryNodes, batches.length + 1, true));
+        planned = planned.filter((nodes) => nodes.length > 0);
+      }
+      for (const nodes of planned) batches.push(this._makeBatch(nodes, batches.length + 1, false));
+      return batches;
+    }
+
     const batches: UpgradeBatch[] = [];
     const remainingNodes = [...plan.nodes];
 
     // Canary nodes first
     if (plan.canary) {
-      const fraction = plan.canary.fraction;
-      const fractionTimesLength = Math.ceil(remainingNodes.length * fraction);
-      const maxCanary = plan.canary.maxCanaryNodes ?? remainingNodes.length;
-      const floor = Math.min(fractionTimesLength, maxCanary);
-      const canaryCount = Math.max(1, floor);
+      const canaryCount = this._canaryCount(remainingNodes.length, plan.canary);
       const canaryNodes = remainingNodes.splice(0, canaryCount);
       batches.push(this._makeBatch(canaryNodes, batches.length + 1, true));
     }
@@ -393,6 +493,13 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
     }
 
     return batches;
+  }
+
+  /** How many nodes the canary phase takes, shared by both batch builders. */
+  private _canaryCount(total: number, canary: CanaryConfig): number {
+    const fractionTimesLength = Math.ceil(total * canary.fraction);
+    const maxCanary = canary.maxCanaryNodes ?? total;
+    return Math.max(1, Math.min(fractionTimesLength, maxCanary));
   }
 
   private _makeBatch(nodes: string[], index: number, isCanary: boolean): UpgradeBatch {
@@ -455,7 +562,7 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
       // drain interrupted by the caller, a probe that threw something other than
       // a version read — keeps propagating as it did before.
       if (!(err instanceof UpgradeNotVerified)) throw err;
-      this._handleFailure('upgrade', batch, err.message);
+      await this._handleFailure('upgrade', batch, err.message);
       return false;
     }
 
@@ -472,7 +579,7 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
         const threshold = plan.batchFailureThreshold ?? 0.5;
         const failed = batch.nodes.filter((n) => n.status === 'failed').length;
         if (failed / batch.nodes.length >= threshold) {
-          this._handleFailure('batch_threshold', batch, `Batch failure threshold ${threshold * 100}% reached`);
+          await this._handleFailure('batch_threshold', batch, `Batch failure threshold ${threshold * 100}% reached`);
           return false;
         }
         // Below threshold: tolerate the partial failure. Promote the healthy
@@ -490,7 +597,7 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
         return true;
       }
 
-      this._handleFailure('batch', batch, 'Batch health check failed');
+      await this._handleFailure('batch', batch, 'Batch health check failed');
       return false;
     }
 
@@ -516,13 +623,32 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
       if (drain.waitForInflight) {
         node.status = 'draining';
         node.startedAt = Date.now();
-        // Keep the wait itself first: an injected sleep that throws is an
-        // interrupted drain (the node stays observable in `draining` for
-        // rollback), not a timeout verdict. `timeoutMs` bounds how long a
-        // graceful window is allowed to take.
-        await this._sleepFn(drain.connectionDrainMs);
+        let drained: boolean;
+        if (drain.drainNode !== undefined) {
+          const result = await drain.drainNode(node.nodeId, { timeoutMs: drain.timeoutMs });
+          drained = result.drained;
+          if (drained) {
+            this._emit(
+              'node_drained',
+              { nodeId: node.nodeId, inFlight: result.inFlight ?? 0, queueDepth: result.queueDepth ?? 0 },
+              undefined,
+              node.nodeId,
+            );
+          }
+        } else {
+          // Keep the wait itself first: an injected sleep that throws is an
+          // interrupted drain (the node stays observable in `draining` for
+          // rollback), not a timeout verdict. `timeoutMs` bounds how long a
+          // graceful window is allowed to take.
+          await this._sleepFn(drain.connectionDrainMs);
+          drained = drain.connectionDrainMs <= drain.timeoutMs;
+        }
 
-        if (drain.connectionDrainMs > drain.timeoutMs) {
+        if (!drained) {
+          const reason =
+            drain.drainNode !== undefined
+              ? `drain for ${node.nodeId} did not finish within ${drain.timeoutMs}ms, and no forceStop callback was provided`
+              : `drain for ${node.nodeId} took ${drain.connectionDrainMs}ms, exceeding the ${drain.timeoutMs}ms budget, and no forceStop callback was provided`;
           this._emit(
             'drain_timeout',
             {
@@ -543,11 +669,7 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
             // still holds connections.
             this.phase = 'aborted';
             this._emit('upgrade_aborted', { reason: 'drain timeout without forceStop', nodeId: node.nodeId });
-            throw new DrainTimeoutError(
-              node.nodeId,
-              `drain for ${node.nodeId} took ${drain.connectionDrainMs}ms, exceeding the ` +
-                `${drain.timeoutMs}ms budget, and no forceStop callback was provided`,
-            );
+            throw new DrainTimeoutError(node.nodeId, reason);
           }
         }
       }
@@ -587,7 +709,11 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
     // the whole budget to report a timeout that hides the real reason.
     if (probe.requestUpgrade) {
       try {
-        await probe.requestUpgrade(node.nodeId, target);
+        const requested = await probe.requestUpgrade(node.nodeId, target);
+        const before = requested === undefined ? undefined : requested.fromVersion;
+        // The request's own answer is evidence for rollback even when the node
+        // re-reports the target immediately; a target is never a previous version.
+        node.fromVersion = before === target ? undefined : before;
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
         node.status = 'failed';
@@ -609,6 +735,11 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
         lastError = err instanceof Error ? err.message : String(err);
       }
 
+      if (last !== null && last !== target && node.fromVersion === undefined) {
+        // The old version observed while the node is still coming up is evidence
+        // of what a rollback would return to, without an extra probe call.
+        node.fromVersion = last;
+      }
       if (last === target) {
         node.reportedVersion = target;
         this._emit(
@@ -674,7 +805,7 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
 
   // ── Internal: Failure Handling ───────────────────────────
 
-  private _handleFailure(trigger: string, batch: UpgradeBatch, reason: string): void {
+  private async _handleFailure(trigger: string, batch: UpgradeBatch, reason: string): Promise<void> {
     batch.status = 'failed';
     // No node of a failing batch is completed: promotion happens only after the
     // health gate that can fail here, so every node takes the failure verdict.
@@ -697,20 +828,20 @@ export class RollingUpgradeOrchestrator implements IRollingUpgrade {
     const shouldRollback = isFirstFailure || isCanaryFailure || isDegradation || isBatchThreshold;
 
     if (shouldRollback) {
-      this._rollbackAll(trigger);
+      await this._rollbackAll(trigger);
     } else {
       // manual_only or no matching trigger → mark failed but don't rollback
       this.phase = 'failed';
     }
   }
 
-  private _rollbackAll(trigger: string): void {
+  private async _rollbackAll(trigger: string): Promise<void> {
     this._emit('rollback_triggered', { reason: trigger });
     this.phase = 'rolling_back';
 
     for (const batch of this.batches) {
       for (const node of batch.nodes) {
-        this._rollbackNode(node);
+        await this._rollbackNode(node);
       }
       if (batch.nodes.some((n) => n.status === 'rolled_back')) {
         batch.status = 'rolled_back';

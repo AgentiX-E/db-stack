@@ -23,6 +23,8 @@ export type ControlProblemCode =
   | 'E_NOT_READY'
   /** The request body is not the JSON the endpoint accepts. */
   | 'E_PROTOCOL'
+  /** The request conflicts with state the node already holds. */
+  | 'E_CONFLICT'
   /** The request body exceeded the configured limit. */
   | 'E_REQUEST_TOO_LARGE'
   /** The endpoint's own handler threw. */
@@ -46,6 +48,7 @@ const TITLES: Record<ControlProblemCode, string> = {
   E_CAPABILITY_GAP: 'Capability not registered',
   E_NOT_READY: 'Subsystem not running',
   E_PROTOCOL: 'Malformed request',
+  E_CONFLICT: 'Conflict with current state',
   E_REQUEST_TOO_LARGE: 'Request body too large',
   E_HANDLER_FAILED: 'Handler failed',
 };

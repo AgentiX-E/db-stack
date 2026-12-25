@@ -10543,3 +10543,34 @@ longer ships a Docker or Helm surface.
 | consumer checklist | `e2e/tests/consumer-checklist.test.ts` 6/6 green including new `CC-6` absence assertions |
 | static quality | `pnpm lint:root`, `pnpm format:check:repo`, `pnpm preflight` 22/22 green on the change commit |
 | scope | No runtime source or coverage target changed; 3.1.2 remains prepared and unpublished, with 3.1.1 still `latest` on npm |
+
+## IT-394 — Extension and cluster rolling-upgrade orchestration (3.2.0)
+
+The two limitation notes left by IT-393 described host work that remained around the
+library: an extension handover needed several manual lease calls and had no HTTP endpoint or
+dedicated guide, and cluster rolling upgrades left batch ordering, draining, rollback
+restoration, hooks and control-plane control to the host. This iteration closes those gaps
+with engine-agnostic, callback-driven orchestration while keeping every decision inside the
+host process.
+
+### What shipped
+
+| Area | Change | Files |
+| --- | --- | --- |
+| Extension upgrade orchestration | `ExtensionUpgradeOrchestrator` runs register → load → wait for drain → retire in one `upgrade` call; a failed load restores the previous active lease and throws `ExtensionUpgradeError` (`E_EXTENSION_LOAD_FAILED`); a retire that outlives its window returns `phase: 'retiring'` for a later `retire`. `ExtensionRegistry` adds `inUse`, `rollback` (swap active and retiring leases so live references drain) and `configuredVersion`. | `packages/node/src/extension/ExtensionUpgradeOrchestrator.ts`, `ExtensionRegistry.ts`, `extension/index.ts` |
+| Extension control surface | `C-47` `POST /control/extensions/{slotId}/upgrade` and `C-48` `POST /control/extensions/{slotId}/rollback` through the `extensions` host port and `extensionUpgradesPort({ registry, orchestrator })`; an unknown slot answers `404` and never creates a lease. `PortConflictError` / `E_CONFLICT` answers `409` for state conflicts. | `packages/node/src/control/{ports,surface,adapters,controlApi,index}.ts`, `packages/node/src/control/server/{PortRejection,Problem,ControlServer,index}.ts` |
+| Cluster rolling-upgrade callbacks | `RollingUpgradeOrchestrator` accepts a topology `planner` (`IBatchPlanner`; `feasible: false` refuses with `InfeasibleUpgradeError` unless `allowInfeasible`), a real `drain.drainNode` callback (`node_drained` event; timeout unless `forceStop`), `probe.rollback(nodeId, fromVersion)` with `node_rollback_*` events, `fromVersion` capture from `requestUpgrade` and polling, and `preScript`/`postScript` hooks. `RollingUpgradeController` owns one live plan (`start`/`get`/`pause`/`resume`/`rollback`; a concurrent start throws `UpgradeControlError` with `E_UPGRADE_IN_PROGRESS`). | `packages/node/src/rollingupgrade/impl/{RollingUpgradeOrchestrator,RollingUpgradeController}.ts`, `packages/node/src/rollingupgrade/interfaces/types.ts`, `packages/node/src/rollingupgrade/index.ts` |
+| Cluster topology adapters | `ClusterBatchPlanner` implements the planner port over a sync or async `ClusterMemberSource` (voter quorum budget, leader last, infeasible note); `quorumHealthCheck` builds a health check that requires a live voter majority and a live leader and counts learners out of the majority. | `packages/cluster/src/assemblers/rollout/{ClusterBatchPlanner,QuorumHealthCheck}.ts`, `packages/cluster/src/assemblers/index.ts` |
+| Cluster control surface | `C-49` `POST /control/upgrades`, `C-50` `GET /control/upgrades/{planId}`, `C-51` `/pause`, `C-52` `/resume`, `C-53` `/rollback` through the `upgrades` host port and `rollingUpgradesPort(controller)`; a concurrent start or a state conflict is `409 E_CONFLICT`, an unknown plan is `404`. The control surface now has 53 endpoints — 47 idempotent, 6 not; 30 read, 22 admin, 1 audit; 50 handlers with 3 listener built-ins. | `packages/node/src/control/*`, `packages/node/docs/control/README.md` |
+| Documentation | New [extension upgrade guide](user-guide/extension-upgrade.md) (in-process walkthrough, `C-47`/`C-48`, drain and restart requirements, limits); updated extension, control, rolling-upgrade, operations, runbook and cluster assembler docs; changelogs and manifests move to 3.2.0. | `docs/user-guide/{extension-upgrade,operations,production-runbook}.md`, `docs/README.md`, `packages/node/docs/{extension,control,rollingupgrade}/**`, `packages/cluster/docs/assemblers.md`, `packages/*/CHANGELOG.md` |
+
+### Verification
+
+| Criterion | Result |
+| --- | --- |
+| targeted mutation | `RollingUpgradeOrchestrator` 100.00 % (706 killed / 14 timeout / 0 survived / 0 errors); `ExtensionUpgradeOrchestrator`, `ExtensionRegistry`, `RollingUpgradeController`, `ClusterBatchPlanner`, `QuorumHealthCheck` each 100.00 % with 0 survived; every new file is in `mutation/targets.mjs` with its suite in the package mutation config |
+| node coverage | 317 files / 5 251 cases green; 99.86 % statements, 99.86 % lines, 100 % functions, 99.36 % branches |
+| cluster coverage | 285 files / 3 736 cases green; 99.57 % statements, 99.57 % lines, 99.76 % functions, 98.61 % branches |
+| federation coverage | 178 files / 2 357 cases green; 99.60 % statements, 99.60 % lines, 100 % functions, 98.86 % branches (no federation source changed) |
+| per-file coverage gate | local coverage reports: node 121, cluster 120 and federation 67 measured files, each ≥ 95 % in lines, statements, functions and branches; the CI `coverage-gate` job also reads the e2e harness and adapter reports produced by its own jobs |
+| static gates | `pnpm preflight` 22/22 steps green, including typecheck, typecheck:tests, lint, format, `check:docs-api` (5 packages; node 881 exports), `check:doc-examples` (85 pages), `check:public-types`, `check:gates`, `check:test-counts`, `test:scripts` and `check:script-coverage` |

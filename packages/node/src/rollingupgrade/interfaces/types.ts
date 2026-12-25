@@ -95,8 +95,85 @@ export interface IVersionProbe {
    * the orchestrator drive the whole upgrade, and a rejection here fails the node
    * with the probe's own reason — a request that could not be delivered is not an
    * upgrade that is merely slow.
+   *
+   * The returned `fromVersion` is optional evidence the host already knows which
+   * version it is replacing; when omitted, the orchestrator records any old
+   * version it observes during polling.
    */
-  requestUpgrade?(nodeId: string, version: string): Promise<void>;
+  requestUpgrade?(nodeId: string, version: string): Promise<void | UpgradeRequestResult>;
+
+  /**
+   * Ask the node to return to a previous version during rollback.
+   *
+   * Optional. When absent, the orchestrator records the rollback state and the
+   * host restores the version with its own deployment tooling. When present,
+   * `rollback()` and the failure policies call it with the version the node
+   * reported before its upgrade started (or `undefined` when no old version was
+   * observable); a rejection marks the node failed and is recorded in the event
+   * trail instead of being hidden behind `rolled_back`.
+   */
+  rollback?(nodeId: string, version: string | undefined): Promise<void>;
+}
+
+/** Optional evidence returned by `requestUpgrade`. */
+export interface UpgradeRequestResult {
+  readonly fromVersion?: string;
+}
+
+/** Input a batch planner sees: the node list and the strategy the plan asked for. */
+export interface BatchPlanInput {
+  readonly nodes: readonly string[];
+  readonly batchStrategy: BatchStrategy;
+  readonly batchSize?: number;
+}
+
+/** One ordered batch a planner produced. */
+export interface PlannedRolloutBatch {
+  readonly nodes: readonly string[];
+}
+
+/**
+ * What a planner returns.
+ *
+ * `feasible: false` means the topology cannot run the rollout without losing
+ * quorum or crossing another safety boundary. The orchestrator refuses such a
+ * plan unless `allowInfeasible` is set, so an unsafe rollout needs an explicit
+ * operator decision rather than a silently dropped batch.
+ */
+export interface BatchPlanResult {
+  readonly batches: readonly PlannedRolloutBatch[];
+  readonly feasible?: boolean;
+  readonly note?: string;
+  readonly unplanned?: readonly { readonly id: string; readonly reason: string }[];
+}
+
+/**
+ * Engine-agnostic batch planner port.
+ *
+ * The node package owns the plan shape; a topology-aware adapter (for example
+ * the cluster package's `ClusterBatchPlanner`) owns the sequence: quorum budget,
+ * learners first, leader last, zones spread.
+ */
+export interface IBatchPlanner {
+  plan(input: BatchPlanInput): BatchPlanResult | Promise<BatchPlanResult>;
+}
+
+/** The context a pre/post hook receives. */
+export interface UpgradeHookContext {
+  readonly planId: string;
+  readonly targetVersion: string;
+  readonly batchIndex?: number;
+  readonly nodeId?: string;
+}
+
+/** A named hook the plan can reference through `preScript` / `postScript`. */
+export type UpgradeHook = (context: UpgradeHookContext) => void | Promise<void>;
+
+/** What a real drain callback reports for one node. */
+export interface DrainNodeResult {
+  readonly drained: boolean;
+  readonly inFlight?: number;
+  readonly queueDepth?: number;
 }
 
 /** Optional constructor seam for the rolling upgrade orchestrator. */
@@ -112,6 +189,14 @@ export interface RollingUpgradeOrchestratorOptions {
    * cannot erase elapsed time. The orchestrator wraps even an injected source.
    */
   clock?: MonotonicClock;
+  /**
+   * Topology-aware batch planner. When supplied, its order and batch boundaries
+   * replace the strategy's plain chunking; `feasible: false` refuses the plan
+   * unless the plan sets `allowInfeasible`.
+   */
+  planner?: IBatchPlanner;
+  /** Named hooks a plan can reference through `preScript` and `postScript`. */
+  hooks?: Readonly<Record<string, UpgradeHook>>;
 }
 
 /** Graceful drain configuration for nodes being replaced. */
@@ -125,6 +210,15 @@ export interface DrainConfig {
   waitForInflight: boolean;
   /** Connection draining delay before shutdown (ms). */
   connectionDrainMs: number;
+  /**
+   * Real drain callback (for example the control plane's `C-08` face drain).
+   *
+   * When supplied, the orchestrator calls it instead of sleeping for
+   * `connectionDrainMs`: `{ drained: true }` lets the upgrade proceed, and
+   * `{ drained: false }` follows the timeout path (`forceStop`, or abort). The
+   * callback owns waiting for in-flight work; the orchestrator owns the verdict.
+   */
+  drainNode?: (nodeId: string, options: { timeoutMs: number }) => Promise<DrainNodeResult>;
   /**
    * Engine-agnostic port that forcibly stops a node whose drain exceeded its
    * budget. The framework cannot own a kill signal for every engine, so the
@@ -162,6 +256,13 @@ export interface RollingUpgradePlan {
   preScript?: string;
   /** Post-upgrade script / hook identifier. */
   postScript?: string;
+  /**
+   * Execute a plan a planner marked infeasible.
+   *
+   * Defaults to false: a topology that cannot afford the rollout is an outage
+   * window, not a rolling upgrade, and running it requires saying so.
+   */
+  allowInfeasible?: boolean;
   /** Health checks required before promoting a batch. */
   healthCheckNames: string[];
   /** Maximum total duration (ms) before auto-abort. */
@@ -194,6 +295,8 @@ export interface NodeUpgradeState {
    * confirmed carries no version at all.
    */
   reportedVersion?: string;
+  /** The version reported before the node was asked to upgrade, when observable. */
+  fromVersion?: string;
   error?: string;
 }
 
@@ -230,11 +333,15 @@ export interface RollingUpgradeEvent {
   type:
     | 'plan_validated'
     | 'batch_started'
+    | 'node_drained'
     | 'drain_timeout'
     | 'force_stop_applied'
     | 'batch_health_checked'
     | 'batch_promoted'
     | 'node_version_confirmed'
+    | 'node_rollback_started'
+    | 'node_rollback_completed'
+    | 'node_rollback_failed'
     | 'batch_failed'
     | 'canary_started'
     | 'canary_health_checked'
@@ -242,6 +349,8 @@ export interface RollingUpgradeEvent {
     | 'canary_failed'
     | 'rollback_triggered'
     | 'rollback_completed'
+    | 'hook_started'
+    | 'hook_completed'
     | 'upgrade_completed'
     | 'upgrade_aborted'
     | 'paused'
@@ -265,5 +374,23 @@ export interface RollingUpgradeStats {
   completedAt?: number;
   durationMs?: number;
   phase: UpgradePhase;
+  events: RollingUpgradeEvent[];
+}
+
+/** A live view of one orchestrated rollout, as the control plane reports it. */
+export interface RollingUpgradeStatus {
+  planId: string;
+  phase: UpgradePhase;
+  totalNodes: number;
+  upgradedNodes: number;
+  failedNodes: number;
+  rolledBackNodes: number;
+  totalBatches: number;
+  completedBatches: number;
+  startedAt: number;
+  completedAt?: number;
+  durationMs?: number;
+  error?: string;
+  batches: UpgradeBatch[];
   events: RollingUpgradeEvent[];
 }

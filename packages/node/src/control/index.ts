@@ -40,7 +40,14 @@ export type {
   IEndpointExecutor,
 } from './ControlPlane.js';
 
-export { ControlServer, PortRejectionError, isControlProblem, problem, renderPrometheus } from './server/index.js';
+export {
+  ControlServer,
+  PortConflictError,
+  PortRejectionError,
+  isControlProblem,
+  problem,
+  renderPrometheus,
+} from './server/index.js';
 export { DEPENDENCY_NOTES, describeManifest, manifestDependencies } from './server/index.js';
 export type {
   ControlDependency,
@@ -86,7 +93,11 @@ export type {
   ExperimentReport,
   ExperimentRequest,
   ExperimentsPort,
+  ExtensionRollbackOutcome,
   ExtensionSummary,
+  ExtensionUpgradeOutcome,
+  ExtensionUpgradeRequest,
+  ExtensionsPort,
   FaceDetail,
   FaceDrain,
   FaceReload,
@@ -129,6 +140,7 @@ export type {
   TenantResourceQuery,
   TenantResourceView,
   TenantSummary,
+  UpgradesPort,
   UsageSummary,
   ViewPolicy,
 } from './ports.js';
@@ -142,7 +154,9 @@ export {
   contractsPort,
   errorCataloguePort,
   experimentRunsPort,
+  extensionUpgradesPort,
   quotaScopesPort,
+  rollingUpgradesPort,
   viewPoliciesPort,
 } from './adapters.js';
 export type { ConfigWatcherAdapterOptions } from './adapters.js';

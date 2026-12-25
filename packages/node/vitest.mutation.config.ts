@@ -173,6 +173,12 @@ export default defineConfig({
       'src/core/__tests__/provider.test.ts',
       'src/extension/__tests__/IT229-extension-context.test.ts',
       'src/extension/__tests__/IT236-extension-host.test.ts',
+      'src/extension/__tests__/IT179-extension-registry.test.ts',
+      // IT-394: the extension upgrade orchestrator, the rolling-upgrade ports and
+      // controller, and their control-surface adapters.
+      'src/extension/__tests__/IT394-extension-upgrade-orchestrator.test.ts',
+      'src/rollingupgrade/__tests__/IT394-rolling-upgrade-extensions.test.ts',
+      'src/control/__tests__/IT394-control-upgrade-ports.test.ts',
       'src/extension/__tests__/IT245-guard-reads-the-graph.test.ts',
       'src/extension/__tests__/IT246-the-runtime-reads-the-declaration.test.ts',
       'src/extension/__tests__/IT247-the-guard-follows-an-installed-extension.test.ts',

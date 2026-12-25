@@ -76,6 +76,20 @@ export type {
   IReferenceGuard,
   RegistrationResult,
   ReloadResult,
+  RollbackResult,
   SlotInfo,
   SlotState,
 } from './ExtensionRegistry.js';
+
+export { ExtensionUpgradeError, ExtensionUpgradeOrchestrator } from './ExtensionUpgradeOrchestrator.js';
+export type {
+  ExtensionRetireResult,
+  ExtensionRollbackStats,
+  ExtensionUpgradeCallOptions,
+  ExtensionUpgradeEvent,
+  ExtensionUpgradeEventType,
+  ExtensionUpgradeOptions,
+  ExtensionUpgradePhase,
+  ExtensionUpgradePlan,
+  ExtensionUpgradeStats,
+} from './ExtensionUpgradeOrchestrator.js';

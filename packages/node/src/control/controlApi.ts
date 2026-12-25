@@ -1,7 +1,7 @@
 /**
  * The control-plane surface, as data.
  *
- * Forty-six privileged endpoints, each with a stable identifier, a method, a
+ * Fifty-three privileged endpoints, each with a stable identifier, a method, a
  * path, an idempotency promise and a scope. This module holds no server and no
  * handler: it is the contract, and everything else — the router, the HTTP face,
  * the generated OpenAPI document, the operator reference — is derived from it.
@@ -16,8 +16,9 @@
  *   - Idempotency is a promise about *effects*, not about HTTP methods. `GET`
  *     and `PUT` are idempotent by construction; a `POST` is idempotent only
  *     where replaying it cannot produce a second effect (drain, checkpoint,
- *     partition injection). The four that are not — restart, burst, persistence,
- *     experiment run — are marked so a caller knows to key them itself.
+ *     partition injection). The five that are not — restart, burst, persistence,
+ *     experiment run, upgrade start — are marked so a caller knows to key them
+ *     itself.
  */
 
 /** Who may call an endpoint. Enforced at the listener, declared here. */
@@ -28,7 +29,7 @@ export type ControlMethod = 'GET' | 'POST' | 'PUT' | 'DELETE';
 
 /** One endpoint of the control plane. */
 export interface ControlRoute {
-  /** Stable identifier, `C-01` … `C-46`. Never reused, never renumbered. */
+  /** Stable identifier, `C-01` … `C-53`. Never reused, never renumbered. */
   readonly id: string;
   readonly method: ControlMethod;
   readonly path: string;
@@ -462,6 +463,74 @@ export const CONTROL_ROUTES: readonly ControlRoute[] = [
     scope: 'read',
     summary: 'One resource of one tenant in full: status, every attribute and every metric.',
     response: 'resourceId, type, status, attributes, metrics',
+  },
+  {
+    id: 'C-47',
+    method: 'POST',
+    path: '/control/extensions/{slotId}/upgrade',
+    idempotent: true,
+    scope: 'admin',
+    summary: 'Register, load, drain and retire one extension slot onto a new version.',
+    response: 'slotId, fromVersion, toVersion, loaded, retired, phase, pendingVersion, reason',
+  },
+  {
+    id: 'C-48',
+    method: 'POST',
+    path: '/control/extensions/{slotId}/rollback',
+    idempotent: true,
+    scope: 'admin',
+    summary: 'Swap one extension slot back to its retiring version.',
+    response: 'slotId, rolledBack, fromVersion, toVersion, reason',
+  },
+  {
+    id: 'C-49',
+    method: 'POST',
+    path: '/control/upgrades',
+    idempotent: false,
+    scope: 'admin',
+    summary: 'Start one rolling-upgrade plan in the background and return its status.',
+    response:
+      'planId, phase, totalNodes, upgradedNodes, failedNodes, rolledBackNodes, totalBatches, completedBatches, startedAt, completedAt, durationMs, error, batches, events',
+  },
+  {
+    id: 'C-50',
+    method: 'GET',
+    path: '/control/upgrades/{planId}',
+    idempotent: true,
+    scope: 'read',
+    summary: 'Live status of one rolling-upgrade plan, including batches and events.',
+    response:
+      'planId, phase, totalNodes, upgradedNodes, failedNodes, rolledBackNodes, totalBatches, completedBatches, startedAt, completedAt, durationMs, error, batches, events',
+  },
+  {
+    id: 'C-51',
+    method: 'POST',
+    path: '/control/upgrades/{planId}/pause',
+    idempotent: true,
+    scope: 'admin',
+    summary: 'Pause one running rolling-upgrade plan at its next batch boundary.',
+    response:
+      'planId, phase, totalNodes, upgradedNodes, failedNodes, rolledBackNodes, totalBatches, completedBatches, startedAt, completedAt, durationMs, error, batches, events',
+  },
+  {
+    id: 'C-52',
+    method: 'POST',
+    path: '/control/upgrades/{planId}/resume',
+    idempotent: true,
+    scope: 'admin',
+    summary: 'Resume one paused rolling-upgrade plan.',
+    response:
+      'planId, phase, totalNodes, upgradedNodes, failedNodes, rolledBackNodes, totalBatches, completedBatches, startedAt, completedAt, durationMs, error, batches, events',
+  },
+  {
+    id: 'C-53',
+    method: 'POST',
+    path: '/control/upgrades/{planId}/rollback',
+    idempotent: true,
+    scope: 'admin',
+    summary: 'Roll back one rolling-upgrade plan and report the resulting node states.',
+    response:
+      'planId, phase, totalNodes, upgradedNodes, failedNodes, rolledBackNodes, totalBatches, completedBatches, startedAt, completedAt, durationMs, error, batches, events',
   },
 ];
 

@@ -223,7 +223,7 @@ describe('the configuration adapter', () => {
 });
 
 describe('the error catalogue', () => {
-  it('ships the nine codes this listener emits, and marks the two a caller may retry', async () => {
+  it('ships the ten codes this listener emits, and marks the three a caller may retry', async () => {
     const port = errorCataloguePort();
     const documents = await port.catalogue();
 
@@ -234,6 +234,7 @@ describe('the error catalogue', () => {
     // the detail. A `400`-class refusal is not.
     expect(documents.filter((document) => document.retryable).map((document) => document.code)).toEqual([
       'E_NOT_READY',
+      'E_CONFLICT',
       'E_HANDLER_FAILED',
     ]);
   });

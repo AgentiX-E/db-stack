@@ -14,5 +14,15 @@ export type {
   RollbackTrigger,
   IVersionProbe,
   RollingUpgradeOrchestratorOptions,
+  BatchPlanInput,
+  PlannedRolloutBatch,
+  BatchPlanResult,
+  IBatchPlanner,
+  UpgradeRequestResult,
+  UpgradeHookContext,
+  UpgradeHook,
+  DrainNodeResult,
+  RollingUpgradeStatus,
 } from './interfaces/types.js';
-export { RollingUpgradeOrchestrator } from './impl/RollingUpgradeOrchestrator.js';
+export { RollingUpgradeOrchestrator, InfeasibleUpgradeError } from './impl/RollingUpgradeOrchestrator.js';
+export { RollingUpgradeController, UpgradeControlError } from './impl/RollingUpgradeController.js';

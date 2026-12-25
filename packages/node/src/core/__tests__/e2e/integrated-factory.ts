@@ -53,7 +53,7 @@ import { InMemoryEncryptionManager } from '../../../security/index.js';
 import { InMemoryRBACProvider } from '../../../security/index.js';
 import { InMemoryCircuitBreaker } from '../../../circuitbreaker/index.js';
 import { InMemoryAutoScaler } from '../../../autoscaler/index.js';
-import { RollingUpgradeOrchestrator } from '../../../rollingupgrade/index.js';
+import { RollingUpgradeOrchestrator, type UpgradeHook } from '../../../rollingupgrade/index.js';
 
 /**
  * Single factory that creates interconnected instances of every
@@ -172,7 +172,7 @@ export class IntegratedFactory {
    * probe at all and the harness still saw `completed`, because nothing was ever
    * asked.
    */
-  createRollingUpgrade(initialVersion = 'v1'): IRollingUpgrade {
+  createRollingUpgrade(initialVersion = 'v1', hooks?: Readonly<Record<string, UpgradeHook>>): IRollingUpgrade {
     const running = new Map<string, string>();
     return new RollingUpgradeOrchestrator({
       probe: {
@@ -181,6 +181,7 @@ export class IntegratedFactory {
           running.set(nodeId, version);
         },
       },
+      ...(hooks === undefined ? {} : { hooks }),
     });
   }
 

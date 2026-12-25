@@ -902,6 +902,10 @@ const upgrade = new RollingUpgradeOrchestrator({
   probe: {
     reportedVersion: async (nodeId) => readRunningVersion(nodeId),
     requestUpgrade: async (nodeId, version) => requestHostReplace(nodeId, version),
+    rollback: async (nodeId, version) => restorePreviousVersion(nodeId, version),
+  },
+  hooks: {
+    preflight: async (context) => verifyClusterCanRoll(context.targetVersion),
   },
 });
 upgrade.registerHealthCheck("storage", async (nodeId) => readNodeHealth(nodeId));
@@ -915,6 +919,13 @@ const stats = await upgrade.execute({
   batchSize: 1,
   rollbackTrigger: "on_first_failure",
   healthCheckNames: ["storage"],
+  preScript: "preflight",
+  drain: {
+    timeoutMs: 30_000,
+    waitForInflight: true,
+    connectionDrainMs: 5_000,
+    drainNode: async (nodeId, { timeoutMs }) => drainFace(nodeId, timeoutMs),
+  },
 });
 
 upgrade.getBatches(); // what ran, in order
@@ -923,12 +934,33 @@ upgrade.getEvents(); // and why each step did
 
 A version probe is mandatory: a plan without one is refused before any node is touched,
 because a batch that never verified the reported version would be `completed` on faith.
-The orchestrator knows only the node ids and callbacks in the plan — it has no cluster
-membership or quorum knowledge. Order the plan so at most one voter is replaced at a time,
-verify quorum after each batch with your health check, and drain or transfer leadership
-through the host's control plane before replacing a voter. The constructor takes a bake
-time, an optional sleep function and the probe; the plan is the argument to `execute`,
+The orchestrator knows only the node ids and callbacks in the plan. Order the plan with a
+topology-aware `planner` — `ClusterBatchPlanner` from `@agentix-e/db-cluster/assemblers`
+implements one over `ClusterMember[]` and refuses a plan the group cannot afford unless
+`allowInfeasible` is set — and gate each batch with `quorumHealthCheck` from the same
+package, which passes only while a strict majority of voters and the leader are alive.
+Without a planner, order the plan yourself so at most one voter is replaced at a time.
+Pass `drain.drainNode` to perform a real graceful drain (the control plane's `C-08` face
+drain is one implementation); without it the drain is the fixed `connectionDrainMs` wait
+and a timeout with a `forceStop` callback is the only way to continue. When a rollback
+trigger fires, `probe.rollback(nodeId, fromVersion)` restores each node that progressed;
+without that callback the nodes are marked `rolled_back` and the host restores the version.
+
+`RollingUpgradeController` wraps the orchestrator for the control plane: `start(plan)`
+returns a live `RollingUpgradeStatus`, `get(planId)` reads it, and `pause`/`resume`/`rollback`
+act on it. `rollingUpgradesPort(controller)` wires it to `C-49`–`C-53`; starting a second
+plan while one runs is `409 E_CONFLICT`. The constructor takes a bake time, an optional
+sleep function, the probe, the planner and the hooks; the plan is the argument to `execute`,
 because a long-lived orchestrator runs more than one upgrade.
+
+An extension slot is upgraded with `ExtensionUpgradeOrchestrator` from
+`@agentix-e/db-node/extension`: one `upgrade({ slotId, version })` call registers, loads
+and drains the new version, restoring the previous active version if the load throws.
+`POST /control/extensions/{slotId}/upgrade` (`C-47`) and
+`POST /control/extensions/{slotId}/rollback` (`C-48`) expose it via
+`extensionUpgradesPort({ registry, orchestrator })`. The step-by-step host walkthrough, the
+drain/restart requirements and the remaining limits are in the
+[extension upgrade guide](extension-upgrade.md).
 
 #### Cutting a link on purpose
 

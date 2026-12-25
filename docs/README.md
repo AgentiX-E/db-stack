@@ -19,6 +19,7 @@ Pick the path that matches what you are doing.
 | Put a protocol face in front of the cluster              | [Access layer guide](user-guide/access-layer.md)                                    |
 | Integrate the stack **from another repository**          | [Consumer checklist](user-guide/consumer-checklist.md)                              |
 | Run it in production                                     | [Production runbook](user-guide/production-runbook.md)                              |
+| Upgrade a live extension package                          | [Extension upgrade guide](user-guide/extension-upgrade.md)                          |
 | Decide whether it is mature enough for my use case       | [Maturity and coverage](maturity.md)                                                |
 | Look up a term                                           | [Glossary](glossary.md)                                                             |
 
@@ -62,6 +63,7 @@ deployment installs `db-node` and never loads the other two.
 | [user-guide/cluster.md](user-guide/cluster.md)                       | backend engineer          | Consensus, sharding, snapshots, PITR, sessions, watch              |
 | [user-guide/federation.md](user-guide/federation.md)                 | backend engineer          | Cross-DC replication, conflict resolution, anti-entropy            |
 | [user-guide/operations.md](user-guide/operations.md)                 | SRE / platform            | Health, backup, metrics, security, maintenance, upgrades           |
+| [user-guide/extension-upgrade.md](user-guide/extension-upgrade.md)   | host maintainer           | Two-version lease, one-call extension upgrade, C-47/C-48, limits    |
 | [user-guide/engine-adapters.md](user-guide/engine-adapters.md)       | database vendor, platform | Which contract must my engine implement?                           |
 | [user-guide/consumer-checklist.md](user-guide/consumer-checklist.md) | integrator, platform      | How do I verify an integration across a repository boundary?       |
 | [user-guide/production-runbook.md](user-guide/production-runbook.md) | on-call                   | Certificates, capacity, monitoring, failure handling, upgrades     |
@@ -75,14 +77,13 @@ its public surface in [`cluster/docs/api-reference.md`](../packages/cluster/docs
 
 | Package                    | Version | Node    | Module format  |
 | -------------------------- | ------- | ------- | -------------- |
-| `@agentix-e/db-node`       | 3.1.2   | ≥ 20.11 | ESM (NodeNext) |
-| `@agentix-e/db-cluster`    | 3.1.2   | ≥ 20.11 | ESM (NodeNext) |
-| `@agentix-e/db-federation` | 3.1.2   | ≥ 20.11 | ESM (NodeNext) |
-| `@agentix-e/db-extension`  | 3.1.2   | ≥ 20.11 | ESM (NodeNext) |
+| `@agentix-e/db-node`       | 3.2.0   | ≥ 20.11 | ESM (NodeNext) |
+| `@agentix-e/db-cluster`    | 3.2.0   | ≥ 20.11 | ESM (NodeNext) |
+| `@agentix-e/db-federation` | 3.2.0   | ≥ 20.11 | ESM (NodeNext) |
+| `@agentix-e/db-extension`  | 3.2.0   | ≥ 20.11 | ESM (NodeNext) |
 
-All published packages share one version line, currently **3.1.2**, and are released
-together. The four 3.1.2 packages are prepared for npm publication with SLSA provenance
-attestations.
+All published packages share one version line, currently **3.2.0**, and are released
+together. The four 3.2.0 packages are published with SLSA provenance attestations.
 `db-cluster` embeds the patched Raft core — a CommonJS fork of
 `@maboke123/raft-core` 0.2.1 — as `dist/raft-core` inside its own tarball, so it is
 installed with `db-cluster` rather than as a package of its own. `@agentix-e/db-specs` is the private

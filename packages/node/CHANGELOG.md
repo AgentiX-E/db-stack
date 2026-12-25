@@ -5,6 +5,34 @@ All notable changes to @agentix-e/db-node will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.2.0] — 2026-12-24
+
+### Added
+
+- **One-call extension upgrades (IT-394).** `ExtensionUpgradeOrchestrator` registers, loads,
+  waits for old references to drain and retires a slot's previous version in one `upgrade`
+  call; a failed load throws `ExtensionUpgradeError` after restoring the previous active
+  version, and a retire that outlives its window returns `phase: 'retiring'` for a later
+  `retire`. `ExtensionRegistry` gains `inUse`, `rollback` (swap the active lease back while
+  the withdrawn version drains) and `configuredVersion`, and `RollbackResult` describes the
+  swap.
+- **Topology-aware, callback-driven rolling upgrades.** `RollingUpgradeOrchestrator` accepts
+  a `planner` (`IBatchPlanner`) whose order replaces plain chunking and whose
+  `feasible: false` refuses a plan unless `allowInfeasible` is set (`InfeasibleUpgradeError`);
+  `drain.drainNode` reports a real drain (`node_drained`) instead of a fixed wait;
+  `probe.rollback` restores nodes during a rollback pass with `node_rollback_*` events;
+  `probe.requestUpgrade`/polling records each node's `fromVersion`; `hooks` execute
+  `preScript`/`postScript` hooks; `RollingUpgradeController` owns one live plan per node and
+  refuses a concurrent start with `UpgradeControlError` (`E_UPGRADE_IN_PROGRESS`).
+- **Control endpoints C-47 … C-53.** `POST /control/extensions/{slotId}/upgrade` and
+  `/rollback` expose extension upgrades; `POST /control/upgrades`, `GET
+  /control/upgrades/{planId}` and its `/pause`, `/resume`, `/rollback` actions expose
+  rolling-upgrade plans. New `extensions` and `upgrades` host ports, the
+  `extensionUpgradesPort` and `rollingUpgradesPort` adapters, and `PortConflictError`
+  answered as `409 E_CONFLICT`.
+- **Documentation** for extension upgrades, rolling-upgrade planners/drains/rollbacks/hooks,
+  the controller and the new control endpoints.
+
 ## [3.1.2] — 2026-12-24
 
 ### Fixed

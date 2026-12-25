@@ -201,4 +201,4 @@ pnpm exec vitest run src/maintenance   # Run the maintenance suite
 
 ## Dependencies
 
-- `@agentix-e/db-node/core` (`^3.1.2`) — Provides `MaintenanceResult`, `StorageStats`, `IndexFragmentation`, `MaintenanceOp` types
+- `@agentix-e/db-node/core` (`^3.2.0`) — Provides `MaintenanceResult`, `StorageStats`, `IndexFragmentation`, `MaintenanceOp` types

@@ -36,8 +36,6 @@ describe('INT3: AutoScale ↔ Maintenance ↔ RollingUpgrade', () => {
       batchSize: 1,
       rollbackTrigger: 'manual_only',
       healthCheckNames: [],
-      preScript: 'validate.sh',
-      postScript: 'check.sh',
     };
 
     const stats = await upgrade.execute(plan);
@@ -49,8 +47,16 @@ describe('INT3: AutoScale ↔ Maintenance ↔ RollingUpgrade', () => {
 
   // ── INT3.2: Pre-script + post-script both executed ─
 
-  it('INT3.2: pre-script and post-script phases are included', async () => {
-    const upgrade = factory.createRollingUpgrade();
+  it('INT3.2: pre-script and post-script hooks execute around the run', async () => {
+    const calls: string[] = [];
+    const upgrade = factory.createRollingUpgrade('v1', {
+      'lock.sh': () => {
+        calls.push('lock');
+      },
+      'unlock.sh': () => {
+        calls.push('unlock');
+      },
+    });
     const plan: RollingUpgradePlan = {
       id: 'int3-2',
       name: 'rolling-upgrade',
@@ -70,6 +76,12 @@ describe('INT3: AutoScale ↔ Maintenance ↔ RollingUpgrade', () => {
     expect(stats.phase).toBe('completed');
     expect(stats.totalBatches).toBe(1);
     expect(stats.completedBatches).toBe(1);
+    // Both hooks ran, in order, and left their events in the trail.
+    expect(calls).toEqual(['lock', 'unlock']);
+    expect(stats.events.filter((e) => e.type === 'hook_started').map((e) => e.details.hook)).toEqual([
+      'lock.sh',
+      'unlock.sh',
+    ]);
     // Lifecycle events cover the full plan → batch → promote → complete flow.
     expect(stats.events.some((e) => e.type === 'upgrade_completed')).toBe(true);
   });
@@ -90,8 +102,6 @@ describe('INT3: AutoScale ↔ Maintenance ↔ RollingUpgrade', () => {
       batchSize: 2,
       rollbackTrigger: 'manual_only',
       healthCheckNames: [],
-      preScript: 'pre.sh',
-      postScript: 'post.sh',
     };
     const stats = await upgrade.execute(plan);
 
@@ -114,8 +124,6 @@ describe('INT3: AutoScale ↔ Maintenance ↔ RollingUpgrade', () => {
       batchSize: 1,
       rollbackTrigger: 'manual_only',
       healthCheckNames: [],
-      preScript: 'pre.sh',
-      postScript: 'post.sh',
     };
 
     await upgrade.execute(plan);
@@ -168,8 +176,6 @@ describe('INT3: AutoScale ↔ Maintenance ↔ RollingUpgrade', () => {
       batchSize: 1,
       rollbackTrigger: 'manual_only',
       healthCheckNames: [],
-      preScript: 'pre.sh',
-      postScript: 'post.sh',
     };
     const uStats = await upgrade.execute(plan);
 

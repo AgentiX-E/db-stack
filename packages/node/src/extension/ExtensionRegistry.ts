@@ -44,6 +44,24 @@ export interface ReloadResult {
   reason?: string;
 }
 
+/**
+ * The outcome of swapping the active lease back to the retiring version.
+ *
+ * A rollback is the same two-version handover in the other direction: the
+ * previous version becomes active again and the version being rolled back
+ * becomes the retiring lease, so references that already reached the newer
+ * version drain through the guard instead of being revoked underneath them.
+ */
+export interface RollbackResult {
+  slotId: string;
+  rolledBack: boolean;
+  /** The version that was active and is now retiring. */
+  fromVersion?: string;
+  /** The previous version that is active again. */
+  toVersion?: string;
+  reason?: string;
+}
+
 interface SlotRecord {
   active: SlotInfo;
   retiring?: SlotInfo;
@@ -51,9 +69,6 @@ interface SlotRecord {
 }
 
 const snapshot = (info: SlotInfo): SlotInfo => ({ ...info });
-
-/** Stable, locale-independent ordering by slotId; ties keep insertion order. */
-const bySlotId = (a: SlotInfo, b: SlotInfo): number => (a.slotId < b.slotId ? -1 : a.slotId > b.slotId ? 1 : 0);
 
 export class ExtensionRegistry {
   private readonly slots = new Map<string, SlotRecord>();
@@ -121,8 +136,23 @@ export class ExtensionRegistry {
       // process, so a guard that says the configured version is in use is describing
       // another process — and reporting `deferred: true` there would tell the host to
       // wait for references that this registry never handed out.
-      deferred: record !== undefined && this.guard !== undefined && this.guard.inUse(slotId, previousVersion),
+      deferred: record !== undefined && this.inUse(slotId, previousVersion),
     };
+  }
+
+  /**
+   * Whether the host still holds live references to a version of a slot.
+   *
+   * A registry built without a guard reports `false`: the host chose not to
+   * observe liveness, so there is nothing this registry can wait on.
+   */
+  inUse(slotId: string, version: string): boolean {
+    return this.guard !== undefined && this.guard.inUse(slotId, version);
+  }
+
+  /** The version the host's configuration names for a slot, if it names one. */
+  configuredVersion(slotId: string): string | undefined {
+    return this.config?.version(slotId);
   }
 
   /** Return the current active lease for a slot, if one has been registered. */
@@ -134,12 +164,15 @@ export class ExtensionRegistry {
   /** Attempt to finalize the retiring lease once its references have drained. */
   retire(slotId: string): ReloadResult {
     const record = this.slots.get(slotId);
-    const retiring = record?.retiring;
-    if (record === undefined || retiring === undefined) {
+    if (record === undefined) {
+      return { slotId, reloaded: false, reason: 'no-retiring-version' };
+    }
+    const retiring = record.retiring;
+    if (retiring === undefined) {
       return { slotId, reloaded: false, reason: 'no-retiring-version' };
     }
 
-    if (this.guard !== undefined && this.guard.inUse(slotId, retiring.version)) {
+    if (this.inUse(slotId, retiring.version)) {
       return { slotId, reloaded: false, reason: 'E_REFERENCES_LIVE' };
     }
 
@@ -149,10 +182,38 @@ export class ExtensionRegistry {
     return { slotId, reloaded: true };
   }
 
+  /**
+   * Swap the active lease back to the retiring version.
+   *
+   * Used when a newly registered version failed to load or has to be withdrawn
+   * after traffic moved to it. The two-version limit is preserved: the version
+   * being rolled back stays as `retiring` so its live references can drain, and
+   * a later `retire` revokes it once the guard agrees.
+   */
+  rollback(slotId: string): RollbackResult {
+    const record = this.slots.get(slotId);
+    if (record === undefined) {
+      return { slotId, rolledBack: false, reason: 'no-retiring-version' };
+    }
+    const retiring = record.retiring;
+    if (retiring === undefined) {
+      return { slotId, rolledBack: false, reason: 'no-retiring-version' };
+    }
+
+    const aborted = record.active.version;
+    const restored = retiring.version;
+    record.active = { slotId, version: restored, state: 'active' };
+    record.retiring = { slotId, version: aborted, state: 'retiring' };
+    return { slotId, rolledBack: true, fromVersion: aborted, toVersion: restored };
+  }
+
   /** List every known lease, ordered by slotId and then oldest version first. */
   list(): SlotInfo[] {
     const infos: SlotInfo[] = [];
-    for (const record of this.slots.values()) {
+    // Sort the slot ids rather than the rows: default string order is
+    // locale-independent, and a per-slot row list keeps oldest-first order.
+    for (const slotId of [...this.slots.keys()].sort()) {
+      const record = this.slots.get(slotId)!;
       for (const revoked of record.revoked) {
         infos.push(snapshot(revoked));
       }
@@ -161,6 +222,6 @@ export class ExtensionRegistry {
       }
       infos.push(snapshot(record.active));
     }
-    return infos.sort(bySlotId);
+    return infos;
   }
 }

@@ -140,6 +140,13 @@ export const TARGETS = {
       "packages/node/src/chaosengine/impl/InMemoryChaosEngine.ts",
       "packages/node/src/autoscaler/impl/InMemoryAutoScaler.ts",
       "packages/node/src/rollingupgrade/impl/RollingUpgradeOrchestrator.ts",
+      // IT-394: the scheduler that turns one slot upgrade into register → load →
+      // drain → retire, the lease it drives, and the controller that owns one live
+      // rollout per node. A mutant in any of them flips a phase, retires a version
+      // that still has references, or loses a failed plan from the status view.
+      "packages/node/src/extension/ExtensionRegistry.ts",
+      "packages/node/src/extension/ExtensionUpgradeOrchestrator.ts",
+      "packages/node/src/rollingupgrade/impl/RollingUpgradeController.ts",
       "packages/node/src/security/impl/KeyRotationManager.ts",
       "packages/node/src/audit/impl/FileAuditStore.ts",
       "packages/node/src/audit/impl/DurableFileSystem.ts",
@@ -276,6 +283,11 @@ export const TARGETS = {
       // a drill counted — and every one of them reads a live object, so a wrong
       // field is a wrong answer about a running cluster rather than a wrong number
       // on a chart. A survivor here is a page that reports the wrong group.
+      // IT-394: the two bridge files between a rolling-upgrade plan and cluster
+      // topology — the planner that caps batches at the quorum budget and the health
+      // check that demands a voter majority and a leader.
+      "packages/cluster/src/assemblers/rollout/ClusterBatchPlanner.ts",
+      "packages/cluster/src/assemblers/rollout/QuorumHealthCheck.ts",
       "packages/cluster/src/assemblers/control/StatusControlPort.ts",
       "packages/cluster/src/assemblers/control/FacesControlPort.ts",
       "packages/cluster/src/assemblers/control/ClusterControlPort.ts",

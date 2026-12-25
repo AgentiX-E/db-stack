@@ -77,6 +77,8 @@ export default defineConfig({
       // IT-209: the control assemblers. Three suites, one per file, because each
       // assembler is a projection of a different live object and a mutant has to be
       // blamed on the projection it changed.
+      // IT-394: the rolling-upgrade planner and quorum health bridge.
+      'src/assemblers/rollout/__tests__/IT394-cluster-rollout-adapters.test.ts',
       'src/assemblers/control/__tests__/StatusControlPort.test.ts',
       'src/assemblers/control/__tests__/FacesControlPort.test.ts',
       'src/assemblers/control/__tests__/ClusterControlPort.test.ts',

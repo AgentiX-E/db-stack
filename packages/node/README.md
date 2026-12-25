@@ -1,6 +1,6 @@
 # @agentix-e/db-node
 
-**Everything a single database node needs — 25 modules, 5 173 test cases in 314 files, every
+**Everything a single database node needs — 25 modules, 5 251 test cases in 317 files, every
 coverage dimension at or above 95 %.**
 
 Twenty-five modules that operate on **one node**, in one package. A probe probes its own
@@ -34,8 +34,8 @@ node.health.HealthOrchestrator;
 | [`circuitbreaker`](./src/circuitbreaker/) | Breaker state per call site.                                                                                                                                                                                                                                                                                  | 30    |
 | [`configwatcher`](./src/configwatcher/)   | Configuration watching and change notification.                                                                                                                                                                                                                                                               | 135   |
 | [`contract`](./src/contract/)             | One owner for implementation choice: six ordered keys, a refused tie, a replayable decision id.                                                                                                                                                                                                               | 92    |
-| [`control`](./src/control/)               | Forty-six declared endpoints, forty-three host-port handlers, a derived OpenAPI document, and an mTLS listener.                                                                                                                                                                                               | 234   |
-| [`extension`](./src/extension/)           | Engine-agnostic extension registry: slot resolution, two-version lease, hot reload via callback ports.                                                                                                                                                                                                        | 439   |
+| [`control`](./src/control/)               | Forty-six declared endpoints, forty-three host-port handlers, a derived OpenAPI document, and an mTLS listener.                                                                                                                                                                                               | 250   |
+| [`extension`](./src/extension/)           | Engine-agnostic extension registry: slot resolution, two-version lease, hot reload via callback ports.                                                                                                                                                                                                        | 464   |
 | [`experiment`](./src/experiment/)         | Verification suites: start a run, bound it, poll it, read what it asserted.                                                                                                                                                                                                                                   | 44    |
 | [`governance`](./src/governance/)         | Operator declarations: view policies and quota scopes, durable through one atomic file write.                                                                                                                                                                                                                 | 102   |
 | [`health`](./src/health/)                 | Liveness, readiness and startup probes, awaited, with a bounded deadline.                                                                                                                                                                                                                                     | 193   |
@@ -46,12 +46,12 @@ node.health.HealthOrchestrator;
 | [`monitor`](./src/monitor/)               | Slow-query, connection-pool and deadlock detection.                                                                                                                                                                                                                                                           | 161   |
 | [`observability`](./src/observability/)   | W3C trace context and spans.                                                                                                                                                                                                                                                                                  | 56    |
 | [`otel`](./src/otel/)                     | The OpenTelemetry bridge.                                                                                                                                                                                                                                                                                     | 22    |
-| [`rollingupgrade`](./src/rollingupgrade/) | Upgrade plans, batching, version verification and health gating.                                                                                                                                                                                                                                              | 187   |
+| [`rollingupgrade`](./src/rollingupgrade/) | Upgrade plans, batching, version verification and health gating.                                                                                                                                                                                                                                              | 224   |
 | [`security`](./src/security/)             | TLS, RBAC and encryption at rest — the implementation of `auth`.                                                                                                                                                                                                                                              | 721   |
 | [`slacollector`](./src/slacollector/)     | SLA event collection.                                                                                                                                                                                                                                                                                         | 19    |
 
-**Total: `pnpm coverage` reports 314 files and 5 173 tests, 0 failures** (`test:unit`: 295 files /
-4 841; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
+**Total: `pnpm coverage` reports 317 files and 5 251 tests, 0 failures** (`test:unit`: 298 files /
+4 919; `test:integration`: 19 files / 332). Each row above is that module's contribution, so the
 column adds up to the total. `pnpm check:test-counts` reads the runner's JSON report and fails when
 any of these numbers disagrees with it — a number in prose has no compiler, so this gate is that
 compiler.
@@ -113,7 +113,7 @@ the one to read first: it states what the module decides and what it deliberatel
 does not.
 
 ```bash
-npm test              # 314 files, 5 173 tests
+npm test              # 317 files, 5 251 tests
 npm run coverage      # writes coverage/test-report.json, the file check:test-counts reads
 ```
 

@@ -27,7 +27,7 @@ import { buildControlHandlers } from '../surface.js';
 import type { ControlHostPorts } from '../ports.js';
 import type { MetricsSnapshot } from '../../core/types.js';
 import { isControlProblem, problem, type ControlProblem } from './Problem.js';
-import { PortRejectionError } from './PortRejection.js';
+import { PortConflictError, PortRejectionError } from './PortRejection.js';
 import { manifestDependencies, type ControlDependency } from './dependencies.js';
 import { renderPrometheus } from './prometheus.js';
 
@@ -387,6 +387,10 @@ export class ControlServer {
       // adapter meant that "your cursor is not an offset" reached callers as
       // `500 E_HANDLER_FAILED` — a lie about the node, a 5xx on the alerting
       // path, and a client that retries a request only it can fix.
+      if (error instanceof PortConflictError) {
+        this.sendProblem(response, problem('E_CONFLICT', 409, error.message, path));
+        return;
+      }
       if (error instanceof PortRejectionError) {
         this.sendProblem(response, problem('E_PROTOCOL', 400, error.message, path));
         return;

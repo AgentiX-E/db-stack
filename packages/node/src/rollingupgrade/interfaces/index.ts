@@ -16,6 +16,15 @@ import type {
   DrainConfig,
   IVersionProbe,
   RollingUpgradeOrchestratorOptions,
+  BatchPlanInput,
+  PlannedRolloutBatch,
+  BatchPlanResult,
+  IBatchPlanner,
+  UpgradeRequestResult,
+  UpgradeHookContext,
+  UpgradeHook,
+  DrainNodeResult,
+  RollingUpgradeStatus,
 } from './types.js';
 
 export type {
@@ -30,6 +39,15 @@ export type {
   DrainConfig,
   IVersionProbe,
   RollingUpgradeOrchestratorOptions,
+  BatchPlanInput,
+  PlannedRolloutBatch,
+  BatchPlanResult,
+  IBatchPlanner,
+  UpgradeRequestResult,
+  UpgradeHookContext,
+  UpgradeHook,
+  DrainNodeResult,
+  RollingUpgradeStatus,
 };
 
 /**

@@ -22,6 +22,7 @@ import type { ExtensionHostContract } from '../host.js';
 import { ExtensionLoadError, createExtensionContext } from '../ExtensionContext.js';
 import { ExtensionRegistry } from '../ExtensionRegistry.js';
 import { ownPackageRoot } from '../own-root.js';
+import { releaseReachGuard } from '../reach-guard.js';
 import { startExtensionHost } from '../host.js';
 import type { ICopyProbe } from '../../health/copy-evidence.js';
 import { SharedDependencyCopiesError } from '../../health/diagnose-copies.js';
@@ -577,3 +578,6 @@ describe('startExtensionHost', () => {
     expect(started.context.contract).toBeUndefined();
   });
 });
+
+// The real load in the disk case keeps a guard root for the process; leave the worker as found.
+afterAll(() => releaseReachGuard());

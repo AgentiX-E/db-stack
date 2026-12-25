@@ -153,12 +153,21 @@ prefix, the leader streams a snapshot (`InstallSnapshotHandler`). No manual step
    the pre-upgrade copy instead, then let the node replay and catch up from the leader.
 
 `RollingUpgradeOrchestrator` can gate each batch on health checks, wait for a node to report the
-target version, and record a failure or rollback state according to the plan's rollback trigger;
-the host performs the actual version restore. It does not know
-cluster membership or quorum: the host supplies the node list and must keep it to one voter per
-batch, verify quorum after every batch, and transfer leadership or drain the host face before
-replacing the leader. The orchestrator's drain is a fixed `connectionDrainMs` wait; perform the
-real graceful drain through the control plane (`C-08`) or an equivalent host callback first.
+target version, call `probe.rollback` to restore everything that progressed when a rollback
+trigger fires, run `preScript`/`postScript` hooks around the run, and call `drain.drainNode`
+for a real graceful drain (for example the control plane's `C-08` face drain) instead of a
+fixed `connectionDrainMs` wait. Pair it with `ClusterBatchPlanner` and `quorumHealthCheck`
+from `@agentix-e/db-cluster/assemblers`: the planner puts learners and followers before the
+leader, spreads zones and caps every batch at the quorum budget (refusing an infeasible plan
+unless `allowInfeasible` is set), and the health check passes only while a strict majority of
+voters and the leader are alive. The orchestrator itself still has no membership view; a host
+that passes neither a planner nor a check must keep the node list to one voter per batch and
+drain or transfer leadership before replacing the leader. `RollingUpgradeController` exposes
+the same plan over the control surface: `C-49` starts it, `C-50` reads its live status,
+`C-51`–`C-53` pause, resume and roll it back, and a second start while one runs is
+`409 E_CONFLICT`. An extension slot is upgraded the same way: `ExtensionUpgradeOrchestrator`
+registers, loads and drains the new version (restoring the previous one on a failed load), and
+`C-47`/`C-48` expose the upgrade and its rollback.
 
 **Cross-version upgrade.** UPG.1..UPG.6 exercise two on-disk generations over three real mTLS
 processes. The N-1 shape (four-column `raft_log`, unframed `DBSE` snapshot) and the N-2 shape

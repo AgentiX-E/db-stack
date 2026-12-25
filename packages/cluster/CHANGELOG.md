@@ -5,6 +5,19 @@ All notable changes to @agentix-e/db-cluster will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.2.0] — 2026-12-24
+
+### Added
+
+- **Rolling-upgrade adapters for cluster topology.** `ClusterBatchPlanner` implements
+  `IBatchPlanner` over a `ClusterMember[]` source (array or async function): learners and
+  followers first, the leader last, zones spread, every batch within the quorum budget, and
+  an infeasible plan reported as `feasible: false` with its batches still visible.
+  `quorumHealthCheck({ members, isAlive? })` returns a rolling-upgrade health check that
+  passes only while a strict majority of voters and the leader are alive; learners do not
+  count toward quorum.
+- **Documentation** for both exports in `docs/assemblers.md`.
+
 ## [3.1.2] — 2026-12-24
 
 ### Fixed

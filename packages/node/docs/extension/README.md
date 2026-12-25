@@ -22,7 +22,9 @@ anywhere reports the difference.
 | `sharedStore`             | function | A process-scoped store, keyed by an identity                               |
 | `SHARED_STORE_KEY`        | constant | The `Symbol.for` key both copies compute                                   |
 | `storeKeyFor`             | function | The default key for a host: one cell per host name, no version             |
-| `ExtensionRegistry`       | class    | Two live versions per slot: one active, one retiring                       |
+| `ExtensionRegistry`       | class    | Two live versions per slot: one active, one retiring; `inUse`/`rollback`   |
+| `ExtensionUpgradeOrchestrator` | class | One-call upgrade: register, load, wait for drain, retire; restore on failure |
+| `ExtensionUpgradeError`   | class    | `E_EXTENSION_LOAD_FAILED`: the new version failed to load and the lease moved back |
 | `IExtensionStore`         | type     | The store port; `ExtensionStorePort` from `@agentix-e/db-extension`        |
 | `IStoreBackend`           | type     | The host-supplied half of a store that crosses a process                   |
 | `MirroredStore`           | class    | Local cell plus write-through, ordered by stamp, failures kept             |
@@ -307,7 +309,71 @@ Three consequences worth stating:
 - `markWriter(version)` is for handovers: two live versions are normal, and the interesting question is which
   versions actually reached a row.
 - `ExtensionRegistry` is the other half of the same surface: it keeps at most two live versions of a slot,
-  one `active` and one `retiring`, and reports both.
+  one `active` and one `retiring`, and reports both. `inUse(slotId, version)` asks the host's reference
+  guard, `rollback(slotId)` swaps the two leases back (so the withdrawn version drains like any other
+  retiree), and `configuredVersion(slotId)` reports the version the host's configuration names for a slot.
+
+---
+
+## Upgrading a slot in one call
+
+`ExtensionRegistry` is the lease primitive; `ExtensionUpgradeOrchestrator` is the sequence a host would
+otherwise have to write by hand — register, load, wait for the old version's references to drain, retire,
+and undo the handover if loading fails:
+
+```typescript
+import {
+  ExtensionRegistry,
+  ExtensionUpgradeError,
+  ExtensionUpgradeOrchestrator,
+} from '@agentix-e/db-node/extension';
+
+declare function loadModule(slotId: string, version: string): Promise<void>;
+declare function stillReferenced(slotId: string, version: string): boolean;
+
+const registry = new ExtensionRegistry(
+  { version: (slotId) => (slotId === 'billing' ? '1.0.0' : undefined) },
+  { inUse: stillReferenced },
+);
+registry.register('billing', '1.0.0');
+
+const orchestrator = new ExtensionUpgradeOrchestrator({
+  registry,
+  load: loadModule,
+  retireTimeoutMs: 10_000,
+  retirePollMs: 50,
+});
+
+const outcome = await orchestrator.upgrade({ slotId: 'billing', version: '2.0.0' });
+// `completed` means the old version was retired; `retiring` means it is still
+// draining and can be finalized once the guard agrees.
+if (outcome.phase === 'retiring') orchestrator.retire('billing');
+// Swap the active lease back while the previous version is still retiring.
+const reverted = orchestrator.rollback('billing');
+void reverted;
+
+try {
+  await orchestrator.upgrade({ slotId: 'billing', version: '2.0.0' });
+} catch (error) {
+  // A loader that throws restores the previous active version and rethrows.
+  if (error instanceof ExtensionUpgradeError) void error.slotId;
+}
+```
+
+| Situation | What happens |
+|---|---|
+| The target version is already active | `loaded: false`, `retired: false`, `reason: 'already-active'` — replaying the call is safe |
+| First registration of a slot | No old lease exists, so the result is `completed` with `loaded: true` and no `fromVersion` |
+| Old references drain inside the window | The old version is retired before `upgrade` returns |
+| Old references outlive the window | `phase: 'retiring'`, `pendingVersion` and `reason: 'E_EXTENSION_RETIRE_TIMEOUT'`; call `retire(slotId)` later |
+| `load` throws | `ExtensionUpgradeError` (`E_EXTENSION_LOAD_FAILED`), and `registry.rollback` restores the old version only if `load` did not change the lease itself |
+
+The orchestrator owns no filesystem and no transport: `load` is the host's `loadExtension` (or anything
+with the same shape), and `sleep` is injectable so a test does not wait out a retire window. On the
+control surface the same upgrade is `POST /control/extensions/{slotId}/upgrade` (`C-47`) and
+`POST /control/extensions/{slotId}/rollback` (`C-48`), wired through `extensionUpgradesPort`.
+For the end-to-end host walkthrough — drain requirements, restart caveats and remaining limits —
+see the [extension upgrade guide](../../../../docs/user-guide/extension-upgrade.md).
 
 ---
 

@@ -19,6 +19,10 @@ import type { ProviderRegistry } from '../core/provider.js';
 import type { IConfigWatcherV2, ReloadResult } from '../configwatcher/index.js';
 import type { IExperimentRunner } from '../experiment/interfaces/index.js';
 import { ExperimentError } from '../experiment/errors.js';
+import type { ExtensionRegistry } from '../extension/ExtensionRegistry.js';
+import type { ExtensionUpgradeOrchestrator } from '../extension/ExtensionUpgradeOrchestrator.js';
+import { UpgradeControlError } from '../rollingupgrade/impl/RollingUpgradeController.js';
+import type { RollingUpgradeController } from '../rollingupgrade/impl/RollingUpgradeController.js';
 import type { IQuotaTree, IViewPolicyRegistry } from '../governance/interfaces/index.js';
 import { GovernanceError } from '../governance/errors.js';
 import type {
@@ -33,11 +37,13 @@ import type {
   DecisionQuery,
   DecisionSummary,
   ExperimentsPort,
+  ExtensionsPort,
   JsonRecord,
   PoliciesPort,
   QuotasPort,
+  UpgradesPort,
 } from './ports.js';
-import { PortRejectionError } from './server/PortRejection.js';
+import { PortConflictError, PortRejectionError } from './server/PortRejection.js';
 
 /** Rows the audit endpoint returns when the caller does not say. */
 const DEFAULT_AUDIT_LIMIT = 100;
@@ -241,6 +247,11 @@ export const CONTROL_ERROR_DOCUMENTS = Object.freeze([
     retryable: true,
   },
   { code: 'E_PROTOCOL', meaning: 'The request is not the shape the endpoint accepts.', retryable: false },
+  {
+    code: 'E_CONFLICT',
+    meaning: 'The request conflicts with an operation already running on this node.',
+    retryable: true,
+  },
   { code: 'E_REQUEST_TOO_LARGE', meaning: 'The request body exceeded the configured limit.', retryable: false },
   {
     code: 'E_HANDLER_FAILED',
@@ -454,5 +465,80 @@ export function contractsPort(sources: {
                 'the last decision is readable at /control/decisions',
             }))),
     ],
+  };
+}
+
+/**
+ * Adapt the extension upgrade orchestrator to the control surface.
+ *
+ * A slot this node has never heard of — neither a live lease nor a version in
+ * its configuration source — is `null`, which C-47 and C-48 answer as `404`.
+ * `upgrade` would happily create a slot from any name, so without this check an
+ * operator's typo would become a new slot and a success response instead of a
+ * refusal naming the name they typed.
+ */
+export function extensionUpgradesPort(sources: {
+  readonly registry: ExtensionRegistry;
+  readonly orchestrator: ExtensionUpgradeOrchestrator;
+}): ExtensionsPort {
+  const { registry, orchestrator } = sources;
+  const known = (slotId: string): boolean =>
+    registry.resolve(slotId) !== undefined || registry.configuredVersion(slotId) !== undefined;
+
+  return {
+    upgrade: async (slotId, request) => {
+      if (!known(slotId)) return null;
+      const stats = await orchestrator.upgrade(
+        { slotId, version: request.version },
+        request.retireTimeoutMs === undefined ? undefined : { retireTimeoutMs: request.retireTimeoutMs },
+      );
+      return {
+        slotId: stats.slotId,
+        ...(stats.fromVersion === undefined ? {} : { fromVersion: stats.fromVersion }),
+        toVersion: stats.toVersion,
+        loaded: stats.loaded,
+        retired: stats.retired,
+        phase: stats.phase === 'retiring' ? 'retiring' : 'completed',
+        ...(stats.pendingVersion === undefined ? {} : { pendingVersion: stats.pendingVersion }),
+        ...(stats.reason === undefined ? {} : { reason: stats.reason }),
+      };
+    },
+
+    rollback: (slotId) => {
+      if (!known(slotId)) return null;
+      const stats = orchestrator.rollback(slotId);
+      return {
+        slotId: stats.slotId,
+        rolledBack: stats.rolledBack,
+        ...(stats.fromVersion === undefined ? {} : { fromVersion: stats.fromVersion }),
+        ...(stats.toVersion === undefined ? {} : { toVersion: stats.toVersion }),
+        ...(stats.reason === undefined ? {} : { reason: stats.reason }),
+      };
+    },
+  };
+}
+
+/**
+ * Adapt the rolling-upgrade controller to the control surface.
+ *
+ * A second `start` while a plan is in flight is a conflict, not a bad request:
+ * the body is valid and replaying it unchanged will not help until the first
+ * plan finishes. The error is translated into the listener's 409 refusal rather
+ * than passed through as a 500.
+ */
+export function rollingUpgradesPort(controller: RollingUpgradeController): UpgradesPort {
+  return {
+    start: (plan) => {
+      try {
+        return controller.start(plan);
+      } catch (error) {
+        if (error instanceof UpgradeControlError) throw new PortConflictError(error.message);
+        throw error;
+      }
+    },
+    status: (planId) => controller.get(planId),
+    pause: (planId) => controller.pause(planId),
+    resume: (planId) => controller.resume(planId),
+    rollback: (planId) => controller.rollback(planId),
   };
 }
