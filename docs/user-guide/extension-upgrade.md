@@ -223,6 +223,11 @@ same-contract `IExtensionRolloutCoordinator`), and a local HTTP npm registry ser
 A deployment whose nodes live on different hosts backs `IExtensionRolloutCoordinator` with its own shared transport;
 the suite's ledger establishes the protocol, not a transport choice.
 
+`e2e/tests/extension-lifecycle-harness.test.ts` (`test:extension-lifecycle-harness`) keeps the harness itself measured:
+a spawned probe imports the fixture module and the rollout ledger untransformed, builds every release and drives every
+ledger method and refusal, while matched spawns cover a node without a config, a listener that cannot start and a clean
+exit on `SIGTERM`/`SIGINT`.
+
 ## Following a shared release manifest
 
 When deployment writes a manifest beside the extension packages, `ExtensionReleaseWatcher` removes

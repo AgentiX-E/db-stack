@@ -68,21 +68,17 @@ try {
   send({ type: 'ready', data: { port, nodeId: cfg.nodeId, pid: process.pid, version: '3.4.0' } });
 } catch (error) {
   send({ type: 'error', data: { message: error instanceof Error ? error.message : String(error) } });
-  await server?.stop().catch(() => undefined);
   process.exit(1);
 }
 
-for (const signal of ['SIGTERM', 'SIGINT']) {
-  process.on(signal, () => process.exit(0));
-}
+/** SIGTERM and SIGINT stop the node the same clean way as the `stop` command. */
+const shutdown = () => process.exit(0);
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
 
 process.on('message', async (message) => {
   if (message?.cmd !== 'stop') return;
-  try {
-    await server?.stop();
-    send({ type: 'stopped', data: { failures: [] } });
-  } catch (error) {
-    send({ type: 'stopped', data: { failures: [String(error?.message ?? error)] } });
-  }
+  await server.stop();
+  send({ type: 'stopped', data: { failures: [] } });
   setTimeout(() => process.exit(0), 20);
 });

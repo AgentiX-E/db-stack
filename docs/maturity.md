@@ -10807,10 +10807,10 @@ the one product defect those suites exposed.
 
 | Criterion | Result |
 | --- | --- |
-| process-level suites | `cluster-rolling-upgrade-process` CRU.1..CRU.8 **8/8** over four mTLS `manager-node` processes; `extension-lifecycle-real-process` EXT.1..EXT.7 **7/7** over three mTLS extension processes, a local npm registry and a file-backed ledger |
+| process-level suites | `cluster-rolling-upgrade-process` CRU.1..CRU.8 **8/8** over four mTLS `manager-node` processes; `extension-lifecycle-real-process` EXT.1..EXT.7 **7/7** over three mTLS extension processes, a local npm registry and a file-backed ledger; `extension-lifecycle-harness` **5/5** spawns the untransformed probe for the fixtures and ledger and covers the node's no-config, bad-TLS and signal shutdown paths |
 | node suite and coverage | 323 files / 5 452 cases green; 99.88 % statements, 99.88 % lines, 100 % functions, 99.33 % branches; 126 measured files, every file ≥ 95 % in every dimension; `RollingUpgradeOrchestrator.ts` and `RollingUpgradeController.ts` at 100 % |
-| new test | `IT394-rolling-upgrade-extensions` gains one case (39 in the file, 225 in `rollingupgrade`): a refused plan after a completed run leaves no batches, events, stats or completion timestamps |
+| new test | `IT394-rolling-upgrade-extensions` gains one case (38 in the file, 225 in `rollingupgrade`): a refused plan after a completed run leaves no batches, events, stats or completion timestamps |
 | targeted mutation | `RollingUpgradeOrchestrator` **100.00 %** over 724 mutants: 703 killed, 19 timeout (recorded in `mutation/timeouts.json`), 2 ignored static mutants, 0 survived, 0 no-coverage |
-| static gates | `pnpm preflight` 22/22 on the clean commit (receipt recorded); `check:e2e-inventory` (78 files / 75 scripts / 75 chain), `check:gates`, `check:docs-api`, `check:doc-examples` (85 pages), `check:test-counts` green |
-| CI change | `e2e-cluster` runs `test:cluster-rolling-upgrade`; `e2e-extension` runs `test:extension-lifecycle`; no CI run exists yet for this commit |
+| static gates | `pnpm preflight` 22/22 on the clean commit (receipt recorded); `check:e2e-inventory` (79 files / 76 scripts / 76 chain), `check:gates`, `check:docs-api`, `check:doc-examples` (85 pages), `check:test-counts` green |
+| CI change | `e2e-cluster` runs `test:cluster-rolling-upgrade`; `e2e-extension` runs `test:extension-lifecycle` and `test:extension-lifecycle-harness`; no CI run exists yet for this commit |
 | publication | none — 3.3.0 remains prepared and unpublished; 3.2.0 remains `latest` for all four publishable packages |

@@ -47,6 +47,7 @@
     "test:extension-boot-twice": "vitest run tests/extension-boot-twice.test.ts",
     "test:extension-guard": "vitest run tests/extension-guard-reach.test.ts",
     "test:extension-lifecycle": "vitest run tests/extension-lifecycle-real-process.test.ts",
+    "test:extension-lifecycle-harness": "vitest run tests/extension-lifecycle-harness.test.ts",
     "test:extension-budget": "vitest run tests/extension-budget-concurrency.test.ts",
     "test:federation-decision": "vitest run tests/federation-decision-budget.test.ts",
     "test:federation-decision-in-doubt": "vitest run tests/federation-decision-in-doubt.test.ts",

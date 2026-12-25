@@ -1422,6 +1422,11 @@ jobs:
       # multi-node rolling update through the SuperAdmin control surface.
       - name: Extension lifecycle across real processes (C-54..C66)
         run: pnpm --filter @agentix-e/db-e2e run test:extension-lifecycle
+      # The fixtures and the rollout ledger are measured from a spawned probe that imports
+      # them untransformed, and the node's own refusals (no config, bad TLS, a signal) are
+      # exercised so the harness programs sit above the 95 % floor like every other one.
+      - name: Extension lifecycle harness from spawned processes
+        run: pnpm --filter @agentix-e/db-e2e run test:extension-lifecycle-harness
 
   # ── E2E — the store across a datacenter boundary (issue #2, S13) ────
   #
