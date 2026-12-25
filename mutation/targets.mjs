@@ -150,6 +150,15 @@ export const TARGETS = {
       // upgrades. A mutant here stops following the declared version, applies an
       // unchanged or invalid manifest, or loses the slot outcome an operator reads.
       "packages/node/src/extension/ExtensionReleaseWatcher.ts",
+      // IT-396: the lifecycle manager, the default npm downloader, the resource
+      // tracker and the rollout coordinator. A mutant in any of them admits a
+      // hook out of order, releases a scope in the wrong order, trusts an
+      // unverified tarball, sends a credential across origins, or promotes a
+      // rollout before the policy is satisfied.
+      "packages/node/src/extension/ExtensionDownloader.ts",
+      "packages/node/src/extension/ExtensionResourceTracker.ts",
+      "packages/node/src/extension/ExtensionRolloutCoordinator.ts",
+      "packages/node/src/extension/ExtensionLifecycleManager.ts",
       "packages/node/src/rollingupgrade/impl/RollingUpgradeController.ts",
       "packages/node/src/security/impl/KeyRotationManager.ts",
       "packages/node/src/audit/impl/FileAuditStore.ts",

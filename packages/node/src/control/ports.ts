@@ -41,10 +41,20 @@ export type JsonRecord = Readonly<Record<string, unknown>>;
 import type { QuotaLimits, ViewPolicy } from '../governance/interfaces/index.js';
 import type { ExperimentAssertion, ExperimentReport, ExperimentRequest } from '../experiment/interfaces/index.js';
 import type { RollingUpgradePlan, RollingUpgradeStatus } from '../rollingupgrade/interfaces/index.js';
+import type {
+  ExtensionLifecycleSnapshot,
+  ExtensionLifecycleRollingUpdateResult,
+} from '../extension/ExtensionLifecycleManager.js';
+import type { ExtensionRolloutPolicy, ExtensionRolloutVerdict } from '../extension/ExtensionRolloutCoordinator.js';
 import type { TenancyPort } from './tenancy.js';
 
 export type { QuotaLimits, ViewPolicy };
 export type { ExperimentAssertion, ExperimentReport, ExperimentRequest };
+export type {
+  ExtensionLifecycleSnapshot,
+  ExtensionLifecycleRollingUpdateResult,
+} from '../extension/ExtensionLifecycleManager.js';
+export type { ExtensionRolloutPolicy, ExtensionRolloutVerdict } from '../extension/ExtensionRolloutCoordinator.js';
 export type {
   TenancyPort,
   TenantDetail,
@@ -910,6 +920,63 @@ export interface UpgradesPort {
   readonly rollback?: (planId: string) => Awaitable<RollingUpgradeStatus | null>;
 }
 
+/** The fields an install request carries to the lifecycle port. */
+export interface ExtensionInstallRequest {
+  readonly version: string;
+  readonly packageName?: string;
+  readonly registry?: string;
+  readonly entry?: string;
+}
+
+/** The fields a rolling-update request carries to the lifecycle port. */
+export interface ExtensionRollingUpdateRequest {
+  readonly version: string;
+  readonly nodes: readonly string[];
+  readonly policy?: ExtensionRolloutPolicy;
+  readonly packageName?: string;
+  readonly registry?: string;
+  readonly entry?: string;
+}
+
+/** One node confirmation posted for an extension rollout. */
+export interface ExtensionRolloutReportRequest {
+  readonly nodeId: string;
+  readonly ok: boolean;
+  readonly reason?: string;
+}
+
+/**
+ * Extension install/load/start/stop/unload/restart/uninstall on the control surface.
+ *
+ * Every action returns the slot snapshot after it ran, and `null` when the slot
+ * is unknown to this node — either because it was never touched or because a
+ * lookup missed — which the endpoints answer as `404`. State conflicts are
+ * exceptions the adapter maps to `409`; a malformed request never reaches a
+ * member because the surface validates it first.
+ */
+export interface ExtensionLifecyclePort {
+  readonly list?: () => Awaitable<readonly ExtensionLifecycleSnapshot[]>;
+  readonly get?: (slotId: string) => Awaitable<ExtensionLifecycleSnapshot | null>;
+  readonly install?: (slotId: string, request: ExtensionInstallRequest) => Awaitable<ExtensionLifecycleSnapshot | null>;
+  readonly load?: (slotId: string, version: string) => Awaitable<ExtensionLifecycleSnapshot | null>;
+  readonly start?: (slotId: string, version: string) => Awaitable<ExtensionLifecycleSnapshot | null>;
+  readonly stop?: (slotId: string, version: string) => Awaitable<ExtensionLifecycleSnapshot | null>;
+  readonly unload?: (slotId: string, version: string) => Awaitable<ExtensionLifecycleSnapshot | null>;
+  readonly restart?: (slotId: string, version?: string) => Awaitable<ExtensionLifecycleSnapshot | null>;
+  readonly uninstall?: (slotId: string, version: string) => Awaitable<ExtensionLifecycleSnapshot | null>;
+  readonly rollingUpdate?: (
+    slotId: string,
+    request: ExtensionRollingUpdateRequest,
+  ) => Awaitable<ExtensionLifecycleRollingUpdateResult | null>;
+  readonly rollouts?: (slotId: string) => Awaitable<readonly ExtensionRolloutVerdict[] | null>;
+  readonly rollout?: (slotId: string, version: string) => Awaitable<ExtensionRolloutVerdict | null>;
+  readonly reportRollout?: (
+    slotId: string,
+    version: string,
+    report: ExtensionRolloutReportRequest,
+  ) => Awaitable<ExtensionRolloutVerdict | null>;
+}
+
 export interface ControlHostPorts {
   readonly status?: StatusPort;
   readonly config?: ConfigPort;
@@ -925,4 +992,5 @@ export interface ControlHostPorts {
   readonly tenants?: TenancyPort;
   readonly extensions?: ExtensionsPort;
   readonly upgrades?: UpgradesPort;
+  readonly extensionLifecycle?: ExtensionLifecyclePort;
 }

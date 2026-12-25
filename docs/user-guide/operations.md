@@ -967,6 +967,11 @@ third-version eviction; host-loaded boot versions declare the same callback thro
 `E_EXTENSION_UPGRADE_IN_PROGRESS`, which the control surface answers as `409 E_CONFLICT`.
 `ExtensionReleaseWatcher` can follow a shared JSON release manifest (declared version and
 entry per slot) and apply changed slots to this process without a host polling loop.
+For the full lifecycle (install from npm registries, load, start, stop, unload, restart,
+uninstall and confirmed rolling updates), mount `extensionLifecyclePort({ manager })`
+behind a `SuperAdminGate`; the routes, bodies and refusal codes are listed in the
+[extension upgrade guide](extension-upgrade.md) and the
+[control surface reference](../../packages/node/docs/control/README.md). The manifest-driven
 `POST /control/extensions/{slotId}/upgrade` (`C-47`) and
 `POST /control/extensions/{slotId}/rollback` (`C-48`) expose the orchestrator via
 `extensionUpgradesPort({ registry, orchestrator })`. The step-by-step host walkthrough,

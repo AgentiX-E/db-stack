@@ -15,6 +15,7 @@ export {
   createExtensionContext,
   extensionRoot,
   findCoreImport,
+  importExtension,
   loadExtension,
   scanModule,
   storeKeyFor,
@@ -113,3 +114,50 @@ export type {
   ExtensionReleaseSlotOutcome,
   ExtensionReleaseWatcherOptions,
 } from './ExtensionReleaseWatcher.js';
+
+export { ExtensionResourceError, ExtensionResourceTracker } from './ExtensionResourceTracker.js';
+export type {
+  ExtensionResourceErrorCode,
+  ExtensionResourceTrackerOptions,
+  ExtensionTrackedResource,
+} from './ExtensionResourceTracker.js';
+
+export { ExtensionDownloadError, NpmExtensionDownloader } from './ExtensionDownloader.js';
+export type {
+  DownloadedExtension,
+  ExtensionDownloadErrorCode,
+  ExtensionDownloader,
+  ExtensionDownloadOptions,
+  ExtensionFetch,
+  ExtensionFetchResponse,
+  ExtensionPackageRef,
+  NpmExtensionDownloaderOptions,
+  NpmRegistryAuth,
+  NpmRegistryConfig,
+} from './ExtensionDownloader.js';
+
+export { ExtensionRolloutCoordinator, ExtensionRolloutError } from './ExtensionRolloutCoordinator.js';
+export type {
+  ExtensionRolloutErrorCode,
+  ExtensionRolloutFailure,
+  ExtensionRolloutPhase,
+  ExtensionRolloutPolicy,
+  ExtensionRolloutReport,
+  ExtensionRolloutTarget,
+  ExtensionRolloutVerdict,
+  IExtensionRolloutCoordinator,
+} from './ExtensionRolloutCoordinator.js';
+
+export { ExtensionLifecycleError, ExtensionLifecycleManager } from './ExtensionLifecycleManager.js';
+export type {
+  ExtensionInstallRequest,
+  ExtensionLifecycleAction,
+  ExtensionLifecycleErrorCode,
+  ExtensionLifecycleEvent,
+  ExtensionLifecycleEventType,
+  ExtensionLifecycleManagerOptions,
+  ExtensionLifecycleRollingUpdateResult,
+  ExtensionLifecycleSnapshot,
+  ExtensionLifecycleState,
+  ExtensionRollingUpdateRequest,
+} from './ExtensionLifecycleManager.js';

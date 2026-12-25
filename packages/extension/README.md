@@ -22,14 +22,37 @@ legitimately needs are available somewhere else. This package is that somewhere 
 
 ## What it publishes
 
-| Export                      | Kind      | What it is                                                                                |
-| --------------------------- | --------- | ----------------------------------------------------------------------------------------- |
-| `ExtensionHostIdentity`     | interface | Who is loading (`host.name`, `host.version`)                                              |
-| `ExtensionStorePort`        | interface | The key/value surface an extension may rely on                                            |
-| `ExtensionModule<TContext>` | interface | What a module exports: `activate(context)` and optional `deactivate(context, activation)` |
+| Export                          | Kind      | What it is                                                                             |
+| ------------------------------- | --------- | -------------------------------------------------------------------------------------- |
+| `ExtensionHostIdentity`         | interface | Who is loading (`host.name`, `host.version`)                                           |
+| `ExtensionStorePort`            | interface | The key/value surface an extension may rely on                                         |
+| `ExtensionLifecyclePhase`       | type      | `load`, `start`, `stop`, `unload`                                                      |
+| `ExtensionResourceKind`         | type      | `pool`, `handle`, `timer`, `subscription`, `other`                                     |
+| `ExtensionResource`             | interface | A resource the host tracks and releases: `name`, `kind`, `release`                     |
+| `ExtensionResourceView`         | interface | A tracked resource with its phase and registration time                                |
+| `ExtensionResourceFailure`      | interface | A release that failed: `name`, `message`                                               |
+| `ExtensionResourceRelease`      | interface | `released` and `failures` from a scope release                                         |
+| `ExtensionResourceRegistryPort` | interface | `register`, `release`, `releaseAll`, `list`, `size` for one phase scope                |
+| `ExtensionLifecycleScope`       | interface | `slotId`, `version`, `phase`, `resources` passed to each lifecycle hook               |
+| `ExtensionModule<TContext>`     | interface | `activate`, optional `deactivate`, and the optional lifecycle hooks                    |
 
-Three interfaces, so a host implements rather than a contract that drifts: the host's
-own context type extends these, which makes the host the side that has to keep up.
+The types are the whole contract, so a host implements rather than a contract that drifts:
+the host's own context type extends these, which makes the host the side that has to keep
+up.
+
+## Lifecycle hooks and resource tracking
+
+Beyond `activate` and `deactivate`, a module may export the coarse lifecycle hooks
+`beforeLoad` / `load` / `afterLoad`, `beforeStart` / `afterStart`,
+`beforeStop` / `afterStop` and `beforeUnload` / `unload` / `afterUnload`. Each hook
+receives the host's context and an `ExtensionLifecycleScope`. Hooks around a phase run
+in the order shown; `load` and `unload` share a standby scope, `start` and `stop` share a
+serving scope. A hook tracks pools, handles, timers and subscriptions by calling
+`scope.resources.register({ name, kind, release })`; the host's tracker releases them in
+reverse registration order when the scope ends, and reports each failure instead of
+losing it. Registering a duplicate name or using a closed scope is refused. A host that
+calls only `activate` and `deactivate` stays correct because every new hook is
+optional.
 
 ## Writing an extension
 

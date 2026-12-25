@@ -26,6 +26,7 @@ import { CONTROL_ROUTES, type ControlRoute, type ControlScope } from '../control
 import { buildControlHandlers } from '../surface.js';
 import type { ControlHostPorts } from '../ports.js';
 import type { MetricsSnapshot } from '../../core/types.js';
+import type { SuperAdminGate } from '../../auth/identity/SuperAdminGate.js';
 import { isControlProblem, problem, type ControlProblem } from './Problem.js';
 import { PortConflictError, PortRejectionError } from './PortRejection.js';
 import { manifestDependencies, type ControlDependency } from './dependencies.js';
@@ -91,6 +92,21 @@ export interface ControlServerOptions {
     peer: ControlPeer,
     route: ControlRoute,
   ) => readonly ControlScope[] | Promise<readonly ControlScope[]>;
+  /**
+   * The SuperAdmin gate for routes whose scope is `superadmin`.
+   *
+   * Such a route is never decided by `authorize`: it requires this gate to name
+   * the caller's principal as a SuperAdmin (`SuperAdminGate.requireSuperAdmin`).
+   * Absent means nobody is a SuperAdmin, and every `superadmin` route refuses
+   * with `E_SUPERADMIN_REQUIRED` — the default-deny side of the gate.
+   */
+  readonly superAdmin?: SuperAdminGate;
+  /**
+   * The principal identity the SuperAdmin gate is asked about. Defaults to the
+   * mTLS client certificate subject (`ControlPeer.subject`), which is `null`
+   * over plain HTTP.
+   */
+  readonly principal?: (peer: ControlPeer) => string | null;
   /** Handlers keyed by route id (`C-01` …). Overrides the built-ins. */
   readonly handlers?: Readonly<Record<string, ControlHandler>>;
   /**
@@ -357,13 +373,21 @@ export class ControlServer {
     // comes and Node's unhandled-rejection policy terminates the process — one
     // unreadable policy store would take the control plane of a live node with it.
     try {
-      const scopes = await this.options.authorize(peer, matched.route);
-      if (!scopes.includes(matched.route.scope)) {
-        this.sendProblem(
-          response,
-          problem('E_SCOPE_DENIED', 403, `${matched.route.id} requires the "${matched.route.scope}" scope`, path),
-        );
-        return;
+      if (matched.route.scope === 'superadmin') {
+        const refusal = this.superAdminRefusal(matched.route, peer, path);
+        if (refusal !== null) {
+          this.sendProblem(response, refusal);
+          return;
+        }
+      } else {
+        const scopes = await this.options.authorize(peer, matched.route);
+        if (!scopes.includes(matched.route.scope)) {
+          this.sendProblem(
+            response,
+            problem('E_SCOPE_DENIED', 403, `${matched.route.id} requires the "${matched.route.scope}" scope`, path),
+          );
+          return;
+        }
       }
 
       const read = await this.readBody(request);
@@ -400,6 +424,33 @@ export class ControlServer {
         problem('E_HANDLER_FAILED', 500, `endpoint ${matched.route.id} failed: ${(error as Error).message}`, path),
       );
     }
+  }
+
+  /** Why a `superadmin` route refuses this caller, or `null` when the gate admits it. */
+  private superAdminRefusal(route: ControlRoute, peer: ControlPeer, path: string): ControlProblem | null {
+    const gate = this.options.superAdmin;
+    if (gate === undefined) {
+      return problem(
+        'E_SUPERADMIN_REQUIRED',
+        403,
+        `${route.id} requires a SuperAdmin principal, and this listener has no SuperAdmin gate configured`,
+        path,
+      );
+    }
+    const principal = this.options.principal === undefined ? peer.subject : this.options.principal(peer);
+    if (principal === null) {
+      return problem('E_SUPERADMIN_REQUIRED', 403, `${route.id} requires an authenticated principal`, path);
+    }
+    const verdict = gate.requireSuperAdmin(principal, route.id);
+    if (!verdict.allowed) {
+      return problem(
+        'E_SUPERADMIN_REQUIRED',
+        403,
+        `${route.id} requires a SuperAdmin principal; "${principal}" is not one`,
+        path,
+      );
+    }
+    return null;
   }
 
   /** Caller identity from the TLS socket; anonymous when the listener is plain HTTP. */

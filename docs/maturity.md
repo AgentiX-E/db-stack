@@ -10662,3 +10662,101 @@ before `two` reads the cell. Product semantics are unchanged.
 | static gates | `pnpm preflight` 22/22 green; `check:docs-api` (5 packages; cluster 8 entry points / 635 exports / 8 docs, node 27 / 896 / 81, extension 5 exports), `check:doc-examples` (85 pages), `check:gates`, `check:e2e-inventory` (76 files / 73 scripts / 73 chain), `check:test-counts`, `test:scripts` and `check:script-coverage` green |
 | CI change | `coverage-e2e` now runs the real-IdP suite against Keycloak 26.0.7 with `DBSTACK_REQUIRE_REAL_IDP=1`; no CI run exists yet for this commit at the time of writing |
 | publication | none — 3.3.0 is prepared and unpublished; 3.2.0 remains the latest published line for all four packages |
+
+## IT-396 — Extension lifecycle manager, npm downloader, rollout confirmation and SuperAdmin control surface (3.3.0)
+
+The three limits left by IT-395 were real: an extension module still had no staged
+lifecycle around its activation and no way to register the pools, handles and timers
+it opens with the host that must release or restart them; a shared manifest told each
+process what should be active but no node confirmed that it had loaded the version
+before the rest of the fleet moved on; and the release manifest named a version
+without the host having a default way to fetch it from npm or an operator-triggered
+way to install, load, start, roll, stop, unload or uninstall one slot.
+
+### Decisions and trade-offs
+
+- **Lifecycle contract with tracked resources.** `ExtensionModule` gains the ordered
+  hook pairs `beforeLoad`/`load`/`afterLoad`, `beforeStart`/`start`/`afterStart`,
+  `beforeStop`/`stop`/`afterStop` and `beforeUnload`/`unload`/`afterUnload` around
+  the existing `activate`/`deactivate`. Every hook receives an
+  `ExtensionLifecycleScope` whose `resources` is an `ExtensionResourceRegistryPort`:
+  a module registers a named `{ kind, release }` (`pool`, `handle`, `timer`,
+  `subscription`, `other`) during a phase and the host releases them in reverse
+  registration order when that phase ends or fails. `ExtensionResourceTracker`
+  keeps one scope per slot, version and phase (`load` and `unload` share one standby
+  scope, `start` and `stop` share one serving scope), refuses registration into a
+  closed scope or under a duplicate name with `ExtensionResourceError`
+  (`E_RESOURCE_SCOPE_CLOSED`, `E_RESOURCE_DUPLICATE`), reports a failed release as
+  `{ name, message }` without skipping the remaining releases, and reopens a scope
+  after release so a restart gets a fresh one. A hook failure releases the phase's
+  scope, calls `deactivate` when activation already happened, emits
+  `resource_release_failed` / `*_failed`, and rethrows the original error; no
+  `v8 ignore` or hidden branch covers an error path.
+- **Host-side lifecycle manager.** `ExtensionLifecycleManager` is the single owner
+  of the per-slot state machine `absent → installed → loaded → active`, with explicit
+  `install`, `uninstall`, `load`, `unload`, `start`, `stop`, `restart`,
+  `rollingUpdate`, `reportRollout` actions plus `snapshot`, `list`, `resources`,
+  `events`, `rollout` and `rollouts` readback. Every action is serialized per slot
+  through an exclusive section (`E_LIFECYCLE_IN_PROGRESS`), validates the current
+  state (`E_LIFECYCLE_STATE`), version (`E_LIFECYCLE_UNKNOWN_VERSION`) and slot
+  (`E_LIFECYCLE_UNKNOWN_SLOT`), and reports hook failures as
+  `E_LIFECYCLE_HOOK_FAILED` with the hook, phase and original cause. `restart`
+  picks an explicit version, the active version, the standby version or the last
+  installed one, in that order. An upgrade promotes a new version by starting it
+  before stopping and unloading the previous one; a failure releases the previous
+  version's remaining resources and leaves the error visible.
+- **A downloader the host can replace.** `ExtensionDownloader` is one method
+  (`download(ref, { rootDirectory })`) plus an optional `remove(directory)`.
+  `NpmExtensionDownloader` takes one or more `NpmRegistryConfig` entries
+  (`{ name?, url, scope?, auth? }`, `bearer` or `basic` credentials), a
+  `defaultRegistry`, injectable `fetch` and a `maxTarballBytes` bound (64 MiB by
+  default). It picks the registry named by the ref, then the registry whose
+  `scope` matches the package's `@scope`, then the default; it sends credentials
+  only to the same origin as the packument request, verifies `dist.integrity`
+  (`sha512-` or `sha256-`), unpacks the tarball itself (512-byte blocks, pax
+  `path`, prefix, `0`/`\0`/`5`/`x`/`g` entries, every entry confined to
+  `package/`), checks the packed `package.json` name and version and the entry
+  file declared by the ref or the manifest (`entry ?? module ?? main`), stages into
+  `mkdtemp` and renames into `<root>/<slotId>/<version>`. Failures surface as
+  `ExtensionDownloadError` with one of fifteen `E_EXTENSION_*` codes and clean up
+  their staging directory.
+- **Rollout confirmation across nodes.** `ExtensionRolloutCoordinator` is the
+  in-process ledger behind a rollout: `open` records a target `{ slotId, version,
+  nodes, policy? }` (`all` requires every node, `quorum` requires
+  `floor(n / 2) + 1`), `report` records one node's confirmation or refusal with an
+  optional reason, `promote` moves a `ready` rollout to `promoted`, `fail` marks it
+  `failed` with a reason, and `verdict` reports `confirmed`, `failed`, `missing`,
+  `ready` and the phase. A refusal cannot be undone; once too few nodes remain to
+  reach the required count the phase becomes `failed`. `ExtensionLifecycleManager`
+  pairs this ledger with its own versions: `rollingUpdate` installs and loads the
+  target, opens or reuses the rollout, reports this node, promotes only when the
+  coordinator returns `ready`, and rolls the local promotion into the activation
+  swap; `reportRollout` is the hook other nodes call against the same coordinator.
+- **SuperAdmin-gated control surface.** The control plane gains the `superadmin`
+  scope, `E_SUPERADMIN_REQUIRED` and a `SuperAdminGate` (`isSuperAdmin(principalId)`)
+  configured alongside the listener's `principal(peer)` projection. A superadmin
+  route never consults the ordinary capability authorizer: without a gate, without
+  a principal or without the gate's answer the request is refused `403
+  E_SUPERADMIN_REQUIRED`, and only an allowed principal reaches the handler.
+  Thirteen routes join `CONTROL_ROUTES` (`C-54`–`C-66`, 66 declared endpoints in
+  total, 59 idempotent / 7 non-idempotent, 34 read / 22 admin / 1 audit / 9
+  superadmin): listing slots, reading one slot, install, load, start, stop, unload,
+  restart, uninstall, rolling update, reading rollouts and one rollout, and node
+  confirmation. `extensionLifecyclePort` adapts the manager to those ports and maps
+  unknown versions and download lookup failures to `PortRejectionError` and state,
+  in-progress and rollout failures to `PortConflictError`.
+- **Version line.** The workspace stays on the prepared **3.3.0** line
+  (`contractVersion` 3.3.0); the IT-396 contracts and changelogs land under the
+  existing 3.3.0 entry. **3.3.0 is prepared and unpublished; 3.2.0 remains `latest`
+  for all four published packages.**
+
+### Verification
+
+| Criterion | Result |
+| --- | --- |
+| targeted mutation | `ExtensionLifecycleManager`, `ExtensionDownloader`, `ExtensionResourceTracker`, `ExtensionRolloutCoordinator`, `ExtensionContext`, `control/adapters`: all at **100.00 %** — 2 226 killed and 20 timeouts, 0 survived, 0 no-coverage (2 267 mutants including 21 ignored static mutants; see the mutation run recorded in the progress report) |
+| node suite and coverage | 323 files / 5 451 cases green; 99.88 % statements, 99.88 % lines, 100 % functions, 99.33 % branches; 126 measured files, every file ≥ 95 % in every dimension; all four new files and both touched files at 100 % in every dimension |
+| new suites | `IT396-extension-lifecycle-manager` 55 cases, `IT396-extension-downloader` 49, `IT396-extension-resource-tracker` 8, `IT396-extension-rollout-coordinator` 9, `IT396-control-lifecycle` 9; `controlApi` 18 and `IT189-control-surface` 66 cases updated to the 66-endpoint contract |
+| static gates | `pnpm preflight` 22/22 on the clean commit (receipt recorded); `check:docs-api` (node 27 entry points / 939 exports / 81 documents, extension 1 / 13 / 1), `check:doc-examples` (85 pages), `check:gates`, `check:esm-require` (575 ESM source files), `check:e2e-inventory` (76 files / 73 scripts / 73 chain), `check:test-counts`, `test:scripts` (823 cases) and `check:script-coverage` (28 scripts) green |
+| CI change | `ci.yml` names 66 endpoints and labels the control-plane job `Control plane (66 endpoints, mTLS)`; no CI run exists yet for this commit at the time of writing |
+| publication | none — 3.3.0 remains prepared and unpublished; 3.2.0 remains `latest` for all four publishable packages |

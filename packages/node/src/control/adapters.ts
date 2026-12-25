@@ -22,6 +22,10 @@ import { ExperimentError } from '../experiment/errors.js';
 import type { ExtensionRegistry } from '../extension/ExtensionRegistry.js';
 import { ExtensionUpgradeError } from '../extension/ExtensionUpgradeOrchestrator.js';
 import type { ExtensionUpgradeOrchestrator, ExtensionUpgradeStats } from '../extension/ExtensionUpgradeOrchestrator.js';
+import { ExtensionDownloadError } from '../extension/ExtensionDownloader.js';
+import { ExtensionLifecycleError } from '../extension/ExtensionLifecycleManager.js';
+import type { ExtensionLifecycleManager } from '../extension/ExtensionLifecycleManager.js';
+import { ExtensionRolloutError } from '../extension/ExtensionRolloutCoordinator.js';
 import { UpgradeControlError } from '../rollingupgrade/impl/RollingUpgradeController.js';
 import type { RollingUpgradeController } from '../rollingupgrade/impl/RollingUpgradeController.js';
 import type { IQuotaTree, IViewPolicyRegistry } from '../governance/interfaces/index.js';
@@ -38,6 +42,7 @@ import type {
   DecisionQuery,
   DecisionSummary,
   ExperimentsPort,
+  ExtensionLifecyclePort,
   ExtensionsPort,
   JsonRecord,
   PoliciesPort,
@@ -524,6 +529,108 @@ export function extensionUpgradesPort(sources: {
         ...(stats.reason === undefined ? {} : { reason: stats.reason }),
       };
     },
+  };
+}
+
+/**
+ * Map a lifecycle or download refusal onto the listener's two port errors.
+ *
+ * The control plane distinguishes three answers a port can give: a value, a
+ * refusal of the caller's input (`PortRejectionError` → `400`), and a conflict
+ * with state the node holds (`PortConflictError` → `409`). Everything else is
+ * the node's failure and is rethrown for `500 E_HANDLER_FAILED` — a failed
+ * lifecycle hook is not the caller's mistake.
+ */
+function failLifecycle(error: unknown): never {
+  if (error instanceof ExtensionLifecycleError) {
+    switch (error.code) {
+      // An unknown *slot* is answered `null` before the action is called, so it
+      // never reaches this translation; an unknown version is a caller mistake.
+      case 'E_LIFECYCLE_UNKNOWN_VERSION':
+        throw new PortRejectionError(error.message);
+      case 'E_LIFECYCLE_STATE':
+      case 'E_LIFECYCLE_IN_PROGRESS':
+      case 'E_LIFECYCLE_ROLLOUT_FAILED':
+        throw new PortConflictError(error.message);
+    }
+    throw error;
+  }
+  if (error instanceof ExtensionDownloadError) {
+    if (
+      error.code === 'E_EXTENSION_PACKAGE_NOT_FOUND' ||
+      error.code === 'E_EXTENSION_VERSION_NOT_FOUND' ||
+      error.code === 'E_EXTENSION_REGISTRY_NOT_FOUND'
+    ) {
+      throw new PortRejectionError(error.message);
+    }
+    throw error;
+  }
+  if (error instanceof ExtensionRolloutError) {
+    if (error.code === 'E_ROLLOUT_NODE_UNKNOWN' || error.code === 'E_ROLLOUT_INVALID_TARGET') {
+      throw new PortRejectionError(error.message);
+    }
+    throw new PortConflictError(error.message);
+  }
+  throw error;
+}
+
+/**
+ * Adapt the extension lifecycle manager to the control surface.
+ *
+ * Every action answers with the slot snapshot; an action on a slot the manager
+ * has never seen answers `null`, which the listener turns into `404` instead of
+ * letting a typo create a slot. `install` and `rollingUpdate` are the two
+ * exceptions: they are how a slot comes to exist, so an unknown slot is the
+ * normal first call. State conflicts and unknown versions are translated into
+ * the listener's `409` and `400`; a hook failure stays a node failure.
+ */
+export function extensionLifecyclePort(sources: {
+  readonly manager: ExtensionLifecycleManager;
+}): ExtensionLifecyclePort {
+  const manager = sources.manager;
+  const known = (slotId: string): boolean => manager.snapshot(slotId) !== null;
+  const act = async <T>(slotId: string, action: () => Promise<T>): Promise<T | null> => {
+    if (!known(slotId)) return null;
+    try {
+      return await action();
+    } catch (error) {
+      return failLifecycle(error);
+    }
+  };
+
+  return {
+    list: () => manager.list(),
+    get: (slotId) => manager.snapshot(slotId),
+    install: async (slotId, request) => {
+      try {
+        return await manager.install(slotId, request);
+      } catch (error) {
+        return failLifecycle(error);
+      }
+    },
+    load: (slotId, version) => act(slotId, () => manager.load(slotId, version)),
+    start: (slotId, version) => act(slotId, () => manager.start(slotId, version)),
+    stop: (slotId, version) => act(slotId, () => manager.stop(slotId, version)),
+    unload: (slotId, version) => act(slotId, () => manager.unload(slotId, version)),
+    restart: (slotId, version) => act(slotId, () => manager.restart(slotId, version)),
+    uninstall: (slotId, version) => act(slotId, () => manager.uninstall(slotId, version)),
+    rollingUpdate: async (slotId, request) => {
+      try {
+        return await manager.rollingUpdate(slotId, request);
+      } catch (error) {
+        return failLifecycle(error);
+      }
+    },
+    rollouts: (slotId) => {
+      if (!known(slotId)) return null;
+      return manager.rollouts().filter((verdict) => verdict.slotId === slotId);
+    },
+    rollout: (slotId, version) => {
+      if (!known(slotId)) return null;
+      return manager.rollout(slotId, version);
+    },
+    reportRollout: (slotId, version, report) =>
+      act(slotId, async () => manager.reportRollout(slotId, version, report.nodeId, report.ok, report.reason)),
   };
 }
 

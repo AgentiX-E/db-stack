@@ -31,9 +31,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   entries beside the manifest; failures use `ExtensionReleaseManifestError`
   (`E_EXTENSION_MANIFEST_UNREADABLE` / `E_EXTENSION_MANIFEST_INVALID`). Unchanged manifest
   text is a no-op until `refresh(true)`.
-- **Documentation** for the release lifecycle, manifest watcher and concurrency behaviour
-  across the extension guide, operations guide, production runbook, control reference and
-  rolling-upgrade docs.
+- **Extension lifecycle contract and resource tracking (IT-396).** `ExtensionModule` gains
+  optional `beforeLoad`/`load`/`afterLoad`, `beforeStart`/`afterStart`,
+  `beforeStop`/`afterStop` and `beforeUnload`/`unload`/`afterUnload` hooks supplied with an
+  `ExtensionLifecycleScope` whose `resources` port is backed by `ExtensionResourceTracker`
+  (per slot/version/phase scopes, reverse-order release, failed releases recorded as
+  `ExtensionResourceFailure`; `ExtensionResourceError` for duplicate names and closed
+  scopes). `importExtension` evaluates a module without activating it; `loadExtension` is
+  the activate-and-dispose shorthand.
+- **Extension downloader (IT-396).** `ExtensionDownloader` is the host-injectable download
+  port; `NpmExtensionDownloader` implements it with multiple configured npm registries
+  (`NpmRegistryConfig` with optional `scope` and bearer/basic `NpmRegistryAuth`), registry
+  selection by explicit name/URL, package scope or default, same-origin credential
+  handling, `dist.integrity` verification, bounded safe tar extraction and manifest/entry
+  validation. Refusals are named `ExtensionDownloadError` codes and a failed download
+  leaves an existing installation untouched.
+- **Rollout confirmation and lifecycle manager (IT-396).** `ExtensionRolloutCoordinator`
+  tracks per-version confirmations under `all`/`quorum` policy (`ExtensionRolloutError` for
+  invalid targets, unknown nodes/ledgers and closed ledgers). `ExtensionLifecycleManager`
+  drives install, load, start, stop, unload, restart, uninstall and rolling updates with a
+  per-slot busy guard, failure cleanup that releases scopes and reports release failures,
+  and an event trail; `ExtensionLifecycleError` names lifecycle refusals.
+- **SuperAdmin control surface (IT-396).** `ControlScope` gains `superadmin`; `ControlServer`
+  accepts `superAdmin: SuperAdminGate` and an optional `principal` resolver, and refuses a
+  `superadmin` route with `403 E_SUPERADMIN_REQUIRED` when no gate, no principal or a
+  non-SuperAdmin principal is present. Thirteen lifecycle endpoints `C-54` … `C-66` are
+  declared in `CONTROL_ROUTES` (66 total: 59 idempotent, 7 not; 34 read, 22 admin, 1 audit,
+  9 superadmin) and adapted by `extensionLifecyclePort({ manager })`.
+- **Documentation** for the release lifecycle, manifest watcher, lifecycle contract,
+  downloader, rollout coordination and SuperAdmin control surface across the extension
+  guide and package reference, control reference, operations guide and production runbook.
 
 ## [3.2.0] — 2026-12-24
 

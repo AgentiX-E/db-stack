@@ -173,7 +173,11 @@ registers, loads and drains the new version (restoring the previous one on a fai
 releases it through `deactivate`/`dispose` or `registerDisposer` once retired (reporting
 `dispose_failed` without undoing the handover), refuses a same-slot in-flight upgrade with
 `E_EXTENSION_UPGRADE_IN_PROGRESS` (`409` over `C-47`), and can follow a shared manifest through
-`ExtensionReleaseWatcher`; `C-47`/`C-48` expose the upgrade and its rollback.
+`ExtensionReleaseWatcher`; `C-47`/`C-48` expose the upgrade and its rollback. For a
+controlled full lifecycle — download, load, start, stop, unload, remove and a rollout
+confirmed by every node — use `ExtensionLifecycleManager` and the SuperAdmin-only
+`C-54` … `C-66` surface; confirmation is `403 E_SUPERADMIN_REQUIRED` unless a
+`SuperAdminGate` and an authenticated principal are configured.
 
 **Cross-version upgrade.** UPG.1..UPG.6 exercise two on-disk generations over three real mTLS
 processes. The N-1 shape (four-column `raft_log`, unframed `DBSE` snapshot) and the N-2 shape

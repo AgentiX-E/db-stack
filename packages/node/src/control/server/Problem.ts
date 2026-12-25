@@ -15,6 +15,8 @@ export type ControlProblemCode =
   | 'E_METHOD_NOT_ALLOWED'
   /** The caller authenticated but lacks the scope the endpoint requires. */
   | 'E_SCOPE_DENIED'
+  /** The endpoint requires a principal materialised as a SuperAdmin. */
+  | 'E_SUPERADMIN_REQUIRED'
   /** The resource named in the path does not exist on this node. */
   | 'E_NOT_FOUND'
   /** The host did not supply the port this endpoint needs. */
@@ -44,6 +46,7 @@ const TITLES: Record<ControlProblemCode, string> = {
   E_UNKNOWN_ENDPOINT: 'Unknown endpoint',
   E_METHOD_NOT_ALLOWED: 'Method not allowed',
   E_SCOPE_DENIED: 'Insufficient scope',
+  E_SUPERADMIN_REQUIRED: 'SuperAdmin required',
   E_NOT_FOUND: 'Resource not found',
   E_CAPABILITY_GAP: 'Capability not registered',
   E_NOT_READY: 'Subsystem not running',

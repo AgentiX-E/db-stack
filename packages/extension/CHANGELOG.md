@@ -15,6 +15,16 @@ release even when nothing runs.
   activation value `activate` returned, so an extension can close pools, timers or
   watchers it opened. A version whose resources are process-lifetime omits it; a
   rejection is a reported release failure and does not revive the retired lease.
+- **Lifecycle hooks and resource scopes (IT-396).** `ExtensionModule<TContext>` gains the
+  optional hooks `beforeLoad`/`load`/`afterLoad`, `beforeStart`/`afterStart`,
+  `beforeStop`/`afterStop` and `beforeUnload`/`unload`/`afterUnload`. Each hook receives an
+  `ExtensionLifecycleScope` (`slotId`, `version`, `phase`, `resources`) whose
+  `ExtensionResourceRegistryPort` lets the extension register `ExtensionResource` entries
+  (pools, handles, timers, subscriptions) for deterministic release when the scope ends.
+  New types: `ExtensionLifecyclePhase`, `ExtensionResourceKind`, `ExtensionResource`,
+  `ExtensionResourceView`, `ExtensionResourceFailure`, `ExtensionResourceRelease` and
+  `ExtensionResourceRegistryPort`. Every new hook is optional, so a host that calls only
+  `activate` and `deactivate` stays correct.
 
 ## [3.2.0] — 2026-12-24
 

@@ -1,7 +1,7 @@
 /**
  * The control-plane surface, as data.
  *
- * Fifty-three privileged endpoints, each with a stable identifier, a method, a
+ * Sixty-six privileged endpoints, each with a stable identifier, a method, a
  * path, an idempotency promise and a scope. This module holds no server and no
  * handler: it is the contract, and everything else — the router, the HTTP face,
  * the generated OpenAPI document, the operator reference — is derived from it.
@@ -22,14 +22,14 @@
  */
 
 /** Who may call an endpoint. Enforced at the listener, declared here. */
-export type ControlScope = 'read' | 'admin' | 'audit';
+export type ControlScope = 'read' | 'admin' | 'audit' | 'superadmin';
 
 /** HTTP methods the control surface uses. */
 export type ControlMethod = 'GET' | 'POST' | 'PUT' | 'DELETE';
 
 /** One endpoint of the control plane. */
 export interface ControlRoute {
-  /** Stable identifier, `C-01` … `C-53`. Never reused, never renumbered. */
+  /** Stable identifier, `C-01` … `C-66`. Never reused, never renumbered. */
   readonly id: string;
   readonly method: ControlMethod;
   readonly path: string;
@@ -531,6 +531,123 @@ export const CONTROL_ROUTES: readonly ControlRoute[] = [
     summary: 'Roll back one rolling-upgrade plan and report the resulting node states.',
     response:
       'planId, phase, totalNodes, upgradedNodes, failedNodes, rolledBackNodes, totalBatches, completedBatches, startedAt, completedAt, durationMs, error, batches, events',
+  },
+  {
+    id: 'C-54',
+    method: 'GET',
+    path: '/control/extension-slots',
+    idempotent: true,
+    scope: 'read',
+    summary: 'Every extension slot lifecycle snapshot on this node.',
+    response: 'slotId, state, version, activeVersion, standbyVersion, installedVersions, resources, busy',
+  },
+  {
+    id: 'C-55',
+    method: 'GET',
+    path: '/control/extensions/{slotId}',
+    idempotent: true,
+    scope: 'read',
+    summary: 'One extension slot lifecycle snapshot, including the resources it holds.',
+    response: 'slotId, state, version, activeVersion, standbyVersion, installedVersions, resources, busy',
+  },
+  {
+    id: 'C-56',
+    method: 'POST',
+    path: '/control/extensions/{slotId}/install',
+    idempotent: true,
+    scope: 'superadmin',
+    summary: 'Download, verify and unpack one extension version into its slot directory.',
+    response: 'slotId, state, version, activeVersion, standbyVersion, installedVersions, resources, busy',
+  },
+  {
+    id: 'C-57',
+    method: 'POST',
+    path: '/control/extensions/{slotId}/load',
+    idempotent: true,
+    scope: 'superadmin',
+    summary: 'Run the standby load lifecycle for one installed extension version.',
+    response: 'slotId, state, version, activeVersion, standbyVersion, installedVersions, resources, busy',
+  },
+  {
+    id: 'C-58',
+    method: 'POST',
+    path: '/control/extensions/{slotId}/start',
+    idempotent: true,
+    scope: 'superadmin',
+    summary: 'Start one extension version, loading it first when it is not in standby.',
+    response: 'slotId, state, version, activeVersion, standbyVersion, installedVersions, resources, busy',
+  },
+  {
+    id: 'C-59',
+    method: 'POST',
+    path: '/control/extensions/{slotId}/stop',
+    idempotent: true,
+    scope: 'superadmin',
+    summary: 'Stop one active extension version, releasing its serving resources.',
+    response: 'slotId, state, version, activeVersion, standbyVersion, installedVersions, resources, busy',
+  },
+  {
+    id: 'C-60',
+    method: 'POST',
+    path: '/control/extensions/{slotId}/unload',
+    idempotent: true,
+    scope: 'superadmin',
+    summary: 'Unload one standby extension version, releasing its standby resources.',
+    response: 'slotId, state, version, activeVersion, standbyVersion, installedVersions, resources, busy',
+  },
+  {
+    id: 'C-61',
+    method: 'POST',
+    path: '/control/extensions/{slotId}/restart',
+    idempotent: false,
+    scope: 'superadmin',
+    summary: 'Re-run the lifecycle hooks of the current state with a fresh resource scope.',
+    response: 'slotId, state, version, activeVersion, standbyVersion, installedVersions, resources, busy',
+  },
+  {
+    id: 'C-62',
+    method: 'POST',
+    path: '/control/extensions/{slotId}/uninstall',
+    idempotent: true,
+    scope: 'superadmin',
+    summary: 'Remove one installed extension version that is neither loaded nor active.',
+    response: 'slotId, state, version, activeVersion, standbyVersion, installedVersions, resources, busy',
+  },
+  {
+    id: 'C-63',
+    method: 'POST',
+    path: '/control/extensions/{slotId}/rolling-update',
+    idempotent: true,
+    scope: 'superadmin',
+    summary: 'Load a new extension version in standby, collect node confirmations and promote when ready.',
+    response: 'slotId, version, verdict, promoted, snapshot',
+  },
+  {
+    id: 'C-64',
+    method: 'GET',
+    path: '/control/extensions/{slotId}/rollouts',
+    idempotent: true,
+    scope: 'read',
+    summary: 'Every rollout confirmation ledger entry for one extension slot.',
+    response: 'slotId, version, policy, phase, nodes, confirmed, failed, missing, ready, reason',
+  },
+  {
+    id: 'C-65',
+    method: 'GET',
+    path: '/control/extensions/{slotId}/rollouts/{version}',
+    idempotent: true,
+    scope: 'read',
+    summary: 'The current verdict of one extension rollout.',
+    response: 'slotId, version, policy, phase, nodes, confirmed, failed, missing, ready, reason',
+  },
+  {
+    id: 'C-66',
+    method: 'POST',
+    path: '/control/extensions/{slotId}/rollouts/{version}/report',
+    idempotent: true,
+    scope: 'superadmin',
+    summary: 'Record one node confirmation for an extension rollout.',
+    response: 'slotId, version, policy, phase, nodes, confirmed, failed, missing, ready, reason',
   },
 ];
 

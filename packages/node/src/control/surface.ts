@@ -1,9 +1,9 @@
 /**
  * The handlers behind the contract.
  *
- * `controlApi.ts` says fifty-three endpoints exist and what each promises.
+ * `controlApi.ts` says sixty-six endpoints exist and what each promises.
  * `ControlServer` serves them over a socket. This module is the third piece: for
- * each of the fifty endpoints that is not a listener built-in, one
+ * each of the sixty-three endpoints that is not a listener built-in, one
  * function that turns a request into an answer through a host port.
  *
  * The rules every handler follows, without exception:
@@ -32,6 +32,7 @@ import type {
   AuditQuery,
   BurstOptions,
   ControlHostPorts,
+  ExtensionLifecycleSnapshot,
   JsonRecord,
   LinearizabilityInput,
   PersistenceOptions,
@@ -150,6 +151,41 @@ function stringField(body: JsonRecord, key: string, instance: string): Outcome<s
   return { ok: true, value };
 }
 
+/** An optional non-empty string field. */
+function optionalStringField(body: JsonRecord, key: string, instance: string): Outcome<string | undefined> {
+  const value = body[key];
+  if (value === undefined) return { ok: true, value: undefined };
+  if (typeof value !== 'string' || value.length === 0) {
+    return { ok: false, reply: malformed(`"${key}" must be a non-empty string`, instance) };
+  }
+  return { ok: true, value };
+}
+
+/** A version-only lifecycle action: path parameter plus a body that names the version. */
+async function actionOnVersion(
+  context: ControlRequestContext,
+  member:
+    | ((
+        slotId: string,
+        version: string,
+      ) => ExtensionLifecycleSnapshot | null | Promise<ExtensionLifecycleSnapshot | null>)
+    | undefined,
+  capability: string,
+): Promise<ControlReply> {
+  const action = requireMember(member, capability, instanceOf(context));
+  if (!action.ok) return action.reply;
+  const slotId = pathParameter(context, 'slotId');
+  if (!slotId.ok) return slotId.reply;
+  const body = objectBody(context, true);
+  if (!body.ok) return body.reply;
+  const instance = instanceOf(context);
+  const version = stringField(body.value, 'version', instance);
+  if (!version.ok) return version.reply;
+  const snapshot = await action.value(slotId.value, version.value);
+  if (snapshot === null) return absent('extension slot', slotId.value, instance);
+  return { body: snapshot };
+}
+
 /**
  * A non-empty array field whose elements must all be non-empty strings.
  *
@@ -215,7 +251,7 @@ interface EndpointHandler {
 }
 
 /**
- * The fifty handlers, in identifier order.
+ * The sixty-three handlers, in identifier order.
  *
  * The capability sits next to the code that uses it, so an endpoint whose port
  * is renamed fails to compile in the same place its refusal text would have
@@ -982,6 +1018,218 @@ const ENDPOINTS: readonly EndpointHandler[] = [
       return { body: snapshot };
     },
   },
+  {
+    id: 'C-54',
+    capability: 'extensionLifecycle.list',
+    handle: async (context, ports) => {
+      const list = requireMember(ports.extensionLifecycle?.list, 'extensionLifecycle.list', instanceOf(context));
+      if (!list.ok) return list.reply;
+      return { body: await list.value() };
+    },
+  },
+  {
+    id: 'C-55',
+    capability: 'extensionLifecycle.get',
+    handle: async (context, ports) => {
+      const get = requireMember(ports.extensionLifecycle?.get, 'extensionLifecycle.get', instanceOf(context));
+      if (!get.ok) return get.reply;
+      const slotId = pathParameter(context, 'slotId');
+      if (!slotId.ok) return slotId.reply;
+      const snapshot = await get.value(slotId.value);
+      if (snapshot === null) return absent('extension slot', slotId.value, instanceOf(context));
+      return { body: snapshot };
+    },
+  },
+  {
+    id: 'C-56',
+    capability: 'extensionLifecycle.install',
+    handle: async (context, ports) => {
+      const install = requireMember(
+        ports.extensionLifecycle?.install,
+        'extensionLifecycle.install',
+        instanceOf(context),
+      );
+      if (!install.ok) return install.reply;
+      const slotId = pathParameter(context, 'slotId');
+      if (!slotId.ok) return slotId.reply;
+      const body = objectBody(context, true);
+      if (!body.ok) return body.reply;
+      const instance = instanceOf(context);
+      const version = stringField(body.value, 'version', instance);
+      if (!version.ok) return version.reply;
+      const packageName = optionalStringField(body.value, 'packageName', instance);
+      if (!packageName.ok) return packageName.reply;
+      const registry = optionalStringField(body.value, 'registry', instance);
+      if (!registry.ok) return registry.reply;
+      const entry = optionalStringField(body.value, 'entry', instance);
+      if (!entry.ok) return entry.reply;
+      const snapshot = await install.value(slotId.value, {
+        version: version.value,
+        ...(packageName.value === undefined ? {} : { packageName: packageName.value }),
+        ...(registry.value === undefined ? {} : { registry: registry.value }),
+        ...(entry.value === undefined ? {} : { entry: entry.value }),
+      });
+      if (snapshot === null) return absent('extension slot', slotId.value, instance);
+      return { body: snapshot };
+    },
+  },
+  {
+    id: 'C-57',
+    capability: 'extensionLifecycle.load',
+    handle: (context, ports) => actionOnVersion(context, ports.extensionLifecycle?.load, 'extensionLifecycle.load'),
+  },
+  {
+    id: 'C-58',
+    capability: 'extensionLifecycle.start',
+    handle: (context, ports) => actionOnVersion(context, ports.extensionLifecycle?.start, 'extensionLifecycle.start'),
+  },
+  {
+    id: 'C-59',
+    capability: 'extensionLifecycle.stop',
+    handle: (context, ports) => actionOnVersion(context, ports.extensionLifecycle?.stop, 'extensionLifecycle.stop'),
+  },
+  {
+    id: 'C-60',
+    capability: 'extensionLifecycle.unload',
+    handle: (context, ports) => actionOnVersion(context, ports.extensionLifecycle?.unload, 'extensionLifecycle.unload'),
+  },
+  {
+    id: 'C-61',
+    capability: 'extensionLifecycle.restart',
+    handle: async (context, ports) => {
+      const restart = requireMember(
+        ports.extensionLifecycle?.restart,
+        'extensionLifecycle.restart',
+        instanceOf(context),
+      );
+      if (!restart.ok) return restart.reply;
+      const slotId = pathParameter(context, 'slotId');
+      if (!slotId.ok) return slotId.reply;
+      const body = objectBody(context, false);
+      if (!body.ok) return body.reply;
+      const instance = instanceOf(context);
+      const version = optionalStringField(body.value, 'version', instance);
+      if (!version.ok) return version.reply;
+      const snapshot = await restart.value(slotId.value, version.value);
+      if (snapshot === null) return absent('extension slot', slotId.value, instance);
+      return { body: snapshot };
+    },
+  },
+  {
+    id: 'C-62',
+    capability: 'extensionLifecycle.uninstall',
+    handle: (context, ports) =>
+      actionOnVersion(context, ports.extensionLifecycle?.uninstall, 'extensionLifecycle.uninstall'),
+  },
+  {
+    id: 'C-63',
+    capability: 'extensionLifecycle.rollingUpdate',
+    handle: async (context, ports) => {
+      const rollingUpdate = requireMember(
+        ports.extensionLifecycle?.rollingUpdate,
+        'extensionLifecycle.rollingUpdate',
+        instanceOf(context),
+      );
+      if (!rollingUpdate.ok) return rollingUpdate.reply;
+      const slotId = pathParameter(context, 'slotId');
+      if (!slotId.ok) return slotId.reply;
+      const body = objectBody(context, true);
+      if (!body.ok) return body.reply;
+      const instance = instanceOf(context);
+      const version = stringField(body.value, 'version', instance);
+      if (!version.ok) return version.reply;
+      const nodes = stringArrayField(body.value, 'nodes', instance);
+      if (!nodes.ok) return nodes.reply;
+      const policyValue = body.value['policy'];
+      if (policyValue !== undefined && policyValue !== 'all' && policyValue !== 'quorum') {
+        return malformed('"policy" must be "all" or "quorum"', instance);
+      }
+      const packageName = optionalStringField(body.value, 'packageName', instance);
+      if (!packageName.ok) return packageName.reply;
+      const registry = optionalStringField(body.value, 'registry', instance);
+      if (!registry.ok) return registry.reply;
+      const entry = optionalStringField(body.value, 'entry', instance);
+      if (!entry.ok) return entry.reply;
+      const outcome = await rollingUpdate.value(slotId.value, {
+        version: version.value,
+        nodes: [...nodes.value],
+        ...(policyValue === undefined ? {} : { policy: policyValue }),
+        ...(packageName.value === undefined ? {} : { packageName: packageName.value }),
+        ...(registry.value === undefined ? {} : { registry: registry.value }),
+        ...(entry.value === undefined ? {} : { entry: entry.value }),
+      });
+      if (outcome === null) return absent('extension slot', slotId.value, instance);
+      return { body: outcome };
+    },
+  },
+  {
+    id: 'C-64',
+    capability: 'extensionLifecycle.rollouts',
+    handle: async (context, ports) => {
+      const rollouts = requireMember(
+        ports.extensionLifecycle?.rollouts,
+        'extensionLifecycle.rollouts',
+        instanceOf(context),
+      );
+      if (!rollouts.ok) return rollouts.reply;
+      const slotId = pathParameter(context, 'slotId');
+      if (!slotId.ok) return slotId.reply;
+      const entries = await rollouts.value(slotId.value);
+      if (entries === null) return absent('extension slot', slotId.value, instanceOf(context));
+      return { body: entries };
+    },
+  },
+  {
+    id: 'C-65',
+    capability: 'extensionLifecycle.rollout',
+    handle: async (context, ports) => {
+      const rollout = requireMember(
+        ports.extensionLifecycle?.rollout,
+        'extensionLifecycle.rollout',
+        instanceOf(context),
+      );
+      if (!rollout.ok) return rollout.reply;
+      const slotId = pathParameter(context, 'slotId');
+      if (!slotId.ok) return slotId.reply;
+      const version = pathParameter(context, 'version');
+      if (!version.ok) return version.reply;
+      const verdict = await rollout.value(slotId.value, version.value);
+      if (verdict === null) return absent('extension rollout', `${slotId.value}@${version.value}`, instanceOf(context));
+      return { body: verdict };
+    },
+  },
+  {
+    id: 'C-66',
+    capability: 'extensionLifecycle.reportRollout',
+    handle: async (context, ports) => {
+      const report = requireMember(
+        ports.extensionLifecycle?.reportRollout,
+        'extensionLifecycle.reportRollout',
+        instanceOf(context),
+      );
+      if (!report.ok) return report.reply;
+      const slotId = pathParameter(context, 'slotId');
+      if (!slotId.ok) return slotId.reply;
+      const version = pathParameter(context, 'version');
+      if (!version.ok) return version.reply;
+      const body = objectBody(context, true);
+      if (!body.ok) return body.reply;
+      const instance = instanceOf(context);
+      const nodeId = stringField(body.value, 'nodeId', instance);
+      if (!nodeId.ok) return nodeId.reply;
+      const ok = body.value['ok'];
+      if (typeof ok !== 'boolean') return malformed('"ok" must be a boolean', instance);
+      const reason = optionalStringField(body.value, 'reason', instance);
+      if (!reason.ok) return reason.reply;
+      const verdict = await report.value(slotId.value, version.value, {
+        nodeId: nodeId.value,
+        ok,
+        ...(reason.value === undefined ? {} : { reason: reason.value }),
+      });
+      if (verdict === null) return absent('extension rollout', `${slotId.value}@${version.value}`, instance);
+      return { body: verdict };
+    },
+  },
 ];
 
 /**
@@ -998,7 +1246,7 @@ export const CONTROL_CAPABILITIES: Readonly<Record<string, string>> = Object.fre
  * Build the handler map for a host.
  *
  * The result is keyed by route id and is installed by `ControlServer` when the
- * host supplies ports. A host that supplies `{}` gets fifty handlers
+ * host supplies ports. A host that supplies `{}` gets sixty-three handlers
  * that all refuse by name, which is the honest answer: the endpoints exist, the
  * capabilities do not.
  */

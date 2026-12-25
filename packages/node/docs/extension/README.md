@@ -15,6 +15,15 @@ anywhere reports the difference.
 | `ExtensionContext`              | type     | The host's registries plus the process store                                          |
 | `createExtensionContext`        | function | Builds the context; the host passes the instances it owns                             |
 | `loadExtension`                 | function | Scans, refuses, activates and returns `dispose()` for resources                       |
+| `importExtension`               | function | Scans, refuses and evaluates a module without activating it                           |
+| `ExtensionResourceTracker`      | class    | Per-slot/version/phase resource scopes, released in reverse registration order        |
+| `ExtensionResourceError`        | class    | `E_RESOURCE_SCOPE_CLOSED` or `E_RESOURCE_DUPLICATE`                                   |
+| `NpmExtensionDownloader`        | class    | Default npm-registry downloader: multi-registry, auth, integrity, safe tar extraction |
+| `ExtensionDownloadError`        | class    | Named download refusals (`E_EXTENSION_*`)                                             |
+| `ExtensionRolloutCoordinator`   | class    | Rollout confirmation ledger with `all` / `quorum` policy                              |
+| `ExtensionRolloutError`         | class    | Named ledger refusals (`E_ROLLOUT_*`)                                                 |
+| `ExtensionLifecycleManager`     | class    | Drives install → load → start → stop → unload → uninstall and rolling updates         |
+| `ExtensionLifecycleError`       | class    | Named lifecycle refusals (`E_LIFECYCLE_*`)                                            |
 | `ExtensionReleaseWatcher`       | class    | Polls a shared release manifest and applies changed slots                             |
 | `parseExtensionReleaseManifest` | function | Validates a manifest and resolves each entry beside it                                |
 | `ExtensionReleaseManifestError` | class    | `E_EXTENSION_MANIFEST_UNREADABLE` / `E_EXTENSION_MANIFEST_INVALID`                    |
@@ -403,6 +412,109 @@ see the [extension upgrade guide](../../../../docs/user-guide/extension-upgrade.
   the timer (unref'd), `refresh()` serializes concurrent passes, and `stop()` is idempotent. Multiple
   host processes watching the same file apply the same declared version to their own in-process copy;
   the file is the coordination point.
+
+---
+
+## Lifecycle contract, tracked resources and package downloads
+
+The lifecycle hooks an extension may export are declared once in `@agentix-e/db-extension`
+(`ExtensionLifecycleScope`, `ExtensionResourceRegistryPort`, `ExtensionLifecyclePhase`): a host that calls only
+`activate`/`deactivate` remains correct, and a host that wants deterministic release drives the full sequence.
+
+### Phases, hooks and scopes
+
+`ExtensionLifecycleManager` owns one record per slot and drives these ordered phases:
+
+| Phase    | Hooks in order                                    | Scope held                    | State after success |
+| -------- | ------------------------------------------------- | ----------------------------- | ------------------- |
+| `load`   | `beforeLoad` → `load` → `afterLoad`               | standby (shared with unload)  | `loaded`            |
+| `start`  | `beforeStart` → `activate` → `afterStart`         | serving (shared with stop)    | `active`            |
+| `stop`   | `beforeStop` → `deactivate` → `afterStop`         | serving scope is released     | `loaded`            |
+| `unload` | `beforeUnload` → `unload` → `afterUnload`         | standby scope is released     | `installed`         |
+
+`install(slotId, { version, packageName?, registry?, entry? })` downloads and unpacks a version into
+`<rootDirectory>/<slotId>/<version>`; `uninstall(slotId, version)` removes a version that is neither loaded nor
+active. `restart(slotId, version?)` re-runs the hooks of the current state with a fresh resource scope: an
+active version is stopped and started again, a standby version is unloaded and loaded again. Every action runs
+under a per-slot busy guard — a concurrent action on the same slot throws `ExtensionLifecycleError` with
+`E_LIFECYCLE_IN_PROGRESS`.
+
+Every hook receives `(context, scope)` (and the value the paired hook produced where there is one). `scope` names
+the slot, the version, the phase and a `resources` registry bound to that phase's scope. A resource registered
+through `scope.resources.register({ name, kind, release })` is released by the host when the scope ends, even on
+an error path the module did not anticipate:
+
+- load and unload share the **standby** scope: a pool registered in `load` survives `stop` and is released by
+  `unload` (or by a failed `load` cleanup);
+- start and stop share the **serving** scope: a timer registered in `start` is released by `stop` and by a
+  `restart`;
+- `ExtensionResourceTracker` keeps the scopes keyed by slot, version and phase, invokes releases in reverse
+  registration order, collects every failure as `ExtensionResourceFailure` and closes a scope after release so a
+  later hook gets a fresh one. Registering a duplicate name or using a closed scope throws
+  `ExtensionResourceError`.
+
+When a hook throws, the manager releases the affected scope, runs `deactivate` when activation had already
+completed, emits `resource_release_failed` with the failures, emits the phase's `*_failed` event and rethrows the
+original error (a hook refusal is `ExtensionLifecycleError` with `E_LIFECYCLE_HOOK_FAILED`, carrying `hook`,
+`phase` and `cause`). The refusal of a load that completed before `afterLoad` also runs the module's `unload`
+hook; an unload or deactivate failure during cleanup is swallowed so the original failure is the one reported.
+`ExtensionLifecycleManager` also records an event trail (`events()`) with `install_started`/`installed`/
+`install_failed`, the load/start/stop/unload and uninstall events, `resource_release_failed` and the rollout
+events; `snapshot(slotId)` answers `{ slotId, state, version?, activeVersion?, standbyVersion?, installedVersions,
+resources, busy }` and `list()` answers every slot.
+
+### Downloading packages: `NpmExtensionDownloader`
+
+`ExtensionDownloader` is the pluggable port: `download(ref, { rootDirectory })` returns `DownloadedExtension`
+with `directory` and `entry`, and an optional `remove(directory)` lets `uninstall` use the downloader's own
+removal. The default `NpmExtensionDownloader` is configured with `registries: NpmRegistryConfig[]` and an
+optional `defaultRegistry` (by name or URL):
+
+- `NpmRegistryConfig` carries `name?`, `url`, `scope?` and `auth?`; `NpmRegistryAuth` is `{ type: 'bearer',
+  token }` or `{ type: 'basic', username, password }`. The registry is selected by an explicit `registry` on the
+  request (name or URL), else by a package-name scope (`@scope`), else `defaultRegistry`.
+- Credentials are sent to the packument request and to the tarball request only when the tarball is on the
+  same origin as the registry; a tarball on another host never receives the registry token.
+- The packument's `dist.integrity` (`sha512-` or `sha256-`, preferring sha512) is verified over the downloaded
+  bytes before unpacking; missing or unsupported integrity is refused. The tarball is bounded by
+  `maxTarballBytes` (default 64 MiB), gunzipped and parsed as tar including pax `path` records, long name/prefix
+  fields and directory entries. Paths are normalised under `package/`: anything outside it, with `..`, a
+  backslash or a NUL is refused. The extracted `package.json` must declare the requested name and version, and
+  the entry (explicit `entry`, else `module`, else `main`) must resolve inside the package and exist.
+- Failures are `ExtensionDownloadError` with one of `E_EXTENSION_REGISTRY_NOT_FOUND`,
+  `E_EXTENSION_PACKAGE_NOT_FOUND`, `E_EXTENSION_VERSION_NOT_FOUND`, `E_EXTENSION_INTEGRITY_MISSING`,
+  `E_EXTENSION_INTEGRITY_MISMATCH`, `E_EXTENSION_TARBALL_FETCH_FAILED`, `E_EXTENSION_TARBALL_TOO_LARGE`,
+  `E_EXTENSION_TARBALL_INVALID`, `E_EXTENSION_TARBALL_UNSAFE`, `E_EXTENSION_MANIFEST_INVALID`,
+  `E_EXTENSION_PACKAGE_MISMATCH`, `E_EXTENSION_ENTRY_MISSING`, `E_EXTENSION_ENTRY_OUTSIDE`,
+  `E_EXTENSION_REGISTRY_FAILED` or `E_EXTENSION_PATH_UNSAFE`. Staging is done in a temporary directory inside
+  `rootDirectory` and renamed into place only after every check passes; a failure removes the staging directory
+  and leaves an existing installation untouched.
+
+### Coordinating a rollout: `ExtensionRolloutCoordinator`
+
+`rollingUpdate(slotId, { version, nodes, policy?, ...installFields })` loads the new version in standby on this
+node, records this node's confirmation and promotes only when the policy is satisfied. `ExtensionRolloutPolicy`
+is `'all'` (every listed node confirmed) or `'quorum'` (strict majority). The ledger is driven through
+`IExtensionRolloutCoordinator` and `ExtensionRolloutCoordinator`:
+
+- `open({ slotId, version, nodes, policy? })` starts a ledger in phase `collecting`;
+- `report(slotId, version, nodeId, ok, reason?)` records a confirmation or refusal and yields `ready` when enough
+  nodes confirmed or `failed` when enough refused;
+- `promote(slotId, version)` is allowed only from `ready` and is idempotent; `fail` marks a ledger failed;
+  `verdict` and `list` read the ledger. Refusals are `ExtensionRolloutError` with `E_ROLLOUT_INVALID_TARGET`,
+  `E_ROLLOUT_DUPLICATE`, `E_ROLLOUT_UNKNOWN`, `E_ROLLOUT_NODE_UNKNOWN`, `E_ROLLOUT_CLOSED` or
+  `E_ROLLOUT_NOT_READY`.
+
+Promotion starts the new version first and then stops and unloads the previous active version; if retiring the
+old version fails, the old version's remaining resources are released through `releaseAll` and the rollout is
+marked failed with the reason. A node that joins a rollout already promoted installs and loads the version
+locally and promotes its own copy without re-opening the ledger. `reportRollout(slotId, version, nodeId, ok,
+reason?)` records another node's confirmation without driving the local lifecycle, so every host process can
+confirm its own load while one process drives the promotion.
+
+The control-plane adapter `extensionLifecyclePort({ manager })` exposes the whole manager through
+`C-54` … `C-66` (see the [control reference](../control/README.md)); the SuperAdmin gate is the
+only authorization for its mutating routes.
 
 ---
 

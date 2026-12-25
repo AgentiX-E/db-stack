@@ -709,19 +709,23 @@ function describeReach(reach: CoreImport): string {
 }
 
 /**
- * Refuse the extension, or activate it with the host's context.
+ * Refuse the extension, or evaluate it and hand back its module namespace.
  *
  * The order matters and is asserted: the source is read and the specifiers are
  * scanned *before* `importModule`, so a refused extension is never evaluated and
  * never reaches its first side effect. The contract check sits between the two, for
  * the same reason and with the same claim: a mismatched declaration is a refusal, not
  * a warning that arrives after the extension has registered half of what it owns.
+ *
+ * What this deliberately stops short of is calling `activate`: a host that drives the
+ * lifecycle contract runs `beforeLoad`/`load`/`afterLoad` first, then decides when to
+ * start. `loadExtension` is the shorthand that imports and activates in one call.
  */
-export async function loadExtension(
+export async function importExtension(
   entry: string,
   context: ExtensionContext,
   io: Partial<IExtensionIo> = {},
-): Promise<LoadedExtension> {
+): Promise<Record<string, unknown>> {
   const readSource = io.readSource ?? nodeIo.readSource;
   const importModule = io.importModule ?? nodeIo.importModule;
 
@@ -776,6 +780,22 @@ export async function loadExtension(
       `${entry} exports no activate(context) function, so the host has nothing to hand its context to`,
     );
   }
+  return module;
+}
+
+/**
+ * Refuse the extension, or activate it with the host's context.
+ *
+ * Importing and activating are two halves so that a host driving the lifecycle
+ * contract can run `beforeLoad`/`load`/`afterLoad` before anything is activated;
+ * this function is the shorthand that does both back to back.
+ */
+export async function loadExtension(
+  entry: string,
+  context: ExtensionContext,
+  io: Partial<IExtensionIo> = {},
+): Promise<LoadedExtension> {
+  const module = await importExtension(entry, context, io);
   const activate = module['activate'];
 
   try {

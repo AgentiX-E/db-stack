@@ -188,11 +188,107 @@ export interface ExtensionStorePort {
 }
 
 /**
+ * The phases a host can drive an extension through after it is installed.
+ *
+ * `load` prepares a version in standby without serving traffic; `start` turns it
+ * on; `stop` releases what serving opened; `unload` releases what standby opened
+ * and leaves the installed files in place for a later load. Installation and
+ * removal belong to the host's lifecycle manager, not to the module.
+ */
+export type ExtensionLifecyclePhase = "load" | "start" | "stop" | "unload";
+
+/** The kinds of host resource an extension may ask the host to track and release. */
+export type ExtensionResourceKind =
+  "pool" | "handle" | "timer" | "subscription" | "other";
+
+/**
+ * One resource an extension opens, handed to the host so the host can close it
+ * on stop, unload or restart even when the module's own cleanup path is missed.
+ */
+export interface ExtensionResource {
+  /** Unique within one version and phase; the handle a later release names. */
+  readonly name: string;
+  readonly kind: ExtensionResourceKind;
+  /** Close the resource. Must be safe to call once; the host calls it at most once. */
+  readonly release: () => void | Promise<void>;
+}
+
+/** One resource currently held by a phase scope. */
+export interface ExtensionResourceView {
+  readonly name: string;
+  readonly kind: ExtensionResourceKind;
+  /** The lifecycle phase whose scope the resource was registered in. */
+  readonly phase: ExtensionLifecyclePhase;
+  /** When it was registered, on the host's clock. */
+  readonly registeredAt: number;
+}
+
+/** One resource release that failed, with the reason the host recorded. */
+export interface ExtensionResourceFailure {
+  readonly name: string;
+  readonly message: string;
+}
+
+/** The outcome of releasing every resource a scope holds. */
+export interface ExtensionResourceRelease {
+  readonly released: readonly string[];
+  readonly failures: readonly ExtensionResourceFailure[];
+}
+
+/**
+ * The resource registry a lifecycle hook closes over.
+ *
+ * The host binds one registry to a slot, a version and a phase. Registering a
+ * resource makes the host responsible for releasing it when that phase ends, so
+ * a pool, timer or handle released through this port cannot be forgotten on an
+ * error path the module did not anticipate.
+ */
+export interface ExtensionResourceRegistryPort {
+  /** Track one resource; a duplicate name or a closed scope is refused. */
+  register(resource: ExtensionResource): void;
+  /** Release one named resource; `false` when it was not held. */
+  release(name: string): Promise<boolean>;
+  /** Release every resource still held, in reverse registration order. */
+  releaseAll(): Promise<ExtensionResourceRelease>;
+  /** Resources currently held by this scope. */
+  list(): readonly ExtensionResourceView[];
+  /** How many resources this scope holds. */
+  readonly size: number;
+}
+
+/**
+ * What every lifecycle hook receives besides the host's context.
+ *
+ * `resources` belongs to the half of the lifecycle the phase names: `load` and
+ * `unload` share the standby scope, `start` and `stop` share the serving scope.
+ * A resource registered during `load` survives `stop` and is released by
+ * `unload`; a resource registered during `start` is released by `stop` (and by
+ * a restart before it registers the replacements).
+ */
+export interface ExtensionLifecycleScope {
+  readonly slotId: string;
+  readonly version: string;
+  /** The phase whose hook is running. */
+  readonly phase: ExtensionLifecyclePhase;
+  readonly resources: ExtensionResourceRegistryPort;
+}
+
+/**
  * What an extension module exports.
  *
- * `activate` is called once, with the host's context, before the host serves its
- * first request. What it returns is recorded and handed back to the host, which is
- * how an extension exposes the slot it took without a second registry.
+ * `activate` is called once per start, with the host's context, before the host
+ * serves its first request. What it returns is recorded and handed back to the
+ * host, which is how an extension exposes the slot it took without a second
+ * registry.
+ *
+ * The optional hooks around it are the coarse lifecycle contract: `beforeLoad`
+ * / `load` / `afterLoad` prepare a version in standby, `beforeStart` /
+ * `afterStart` bracket `activate`, `beforeStop` / `afterStop` bracket
+ * `deactivate`, and `beforeUnload` / `unload` / `afterUnload` release standby
+ * state. A host that drives them through its lifecycle manager passes a
+ * {@link ExtensionLifecycleScope} so every resource the hook opens can be
+ * registered and released deterministically. A host that calls only `activate`
+ * and `deactivate` remains correct: every new hook is optional.
  *
  * Generic over the context because the context carries the host's own registries,
  * whose types are implementation detail and cannot live in a package that must stay
@@ -202,7 +298,7 @@ export interface ExtensionStorePort {
 export interface ExtensionModule<TContext> {
   activate(context: TContext): unknown;
   /**
-   * Release what `activate` opened when the host retires this version.
+   * Release what `activate` opened when the host retires or stops this version.
    *
    * Optional: a version whose resources are process-lifetime has nothing to release.
    * The host calls it once, after the last live reference has drained, with the same
@@ -210,4 +306,54 @@ export interface ExtensionModule<TContext> {
    * release failure; the lease has already moved on.
    */
   deactivate?(context: TContext, activation: unknown): void | Promise<void>;
+  /** Run before the module's standby `load` hook. */
+  beforeLoad?(
+    context: TContext,
+    scope: ExtensionLifecycleScope,
+  ): void | Promise<void>;
+  /** Prepare standby state for a loaded version. */
+  load?(context: TContext, scope: ExtensionLifecycleScope): unknown;
+  /** Run after the module's standby `load` hook, with what it returned. */
+  afterLoad?(
+    context: TContext,
+    scope: ExtensionLifecycleScope,
+    loaded: unknown,
+  ): void | Promise<void>;
+  /** Run before `activate`. */
+  beforeStart?(
+    context: TContext,
+    scope: ExtensionLifecycleScope,
+  ): void | Promise<void>;
+  /** Run after `activate`, with what it returned. */
+  afterStart?(
+    context: TContext,
+    scope: ExtensionLifecycleScope,
+    activation: unknown,
+  ): void | Promise<void>;
+  /** Run before `deactivate`, with the activation it will release. */
+  beforeStop?(
+    context: TContext,
+    scope: ExtensionLifecycleScope,
+    activation: unknown,
+  ): void | Promise<void>;
+  /** Run after `deactivate`. */
+  afterStop?(
+    context: TContext,
+    scope: ExtensionLifecycleScope,
+  ): void | Promise<void>;
+  /** Run before the module's `unload` hook. */
+  beforeUnload?(
+    context: TContext,
+    scope: ExtensionLifecycleScope,
+  ): void | Promise<void>;
+  /** Release standby state; the installed files remain for a later load. */
+  unload?(
+    context: TContext,
+    scope: ExtensionLifecycleScope,
+  ): void | Promise<void>;
+  /** Run after the module's `unload` hook. */
+  afterUnload?(
+    context: TContext,
+    scope: ExtensionLifecycleScope,
+  ): void | Promise<void>;
 }

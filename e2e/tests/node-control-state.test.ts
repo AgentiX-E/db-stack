@@ -31,7 +31,7 @@
  *
  * Why a process
  * -------------
- * `packages/node/src/control` already proves the surface: 53 routes, the problem
+ * `packages/node/src/control` already proves the surface: 66 routes, the problem
  * documents, the scope rules, mutual TLS. Every one of those cases holds the handler
  * table and the objects it reads in one hand, so none of them can see the failures
  * this suite exists for — a health answer derived from the wrong counter, a

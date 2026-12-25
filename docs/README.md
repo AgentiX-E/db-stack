@@ -63,7 +63,7 @@ deployment installs `db-node` and never loads the other two.
 | [user-guide/cluster.md](user-guide/cluster.md)                       | backend engineer          | Consensus, sharding, snapshots, PITR, sessions, watch              |
 | [user-guide/federation.md](user-guide/federation.md)                 | backend engineer          | Cross-DC replication, conflict resolution, anti-entropy            |
 | [user-guide/operations.md](user-guide/operations.md)                 | SRE / platform            | Health, backup, metrics, security, maintenance, upgrades           |
-| [user-guide/extension-upgrade.md](user-guide/extension-upgrade.md)   | host maintainer           | Two-version lease, one-call extension upgrade, C-47/C-48, limits    |
+| [user-guide/extension-upgrade.md](user-guide/extension-upgrade.md)   | host maintainer           | Two-version lease, one-call upgrade, lifecycle manager, registry downloader, C-47–C-66, limits    |
 | [user-guide/engine-adapters.md](user-guide/engine-adapters.md)       | database vendor, platform | Which contract must my engine implement?                           |
 | [user-guide/consumer-checklist.md](user-guide/consumer-checklist.md) | integrator, platform      | How do I verify an integration across a repository boundary?       |
 | [user-guide/production-runbook.md](user-guide/production-runbook.md) | on-call                   | Certificates, capacity, monitoring, failure handling, upgrades     |

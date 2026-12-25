@@ -54,11 +54,44 @@ gets the host's real types without the host's real package.
 
 ## What is in here, and what is not
 
-| Export                  | Kind | What it says                                                                              |
-| ----------------------- | ---- | ----------------------------------------------------------------------------------------- |
-| `ExtensionHostIdentity` | type | `name` and `version` of the process doing the loading                                     |
-| `ExtensionStorePort`    | type | The key/value surface an extension may rely on                                            |
-| `ExtensionModule`       | type | `activate(context)`, optional `deactivate(context, activation)`, generic over the context |
+| Export                           | Kind | What it says                                                                                         |
+| -------------------------------- | ---- | ---------------------------------------------------------------------------------------------------- |
+| `ExtensionHostIdentity`          | type | `name` and `version` of the process doing the loading                                                |
+| `ExtensionStorePort`             | type | The key/value surface an extension may rely on                                                       |
+| `ExtensionLifecyclePhase`        | type | `'load' \| 'start' \| 'stop' \| 'unload'`                                                            |
+| `ExtensionResourceKind`          | type | `'pool' \| 'handle' \| 'timer' \| 'subscription' \| 'other'`                                          |
+| `ExtensionResource`              | type | `{ name, kind, release }` handed to the host for deterministic release                               |
+| `ExtensionResourceView`          | type | One tracked resource: name, kind, phase and registration time                                        |
+| `ExtensionResourceFailure`       | type | One release that failed: `{ name, message }`                                                         |
+| `ExtensionResourceRelease`       | type | `{ released, failures }` returned by a scope release                                                 |
+| `ExtensionResourceRegistryPort`  | type | `register` / `release` / `releaseAll` / `list` / `size` bound to one phase scope                     |
+| `ExtensionLifecycleScope`        | type | `{ slotId, version, phase, resources }` passed to every lifecycle hook                               |
+| `ExtensionModule`                | type | `activate`, optional `deactivate` and the optional `before*` / `load` / `after*` / `unload` hooks    |
+
+## Lifecycle hooks and tracked resources
+
+A host may drive an extension through four phases, and each phase has hooks around its
+central action so a module can prepare, act and verify without owning the sequencing:
+
+| Phase    | Hooks in order                            | What the scope holds                                     |
+| -------- | ----------------------------------------- | -------------------------------------------------------- |
+| `load`   | `beforeLoad` → `load` → `afterLoad`       | standby: resources survive `stop` and release on unload  |
+| `start`  | `beforeStart` → `activate` → `afterStart` | serving: resources release on stop or restart            |
+| `stop`   | `beforeStop` → `deactivate` → `afterStop` | closes the serving scope                                 |
+| `unload` | `beforeUnload` → `unload` → `afterUnload` | closes the standby scope                                 |
+
+Every hook after `activate` and before the next `start` is optional. A hook receives the host's context and an
+`ExtensionLifecycleScope` naming the slot, version, phase and a `resources` registry. When a hook opens a pool,
+handle, timer or subscription it calls `scope.resources.register({ name, kind, release })`; the host binds one
+registry per slot, version and phase, calls `release` at most once in reverse registration order when the phase
+ends, and keeps the failure of a release rather than losing it. A duplicate resource name or a registration on
+a closed scope is refused by the host's tracker. `load` and `unload` share a scope; `start` and `stop` share a
+scope, so a resource opened while loading survives a stop and is closed by unload, while a serving resource is
+closed by stop and replaced on the next start.
+
+A host that only calls `activate` and optionally `deactivate` remains correct: `deactivate` is the coarse
+release alongside the finer scope release, and the new hooks never become required. Hooks that return a value
+(`load`, `activate`) hand it to the following hook (`afterLoad`, `afterStart`).
 
 Not here, on purpose:
 
@@ -99,7 +132,7 @@ nothing for this repository.
 
 ## Versioning
 
-The surface is three interfaces. A breaking change to any of them is a major version, because an extension
-compiled against the old shape is loaded by a host that hands it the new one, and the mismatch would be found
-at `activate` time rather than at install time. Additive fields are minor; an extension never constructs a
-value of these types, so a new optional member cannot break it.
+The surface is one module interface plus its supporting lifecycle types. A breaking change to any of them is
+a major version, because an extension compiled against the old shape is loaded by a host that hands it the new
+one, and the mismatch would be found at `activate` time rather than at install time. Additive fields and optional
+hooks are minor; an extension never constructs a value of these types, so a new optional member cannot break it.

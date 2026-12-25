@@ -24,10 +24,17 @@ import { auditStorePort, configWatcherPort, errorCataloguePort } from '../adapte
 import type { RollingUpgradePlan, RollingUpgradeStatus } from '../../rollingupgrade/interfaces/index.js';
 import { ConfigWatcher } from '../../configwatcher/impl/ConfigWatcher.js';
 import { InMemoryAuditStore } from '../../audit/impl/InMemoryAuditStore.js';
+import { SuperAdminGate } from '../../auth/identity/SuperAdminGate.js';
 import type {
   BurstOptions,
   ControlHostPorts,
   ExperimentRequest,
+  ExtensionInstallRequest,
+  ExtensionLifecycleRollingUpdateResult,
+  ExtensionLifecycleSnapshot,
+  ExtensionRollingUpdateRequest,
+  ExtensionRolloutReportRequest,
+  ExtensionRolloutVerdict,
   ExtensionUpgradeRequest,
   JsonRecord,
   PartitionRequest,
@@ -97,6 +104,10 @@ afterEach(async () => {
   while (servers.length > 0) await servers.pop()!.stop();
 });
 
+/** The gate and principal that let the lifecycle endpoints pass authorization. */
+const SUPER_ADMIN = new SuperAdminGate({ isSuperAdmin: (principalId) => principalId === 'root' });
+const ROOT_PRINCIPAL = (): string => 'root';
+
 const PARAMS: Readonly<Record<string, string>> = {
   faceId: 'edge-a',
   groupId: 'g1',
@@ -108,6 +119,7 @@ const PARAMS: Readonly<Record<string, string>> = {
   resourceId: 'table.orders',
   slotId: 'billing',
   planId: 'plan-1',
+  version: '2.0.0',
 };
 
 /** Substitute the template parameters of a route path. */
@@ -132,6 +144,14 @@ interface Observed {
   extensionRollback?: string;
   plan?: RollingUpgradePlan;
   upgradeAction?: string;
+  lifecycleInstall?: { readonly slotId: string; readonly request: ExtensionInstallRequest };
+  lifecycleAction?: { readonly action: string; readonly slotId: string; readonly version?: string };
+  lifecycleRolling?: { readonly slotId: string; readonly request: ExtensionRollingUpdateRequest };
+  lifecycleReport?: {
+    readonly slotId: string;
+    readonly version: string;
+    readonly report: ExtensionRolloutReportRequest;
+  };
 }
 
 /** The rollout status every upgrade endpoint reports for `plan-1`. */
@@ -150,6 +170,40 @@ function upgradeStatusOf(planId: string): RollingUpgradeStatus {
     events: [],
   };
 }
+
+/** The lifecycle snapshot every lifecycle endpoint reports for the `billing` slot. */
+const LIFECYCLE_SNAPSHOT: ExtensionLifecycleSnapshot = {
+  slotId: 'billing',
+  state: 'active',
+  version: '2.0.0',
+  activeVersion: '2.0.0',
+  standbyVersion: '2.0.0',
+  installedVersions: ['1.0.0', '2.0.0'],
+  resources: [{ name: 'pool', kind: 'pool', phase: 'load', registeredAt: 1_000, version: '2.0.0' }],
+  busy: false,
+};
+
+/** The rollout verdict every rollout endpoint reports for `billing@2.0.0`. */
+const LIFECYCLE_VERDICT: ExtensionRolloutVerdict = {
+  slotId: 'billing',
+  version: '2.0.0',
+  policy: 'quorum',
+  phase: 'ready',
+  nodes: ['node-1', 'node-2'],
+  confirmed: ['node-1'],
+  failed: [],
+  missing: ['node-2'],
+  ready: true,
+};
+
+/** The result of a rolling update of `billing` onto `2.0.0`. */
+const LIFECYCLE_ROLLING_RESULT: ExtensionLifecycleRollingUpdateResult = {
+  slotId: 'billing',
+  version: '2.0.0',
+  verdict: LIFECYCLE_VERDICT,
+  promoted: false,
+  snapshot: LIFECYCLE_SNAPSHOT,
+};
 
 /** A host that answers everything, with one entry of real state per family. */
 function fullHost(observed: Observed): ControlHostPorts {
@@ -562,6 +616,52 @@ function fullHost(observed: Observed): ControlHostPorts {
         return planId === 'plan-1' ? upgradeStatusOf(planId) : null;
       },
     },
+    extensionLifecycle: {
+      list: () => [LIFECYCLE_SNAPSHOT],
+      get: (slotId) => (slotId === 'billing' ? LIFECYCLE_SNAPSHOT : null),
+      install: (slotId, request) => {
+        observed.lifecycleInstall = { slotId, request };
+        return slotId === 'billing' ? LIFECYCLE_SNAPSHOT : null;
+      },
+      load: (slotId, version) => {
+        observed.lifecycleAction = { action: 'load', slotId, version };
+        return slotId === 'billing' ? LIFECYCLE_SNAPSHOT : null;
+      },
+      start: (slotId, version) => {
+        observed.lifecycleAction = { action: 'start', slotId, version };
+        return slotId === 'billing' ? LIFECYCLE_SNAPSHOT : null;
+      },
+      stop: (slotId, version) => {
+        observed.lifecycleAction = { action: 'stop', slotId, version };
+        return slotId === 'billing' ? LIFECYCLE_SNAPSHOT : null;
+      },
+      unload: (slotId, version) => {
+        observed.lifecycleAction = { action: 'unload', slotId, version };
+        return slotId === 'billing' ? LIFECYCLE_SNAPSHOT : null;
+      },
+      restart: (slotId, version) => {
+        observed.lifecycleAction = {
+          action: 'restart',
+          slotId,
+          ...(version === undefined ? {} : { version }),
+        };
+        return slotId === 'billing' ? LIFECYCLE_SNAPSHOT : null;
+      },
+      uninstall: (slotId, version) => {
+        observed.lifecycleAction = { action: 'uninstall', slotId, version };
+        return slotId === 'billing' ? LIFECYCLE_SNAPSHOT : null;
+      },
+      rollingUpdate: (slotId, request) => {
+        observed.lifecycleRolling = { slotId, request };
+        return slotId === 'billing' ? LIFECYCLE_ROLLING_RESULT : null;
+      },
+      rollouts: (slotId) => (slotId === 'billing' ? [LIFECYCLE_VERDICT] : null),
+      rollout: (slotId, version) => (slotId === 'billing' && version === '2.0.0' ? LIFECYCLE_VERDICT : null),
+      reportRollout: (slotId, version, report) => {
+        observed.lifecycleReport = { slotId, version, report };
+        return slotId === 'billing' && version === '2.0.0' ? LIFECYCLE_VERDICT : null;
+      },
+    },
   };
 }
 
@@ -767,6 +867,19 @@ const EXPECTED: Readonly<Record<string, unknown>> = {
   'C-51': upgradeStatusOf('plan-1'),
   'C-52': upgradeStatusOf('plan-1'),
   'C-53': upgradeStatusOf('plan-1'),
+  'C-54': [LIFECYCLE_SNAPSHOT],
+  'C-55': LIFECYCLE_SNAPSHOT,
+  'C-56': LIFECYCLE_SNAPSHOT,
+  'C-57': LIFECYCLE_SNAPSHOT,
+  'C-58': LIFECYCLE_SNAPSHOT,
+  'C-59': LIFECYCLE_SNAPSHOT,
+  'C-60': LIFECYCLE_SNAPSHOT,
+  'C-61': LIFECYCLE_SNAPSHOT,
+  'C-62': LIFECYCLE_SNAPSHOT,
+  'C-63': LIFECYCLE_ROLLING_RESULT,
+  'C-64': [LIFECYCLE_VERDICT],
+  'C-65': LIFECYCLE_VERDICT,
+  'C-66': LIFECYCLE_VERDICT,
 };
 
 /** The request body each endpoint needs to reach its answer. */
@@ -792,23 +905,46 @@ const BODIES: Readonly<Record<string, unknown>> = {
     rollbackTrigger: 'on_first_failure',
     healthCheckNames: ['node_health'],
   },
+  'C-56': {
+    version: '2.0.0',
+    packageName: '@agentix-e/billing',
+    registry: 'primary',
+    entry: 'dist/index.js',
+  },
+  'C-57': { version: '2.0.0' },
+  'C-58': { version: '2.0.0' },
+  'C-59': { version: '2.0.0' },
+  'C-60': { version: '2.0.0' },
+  'C-61': { version: '2.0.0' },
+  'C-62': { version: '2.0.0' },
+  'C-63': {
+    version: '2.0.0',
+    nodes: ['node-1', 'node-2'],
+    policy: 'quorum',
+    packageName: '@agentix-e/billing',
+    registry: 'primary',
+    entry: 'dist/index.js',
+  },
+  'C-66': { nodeId: 'node-1', ok: true, reason: 'looks good' },
 };
 
 describe('every endpoint, answered through the listener', () => {
-  it('covers the contract exactly: three listener built-ins and fifty host ports', () => {
+  it('covers the contract exactly: three listener built-ins and sixty-three host ports', () => {
     const ids = CONTROL_ROUTES.map((route) => route.id);
     expect(Object.keys(CONTROL_CAPABILITIES).sort()).toEqual(
       ids.filter((id) => !['C-01', 'C-28', 'C-36'].includes(id)).sort(),
     );
-    expect(ids).toHaveLength(53);
+    expect(ids).toHaveLength(66);
   });
 
-  it('answers all fifty-three with the fields the contract promises', async () => {
+  it('answers all sixty-six with the fields the contract promises', async () => {
     const observed: Observed = {};
     const server = await listening({
       port: 0,
       capabilities: fullHost(observed),
       authorize: () => ['read', 'admin', 'audit'],
+      superAdmin: SUPER_ADMIN,
+      principal: () => 'root',
       metrics: () => ({ points: [], capturedAt: 0 }),
     });
 
@@ -878,6 +1014,8 @@ describe('every endpoint, answered through the listener', () => {
       port: 0,
       capabilities: fullHost(observed),
       authorize: () => ['read', 'admin', 'audit'],
+      superAdmin: SUPER_ADMIN,
+      principal: ROOT_PRINCIPAL,
     });
 
     await call(server.port!, { method: 'POST', path: '/control/faces/edge-a/drain', body: '{"timeoutMs":750}' });
@@ -968,12 +1106,79 @@ describe('every endpoint, answered through the listener', () => {
     expect(observed.upgradeAction).toBe('resume');
     await call(server.port!, { method: 'POST', path: '/control/upgrades/plan-1/rollback' });
     expect(observed.upgradeAction).toBe('rollback');
+
+    await call(server.port!, {
+      method: 'POST',
+      path: '/control/extensions/billing/install',
+      body: JSON.stringify({
+        version: '2.0.0',
+        packageName: '@agentix-e/billing',
+        registry: 'primary',
+        entry: 'dist/index.js',
+      }),
+    });
+    expect(observed.lifecycleInstall).toEqual({
+      slotId: 'billing',
+      request: {
+        version: '2.0.0',
+        packageName: '@agentix-e/billing',
+        registry: 'primary',
+        entry: 'dist/index.js',
+      },
+    });
+
+    await call(server.port!, { method: 'POST', path: '/control/extensions/billing/restart' });
+    expect(observed.lifecycleAction).toEqual({ action: 'restart', slotId: 'billing' });
+    await call(server.port!, {
+      method: 'POST',
+      path: '/control/extensions/billing/restart',
+      body: '{"version":"1.0.0"}',
+    });
+    expect(observed.lifecycleAction).toEqual({ action: 'restart', slotId: 'billing', version: '1.0.0' });
+    await call(server.port!, {
+      method: 'POST',
+      path: '/control/extensions/billing/load',
+      body: '{"version":"2.0.0"}',
+    });
+    expect(observed.lifecycleAction).toEqual({ action: 'load', slotId: 'billing', version: '2.0.0' });
+
+    await call(server.port!, {
+      method: 'POST',
+      path: '/control/extensions/billing/rolling-update',
+      body: JSON.stringify({
+        version: '2.0.0',
+        nodes: ['node-1', 'node-2'],
+        policy: 'quorum',
+        registry: 'primary',
+      }),
+    });
+    expect(observed.lifecycleRolling).toEqual({
+      slotId: 'billing',
+      request: { version: '2.0.0', nodes: ['node-1', 'node-2'], policy: 'quorum', registry: 'primary' },
+    });
+
+    await call(server.port!, {
+      method: 'POST',
+      path: '/control/extensions/billing/rollouts/2.0.0/report',
+      body: '{"nodeId":"node-1","ok":false,"reason":"bad"}',
+    });
+    expect(observed.lifecycleReport).toEqual({
+      slotId: 'billing',
+      version: '2.0.0',
+      report: { nodeId: 'node-1', ok: false, reason: 'bad' },
+    });
   });
 });
 
 describe('what the surface does when a capability is absent', () => {
   it('refuses every port-backed endpoint by naming the callback the host did not supply', async () => {
-    const server = await listening({ port: 0, capabilities: {}, authorize: () => ['read', 'admin', 'audit'] });
+    const server = await listening({
+      port: 0,
+      capabilities: {},
+      authorize: () => ['read', 'admin', 'audit'],
+      superAdmin: SUPER_ADMIN,
+      principal: ROOT_PRINCIPAL,
+    });
 
     for (const route of CONTROL_ROUTES) {
       const capability = CONTROL_CAPABILITIES[route.id];
@@ -1010,6 +1215,8 @@ describe('what the surface does when a capability is absent', () => {
       port: 0,
       capabilities: fullHost({}),
       authorize: () => ['read', 'admin', 'audit'],
+      superAdmin: SUPER_ADMIN,
+      principal: ROOT_PRINCIPAL,
     });
 
     const face = await call(server.port!, { path: '/control/faces/nope' });
@@ -1056,6 +1263,41 @@ describe('what the surface does when a capability is absent', () => {
     const plan = await call(server.port!, { path: '/control/upgrades/nope' });
     expect(plan.status).toBe(404);
     expect(plan.json).toMatchObject({ detail: expect.stringContaining('nope') });
+
+    const lifecycleSlot = await call(server.port!, { path: '/control/extensions/nope' });
+    expect(lifecycleSlot.status).toBe(404);
+    expect(lifecycleSlot.json).toMatchObject({ code: 'E_NOT_FOUND', detail: expect.stringContaining('nope') });
+
+    const lifecycleLoad = await call(server.port!, {
+      method: 'POST',
+      path: '/control/extensions/nope/load',
+      body: '{"version":"2.0.0"}',
+    });
+    expect(lifecycleLoad.status).toBe(404);
+
+    const lifecycleRolling = await call(server.port!, {
+      method: 'POST',
+      path: '/control/extensions/nope/rolling-update',
+      body: '{"version":"2.0.0","nodes":["node-1"]}',
+    });
+    expect(lifecycleRolling.status).toBe(404);
+
+    const lifecycleRollouts = await call(server.port!, { path: '/control/extensions/nope/rollouts' });
+    expect(lifecycleRollouts.status).toBe(404);
+
+    const lifecycleRollout = await call(server.port!, { path: '/control/extensions/billing/rollouts/9.9.9' });
+    expect(lifecycleRollout.status).toBe(404);
+    expect(lifecycleRollout.json).toMatchObject({
+      code: 'E_NOT_FOUND',
+      detail: expect.stringContaining('billing@9.9.9'),
+    });
+
+    const lifecycleReport = await call(server.port!, {
+      method: 'POST',
+      path: '/control/extensions/billing/rollouts/9.9.9/report',
+      body: '{"nodeId":"node-1","ok":true}',
+    });
+    expect(lifecycleReport.status).toBe(404);
   });
 });
 
@@ -1241,6 +1483,96 @@ describe('what the surface does with a malformed request', () => {
       path: '/control/upgrades',
       body: '{"id":"p","name":"r","targetVersion":"2.0.0","nodes":["n1"],"batchStrategy":"one_by_one","rollbackTrigger":"manual_only","healthCheckNames":["node_health"],"allowInfeasible":"yes"}',
     },
+    { name: 'an extension install without a body', method: 'POST', path: '/control/extensions/billing/install' },
+    {
+      name: 'an extension install without a version',
+      method: 'POST',
+      path: '/control/extensions/billing/install',
+      body: '{"packageName":"@agentix-e/billing"}',
+    },
+    {
+      name: 'an extension install with a non-string registry',
+      method: 'POST',
+      path: '/control/extensions/billing/install',
+      body: '{"version":"2.0.0","registry":7}',
+    },
+    { name: 'an extension load without a body', method: 'POST', path: '/control/extensions/billing/load' },
+    {
+      name: 'an extension load with an empty version',
+      method: 'POST',
+      path: '/control/extensions/billing/load',
+      body: '{"version":""}',
+    },
+    {
+      name: 'an extension restart whose body is an array',
+      method: 'POST',
+      path: '/control/extensions/billing/restart',
+      body: '[]',
+    },
+    {
+      name: 'an extension restart with a non-string version',
+      method: 'POST',
+      path: '/control/extensions/billing/restart',
+      body: '{"version":2}',
+    },
+    {
+      name: 'an extension rolling update without a body',
+      method: 'POST',
+      path: '/control/extensions/billing/rolling-update',
+    },
+    {
+      name: 'an extension rolling update without a version',
+      method: 'POST',
+      path: '/control/extensions/billing/rolling-update',
+      body: '{"nodes":["node-1"]}',
+    },
+    {
+      name: 'an extension rolling update without nodes',
+      method: 'POST',
+      path: '/control/extensions/billing/rolling-update',
+      body: '{"version":"2.0.0"}',
+    },
+    {
+      name: 'an extension rolling update with an empty node',
+      method: 'POST',
+      path: '/control/extensions/billing/rolling-update',
+      body: '{"version":"2.0.0","nodes":[""]}',
+    },
+    {
+      name: 'an extension rolling update with an unknown policy',
+      method: 'POST',
+      path: '/control/extensions/billing/rolling-update',
+      body: '{"version":"2.0.0","nodes":["node-1"],"policy":"most"}',
+    },
+    {
+      name: 'an extension rolling update with a non-string entry',
+      method: 'POST',
+      path: '/control/extensions/billing/rolling-update',
+      body: '{"version":"2.0.0","nodes":["node-1"],"entry":7}',
+    },
+    {
+      name: 'a rollout report without a body',
+      method: 'POST',
+      path: '/control/extensions/billing/rollouts/2.0.0/report',
+    },
+    {
+      name: 'a rollout report without a node',
+      method: 'POST',
+      path: '/control/extensions/billing/rollouts/2.0.0/report',
+      body: '{"ok":true}',
+    },
+    {
+      name: 'a rollout report whose ok is not a boolean',
+      method: 'POST',
+      path: '/control/extensions/billing/rollouts/2.0.0/report',
+      body: '{"nodeId":"node-1","ok":"yes"}',
+    },
+    {
+      name: 'a rollout report with a non-string reason',
+      method: 'POST',
+      path: '/control/extensions/billing/rollouts/2.0.0/report',
+      body: '{"nodeId":"node-1","ok":false,"reason":7}',
+    },
     { name: 'an audit limit that is not a number', method: 'GET', path: '/control/audit/events?limit=lots' },
     { name: 'an audit cursor that is empty', method: 'GET', path: '/control/audit/events?cursor=' },
     { name: 'an audit tenant that is empty', method: 'GET', path: '/control/audit/events?tenant=' },
@@ -1253,6 +1585,8 @@ describe('what the surface does with a malformed request', () => {
         port: 0,
         capabilities: fullHost({}),
         authorize: () => ['read', 'admin', 'audit'],
+        superAdmin: SUPER_ADMIN,
+        principal: ROOT_PRINCIPAL,
       });
 
       const answer = await call(server.port!, {
@@ -1287,6 +1621,18 @@ describe('the surface when it is called without the listener', () => {
     'C-51',
     'C-52',
     'C-53',
+    'C-55',
+    'C-56',
+    'C-57',
+    'C-58',
+    'C-59',
+    'C-60',
+    'C-61',
+    'C-62',
+    'C-63',
+    'C-64',
+    'C-65',
+    'C-66',
   ]);
 
   /** The endpoints whose handler reads a request body. */
@@ -1304,6 +1650,15 @@ describe('the surface when it is called without the listener', () => {
     'C-34',
     'C-47',
     'C-49',
+    'C-56',
+    'C-57',
+    'C-58',
+    'C-59',
+    'C-60',
+    'C-61',
+    'C-62',
+    'C-63',
+    'C-66',
   ]);
 
   const handlers = buildControlHandlers(fullHost({}));

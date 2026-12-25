@@ -179,6 +179,13 @@ export default defineConfig({
       // IT-395: the activation release lifecycle, manifest watcher and same-slot guard.
       'src/extension/__tests__/IT394-extension-upgrade-orchestrator.test.ts',
       'src/extension/__tests__/IT395-extension-release-lifecycle.test.ts',
+      // IT-396: the lifecycle manager, the default npm downloader, the resource
+      // tracker, the rollout coordinator and their control-plane surface.
+      'src/extension/__tests__/IT396-extension-downloader.test.ts',
+      'src/extension/__tests__/IT396-extension-resource-tracker.test.ts',
+      'src/extension/__tests__/IT396-extension-rollout-coordinator.test.ts',
+      'src/extension/__tests__/IT396-extension-lifecycle-manager.test.ts',
+      'src/control/__tests__/IT396-control-lifecycle.test.ts',
       'src/rollingupgrade/__tests__/IT394-rolling-upgrade-extensions.test.ts',
       'src/control/__tests__/IT394-control-upgrade-ports.test.ts',
       'src/extension/__tests__/IT245-guard-reads-the-graph.test.ts',
