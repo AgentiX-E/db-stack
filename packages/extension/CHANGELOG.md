@@ -5,6 +5,17 @@ All notable changes to `@agentix-e/db-extension` are recorded here. The format f
 semantic versioning: this is a contract, so a type that changes shape is a major
 release even when nothing runs.
 
+## [3.3.0] — 2026-12-25
+
+### Added
+
+- **Optional release hook (IT-395).** `ExtensionModule<TContext>` gains an optional
+  `deactivate(context, activation)` method. A host that loaded the module calls it once
+  after the last live reference to that version drains, with the same context and the
+  activation value `activate` returned, so an extension can close pools, timers or
+  watchers it opened. A version whose resources are process-lifetime omits it; a
+  rejection is a reported release failure and does not revive the retired lease.
+
 ## [3.2.0] — 2026-12-24
 
 ### Changed

@@ -215,4 +215,4 @@ pnpm exec vitest run src/observability   # Run the observability suite
 
 ## Dependencies
 
-- `@agentix-e/db-node/core` (`^3.2.0`) — Core type definitions
+- `@agentix-e/db-node/core` (`^3.3.0`) — Core type definitions

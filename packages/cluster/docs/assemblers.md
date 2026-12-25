@@ -230,6 +230,81 @@ useful only for planning tests; a production host supplies its real per-node pro
 The returned report carries per-node `details` with `alive` and `role`, so the event
 trail says which node changed the verdict.
 
+## `raftGroupMemberSource`
+
+```ts
+interface RaftRolloutMembership {
+  getMembership(): Promise<{ readonly voters: readonly number[]; readonly learners: readonly number[] }>;
+}
+interface RaftRolloutGroup {
+  getRaftAdapter(): RaftRolloutMembership;
+  getLeader(): Promise<number | null>;
+  majorityEvidence(): { readonly known: boolean; readonly inMajority: boolean };
+}
+interface RaftRolloutNaming {
+  nameOf?: (raftId: number) => string; // default `node-<raftId>`; empty falls back too
+  zoneOf?: (raftId: number, name: string) => string | undefined;
+}
+function raftGroupMemberSource(options: { group: RaftRolloutGroup } & RaftRolloutNaming): ClusterMemberSource;
+```
+
+Reads the live committed membership and leader on every call, so a promotion, learner
+addition or leader change between two plans is seen without rebuilding the adapter.
+Voters take `leader`/`follower` by the live leader id; `learners` are included with
+role `learner` (they receive state but do not vote). `zone` is present only when
+`zoneOf` returns one — absent means unknown, not a shared zone.
+
+## `raftQuorumHealthCheck`
+
+```ts
+function raftQuorumHealthCheck(options: {
+  group: RaftRolloutGroup;
+  nameOf?: (raftId: number) => string;
+  zoneOf?: (raftId: number, name: string) => string | undefined;
+  isAlive?: (member: ClusterMember) => Promise<boolean> | boolean;
+}): (nodeId: string) => Promise<BatchHealth>;
+```
+
+Builds the health check a profile registers under `CLUSTER_QUORUM_CHECK`. It reads the
+live membership and leader plus `group.majorityEvidence()` on every call. Healthy
+requires **all** of: the evidence is known and reports `inMajority`, the membership has
+a leader, and alive voters still reach a strict majority (`quorumOf(voters)`); learners
+are listed in `nodes` but never counted toward the majority. An isolated node therefore
+cannot pass on a stale member snapshot alone. Without `isAlive` the snapshot is treated
+as live (useful for planning/tests); production supplies a real probe.
+
+## `createClusterRollingUpgrade`
+
+```ts
+const CLUSTER_QUORUM_CHECK: string; // 'cluster-quorum'
+
+function createClusterRollingUpgrade(
+  options: Omit<RollingUpgradeOrchestratorOptions, 'planner'> & {
+    group: RaftRolloutGroup;
+    nameOf?: (raftId: number) => string;
+    zoneOf?: (raftId: number, name: string) => string | undefined;
+    isAlive?: (member: ClusterMember) => Promise<boolean> | boolean;
+    drain?: DrainConfig; // default applied by planFor unless the request overrides
+  },
+): ClusterRollingUpgrade;
+```
+
+Assembles one rolling-upgrade profile over a live Raft group: a `ClusterBatchPlanner`
+fed by `raftGroupMemberSource`, a `RollingUpgradeOrchestrator` with that planner and the
+check registered under `cluster-quorum`, a `RollingUpgradeController`, and:
+
+| Member                                    | Return                        | Purpose                                                                                                                                                                                                                                                                                         |
+| ----------------------------------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `members()`                               | `Promise<ClusterMember[]>`    | Fresh live snapshot (a copy)                                                                                                                                                                                                                                                                    |
+| `planFor(request)`                        | `Promise<RollingUpgradePlan>` | Fills nodes from live members when omitted, defaults `batchStrategy: 'one_by_one'` and `rollbackTrigger: 'on_first_failure'`, prepends `cluster-quorum`, removes duplicate check names, applies the profile drain when the request has none, and forwards every plan field the request supplies |
+| `healthCheckName` / `healthCheck`         | `string` / function           | The registered check name and function                                                                                                                                                                                                                                                          |
+| `planner` / `orchestrator` / `controller` | instances                     | The components the profile built                                                                                                                                                                                                                                                                |
+
+The host still supplies what only it owns: the version probe (report and request a
+node's version), the graceful drain callback (`drain.drainNode`/`forceStop`), rollback
+callback (`probe.rollback`) and pre/post hooks. Membership, order, quorum proof and
+health-check registration are read from the live group.
+
 ## `RaftFaultTranslator`
 
 ```ts

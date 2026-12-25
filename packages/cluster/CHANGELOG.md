@@ -5,6 +5,20 @@ All notable changes to @agentix-e/db-cluster will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.3.0] — 2026-12-25
+
+### Added
+
+- **Live Raft rolling-upgrade profile (IT-395).** `raftGroupMemberSource` reads the
+  committed membership, leader and naming/zone callbacks into a `ClusterMemberSource`;
+  `raftQuorumHealthCheck` checks live `majorityEvidence()`, a leader and an alive voter
+  majority (learners never count); `createClusterRollingUpgrade` assembles the planner,
+  orchestrator, `CLUSTER_QUORUM_CHECK` registration, controller, live `members()` and a
+  `planFor()` that fills live nodes, one-by-one defaults, the quorum gate, deduplicated
+  health checks and the optional profile drain. The host still supplies the version
+  probe, drain and rollback callbacks.
+- **Documentation** for the new assemblers and types in `docs/assemblers.md`.
+
 ## [3.2.0] — 2026-12-24
 
 ### Added

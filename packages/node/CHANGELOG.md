@@ -5,6 +5,36 @@ All notable changes to @agentix-e/db-node will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.3.0] — 2026-12-25
+
+### Added
+
+- **Extension release lifecycle (IT-395).** `loadExtension` now returns a `LoadedExtension`
+  with an idempotent `dispose()` that invokes the module's optional
+  `deactivate(context, activation)` once. `ExtensionUpgradeOrchestrator` accepts a `load`
+  returning `{ dispose }`, records it for the loaded version, passes the optional
+  `entry` to `load(slotId, version, options)`, exposes `registerDisposer(slotId, version,
+  dispose)` for versions loaded at boot, and disposes a version once it retires or is
+  evicted by a third registration (emitting `version_disposed`; a release failure emits
+  `dispose_failed` without undoing the handover).
+- **Same-slot upgrade protection and retiring re-registration.** A second `upgrade` for a
+  slot whose previous call is still in flight throws `ExtensionUpgradeError`
+  (`E_EXTENSION_UPGRADE_IN_PROGRESS`), which `extensionUpgradesPort` translates to
+  `PortConflictError` (`409 E_CONFLICT`). `ExtensionRegistry.register` swaps the active
+  and retiring leases when the currently retiring version is registered again instead of
+  duplicating it through `revoked`.
+- **Shared release manifest watcher.** `ExtensionReleaseWatcher` polls a JSON manifest
+  (`{ slots: { [slotId]: { version, entry } } }`) at `intervalMs`, applies changed slots
+  through the orchestrator, emits `manifest_applied` / `slot_upgraded` / `slot_skipped` /
+  `slot_failed` / `manifest_rejected`, and serializes concurrent `refresh()` passes;
+  `parseExtensionReleaseManifest(text, path)` validates the shape and resolves relative
+  entries beside the manifest; failures use `ExtensionReleaseManifestError`
+  (`E_EXTENSION_MANIFEST_UNREADABLE` / `E_EXTENSION_MANIFEST_INVALID`). Unchanged manifest
+  text is a no-op until `refresh(true)`.
+- **Documentation** for the release lifecycle, manifest watcher and concurrency behaviour
+  across the extension guide, operations guide, production runbook, control reference and
+  rolling-upgrade docs.
+
 ## [3.2.0] — 2026-12-24
 
 ### Added

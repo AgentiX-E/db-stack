@@ -901,14 +901,18 @@ const upgrade = new RollingUpgradeOrchestrator({
   minBakeMs: 30_000,
   probe: {
     reportedVersion: async (nodeId) => readRunningVersion(nodeId),
-    requestUpgrade: async (nodeId, version) => requestHostReplace(nodeId, version),
-    rollback: async (nodeId, version) => restorePreviousVersion(nodeId, version),
+    requestUpgrade: async (nodeId, version) =>
+      requestHostReplace(nodeId, version),
+    rollback: async (nodeId, version) =>
+      restorePreviousVersion(nodeId, version),
   },
   hooks: {
     preflight: async (context) => verifyClusterCanRoll(context.targetVersion),
   },
 });
-upgrade.registerHealthCheck("storage", async (nodeId) => readNodeHealth(nodeId));
+upgrade.registerHealthCheck("storage", async (nodeId) =>
+  readNodeHealth(nodeId),
+);
 
 const stats = await upgrade.execute({
   id: "upgrade-2026-11-19",
@@ -956,10 +960,17 @@ because a long-lived orchestrator runs more than one upgrade.
 An extension slot is upgraded with `ExtensionUpgradeOrchestrator` from
 `@agentix-e/db-node/extension`: one `upgrade({ slotId, version })` call registers, loads
 and drains the new version, restoring the previous active version if the load throws.
+A loaded version exposes `dispose()` (`loadExtension` calls its optional
+`deactivate(context, activation)` once) which the orchestrator runs after retirement or
+third-version eviction; host-loaded boot versions declare the same callback through
+`registerDisposer`. A second upgrade for the same slot while one is in flight throws
+`E_EXTENSION_UPGRADE_IN_PROGRESS`, which the control surface answers as `409 E_CONFLICT`.
+`ExtensionReleaseWatcher` can follow a shared JSON release manifest (declared version and
+entry per slot) and apply changed slots to this process without a host polling loop.
 `POST /control/extensions/{slotId}/upgrade` (`C-47`) and
-`POST /control/extensions/{slotId}/rollback` (`C-48`) expose it via
-`extensionUpgradesPort({ registry, orchestrator })`. The step-by-step host walkthrough, the
-drain/restart requirements and the remaining limits are in the
+`POST /control/extensions/{slotId}/rollback` (`C-48`) expose the orchestrator via
+`extensionUpgradesPort({ registry, orchestrator })`. The step-by-step host walkthrough,
+the drain/restart requirements and the remaining limits are in the
 [extension upgrade guide](extension-upgrade.md).
 
 #### Cutting a link on purpose

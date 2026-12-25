@@ -10,47 +10,50 @@ anywhere reports the difference.
 
 ## Exports at a glance
 
-| Export                    | Kind     | Purpose                                                                    |
-| ------------------------- | -------- | -------------------------------------------------------------------------- |
-| `ExtensionContext`        | type     | The host's registries plus the process store                               |
-| `createExtensionContext`  | function | Builds the context; the host passes the instances it owns                  |
-| `loadExtension`           | function | Scans, refuses, then activates                                             |
-| `scanModule`              | function | The reader behind `E_EXTENSION_IMPORTS_CORE`: specifiers and mentions      |
-| `ExtensionLoadError`      | class    | `code` plus the entry it is about                                          |
-| `CORE_PACKAGE`            | constant | `@agentix-e/db-node`, in one place                                         |
-| `SharedStore`             | class    | Rows shared by every copy in the process                                   |
-| `sharedStore`             | function | A process-scoped store, keyed by an identity                               |
-| `SHARED_STORE_KEY`        | constant | The `Symbol.for` key both copies compute                                   |
-| `storeKeyFor`             | function | The default key for a host: one cell per host name, no version             |
-| `ExtensionRegistry`       | class    | Two live versions per slot: one active, one retiring; `inUse`/`rollback`   |
-| `ExtensionUpgradeOrchestrator` | class | One-call upgrade: register, load, wait for drain, retire; restore on failure |
-| `ExtensionUpgradeError`   | class    | `E_EXTENSION_LOAD_FAILED`: the new version failed to load and the lease moved back |
-| `IExtensionStore`         | type     | The store port; `ExtensionStorePort` from `@agentix-e/db-extension`        |
-| `IStoreBackend`           | type     | The host-supplied half of a store that crosses a process                   |
-| `MirroredStore`           | class    | Local cell plus write-through, ordered by stamp, failures kept             |
-| `MirroredStoreOptions`    | type     | `clock`, `writer`, `onConflict`, `maxConflicts`, `log`, `decisionAttempts` |
-| `RowStamp`                | type     | When a row was written: `wall`, `logical`, `by`                            |
-| `RowClock`                | type     | `next()` and `observe(stamp)` — what the store asks about order            |
-| `rowStamp`                | function | Builds a stamp                                                             |
-| `compareRowStamps`        | function | Total order; `undefined` (a row from before stamps) is smallest            |
-| `stampClock`              | function | The default clock: a hybrid logical clock over `Date.now()`                |
-| `StoreConflict`           | type     | One write that lost, with both values and which side was kept              |
-| `StoreWriteFailure`       | type     | One write the backend refused: operation, key, error                       |
-| `StoreRow`                | type     | One row a store believes: `key`, `value`, `stamp`, `deleted`               |
-| `IStoreSnapshot`          | type     | `snapshot()` — what a replication transport needs from a store             |
-| `IStoreAdoption`          | type     | `adopt(rows)` — the receiving half: a peer's rows, decided locally         |
-| `DecisionNotOrderedError` | class    | `E_NOT_ORDERED`: the log refused; forwards `leaderId` and `site`           |
-| `NOT_ORDERED`             | constant | The code an implementation uses when it cannot order                       |
-| `FileStoreBackend`        | class    | The shipped backend: one file per key in a directory                       |
-| `FileStoreBackendOptions` | type     | `directory`, and the quiet window a burst is collected over                |
-| `StoreBackendError`       | class    | `code` (`E_STORE_UNREADABLE`, `E_STORE_UNENCODABLE`) and its subject       |
-| `StoreBackendErrorCode`   | type     | The two things a file backend can refuse                                   |
-| `startExtensionHost`      | function | Diagnose the layout, build the context, load in order                      |
-| `PROCESS_LOCAL_STORE`     | constant | `W_SHARED_STORE_PROCESS_LOCAL`: a member's store cannot leave it           |
-| `ExtensionHost`           | type     | The context, what started, the boot diagnosis, scope, warnings             |
-| `ExtensionHostError`      | class    | A boot the host's own policy refused: `E_SHARED_STORE_*`                   |
-| `StorePolicy`             | type     | `'warn'`, `'require-shared'`, `'require-decisions'` — the boot's gate      |
-| `StoreMembership`         | type     | `{ kind: 'cluster' \| 'federation', name }` — what the host belongs to     |
+| Export                          | Kind     | Purpose                                                                               |
+| ------------------------------- | -------- | ------------------------------------------------------------------------------------- |
+| `ExtensionContext`              | type     | The host's registries plus the process store                                          |
+| `createExtensionContext`        | function | Builds the context; the host passes the instances it owns                             |
+| `loadExtension`                 | function | Scans, refuses, activates and returns `dispose()` for resources                       |
+| `ExtensionReleaseWatcher`       | class    | Polls a shared release manifest and applies changed slots                             |
+| `parseExtensionReleaseManifest` | function | Validates a manifest and resolves each entry beside it                                |
+| `ExtensionReleaseManifestError` | class    | `E_EXTENSION_MANIFEST_UNREADABLE` / `E_EXTENSION_MANIFEST_INVALID`                    |
+| `scanModule`                    | function | The reader behind `E_EXTENSION_IMPORTS_CORE`: specifiers and mentions                 |
+| `ExtensionLoadError`            | class    | `code` plus the entry it is about                                                     |
+| `CORE_PACKAGE`                  | constant | `@agentix-e/db-node`, in one place                                                    |
+| `SharedStore`                   | class    | Rows shared by every copy in the process                                              |
+| `sharedStore`                   | function | A process-scoped store, keyed by an identity                                          |
+| `SHARED_STORE_KEY`              | constant | The `Symbol.for` key both copies compute                                              |
+| `storeKeyFor`                   | function | The default key for a host: one cell per host name, no version                        |
+| `ExtensionRegistry`             | class    | Two live versions per slot: one active, one retiring; `inUse`/`rollback`              |
+| `ExtensionUpgradeOrchestrator`  | class    | One-call upgrade: register, load, wait for drain, retire, dispose; restore on failure |
+| `ExtensionUpgradeError`         | class    | `E_EXTENSION_LOAD_FAILED` or `E_EXTENSION_UPGRADE_IN_PROGRESS`                        |
+| `IExtensionStore`               | type     | The store port; `ExtensionStorePort` from `@agentix-e/db-extension`                   |
+| `IStoreBackend`                 | type     | The host-supplied half of a store that crosses a process                              |
+| `MirroredStore`                 | class    | Local cell plus write-through, ordered by stamp, failures kept                        |
+| `MirroredStoreOptions`          | type     | `clock`, `writer`, `onConflict`, `maxConflicts`, `log`, `decisionAttempts`            |
+| `RowStamp`                      | type     | When a row was written: `wall`, `logical`, `by`                                       |
+| `RowClock`                      | type     | `next()` and `observe(stamp)` — what the store asks about order                       |
+| `rowStamp`                      | function | Builds a stamp                                                                        |
+| `compareRowStamps`              | function | Total order; `undefined` (a row from before stamps) is smallest                       |
+| `stampClock`                    | function | The default clock: a hybrid logical clock over `Date.now()`                           |
+| `StoreConflict`                 | type     | One write that lost, with both values and which side was kept                         |
+| `StoreWriteFailure`             | type     | One write the backend refused: operation, key, error                                  |
+| `StoreRow`                      | type     | One row a store believes: `key`, `value`, `stamp`, `deleted`                          |
+| `IStoreSnapshot`                | type     | `snapshot()` — what a replication transport needs from a store                        |
+| `IStoreAdoption`                | type     | `adopt(rows)` — the receiving half: a peer's rows, decided locally                    |
+| `DecisionNotOrderedError`       | class    | `E_NOT_ORDERED`: the log refused; forwards `leaderId` and `site`                      |
+| `NOT_ORDERED`                   | constant | The code an implementation uses when it cannot order                                  |
+| `FileStoreBackend`              | class    | The shipped backend: one file per key in a directory                                  |
+| `FileStoreBackendOptions`       | type     | `directory`, and the quiet window a burst is collected over                           |
+| `StoreBackendError`             | class    | `code` (`E_STORE_UNREADABLE`, `E_STORE_UNENCODABLE`) and its subject                  |
+| `StoreBackendErrorCode`         | type     | The two things a file backend can refuse                                              |
+| `startExtensionHost`            | function | Diagnose the layout, build the context, load in order                                 |
+| `PROCESS_LOCAL_STORE`           | constant | `W_SHARED_STORE_PROCESS_LOCAL`: a member's store cannot leave it                      |
+| `ExtensionHost`                 | type     | The context, what started, the boot diagnosis, scope, warnings                        |
+| `ExtensionHostError`            | class    | A boot the host's own policy refused: `E_SHARED_STORE_*`                              |
+| `StorePolicy`                   | type     | `'warn'`, `'require-shared'`, `'require-decisions'` — the boot's gate                 |
+| `StoreMembership`               | type     | `{ kind: 'cluster' \| 'federation', name }` — what the host belongs to                |
 
 ---
 
@@ -322,11 +325,7 @@ otherwise have to write by hand — register, load, wait for the old version's r
 and undo the handover if loading fails:
 
 ```typescript
-import {
-  ExtensionRegistry,
-  ExtensionUpgradeError,
-  ExtensionUpgradeOrchestrator,
-} from '@agentix-e/db-node/extension';
+import { ExtensionRegistry, ExtensionUpgradeError, ExtensionUpgradeOrchestrator } from '@agentix-e/db-node/extension';
 
 declare function loadModule(slotId: string, version: string): Promise<void>;
 declare function stillReferenced(slotId: string, version: string): boolean;
@@ -360,13 +359,13 @@ try {
 }
 ```
 
-| Situation | What happens |
-|---|---|
-| The target version is already active | `loaded: false`, `retired: false`, `reason: 'already-active'` — replaying the call is safe |
-| First registration of a slot | No old lease exists, so the result is `completed` with `loaded: true` and no `fromVersion` |
-| Old references drain inside the window | The old version is retired before `upgrade` returns |
-| Old references outlive the window | `phase: 'retiring'`, `pendingVersion` and `reason: 'E_EXTENSION_RETIRE_TIMEOUT'`; call `retire(slotId)` later |
-| `load` throws | `ExtensionUpgradeError` (`E_EXTENSION_LOAD_FAILED`), and `registry.rollback` restores the old version only if `load` did not change the lease itself |
+| Situation                              | What happens                                                                                                                                         |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The target version is already active   | `loaded: false`, `retired: false`, `reason: 'already-active'` — replaying the call is safe                                                           |
+| First registration of a slot           | No old lease exists, so the result is `completed` with `loaded: true` and no `fromVersion`                                                           |
+| Old references drain inside the window | The old version is retired before `upgrade` returns                                                                                                  |
+| Old references outlive the window      | `phase: 'retiring'`, `pendingVersion` and `reason: 'E_EXTENSION_RETIRE_TIMEOUT'`; call `retire(slotId)` later                                        |
+| `load` throws                          | `ExtensionUpgradeError` (`E_EXTENSION_LOAD_FAILED`), and `registry.rollback` restores the old version only if `load` did not change the lease itself |
 
 The orchestrator owns no filesystem and no transport: `load` is the host's `loadExtension` (or anything
 with the same shape), and `sleep` is injectable so a test does not wait out a retire window. On the
@@ -374,6 +373,36 @@ control surface the same upgrade is `POST /control/extensions/{slotId}/upgrade` 
 `POST /control/extensions/{slotId}/rollback` (`C-48`), wired through `extensionUpgradesPort`.
 For the end-to-end host walkthrough — drain requirements, restart caveats and remaining limits —
 see the [extension upgrade guide](../../../../docs/user-guide/extension-upgrade.md).
+
+### Release lifecycle, manifest watching and same-slot protection
+
+- **`loadExtension` returns `dispose()`.** The loader keeps the activation and the module's optional
+  `deactivate(context, activation)` export; `dispose()` invokes it once (idempotent) and resolves for a
+  module that exports none. A rejection propagates from `dispose()` after the activation is marked released.
+- **`load` can return `{ dispose }`.** `ExtensionUpgradeOrchestrator` stores that callback for the loaded
+  version and invokes it once the version retires or is evicted by a third version. For a version loaded
+  outside `upgrade` (typically at boot) the host calls `registerDisposer(slotId, version, dispose)`.
+  Release failures are reported as `dispose_failed` (`details.reason`) and never fail the handover;
+  success emits `version_disposed`.
+- **`entry` reaches the loader.** `upgrade(plan, { entry })` passes `{ entry }` as the third argument to
+  `load(slotId, version, options)`; without one the argument is `undefined`.
+- **Same-slot concurrency is refused.** A second `upgrade` for a slot whose previous upgrade is still in
+  flight throws `ExtensionUpgradeError` with `code: 'E_EXTENSION_UPGRADE_IN_PROGRESS'`.
+  `extensionUpgradesPort` translates it to `PortConflictError` (`409 E_CONFLICT`); other slots and a
+  failed call do not hold the guard.
+- **Re-registering a retiring version swaps the leases.** If a version that is currently `retiring` is
+  registered again, `register` makes it `active` and moves the previous active version to `retiring`,
+  instead of pushing the target through `revoked` and duplicating it.
+- **`ExtensionReleaseWatcher` follows a shared manifest.** A JSON file
+  `{ "slots": { "<slotId>": { "version": "<v>", "entry": "<path>" } } }` is read at `intervalMs`
+  (default 500) until `stop()`. `parseExtensionReleaseManifest(text, path)` validates the shape and
+  resolves relative entries beside the manifest; a bad or unreadable file rejects with
+  `ExtensionReleaseManifestError` and emits `manifest_rejected` while every slot keeps serving. Each
+  changed pass emits `manifest_applied` plus `slot_upgraded` / `slot_skipped` / `slot_failed`; unchanged
+  text is a no-op until `refresh(true)` forces a retry. `start()` performs the first pass and installs
+  the timer (unref'd), `refresh()` serializes concurrent passes, and `stop()` is idempotent. Multiple
+  host processes watching the same file apply the same declared version to their own in-process copy;
+  the file is the coordination point.
 
 ---
 

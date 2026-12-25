@@ -20,6 +20,9 @@
 
 import type { ExtensionRegistry, RollbackResult } from './ExtensionRegistry.js';
 
+/** A cleanup callback a loaded version exposes to release what it opened. */
+export type ExtensionDisposer = () => void | Promise<void>;
+
 /** Where a single slot's upgrade currently is. */
 export type ExtensionUpgradePhase = 'idle' | 'loading' | 'loaded' | 'completed' | 'retiring' | 'rolled_back' | 'failed';
 
@@ -31,13 +34,29 @@ export interface ExtensionUpgradePlan {
 export interface ExtensionUpgradeCallOptions {
   /** How long to wait for old references to drain (ms); overrides the constructor value. */
   readonly retireTimeoutMs?: number;
+  /** Where the release being applied lives on disk, when the host's loader needs it. */
+  readonly entry?: string;
+}
+
+/** The target location handed to the host's loader for one upgrade. */
+export interface ExtensionUpgradeLoadOptions {
+  readonly entry?: string;
+}
+
+/** What a load may return: nothing, or a disposer for what the activation opened. */
+export interface ExtensionUpgradeLoadResult {
+  readonly dispose?: ExtensionDisposer;
 }
 
 export interface ExtensionUpgradeOptions {
   /** The host's two-version lease. */
   readonly registry: ExtensionRegistry;
   /** Load and activate a version; the host supplies `loadExtension` or its own loader. */
-  readonly load: (slotId: string, version: string) => Promise<void>;
+  readonly load: (
+    slotId: string,
+    version: string,
+    options?: ExtensionUpgradeLoadOptions,
+  ) => Promise<ExtensionUpgradeLoadResult | void>;
   /** Default wait for old references to drain (ms). */
   readonly retireTimeoutMs?: number;
   /** Delay between reference checks (ms). */
@@ -51,6 +70,8 @@ export type ExtensionUpgradeEventType =
   | 'version_registered'
   | 'version_loaded'
   | 'version_retired'
+  | 'version_disposed'
+  | 'dispose_failed'
   | 'retire_pending'
   | 'rollback_started'
   | 'rollback_completed'
@@ -93,10 +114,16 @@ export interface ExtensionRetireResult {
   readonly reason?: string;
 }
 
-/** A load that failed after the lease moved; the registry has already been restored. */
+/** Why an upgrade call was refused before it could touch a lease. */
+export type ExtensionUpgradeErrorCode = 'E_EXTENSION_LOAD_FAILED' | 'E_EXTENSION_UPGRADE_IN_PROGRESS';
+
+/**
+ * A load that failed after the lease moved, or a second upgrade that arrived while
+ * one for the same slot was already in flight.
+ */
 export class ExtensionUpgradeError extends Error {
   constructor(
-    readonly code: 'E_EXTENSION_LOAD_FAILED',
+    readonly code: ExtensionUpgradeErrorCode,
     readonly slotId: string,
     readonly version: string,
     detail: string,
@@ -112,11 +139,19 @@ const DEFAULT_RETIRE_POLL_MS = 100;
 
 export class ExtensionUpgradeOrchestrator {
   private readonly registry: ExtensionRegistry;
-  private readonly load: (slotId: string, version: string) => Promise<void>;
+  private readonly load: (
+    slotId: string,
+    version: string,
+    options?: ExtensionUpgradeLoadOptions,
+  ) => Promise<ExtensionUpgradeLoadResult | void>;
   private readonly retireTimeoutMs: number;
   private readonly retirePollMs: number;
   private readonly sleep: (ms: number) => Promise<void>;
   private events: ExtensionUpgradeEvent[] = [];
+  /** Cleanup callbacks for loaded versions, keyed by slot and version. */
+  private readonly disposers = new Map<string, ExtensionDisposer>();
+  /** Slots with an upgrade awaiting its load, drain or rollback. */
+  private readonly inFlight = new Set<string>();
 
   constructor(options: ExtensionUpgradeOptions) {
     this.registry = options.registry;
@@ -138,7 +173,40 @@ export class ExtensionUpgradeOrchestrator {
    * active version. A retire timeout returns `phase: 'retiring'` with the old
    * version still present; call `retire(slotId)` when the references are gone.
    */
+  /**
+   * Register a cleanup callback for a version the host loaded outside `upgrade`
+   * (typically at boot). It is invoked once when that version later retires.
+   */
+  registerDisposer(slotId: string, version: string, dispose: ExtensionDisposer): void {
+    if (!slotId) throw new Error('invalid slotId');
+    if (!version) throw new Error('invalid version');
+    this.disposers.set(this._key(slotId, version), dispose);
+  }
+
   async upgrade(plan: ExtensionUpgradePlan, options?: ExtensionUpgradeCallOptions): Promise<ExtensionUpgradeStats> {
+    const { slotId, version } = plan;
+    if (!slotId) throw new Error('invalid slotId');
+    if (!version) throw new Error('invalid version');
+    if (this.inFlight.has(slotId)) {
+      throw new ExtensionUpgradeError(
+        'E_EXTENSION_UPGRADE_IN_PROGRESS',
+        slotId,
+        version,
+        `another upgrade for slot "${slotId}" is already in progress`,
+      );
+    }
+    this.inFlight.add(slotId);
+    try {
+      return await this._upgrade(plan, options);
+    } finally {
+      this.inFlight.delete(slotId);
+    }
+  }
+
+  private async _upgrade(
+    plan: ExtensionUpgradePlan,
+    options?: ExtensionUpgradeCallOptions,
+  ): Promise<ExtensionUpgradeStats> {
     this.events = [];
     const startedAt = Date.now();
     const { slotId, version } = plan;
@@ -153,6 +221,7 @@ export class ExtensionUpgradeOrchestrator {
       });
     }
 
+    const evicted = this._retiringVersion(slotId);
     this._emit('upgrade_started', slotId, version);
     const registration = this.registry.register(slotId, version);
     const fromVersion = registration.fromVersion;
@@ -160,15 +229,29 @@ export class ExtensionUpgradeOrchestrator {
       ...(fromVersion === undefined ? {} : { fromVersion }),
       deferred: registration.deferred,
     });
+    // A third distinct version moves the older retiring lease to `revoked` inside
+    // `register` without a retire call, so its disposer would otherwise leak. A
+    // swap back (`evicted === version`) keeps that lease as the new active one.
+    // Active and retiring are distinct by registry invariant, so `fromVersion`
+    // never names the evicted lease.
+    if (evicted !== undefined && evicted !== version) {
+      await this._disposeVersion(slotId, evicted);
+    }
 
+    let loaded: ExtensionUpgradeLoadResult | undefined;
     try {
-      await this.load(slotId, version);
+      loaded = (await this.load(
+        slotId,
+        version,
+        options?.entry === undefined ? undefined : { entry: options.entry },
+      )) as ExtensionUpgradeLoadResult | undefined;
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       this._restoreAfterFailedLoad(slotId, version, fromVersion);
       this._emit('upgrade_failed', slotId, version, { reason: detail });
       throw new ExtensionUpgradeError('E_EXTENSION_LOAD_FAILED', slotId, version, detail, { cause: error });
     }
+    if (loaded?.dispose !== undefined) this.disposers.set(this._key(slotId, version), loaded.dispose);
     this._emit('version_loaded', slotId, version);
 
     if (fromVersion === undefined) {
@@ -187,9 +270,13 @@ export class ExtensionUpgradeOrchestrator {
   /** Finalize a retiring lease once the guard reports its references gone. */
   retire(slotId: string, version?: string): ExtensionRetireResult {
     this.events = [];
+    const retiring = this._retiringVersion(slotId);
     const result = this.registry.retire(slotId);
     if (result.reloaded) {
       this._emit('version_retired', slotId, version);
+      // `retire` is synchronous: a reloaded result deleted the same retiring
+      // entry `_retiringVersion` read a statement earlier, so it is defined.
+      void this._disposeVersion(slotId, retiring!);
     } else {
       this._emit('retire_pending', slotId, version, { reason: result.reason });
     }
@@ -255,12 +342,37 @@ export class ExtensionUpgradeOrchestrator {
           previousVersion: oldVersion,
           polls: poll + 1,
         });
+        await this._disposeVersion(slotId, oldVersion);
         return true;
       }
       if (poll + 1 < maxPolls) await this.sleep(this.retirePollMs);
     }
     this._emit('retire_pending', slotId, oldVersion, { reason: 'E_EXTENSION_RETIRE_TIMEOUT' });
     return false;
+  }
+
+  private _key(slotId: string, version: string): string {
+    return `${slotId}\u0000${version}`;
+  }
+
+  /** The version currently draining for a slot, if any. */
+  private _retiringVersion(slotId: string): string | undefined {
+    return this.registry.list().find((info) => info.slotId === slotId && info.state === 'retiring')?.version;
+  }
+
+  /** Release a retired version's resources; release failures are events, not undo. */
+  private async _disposeVersion(slotId: string, version: string): Promise<void> {
+    const key = this._key(slotId, version);
+    const dispose = this.disposers.get(key);
+    if (dispose === undefined) return;
+    this.disposers.delete(key);
+    try {
+      await dispose();
+      this._emit('version_disposed', slotId, version);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      this._emit('dispose_failed', slotId, version, { reason });
+    }
   }
 
   private _stats(

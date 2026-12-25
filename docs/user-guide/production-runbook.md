@@ -160,14 +160,20 @@ fixed `connectionDrainMs` wait. Pair it with `ClusterBatchPlanner` and `quorumHe
 from `@agentix-e/db-cluster/assemblers`: the planner puts learners and followers before the
 leader, spreads zones and caps every batch at the quorum budget (refusing an infeasible plan
 unless `allowInfeasible` is set), and the health check passes only while a strict majority of
-voters and the leader are alive. The orchestrator itself still has no membership view; a host
+voters and the leader are alive. `createClusterRollingUpgrade({ group, ... })` assembles both
+from a live Raft group's committed membership, leader and `majorityEvidence()` (and exposes
+`planFor()` to fill nodes and the `cluster-quorum` gate), so the host supplies only the version
+probe, drain and rollback callbacks. The orchestrator itself still has no membership view; a host
 that passes neither a planner nor a check must keep the node list to one voter per batch and
 drain or transfer leadership before replacing the leader. `RollingUpgradeController` exposes
 the same plan over the control surface: `C-49` starts it, `C-50` reads its live status,
 `C-51`–`C-53` pause, resume and roll it back, and a second start while one runs is
 `409 E_CONFLICT`. An extension slot is upgraded the same way: `ExtensionUpgradeOrchestrator`
-registers, loads and drains the new version (restoring the previous one on a failed load), and
-`C-47`/`C-48` expose the upgrade and its rollback.
+registers, loads and drains the new version (restoring the previous one on a failed load),
+releases it through `deactivate`/`dispose` or `registerDisposer` once retired (reporting
+`dispose_failed` without undoing the handover), refuses a same-slot in-flight upgrade with
+`E_EXTENSION_UPGRADE_IN_PROGRESS` (`409` over `C-47`), and can follow a shared manifest through
+`ExtensionReleaseWatcher`; `C-47`/`C-48` expose the upgrade and its rollback.
 
 **Cross-version upgrade.** UPG.1..UPG.6 exercise two on-disk generations over three real mTLS
 processes. The N-1 shape (four-column `raft_log`, unframed `DBSE` snapshot) and the N-2 shape

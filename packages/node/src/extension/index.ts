@@ -83,13 +83,33 @@ export type {
 
 export { ExtensionUpgradeError, ExtensionUpgradeOrchestrator } from './ExtensionUpgradeOrchestrator.js';
 export type {
+  ExtensionDisposer,
   ExtensionRetireResult,
   ExtensionRollbackStats,
   ExtensionUpgradeCallOptions,
+  ExtensionUpgradeErrorCode,
   ExtensionUpgradeEvent,
   ExtensionUpgradeEventType,
+  ExtensionUpgradeLoadOptions,
+  ExtensionUpgradeLoadResult,
   ExtensionUpgradeOptions,
   ExtensionUpgradePhase,
   ExtensionUpgradePlan,
   ExtensionUpgradeStats,
 } from './ExtensionUpgradeOrchestrator.js';
+
+export {
+  ExtensionReleaseManifestError,
+  ExtensionReleaseWatcher,
+  parseExtensionReleaseManifest,
+} from './ExtensionReleaseWatcher.js';
+export type {
+  ExtensionRelease,
+  ExtensionReleaseApplyResult,
+  ExtensionReleaseEvent,
+  ExtensionReleaseEventType,
+  ExtensionReleaseManifest,
+  ExtensionReleaseManifestErrorCode,
+  ExtensionReleaseSlotOutcome,
+  ExtensionReleaseWatcherOptions,
+} from './ExtensionReleaseWatcher.js';

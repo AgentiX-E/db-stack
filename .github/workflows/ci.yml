@@ -1001,6 +1001,12 @@ jobs:
           --health-retries 5
     env:
       DBSTACK_PG_URL: postgresql://postgres:testpass@127.0.0.1:15432/dbstack_test
+      # The coverage job runs every declared e2e case, including the real IdP
+      # suites: an IdP-backed path that no coverage run executes is a path whose
+      # harness coverage is a claim, not a measurement. The container is started
+      # after the build, and the required flags turn a missing IdP into a failure.
+      DBSTACK_KEYCLOAK_URL: http://127.0.0.1:18080
+      DBSTACK_REQUIRE_REAL_IDP: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -1011,6 +1017,26 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Build workspace packages (the harness loads the published dist)
         run: pnpm build
+      # The same pinned open-source IdP (Keycloak 26.0.7) the host-infrastructure
+      # job uses, with the realm fixture imported. Starting it here means the two
+      # real-IdP suites run and are measured by the one report the gate reads, so
+      # the coverage job has no skipped e2e suite.
+      - name: Starting Keycloak 26.0.7 (real OIDC/OAuth 2.0 IdP with the imported realm)
+        run: |
+          docker run -d --name dbstack-keycloak --rm -p 18080:8080 \
+            -e KC_BOOTSTRAP_ADMIN_USERNAME=admin \
+            -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
+            -v "$PWD/e2e/fixtures/keycloak:/opt/keycloak/data/import:ro" \
+            quay.io/keycloak/keycloak:26.0.7 start-dev --import-realm
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18080/realms/db-stack/.well-known/openid-configuration >/dev/null; then
+              echo "Keycloak is ready on attempt $attempt"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs dbstack-keycloak
+          exit 1
       # Two halves, two runs. `--coverage` instruments the half vitest imports
       # (harness/*.ts); the half that is *spawned* — 32 programs, ~7 000 lines — is
       # invisible to a report that can only name the files the runner loaded, so each
@@ -1050,6 +1076,9 @@ jobs:
           path: e2e/**/*.log
           retention-days: 7
           if-no-files-found: ignore
+      - name: Keycloak container logs on failure
+        if: failure()
+        run: docker logs dbstack-keycloak
 
   # ── E2E: host-infrastructure evidence (test side only) ────────────
   #

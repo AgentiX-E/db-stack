@@ -56,34 +56,34 @@ void live;
 
 ## `RollingUpgradeOrchestrator`
 
-| Member                          | Contract                                                                                                                                              |
-| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `constructor(opts?)`            | `{ minBakeMs?, sleep?, probe?, clock?, planner?, hooks? }`. `sleep` is injectable so a test does not wait out a bake time; `probe` is what makes an upgrade observable |
-| `execute(plan)`                 | Runs the plan and returns `RollingUpgradeStats`. Throws when the plan is invalid, before anything is touched                                          |
-| `registerHealthCheck(name, fn)` | A named check. `plan.healthCheckNames` selects which ones gate a batch                                                                                |
-| `getPhase()`                    | Where it is: `idle`, `validating`, `canary`, `rolling`, `health_checking`, `completing`, `rolling_back`, `completed`, `failed`, `aborted` or `paused` |
-| `getBatches()`                  | Batch and per-node state: `pending`, `draining`, `upgrading`, `health_check`, `completed`, `failed`, `rolled_back`                                    |
-| `getEvents()`                   | The audit trail, in order                                                                                                                             |
-| `getStats()`                    | Aggregate counts, or `null` before a run                                                                                                              |
-| `pause()` / `resume()`          | Pause takes effect at a **batch boundary**, never mid-batch — a half-drained batch is the one state this cannot leave behind                          |
+| Member                          | Contract                                                                                                                                                                                                                                                    |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `constructor(opts?)`            | `{ minBakeMs?, sleep?, probe?, clock?, planner?, hooks? }`. `sleep` is injectable so a test does not wait out a bake time; `probe` is what makes an upgrade observable                                                                                      |
+| `execute(plan)`                 | Runs the plan and returns `RollingUpgradeStats`. Throws when the plan is invalid, before anything is touched                                                                                                                                                |
+| `registerHealthCheck(name, fn)` | A named check. `plan.healthCheckNames` selects which ones gate a batch                                                                                                                                                                                      |
+| `getPhase()`                    | Where it is: `idle`, `validating`, `canary`, `rolling`, `health_checking`, `completing`, `rolling_back`, `completed`, `failed`, `aborted` or `paused`                                                                                                       |
+| `getBatches()`                  | Batch and per-node state: `pending`, `draining`, `upgrading`, `health_check`, `completed`, `failed`, `rolled_back`                                                                                                                                          |
+| `getEvents()`                   | The audit trail, in order                                                                                                                                                                                                                                   |
+| `getStats()`                    | Aggregate counts, or `null` before a run                                                                                                                                                                                                                    |
+| `pause()` / `resume()`          | Pause takes effect at a **batch boundary**, never mid-batch — a half-drained batch is the one state this cannot leave behind                                                                                                                                |
 | `rollback()`                    | Calls `probe.rollback(nodeId, fromVersion)` for every node that progressed (emitting `node_rollback_started`/`completed`/`failed`), then marks it `rolled_back`; without a `rollback` callback the nodes are only marked, and the host restores the version |
 
 ## The plan
 
-| Field                   | Meaning                                                                                                            |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `batchStrategy`         | `fixed_size`, `percentage`, `one_by_one` or `all_at_once`                                                          |
-| `batchSize`             | Used by `fixed_size` and `percentage`                                                                              |
-| `canary`                | `CanaryConfig`: fraction, bake time, required checks, `maxCanaryNodes`, `autoPromote`. Omit it for no canary phase |
-| `rollbackTrigger`       | `on_first_failure`, `on_batch_threshold`, `on_canary_failure`, `on_degradation`, `manual_only`                     |
-| `batchFailureThreshold` | Fraction of a batch that may fail, for `on_batch_threshold`                                                        |
-| `drain`                 | `timeoutMs`, `waitForInflight`, `connectionDrainMs`, optional `drainNode(nodeId, { timeoutMs })` and `forceStop(nodeId)`. Defaults: 30 s, wait, 5 s |
-| `preScript` / `postScript` | Names in the orchestrator's `hooks` map; a name nobody registered is refused at validation                      |
-| `allowInfeasible`       | Run a plan a planner marked `feasible: false` (default `false`)                                                    |
-| `healthCheckNames`      | Which registered checks gate promotion                                                                             |
-| `maxDurationMs`         | Abort the whole run past this                                                                                      |
-| `upgradeTimeoutMs`      | How long a node gets to report `targetVersion` (default 30 s)                                                      |
-| `upgradePollIntervalMs` | Delay between version reads (default 250 ms)                                                                       |
+| Field                      | Meaning                                                                                                                                             |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `batchStrategy`            | `fixed_size`, `percentage`, `one_by_one` or `all_at_once`                                                                                           |
+| `batchSize`                | Used by `fixed_size` and `percentage`                                                                                                               |
+| `canary`                   | `CanaryConfig`: fraction, bake time, required checks, `maxCanaryNodes`, `autoPromote`. Omit it for no canary phase                                  |
+| `rollbackTrigger`          | `on_first_failure`, `on_batch_threshold`, `on_canary_failure`, `on_degradation`, `manual_only`                                                      |
+| `batchFailureThreshold`    | Fraction of a batch that may fail, for `on_batch_threshold`                                                                                         |
+| `drain`                    | `timeoutMs`, `waitForInflight`, `connectionDrainMs`, optional `drainNode(nodeId, { timeoutMs })` and `forceStop(nodeId)`. Defaults: 30 s, wait, 5 s |
+| `preScript` / `postScript` | Names in the orchestrator's `hooks` map; a name nobody registered is refused at validation                                                          |
+| `allowInfeasible`          | Run a plan a planner marked `feasible: false` (default `false`)                                                                                     |
+| `healthCheckNames`         | Which registered checks gate promotion                                                                                                              |
+| `maxDurationMs`            | Abort the whole run past this                                                                                                                       |
+| `upgradeTimeoutMs`         | How long a node gets to report `targetVersion` (default 30 s)                                                                                       |
+| `upgradePollIntervalMs`    | Delay between version reads (default 250 ms)                                                                                                        |
 
 `CanaryConfig.bakeTimeMs` has a **floor of 10 s**. A canary that is promoted faster
 than a health check window has not measured anything; the floor is the difference
@@ -91,11 +91,11 @@ between a canary and a batch of size one.
 
 ## The probe
 
-| Member | Contract |
-|---|---|
-| `reportedVersion(nodeId)` | The version the node reports, or `null` while it is restarting |
-| `requestUpgrade(nodeId, version)` | Optional. Asks the host to replace the node; may return `{ fromVersion }` to record what was replaced |
-| `rollback(nodeId, version)` | Optional. Restores the previous version during a rollback pass; `version` is `NodeUpgradeState.fromVersion` when the probe reported it |
+| Member                            | Contract                                                                                                                               |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `reportedVersion(nodeId)`         | The version the node reports, or `null` while it is restarting                                                                         |
+| `requestUpgrade(nodeId, version)` | Optional. Asks the host to replace the node; may return `{ fromVersion }` to record what was replaced                                  |
+| `rollback(nodeId, version)`       | Optional. Restores the previous version during a rollback pass; `version` is `NodeUpgradeState.fromVersion` when the probe reported it |
 
 `fromVersion` is filled from either a `requestUpgrade` result or the first version the
 poll observes that is neither the target nor absent. A node that answers the old version
@@ -144,6 +144,12 @@ returning no batches is an error, not an empty success.
 - `quorumHealthCheck({ members, isAlive })` returns a health check whose verdict is
   healthy only when a strict majority of voters and the leader are alive (learners do
   not count toward quorum).
+- `createClusterRollingUpgrade({ group, ... })` reads the live Raft group's committed
+  membership, leader and `majorityEvidence()` through `raftGroupMemberSource` and
+  `raftQuorumHealthCheck`, registers the check as `cluster-quorum`, and returns the
+  assembled orchestrator, controller, planner and a `planFor(request)` that fills live
+  nodes, defaults and the quorum gate. The host still supplies the version probe, drain
+  and rollback callbacks.
 
 ## Hooks
 
@@ -158,12 +164,12 @@ runs after the last batch on a successful run. Each execution emits `hook_starte
 One controller owns at most one live plan per node and exposes it through the control
 plane (`C-49`–`C-53`):
 
-| Member | Contract |
-|---|---|
-| `start(plan)` | Starts the plan in the background and returns a `RollingUpgradeStatus` snapshot. A second start while one runs throws `UpgradeControlError` with `code: 'E_UPGRADE_IN_PROGRESS'` |
-| `get(planId)` | Snapshot with `phase`, node and batch counts, `startedAt`, optional `completedAt`/`durationMs`/`error`, `batches` and `events`; `null` for an unknown id |
-| `pause(planId)` / `resume(planId)` | Act on the live plan and return the snapshot; `null` for an unknown id |
-| `rollback(planId)` | Run the rollback pass and return the snapshot; `null` for an unknown id |
+| Member                             | Contract                                                                                                                                                                         |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `start(plan)`                      | Starts the plan in the background and returns a `RollingUpgradeStatus` snapshot. A second start while one runs throws `UpgradeControlError` with `code: 'E_UPGRADE_IN_PROGRESS'` |
+| `get(planId)`                      | Snapshot with `phase`, node and batch counts, `startedAt`, optional `completedAt`/`durationMs`/`error`, `batches` and `events`; `null` for an unknown id                         |
+| `pause(planId)` / `resume(planId)` | Act on the live plan and return the snapshot; `null` for an unknown id                                                                                                           |
+| `rollback(planId)`                 | Run the rollback pass and return the snapshot; `null` for an unknown id                                                                                                          |
 
 A plan that fails validation is still readable through `get(planId)`: the snapshot reports
 `phase: 'failed'` and the validation error instead of losing the run.
@@ -173,10 +179,11 @@ concurrent `start` reaches an HTTP caller as `409 E_CONFLICT`.
 
 ## What it does not do
 
-The orchestrator has no cluster membership or quorum view of its own. It batches the
-node list it is given; pass `ClusterBatchPlanner` and `quorumHealthCheck` (or your own
-`planner` and health checks) to keep voters to at most one per batch, prove quorum and
-put the leader last. Draining the replaced node's face is `drain.drainNode` (wired to
+The orchestrator itself has no cluster membership or quorum view. It batches the node
+list it is given; pass `ClusterBatchPlanner` and `quorumHealthCheck` — or
+`createClusterRollingUpgrade` from `@agentix-e/db-cluster/assemblers` over a live Raft
+group — to keep voters to at most one per batch, prove quorum and put the leader last.
+Draining the replaced node's face is `drain.drainNode` (wired to
 `POST /control/faces/{faceId}/drain`, `C-08`) rather than a fixed sleep.
 
 It does not restart anything itself. `probe.requestUpgrade` is the request and

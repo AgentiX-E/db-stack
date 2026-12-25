@@ -90,61 +90,61 @@ The whole surface as data. Each row carries a stable identifier (`C-01` … `C-5
 a method, a path, whether replaying it can produce a second effect, the scope it
 requires, a one-line summary and the fields its response guarantees.
 
-| # | Method | Path | Idempotent | Scope | Response |
-|---|---|---|:--:|:--:|---|
-| C-01 | GET | `/control/health` | yes | read | alive, pid, role, uptimeMs, modules |
-| C-02 | GET | `/control/status` | yes | read | faces[], groups[], federation, queue, positions, groups[].closedTimestamp |
-| C-03 | GET | `/control/config` | yes | read | config tree |
-| C-04 | PUT | `/control/config` | yes | admin | applied, rejected[], restartRequired[] |
-| C-05 | GET | `/control/config/schema` | yes | read | JSON Schema document |
-| C-06 | GET | `/control/faces` | yes | read | faceId, codec, port, pid, stateKeys, currentPort, redirects |
-| C-07 | GET | `/control/faces/{faceId}` | yes | read | maxObservedInFlight, queueDepth, upstreamErrors |
-| C-08 | POST | `/control/faces/{faceId}/drain` | yes | admin | drained, inFlight, queueDepth |
-| C-09 | POST | `/control/faces/{faceId}/restart` | **no** | admin | oldPid, newPid, port |
-| C-10 | POST | `/control/faces/{faceId}/reload` | yes | admin | applied |
-| C-11 | GET | `/control/cluster/groups` | yes | read | groupId, replicas, leaderId, term, commitIndex |
-| C-12 | GET | `/control/cluster/groups/{groupId}` | yes | read | group detail, replica progress[] (null where unobservable), applyFailure (null when nothing was refused) |
-| C-13 | GET | `/control/cluster/groups/{groupId}/leader` | yes | read | leaderId, leaderPort, term, partitioned (null when unobservable) |
-| C-14 | GET | `/control/cluster/replicas` | yes | read | groupId, nodeId, pid, role, term, appliedIndex, restore |
-| C-15 | POST | `/control/cluster/checkpoint` | yes | admin | taken, appliedIndex, term, bytes, boundaryGroupId |
-| C-16 | GET | `/control/cluster/positions` | yes | read | groupId -> lsn map |
-| C-17 | POST | `/control/cluster/partitions` | yes | admin | partitionId, applied, detail |
-| C-18 | DELETE | `/control/cluster/partitions/{partitionId}` | yes | admin | removed |
-| C-19 | POST | `/control/cluster/verify/linearizability` | yes | admin | linearizable (null when undecided), fuzzyValid, negativeCase, detail |
-| C-20 | POST | `/control/cluster/verify/snapshot` | yes | admin | version, corruptRejected, detail |
-| C-21 | POST | `/control/cluster/verify/burst` | **no** | admin | failed, maxObservedInFlight, distinctIndices |
-| C-22 | POST | `/control/cluster/verify/persistence` | **no** | admin | perCommitCompleted, checkpointCompleted, elapsedMs |
-| C-23 | GET | `/control/federation/status` | yes | read | node, dc, lsn, selfRoot, counters, peers[], outbox |
-| C-24 | GET | `/control/federation/positions` | yes | read | peerId, root, entries, heardAt, backlog, oldestBacklogAgeMs |
-| C-25 | POST | `/control/federation/sweep` | **no** | admin | swept, peersAsked, answered, bucketsPushed, entriesPushed, elapsedMs |
-| C-26 | POST | `/control/federation/verify/convergence` | yes | admin | leftRoot, rightRoot, comparedKeys, divergedBuckets, divergedKeys, agreed |
-| C-27 | GET | `/control/errors` | yes | read | code, meaning, retryable |
-| C-28 | GET | `/control/metrics` | yes | read | text/plain; version=0.0.4 |
-| C-29 | GET | `/control/audit/events` | yes | audit | events[], nextCursor |
-| C-30 | GET | `/control/policies/views` | yes | read | viewId, columns, policy |
-| C-31 | PUT | `/control/policies/views/{viewId}` | yes | admin | applied |
-| C-32 | GET | `/control/quotas` | yes | read | scope -> limits |
-| C-33 | PUT | `/control/quotas/{scope}` | yes | admin | applied |
-| C-34 | POST | `/control/verify/experiments` | **no** | admin | runId |
-| C-35 | GET | `/control/verify/experiments/{runId}` | yes | read | status, assertions, passed, failed, allGreen, metrics |
-| C-36 | GET | `/control/dependencies` | yes | read | name, kind, required, purpose |
-| C-37 | GET | `/control/contracts` | yes | read | contractId, contractVersion, compatibilityLevel, scope, ownedBy, declaredBy, implementations |
-| C-38 | GET | `/control/extensions` | yes | read | extensionId, version, contractId, contractVersion, verdict, reason |
-| C-39 | GET | `/control/implementations` | yes | read | token, implId, contractVersion, engineType, effectivePriority, prioritySource |
-| C-40 | GET | `/control/decisions` | yes | read | decisions[], nextCursor, dropped |
-| C-41 | GET | `/control/usage` | yes | read | token, lookups, missing, refusals, lastReason, lastDecisionId |
-| C-42 | GET | `/control/warnings` | yes | read | code, subject, detail |
-| C-43 | GET | `/control/tenants` | yes | read | tenantId, status, attributes, metrics, resourceCount |
-| C-44 | GET | `/control/tenants/{tenantId}` | yes | read | tenantId, status, attributes, metrics, resources[] (resourceId, type, status, attributes, metrics) |
-| C-45 | GET | `/control/tenants/{tenantId}/resources` | yes | read | resourceId, type, status, attributes, metrics |
-| C-46 | GET | `/control/tenants/{tenantId}/resources/{resourceId}` | yes | read | resourceId, type, status, attributes, metrics |
-| C-47 | POST | `/control/extensions/{slotId}/upgrade` | yes | admin | slotId, fromVersion, toVersion, loaded, retired, phase, pendingVersion, reason |
-| C-48 | POST | `/control/extensions/{slotId}/rollback` | yes | admin | slotId, rolledBack, fromVersion, toVersion, reason |
-| C-49 | POST | `/control/upgrades` | **no** | admin | planId, phase, totalNodes, upgradedNodes, failedNodes, rolledBackNodes, totalBatches, completedBatches, startedAt, completedAt, durationMs, error, batches, events |
-| C-50 | GET | `/control/upgrades/{planId}` | yes | read | planId, phase, totalNodes, upgradedNodes, failedNodes, rolledBackNodes, totalBatches, completedBatches, startedAt, completedAt, durationMs, error, batches, events |
-| C-51 | POST | `/control/upgrades/{planId}/pause` | yes | admin | planId, phase, totalNodes, upgradedNodes, failedNodes, rolledBackNodes, totalBatches, completedBatches, startedAt, completedAt, durationMs, error, batches, events |
-| C-52 | POST | `/control/upgrades/{planId}/resume` | yes | admin | planId, phase, totalNodes, upgradedNodes, failedNodes, rolledBackNodes, totalBatches, completedBatches, startedAt, completedAt, durationMs, error, batches, events |
-| C-53 | POST | `/control/upgrades/{planId}/rollback` | yes | admin | planId, phase, totalNodes, upgradedNodes, failedNodes, rolledBackNodes, totalBatches, completedBatches, startedAt, completedAt, durationMs, error, batches, events |
+| #    | Method | Path                                                 | Idempotent | Scope | Response                                                                                                                                                           |
+| ---- | ------ | ---------------------------------------------------- | :--------: | :---: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| C-01 | GET    | `/control/health`                                    |    yes     | read  | alive, pid, role, uptimeMs, modules                                                                                                                                |
+| C-02 | GET    | `/control/status`                                    |    yes     | read  | faces[], groups[], federation, queue, positions, groups[].closedTimestamp                                                                                          |
+| C-03 | GET    | `/control/config`                                    |    yes     | read  | config tree                                                                                                                                                        |
+| C-04 | PUT    | `/control/config`                                    |    yes     | admin | applied, rejected[], restartRequired[]                                                                                                                             |
+| C-05 | GET    | `/control/config/schema`                             |    yes     | read  | JSON Schema document                                                                                                                                               |
+| C-06 | GET    | `/control/faces`                                     |    yes     | read  | faceId, codec, port, pid, stateKeys, currentPort, redirects                                                                                                        |
+| C-07 | GET    | `/control/faces/{faceId}`                            |    yes     | read  | maxObservedInFlight, queueDepth, upstreamErrors                                                                                                                    |
+| C-08 | POST   | `/control/faces/{faceId}/drain`                      |    yes     | admin | drained, inFlight, queueDepth                                                                                                                                      |
+| C-09 | POST   | `/control/faces/{faceId}/restart`                    |   **no**   | admin | oldPid, newPid, port                                                                                                                                               |
+| C-10 | POST   | `/control/faces/{faceId}/reload`                     |    yes     | admin | applied                                                                                                                                                            |
+| C-11 | GET    | `/control/cluster/groups`                            |    yes     | read  | groupId, replicas, leaderId, term, commitIndex                                                                                                                     |
+| C-12 | GET    | `/control/cluster/groups/{groupId}`                  |    yes     | read  | group detail, replica progress[] (null where unobservable), applyFailure (null when nothing was refused)                                                           |
+| C-13 | GET    | `/control/cluster/groups/{groupId}/leader`           |    yes     | read  | leaderId, leaderPort, term, partitioned (null when unobservable)                                                                                                   |
+| C-14 | GET    | `/control/cluster/replicas`                          |    yes     | read  | groupId, nodeId, pid, role, term, appliedIndex, restore                                                                                                            |
+| C-15 | POST   | `/control/cluster/checkpoint`                        |    yes     | admin | taken, appliedIndex, term, bytes, boundaryGroupId                                                                                                                  |
+| C-16 | GET    | `/control/cluster/positions`                         |    yes     | read  | groupId -> lsn map                                                                                                                                                 |
+| C-17 | POST   | `/control/cluster/partitions`                        |    yes     | admin | partitionId, applied, detail                                                                                                                                       |
+| C-18 | DELETE | `/control/cluster/partitions/{partitionId}`          |    yes     | admin | removed                                                                                                                                                            |
+| C-19 | POST   | `/control/cluster/verify/linearizability`            |    yes     | admin | linearizable (null when undecided), fuzzyValid, negativeCase, detail                                                                                               |
+| C-20 | POST   | `/control/cluster/verify/snapshot`                   |    yes     | admin | version, corruptRejected, detail                                                                                                                                   |
+| C-21 | POST   | `/control/cluster/verify/burst`                      |   **no**   | admin | failed, maxObservedInFlight, distinctIndices                                                                                                                       |
+| C-22 | POST   | `/control/cluster/verify/persistence`                |   **no**   | admin | perCommitCompleted, checkpointCompleted, elapsedMs                                                                                                                 |
+| C-23 | GET    | `/control/federation/status`                         |    yes     | read  | node, dc, lsn, selfRoot, counters, peers[], outbox                                                                                                                 |
+| C-24 | GET    | `/control/federation/positions`                      |    yes     | read  | peerId, root, entries, heardAt, backlog, oldestBacklogAgeMs                                                                                                        |
+| C-25 | POST   | `/control/federation/sweep`                          |   **no**   | admin | swept, peersAsked, answered, bucketsPushed, entriesPushed, elapsedMs                                                                                               |
+| C-26 | POST   | `/control/federation/verify/convergence`             |    yes     | admin | leftRoot, rightRoot, comparedKeys, divergedBuckets, divergedKeys, agreed                                                                                           |
+| C-27 | GET    | `/control/errors`                                    |    yes     | read  | code, meaning, retryable                                                                                                                                           |
+| C-28 | GET    | `/control/metrics`                                   |    yes     | read  | text/plain; version=0.0.4                                                                                                                                          |
+| C-29 | GET    | `/control/audit/events`                              |    yes     | audit | events[], nextCursor                                                                                                                                               |
+| C-30 | GET    | `/control/policies/views`                            |    yes     | read  | viewId, columns, policy                                                                                                                                            |
+| C-31 | PUT    | `/control/policies/views/{viewId}`                   |    yes     | admin | applied                                                                                                                                                            |
+| C-32 | GET    | `/control/quotas`                                    |    yes     | read  | scope -> limits                                                                                                                                                    |
+| C-33 | PUT    | `/control/quotas/{scope}`                            |    yes     | admin | applied                                                                                                                                                            |
+| C-34 | POST   | `/control/verify/experiments`                        |   **no**   | admin | runId                                                                                                                                                              |
+| C-35 | GET    | `/control/verify/experiments/{runId}`                |    yes     | read  | status, assertions, passed, failed, allGreen, metrics                                                                                                              |
+| C-36 | GET    | `/control/dependencies`                              |    yes     | read  | name, kind, required, purpose                                                                                                                                      |
+| C-37 | GET    | `/control/contracts`                                 |    yes     | read  | contractId, contractVersion, compatibilityLevel, scope, ownedBy, declaredBy, implementations                                                                       |
+| C-38 | GET    | `/control/extensions`                                |    yes     | read  | extensionId, version, contractId, contractVersion, verdict, reason                                                                                                 |
+| C-39 | GET    | `/control/implementations`                           |    yes     | read  | token, implId, contractVersion, engineType, effectivePriority, prioritySource                                                                                      |
+| C-40 | GET    | `/control/decisions`                                 |    yes     | read  | decisions[], nextCursor, dropped                                                                                                                                   |
+| C-41 | GET    | `/control/usage`                                     |    yes     | read  | token, lookups, missing, refusals, lastReason, lastDecisionId                                                                                                      |
+| C-42 | GET    | `/control/warnings`                                  |    yes     | read  | code, subject, detail                                                                                                                                              |
+| C-43 | GET    | `/control/tenants`                                   |    yes     | read  | tenantId, status, attributes, metrics, resourceCount                                                                                                               |
+| C-44 | GET    | `/control/tenants/{tenantId}`                        |    yes     | read  | tenantId, status, attributes, metrics, resources[] (resourceId, type, status, attributes, metrics)                                                                 |
+| C-45 | GET    | `/control/tenants/{tenantId}/resources`              |    yes     | read  | resourceId, type, status, attributes, metrics                                                                                                                      |
+| C-46 | GET    | `/control/tenants/{tenantId}/resources/{resourceId}` |    yes     | read  | resourceId, type, status, attributes, metrics                                                                                                                      |
+| C-47 | POST   | `/control/extensions/{slotId}/upgrade`               |    yes     | admin | slotId, fromVersion, toVersion, loaded, retired, phase, pendingVersion, reason                                                                                     |
+| C-48 | POST   | `/control/extensions/{slotId}/rollback`              |    yes     | admin | slotId, rolledBack, fromVersion, toVersion, reason                                                                                                                 |
+| C-49 | POST   | `/control/upgrades`                                  |   **no**   | admin | planId, phase, totalNodes, upgradedNodes, failedNodes, rolledBackNodes, totalBatches, completedBatches, startedAt, completedAt, durationMs, error, batches, events |
+| C-50 | GET    | `/control/upgrades/{planId}`                         |    yes     | read  | planId, phase, totalNodes, upgradedNodes, failedNodes, rolledBackNodes, totalBatches, completedBatches, startedAt, completedAt, durationMs, error, batches, events |
+| C-51 | POST   | `/control/upgrades/{planId}/pause`                   |    yes     | admin | planId, phase, totalNodes, upgradedNodes, failedNodes, rolledBackNodes, totalBatches, completedBatches, startedAt, completedAt, durationMs, error, batches, events |
+| C-52 | POST   | `/control/upgrades/{planId}/resume`                  |    yes     | admin | planId, phase, totalNodes, upgradedNodes, failedNodes, rolledBackNodes, totalBatches, completedBatches, startedAt, completedAt, durationMs, error, batches, events |
+| C-53 | POST   | `/control/upgrades/{planId}/rollback`                |    yes     | admin | planId, phase, totalNodes, upgradedNodes, failedNodes, rolledBackNodes, totalBatches, completedBatches, startedAt, completedAt, durationMs, error, batches, events |
 
 **Totals:** 53 endpoints — 47 idempotent, 6 not (`C-09`, `C-21`, `C-22`, `C-25`,
 `C-34`, `C-49`); 30 `read`, 22 `admin`, 1 `audit`. Every mutating method requires `admin`,
@@ -233,8 +233,8 @@ in `detail`, so a failure is visible to the operator instead of dropping the soc
 The one exception is `PortRejectionError`: a port raises it to blame the caller's own
 input, and the listener answers `400 E_PROTOCOL` instead. `PortConflictError` is its
 sibling for a well-formed request that conflicts with state the node already holds —
-a second rolling-upgrade plan while one is still running — and the listener answers
-`409 E_CONFLICT`. See below.
+a second rolling-upgrade plan while one is still running, or a second extension
+upgrade for a slot still in flight — and the listener answers `409 E_CONFLICT`. See below.
 
 ---
 
@@ -393,8 +393,10 @@ Adapters ship with the middleware:
 - `extensionUpgradesPort({ registry, orchestrator })` in this package answers C-47 and
   C-48 from `ExtensionRegistry` and `ExtensionUpgradeOrchestrator`. A slot this node
   has neither a live lease for nor a configured version for is `null` (404), so a
-  typo cannot create a slot; a load that throws stays an exception and is answered as
-  `500 E_HANDLER_FAILED` after the orchestrator has restored the previous version.
+  typo cannot create a slot; a same-slot upgrade already in flight is translated to
+  `PortConflictError` and answered as `409 E_CONFLICT`; a load that throws stays an
+  exception and is answered as `500 E_HANDLER_FAILED` after the orchestrator has
+  restored the previous version.
 - `rollingUpgradesPort(controller)` in this package answers C-49 … C-53 from a
   `RollingUpgradeController`. A second `start` while one plan runs is translated to
   `PortConflictError` and answered as `409 E_CONFLICT`; an unknown plan id is `null`
@@ -406,7 +408,9 @@ C-47 takes `{ version, retireTimeoutMs? }` and answers with the outcome the orch
 produced: `phase: 'completed'` when the old version retired, `phase: 'retiring'` with
 `pendingVersion` and `reason: 'E_EXTENSION_RETIRE_TIMEOUT'` when old references did not
 drain in time. Replaying it for an already-active version answers
-`reason: 'already-active'` with `loaded: false` — the endpoint is idempotent.
+`reason: 'already-active'` with `loaded: false` — the endpoint is idempotent. A second
+C-47 for the same slot while one is still in flight is `409 E_CONFLICT`; a failed load
+rolls back to the previous active version and is reported as `500`.
 C-48 swaps the active lease back to the retiring version and answers
 `rolledBack: false, reason: 'no-retiring-version'` when there is nothing to swap.
 Unknown slots are 404.

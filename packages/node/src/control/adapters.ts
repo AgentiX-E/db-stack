@@ -20,7 +20,8 @@ import type { IConfigWatcherV2, ReloadResult } from '../configwatcher/index.js';
 import type { IExperimentRunner } from '../experiment/interfaces/index.js';
 import { ExperimentError } from '../experiment/errors.js';
 import type { ExtensionRegistry } from '../extension/ExtensionRegistry.js';
-import type { ExtensionUpgradeOrchestrator } from '../extension/ExtensionUpgradeOrchestrator.js';
+import { ExtensionUpgradeError } from '../extension/ExtensionUpgradeOrchestrator.js';
+import type { ExtensionUpgradeOrchestrator, ExtensionUpgradeStats } from '../extension/ExtensionUpgradeOrchestrator.js';
 import { UpgradeControlError } from '../rollingupgrade/impl/RollingUpgradeController.js';
 import type { RollingUpgradeController } from '../rollingupgrade/impl/RollingUpgradeController.js';
 import type { IQuotaTree, IViewPolicyRegistry } from '../governance/interfaces/index.js';
@@ -488,10 +489,18 @@ export function extensionUpgradesPort(sources: {
   return {
     upgrade: async (slotId, request) => {
       if (!known(slotId)) return null;
-      const stats = await orchestrator.upgrade(
-        { slotId, version: request.version },
-        request.retireTimeoutMs === undefined ? undefined : { retireTimeoutMs: request.retireTimeoutMs },
-      );
+      let stats: ExtensionUpgradeStats;
+      try {
+        stats = await orchestrator.upgrade(
+          { slotId, version: request.version },
+          request.retireTimeoutMs === undefined ? undefined : { retireTimeoutMs: request.retireTimeoutMs },
+        );
+      } catch (error) {
+        if (error instanceof ExtensionUpgradeError && error.code === 'E_EXTENSION_UPGRADE_IN_PROGRESS') {
+          throw new PortConflictError(error.message);
+        }
+        throw error;
+      }
       return {
         slotId: stats.slotId,
         ...(stats.fromVersion === undefined ? {} : { fromVersion: stats.fromVersion }),

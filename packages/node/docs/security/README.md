@@ -227,4 +227,4 @@ pnpm exec vitest run src/security   # Run the security suite
 
 ## Dependencies
 
-- `@agentix-e/db-node/core` (`^3.2.0`) — Provides `CertInfo`, `CertWarningLevel`, `SecurityCheck` types
+- `@agentix-e/db-node/core` (`^3.3.0`) — Provides `CertInfo`, `CertWarningLevel`, `SecurityCheck` types

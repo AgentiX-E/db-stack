@@ -175,6 +175,41 @@ describe('IT-394 · extensionUpgradesPort', () => {
       reason: 'no-retiring-version',
     });
   });
+
+  it('maps a same-slot in-progress upgrade to a conflict and lets load failures through', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const registry = new ExtensionRegistry({ version: () => '1.0.0' });
+    let failNext = false;
+    const orchestrator = new ExtensionUpgradeOrchestrator({
+      registry,
+      load: async () => {
+        if (failNext) throw new Error('load refused');
+        await gate;
+      },
+      retirePollMs: 1,
+      sleep: instantSleep,
+    });
+    const port = extensionUpgradesPort({ registry, orchestrator });
+
+    const first = port.upgrade!('billing', { version: '2.0.0' });
+    await expect(port.upgrade!('billing', { version: '3.0.0' })).rejects.toBeInstanceOf(PortConflictError);
+    release();
+    await expect(first).resolves.toMatchObject({
+      slotId: 'billing',
+      fromVersion: '1.0.0',
+      toVersion: '2.0.0',
+      phase: 'completed',
+    });
+
+    failNext = true;
+    await expect(port.upgrade!('billing', { version: '3.0.0' })).rejects.toMatchObject({
+      name: 'ExtensionUpgradeError',
+      code: 'E_EXTENSION_LOAD_FAILED',
+    });
+  });
 });
 
 describe('IT-394 · rollingUpgradesPort', () => {

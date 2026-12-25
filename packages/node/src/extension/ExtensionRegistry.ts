@@ -108,6 +108,24 @@ export class ExtensionRegistry {
       return { slotId, toVersion: version, state: 'active', deferred: false };
     }
 
+    // Registering the version that is currently retiring is the same handover in
+    // the other direction, not a third version: swap the two leases. Falling
+    // through to the eviction path below would push the target into `revoked`
+    // and then make it `active` again, leaving one release listed twice under
+    // two states.
+    if (record?.retiring?.version === version) {
+      const previousActive = record.active.version;
+      record.active = { slotId, version, state: 'active' };
+      record.retiring = { slotId, version: previousActive, state: 'retiring' };
+      return {
+        slotId,
+        fromVersion: previousActive,
+        toVersion: version,
+        state: 'active',
+        deferred: this.inUse(slotId, previousActive),
+      };
+    }
+
     // A third registration evicts the older retiring lease into the history,
     // preserving the two-version limit while keeping revoked state observable.
     if (record?.retiring !== undefined) {

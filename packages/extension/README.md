@@ -22,11 +22,11 @@ legitimately needs are available somewhere else. This package is that somewhere 
 
 ## What it publishes
 
-| Export                      | Kind      | What it is                                     |
-| --------------------------- | --------- | ---------------------------------------------- |
-| `ExtensionHostIdentity`     | interface | Who is loading (`host.name`, `host.version`)   |
-| `ExtensionStorePort`        | interface | The key/value surface an extension may rely on |
-| `ExtensionModule<TContext>` | interface | What a module exports: one `activate(context)` |
+| Export                      | Kind      | What it is                                                                                |
+| --------------------------- | --------- | ----------------------------------------------------------------------------------------- |
+| `ExtensionHostIdentity`     | interface | Who is loading (`host.name`, `host.version`)                                              |
+| `ExtensionStorePort`        | interface | The key/value surface an extension may rely on                                            |
+| `ExtensionModule<TContext>` | interface | What a module exports: `activate(context)` and optional `deactivate(context, activation)` |
 
 Three interfaces, so a host implements rather than a contract that drifts: the host's
 own context type extends these, which makes the host the side that has to keep up.
@@ -55,6 +55,13 @@ export const billing: ExtensionModule<BillingContext> = {
 The module exports `activate`; the host calls it once, before its first request. What
 it returns is the extension's own business — the host records it and hands it back,
 which is how an extension exposes the slot it took without a second registry.
+
+A module may also export `deactivate(context, activation)`. The host calls it once
+after the last live reference to that version drains, with the same context and the
+same activation value `activate` returned, so an extension can close pools, timers or
+watchers it opened. It is optional: a version whose resources live for the process has
+nothing to release. The host treats a `deactivate` rejection as a reported release
+failure; the lease has already moved on and the failure never resurrects the old version.
 
 `ExtensionModule<TContext>` is generic because the context carries the host's
 registries, and their types are implementation detail. A host publishes the context

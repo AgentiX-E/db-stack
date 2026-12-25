@@ -44,6 +44,22 @@ export { ClusterBatchPlanner } from './rollout/ClusterBatchPlanner.js';
 export type { ClusterMemberSource } from './rollout/ClusterBatchPlanner.js';
 export { quorumHealthCheck } from './rollout/QuorumHealthCheck.js';
 export type { QuorumHealthOptions } from './rollout/QuorumHealthCheck.js';
+export {
+  CLUSTER_QUORUM_CHECK,
+  createClusterRollingUpgrade,
+  raftGroupMemberSource,
+  raftQuorumHealthCheck,
+} from './rollout/ClusterRollingUpgrade.js';
+export type {
+  ClusterRollingUpgrade,
+  ClusterRollingUpgradeOptions,
+  ClusterRolloutRequest,
+  RaftQuorumHealthOptions,
+  RaftRolloutGroup,
+  RaftRolloutMembership,
+  RaftRolloutNaming,
+  RaftRolloutOptions,
+} from './rollout/ClusterRollingUpgrade.js';
 
 export { RaftFaultTranslator, inverseOf, applyInstructions } from './chaos/RaftFaultTranslator.js';
 export type { TransportOperation, TransportInstruction, FaultTranslation } from './chaos/RaftFaultTranslator.js';

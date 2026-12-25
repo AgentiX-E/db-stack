@@ -1,6 +1,6 @@
 {
   "name": "db-stack",
-  "version": "3.2.0",
+  "version": "3.3.0",
   "private": true,
   "description": "AgentiX-E database stack \u2014 node (single-node operations), cluster (Raft consensus) and federation (cross-cluster sync) as a single monorepo",
   "license": "MIT",

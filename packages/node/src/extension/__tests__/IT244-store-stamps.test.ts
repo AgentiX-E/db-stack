@@ -687,14 +687,16 @@ describe('over a real directory', () => {
     // has nothing to learn; `two` reads a row it has superseded and writes its own back.
     await one.hydrate();
     one.close();
+    // `hydrate` re-queues this store's own written row, so `one`'s boot value is still
+    // in flight. Queued writes start eagerly, so let it land before `two` reads the
+    // cell: otherwise the two renames race and `two`'s repair could land first.
+    await one.flush();
     await two.hydrate();
     two.close();
     expect(one.get('row:9')).toBe('one');
     expect(two.get('row:9')).toBe('two');
 
-    // `hydrate` re-queues this store's own written row, so `one`'s boot value is still
-    // in flight; let it land before `two`'s repair writes the winning row.
-    await one.flush();
+    // Now `two`'s repair is the only write in flight and repairs the cell.
     await two.flush();
     await one.hydrate();
     one.close();

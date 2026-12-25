@@ -78,7 +78,9 @@ export default defineConfig({
       // assembler is a projection of a different live object and a mutant has to be
       // blamed on the projection it changed.
       // IT-394: the rolling-upgrade planner and quorum health bridge.
+      // IT-395: the live Raft membership and majority profile over them.
       'src/assemblers/rollout/__tests__/IT394-cluster-rollout-adapters.test.ts',
+      'src/assemblers/rollout/__tests__/IT395-cluster-live-rollout.test.ts',
       'src/assemblers/control/__tests__/StatusControlPort.test.ts',
       'src/assemblers/control/__tests__/FacesControlPort.test.ts',
       'src/assemblers/control/__tests__/ClusterControlPort.test.ts',

@@ -10576,3 +10576,89 @@ host process.
 | static gates           | `pnpm preflight` 22/22 steps green, including typecheck, typecheck:tests, lint, format, `check:docs-api` (5 packages; node 881 exports), `check:doc-examples` (85 pages), `check:public-types`, `check:gates`, `check:test-counts`, `test:scripts` and `check:script-coverage`                                                                                                                                                                                                                                                                                                                                           |
 | CI / CodeQL            | CI [run 51752352934](https://github.com/AgentiX-E/db-stack/actions/runs/51752352934) on `603aa9e` — **58/58 jobs green**; CodeQL [run 51752353351](https://github.com/AgentiX-E/db-stack/actions/runs/51752353351) completed success, 0 open alerts (no open issues or pull requests)                                                                                                                                                                                                                                                                                                                                    |
 | publication            | `@agentix-e/db-{extension,node,cluster,federation}` published at **3.2.0** in dependency order from `603aa9e` (Publish [run 51760536728](https://github.com/AgentiX-E/db-stack/actions/runs/51760536728)), each with SLSA provenance; `npm view` and the registry report 3.2.0 as `latest` for all four                                                                                                                                                                                                                                                                                                                  |
+
+## IT-395 — Extension release lifecycle, shared manifest watcher and live Raft rollout profile (3.3.0)
+
+The three limits left by IT-394 were honest boundaries, not gaps in an engine
+contract: extension upgrades happened only in-process and had no release hook or
+change source, cluster rolling upgrades still asked the host for the member
+snapshot and quorum proof, and the `coverage-e2e` job skipped the twelve real-IdP
+cases that a dedicated job covered. This iteration closes the mechanical parts of
+all three without moving engine or deployment decisions out of the host.
+
+### Decisions and trade-offs
+
+- **Release hook, not module unload.** `ExtensionModule` gains optional
+  `deactivate(context, activation)` and `loadExtension()` returns an idempotent
+  `LoadedExtension.dispose()`. The callback runs once with the exact context and
+  activation value, and a rejection propagates while the activation stays marked
+  released. JavaScript cannot unload an ESM module, so the module object remains in
+  the runtime cache; the hook releases what activation opened (pools, handles,
+  timers), not the module graph. This is documented rather than hidden behind a
+  fake unload.
+- **Shared manifest file, not a downloader.** `ExtensionReleaseWatcher` polls one
+  JSON manifest `{ slots: { [slotId]: { version, entry } } }` and applies each
+  declared slot through `ExtensionUpgradeOrchestrator`. Entries resolve relative to
+  the manifest; slots apply sorted by id; an unchanged text is a no-op unless
+  forced; `refresh()` calls are serialized in arrival order. The manifest is the
+  cross-process coordination: every process watches the same declaration and
+  applies it to its own in-process copy. A missing or malformed file emits
+  `manifest_rejected` and leaves every previous version active; `stop()` is
+  idempotent, timers are clamped to at least 1 ms (default 500 ms) and unref'd.
+  Fetching or unpacking modules remains the host's loader job.
+- **Same-slot protection and retiring swap.** A second upgrade for a slot that is
+  already in flight throws `ExtensionUpgradeError` with
+  `E_EXTENSION_UPGRADE_IN_PROGRESS`; the control port maps that code to
+  `PortConflictError` (`409`). `ExtensionRegistry.register` now swaps the active
+  and retiring leases when the retiring version is registered again, so a rollback
+  back to a draining release neither duplicates it in `revoked` nor disposes its
+  live disposer. Disposers registered for boot versions are released exactly once
+  on retire or third-version eviction; a release failure is a `dispose_failed`
+  event and does not undo a completed handover.
+- **Live Raft rollout profile.** `ClusterRollingUpgrade` reads membership, leader
+  and `majorityEvidence()` from a live `RaftRolloutGroup` on every call:
+  `raftGroupMemberSource()` maps voters to `leader`/`follower` and learners to
+  `learner` with host naming/zones; `raftQuorumHealthCheck()` requires known
+  evidence in the majority, a live leader and a strict majority of live voters
+  (learners are listed but do not vote); `createClusterRollingUpgrade()` assembles
+  `ClusterBatchPlanner`, `RollingUpgradeOrchestrator` and
+  `RollingUpgradeController`, registers `CLUSTER_QUORUM_CHECK`, forwards
+  `minBakeMs`/`sleep`/`probe`/`clock`/`hooks`, and fills `planFor()` with live
+  node ids, `one_by_one` batches, `on_first_failure` and the quorum gate unless
+  the request overrides them. The host still supplies process-level operations:
+  reported version/replacement, the real face drain callback and binary/data
+  rollback.
+- **Real IdP inside `coverage-e2e`.** The CI job starts the pinned Keycloak
+  26.0.7 container with the imported realm and sets `DBSTACK_KEYCLOAK_URL` and
+  `DBSTACK_REQUIRE_REAL_IDP=1`, so the full e2e suite includes the six OIDC and six
+  SAML real-IdP cases instead of skipping them; `e2e-host-infra` remains the
+  dedicated identity/RLS/differential job and both fail with Keycloak logs when the
+  container does not become ready.
+- **Version line.** Six workspace manifests and the six `contractVersion`
+  declarations move to **3.3.0**; 3.3.0 is prepared and unpublished, with **3.2.0**
+  still `latest` on npm. Four changelogs, the extension guide, operations/runbook,
+  rolling-upgrade, cluster assembler and control docs describe the new contracts.
+
+### Test determinism exposed by the full gate
+
+Two existing node tests assumed wall-clock ordering that a loaded overlay
+filesystem can break; both were repaired at the test's own premise rather than by
+weakening an assertion. `IT240` passed its 1 s debounce to the writer backend
+instead of the watching reader, so two fsync-bound writes could cross the reader's
+25 ms default window; the debounce now lives on the reader. `IT244` flushed
+`one`'s boot re-write after `two.hydrate()` had already queued its repair, and
+queued writes start eagerly, so the two renames raced; the boot write now lands
+before `two` reads the cell. Product semantics are unchanged.
+
+### Verification
+
+| Criterion | Result |
+| --- | --- |
+| targeted mutation | every touched file at **100.00 %** with 0 survived, 0 no-coverage, 0 errors: `ExtensionReleaseWatcher` 158 killed, `ExtensionContext` 445 killed / 14 timeout, `ExtensionUpgradeOrchestrator` 203 killed, `ExtensionRegistry` 155 killed, `control/adapters` 331 killed, `ClusterRollingUpgrade` 132 killed (1 424 killed / 14 timeout total) |
+| node suite and coverage | 318 files / 5 304 cases green; 99.86 % statements, 99.86 % lines, 100 % functions, 99.37 % branches; 122 measured files, every file ≥ 95 % in every dimension (`IT240` and `IT244` determinism fixes included) |
+| cluster suite and coverage | 286 files / 3 753 cases green on a tmpfs scratch root (`DBSTACK_TEST_TMPDIR`; 289.8 s wall); 99.57 % statements, 99.57 % lines, 99.76 % functions, 98.62 % branches; 121 measured files, every file ≥ 95 % |
+| federation suite and coverage | 178 files / 2 357 cases green; 99.60 % statements, 99.60 % lines, 100 % functions, 98.86 % branches; 67 measured files, every file ≥ 95 % (no federation source changed) |
+| new suites | `IT395-extension-release-lifecycle` 50 cases (lifecycle, lease swap, disposer/entry/409 paths, parser, watcher timers and default reader), `IT395-cluster-live-rollout` 17 cases (live source, quorum verdict, plan defaults/overrides, profile forwards), plus the same-slot `409` mapping case in `IT394-control-upgrade-ports` |
+| static gates | `pnpm preflight` 22/22 green; `check:docs-api` (5 packages; cluster 8 entry points / 635 exports / 8 docs, node 27 / 896 / 81, extension 5 exports), `check:doc-examples` (85 pages), `check:gates`, `check:e2e-inventory` (76 files / 73 scripts / 73 chain), `check:test-counts`, `test:scripts` and `check:script-coverage` green |
+| CI change | `coverage-e2e` now runs the real-IdP suite against Keycloak 26.0.7 with `DBSTACK_REQUIRE_REAL_IDP=1`; no CI run exists yet for this commit at the time of writing |
+| publication | none — 3.3.0 is prepared and unpublished; 3.2.0 remains the latest published line for all four packages |

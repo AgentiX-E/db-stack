@@ -343,8 +343,11 @@ describe('FileStoreBackend — watch', () => {
   });
 
   it('collects a burst into one read', async () => {
-    const reader = await backendAt();
-    const writer = await backendAt({ debounceMs: 1_000 });
+    // The debounce belongs to the backend that watches: a reader left on the
+    // 25 ms default can fire between two fsync-bound writes on a loaded disk,
+    // and the burst then reads as two batches.
+    const reader = await backendAt({ debounceMs: 1_000 });
+    const writer = await backendAt();
     const seen: [string, unknown][] = [];
     reader.watch((key, value) => seen.push([key, value]), await reader.load());
 

@@ -146,6 +146,10 @@ export const TARGETS = {
       // that still has references, or loses a failed plan from the status view.
       "packages/node/src/extension/ExtensionRegistry.ts",
       "packages/node/src/extension/ExtensionUpgradeOrchestrator.ts",
+      // IT-395: the manifest watcher that turns a shared release file into slot
+      // upgrades. A mutant here stops following the declared version, applies an
+      // unchanged or invalid manifest, or loses the slot outcome an operator reads.
+      "packages/node/src/extension/ExtensionReleaseWatcher.ts",
       "packages/node/src/rollingupgrade/impl/RollingUpgradeController.ts",
       "packages/node/src/security/impl/KeyRotationManager.ts",
       "packages/node/src/audit/impl/FileAuditStore.ts",
@@ -288,6 +292,10 @@ export const TARGETS = {
       // check that demands a voter majority and a leader.
       "packages/cluster/src/assemblers/rollout/ClusterBatchPlanner.ts",
       "packages/cluster/src/assemblers/rollout/QuorumHealthCheck.ts",
+      // IT-395: the live Raft profile over those two bridges. A mutant here names a
+      // member wrongly, counts a learner as a voter, or treats unknown majority
+      // evidence as quorum held.
+      "packages/cluster/src/assemblers/rollout/ClusterRollingUpgrade.ts",
       "packages/cluster/src/assemblers/control/StatusControlPort.ts",
       "packages/cluster/src/assemblers/control/FacesControlPort.ts",
       "packages/cluster/src/assemblers/control/ClusterControlPort.ts",

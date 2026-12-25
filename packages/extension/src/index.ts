@@ -201,4 +201,13 @@ export interface ExtensionStorePort {
  */
 export interface ExtensionModule<TContext> {
   activate(context: TContext): unknown;
+  /**
+   * Release what `activate` opened when the host retires this version.
+   *
+   * Optional: a version whose resources are process-lifetime has nothing to release.
+   * The host calls it once, after the last live reference has drained, with the same
+   * context and activation it handed out. A rejection is reported by the host as a
+   * release failure; the lease has already moved on.
+   */
+  deactivate?(context: TContext, activation: unknown): void | Promise<void>;
 }

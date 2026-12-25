@@ -539,6 +539,17 @@ export interface LoadedExtension {
   readonly module: unknown;
   /** What `activate(context)` returned. */
   readonly activation: unknown;
+  /**
+   * Release the resources this activation opened by calling the extension's optional
+   * `deactivate(context, activation)` export.
+   *
+   * Idempotent: a second call is a no-op, so a host may wire it into both an upgrade
+   * orchestrator and its own shutdown path without calling `deactivate` twice. The
+   * module namespace itself stays in Node's ESM cache for the lifetime of the process —
+   * JavaScript has no module unload — which is why release means "close what was
+   * opened", not "remove the code".
+   */
+  dispose(): Promise<void>;
 }
 
 /** What a manifest says about the contract it implements, or why it cannot be read. */
@@ -756,18 +767,29 @@ export async function loadExtension(
   guardReach(entry);
 
   const module = await evaluate(entry, importModule);
-  const activate = module?.['activate'];
-  if (typeof activate !== 'function') {
+  // A null module has no `activate` export either: one guard rejects both
+  // shapes, and after it `module` is narrowed to the module object.
+  if (module === null || typeof module['activate'] !== 'function') {
     throw new ExtensionLoadError(
       'E_EXTENSION_NO_ACTIVATE',
       entry,
       `${entry} exports no activate(context) function, so the host has nothing to hand its context to`,
     );
   }
+  const activate = module['activate'];
 
   try {
     const activation = await (activate as (given: ExtensionContext) => unknown)(context);
-    return { module, activation };
+    const deactivate = module['deactivate'];
+    let disposed = false;
+    const dispose = async (): Promise<void> => {
+      if (disposed) return;
+      disposed = true;
+      if (typeof deactivate === 'function') {
+        await (deactivate as (given: ExtensionContext, activated: unknown) => unknown)(context, activation);
+      }
+    };
+    return { module, activation, dispose };
   } catch (cause) {
     // A reach inside `activate` is still a reach: the extension is doing its own requiring
     // late, which is the shape a load-time check would miss.

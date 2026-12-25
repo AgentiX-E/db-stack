@@ -1,6 +1,6 @@
 {
   "name": "@agentix-e/db-node",
-  "version": "3.2.0",
+  "version": "3.3.0",
   "description": "Everything a single database node needs — operations, audit, backup, security, metrics — in one package with twenty-five modules and typed subpaths",
   "type": "module",
   "private": false,
@@ -209,7 +209,7 @@
     "singleton": true,
     "contract": {
       "contractId": "db-node.host",
-      "contractVersion": "3.2.0",
+      "contractVersion": "3.3.0",
       "compatibilityLevel": "exact",
       "scope": "process",
       "ownedBy": "@agentix-e/db-node"
@@ -219,7 +219,7 @@
     "singleton": true,
     "contract": {
       "contractId": "db-node.host",
-      "contractVersion": "3.2.0",
+      "contractVersion": "3.3.0",
       "compatibilityLevel": "exact",
       "scope": "process",
       "ownedBy": "@agentix-e/db-node"

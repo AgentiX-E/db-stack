@@ -42,17 +42,23 @@ export const extension: ExtensionModule<HostContext> = {
 is recorded and handed back to the host, which is how an extension exposes the slot it took without a second
 registry.
 
+An optional `deactivate(context, activation)` export releases what `activate` opened. The host calls it once
+after the last live reference to that version drains, passing the exact context and activation it handed
+out; a rejection is reported as a release failure and does not roll the handover back. A version that owns
+only process-lifetime resources omits it. The module namespace itself stays in Node's ESM cache for the life
+of the process — JavaScript has no module unload — so release means closing resources, not removing code.
+
 The context is generic because it carries the host's own registries, and their types are implementation
 detail. A host publishes the context type it hands out; an author writes `ExtensionModule<ThatContext>` and
 gets the host's real types without the host's real package.
 
 ## What is in here, and what is not
 
-| Export                  | Kind | What it says                                          |
-| ----------------------- | ---- | ----------------------------------------------------- |
-| `ExtensionHostIdentity` | type | `name` and `version` of the process doing the loading |
-| `ExtensionStorePort`    | type | The key/value surface an extension may rely on        |
-| `ExtensionModule`       | type | `activate(context)`, generic over the context         |
+| Export                  | Kind | What it says                                                                              |
+| ----------------------- | ---- | ----------------------------------------------------------------------------------------- |
+| `ExtensionHostIdentity` | type | `name` and `version` of the process doing the loading                                     |
+| `ExtensionStorePort`    | type | The key/value surface an extension may rely on                                            |
+| `ExtensionModule`       | type | `activate(context)`, optional `deactivate(context, activation)`, generic over the context |
 
 Not here, on purpose:
 
