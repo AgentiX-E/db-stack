@@ -10635,8 +10635,8 @@ all three without moving engine or deployment decisions out of the host.
   dedicated identity/RLS/differential job and both fail with Keycloak logs when the
   container does not become ready.
 - **Version line.** Six workspace manifests and the six `contractVersion`
-  declarations move to **3.3.0**; 3.3.0 is prepared and unpublished, with **3.2.0**
-  still `latest` on npm. Four changelogs, the extension guide, operations/runbook,
+  declarations move to **3.3.0**; 3.3.0 was published on 2026-12-26, with **3.3.0**
+  as `latest` on npm. Four changelogs, the extension guide, operations/runbook,
   rolling-upgrade, cluster assembler and control docs describe the new contracts.
 
 ### Test determinism exposed by the full gate
@@ -10661,7 +10661,7 @@ before `two` reads the cell. Product semantics are unchanged.
 | new suites | `IT395-extension-release-lifecycle` 50 cases (lifecycle, lease swap, disposer/entry/409 paths, parser, watcher timers and default reader), `IT395-cluster-live-rollout` 17 cases (live source, quorum verdict, plan defaults/overrides, profile forwards), plus the same-slot `409` mapping case in `IT394-control-upgrade-ports` |
 | static gates | `pnpm preflight` 22/22 green; `check:docs-api` (5 packages; cluster 8 entry points / 635 exports / 8 docs, node 27 / 896 / 81, extension 5 exports), `check:doc-examples` (85 pages), `check:gates`, `check:e2e-inventory` (76 files / 73 scripts / 73 chain), `check:test-counts`, `test:scripts` and `check:script-coverage` green |
 | CI change | `coverage-e2e` now runs the real-IdP suite against Keycloak 26.0.7 with `DBSTACK_REQUIRE_REAL_IDP=1`; no CI run exists yet for this commit at the time of writing |
-| publication | none — 3.3.0 is prepared and unpublished; 3.2.0 remains the latest published line for all four packages |
+| publication | Publish run [`51869491519`](https://github.com/AgentiX-E/db-stack/actions/runs/51869491519) on 2026-12-26 — `@agentix-e/db-{extension,node,cluster,federation}` at 3.3.0, `latest` 3.3.0 with SLSA v1 provenance |
 
 ## IT-396 — Extension lifecycle manager, npm downloader, rollout confirmation and SuperAdmin control surface (3.3.0)
 
@@ -10745,10 +10745,10 @@ way to install, load, start, roll, stop, unload or uninstall one slot.
   confirmation. `extensionLifecyclePort` adapts the manager to those ports and maps
   unknown versions and download lookup failures to `PortRejectionError` and state,
   in-progress and rollout failures to `PortConflictError`.
-- **Version line.** The workspace stays on the prepared **3.3.0** line
+- **Version line.** The workspace stays on the **3.3.0** line
   (`contractVersion` 3.3.0); the IT-396 contracts and changelogs land under the
-  existing 3.3.0 entry. **3.3.0 is prepared and unpublished; 3.2.0 remains `latest`
-  for all four published packages.**
+  existing 3.3.0 entry. **3.3.0 was published on 2026-12-26; `latest` is 3.3.0 for
+  all four published packages.**
 
 ### Verification
 
@@ -10759,7 +10759,7 @@ way to install, load, start, roll, stop, unload or uninstall one slot.
 | new suites | `IT396-extension-lifecycle-manager` 55 cases, `IT396-extension-downloader` 49, `IT396-extension-resource-tracker` 8, `IT396-extension-rollout-coordinator` 9, `IT396-control-lifecycle` 9; `controlApi` 18 and `IT189-control-surface` 66 cases updated to the 66-endpoint contract |
 | static gates | `pnpm preflight` 22/22 on the clean commit (receipt recorded); `check:docs-api` (node 27 entry points / 939 exports / 81 documents, extension 1 / 13 / 1), `check:doc-examples` (85 pages), `check:gates`, `check:esm-require` (575 ESM source files), `check:e2e-inventory` (76 files / 73 scripts / 73 chain), `check:test-counts`, `test:scripts` (823 cases) and `check:script-coverage` (28 scripts) green |
 | CI change | `ci.yml` names 66 endpoints and labels the control-plane job `Control plane (66 endpoints, mTLS)`; no CI run exists yet for this commit at the time of writing |
-| publication | none — 3.3.0 remains prepared and unpublished; 3.2.0 remains `latest` for all four publishable packages |
+| publication | Publish run [`51869491519`](https://github.com/AgentiX-E/db-stack/actions/runs/51869491519) on 2026-12-26 — `@agentix-e/db-{extension,node,cluster,federation}` at 3.3.0, `latest` 3.3.0 with SLSA v1 provenance |
 
 ## IT-397 — Process-level acceptance for the extension lifecycle and the cluster rolling-upgrade controller (3.3.0)
 
@@ -10802,6 +10802,12 @@ the one product defect those suites exposed.
 - **Scope.** Process replacement, face drain, binary/data rollback and the SuperAdmin gate
   stay host concerns; the suites supply exactly those callbacks and no engine capability was
   added to make them pass.
+- **Signal handlers registered before readiness.** The first CI run of the spawned harness
+  step (`51833871304` at `54c5bde`) failed on `expected null to be +0`: the node installed its
+  SIGTERM/SIGINT handlers after announcing readiness, so a supervisor signalling it at once
+  observed the default signal death. `extension-lifecycle-node.mjs` registers both handlers
+  immediately after parsing its configuration and before the listener starts, so every ready
+  node shuts down cleanly with exit 0.
 
 ### Verification
 
@@ -10811,6 +10817,6 @@ the one product defect those suites exposed.
 | node suite and coverage | 323 files / 5 452 cases green; 99.88 % statements, 99.88 % lines, 100 % functions, 99.33 % branches; 126 measured files, every file ≥ 95 % in every dimension; `RollingUpgradeOrchestrator.ts` and `RollingUpgradeController.ts` at 100 % |
 | new test | `IT394-rolling-upgrade-extensions` gains one case (38 in the file, 225 in `rollingupgrade`): a refused plan after a completed run leaves no batches, events, stats or completion timestamps |
 | targeted mutation | `RollingUpgradeOrchestrator` **100.00 %** over 724 mutants: 703 killed, 19 timeout (recorded in `mutation/timeouts.json`), 2 ignored static mutants, 0 survived, 0 no-coverage |
-| static gates | `pnpm preflight` 22/22 on the clean commit (receipt recorded); `check:e2e-inventory` (79 files / 76 scripts / 76 chain), `check:gates`, `check:docs-api`, `check:doc-examples` (85 pages), `check:test-counts` green |
-| CI change | `e2e-cluster` runs `test:cluster-rolling-upgrade`; `e2e-extension` runs `test:extension-lifecycle` and `test:extension-lifecycle-harness`; no CI run exists yet for this commit |
-| publication | none — 3.3.0 remains prepared and unpublished; 3.2.0 remains `latest` for all four publishable packages |
+| static gates | `pnpm preflight` 22/22 on clean `09c4164`, `42f756a` and `4e7603a` (receipts recorded); `check:e2e-inventory` (79 files / 76 scripts / 76 chain), `check:gates`, `check:docs-api`, `check:doc-examples` (85 pages), `check:test-counts` green |
+| CI change | `e2e-cluster` runs `test:cluster-rolling-upgrade`; `e2e-extension` runs `test:extension-lifecycle` and `test:extension-lifecycle-harness`; CI run [`51837846300`](https://github.com/AgentiX-E/db-stack/actions/runs/51837846300) on `aa77f88` — **58/58 jobs green** including both new E2E steps, `Coverage (e2e harness)` and all four mutation legs at 100.00 % / 0 survived; CodeQL [`51837846333`](https://github.com/AgentiX-E/db-stack/actions/runs/51837846333) success with 0 open alerts |
+| publication | Publish run [`51869491519`](https://github.com/AgentiX-E/db-stack/actions/runs/51869491519) on 2026-12-26 from `aa77f88` — `@agentix-e/db-{extension,node,cluster,federation}` at 3.3.0, `latest` 3.3.0 with SLSA v1 provenance |
